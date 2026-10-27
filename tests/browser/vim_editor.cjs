@@ -50,12 +50,12 @@ let browser, page;
   }
   async function startComposer() {
     await command("Start a new agent session");
-    await page.locator('#sessions textarea[data-key="msg:new-session"]').waitFor({ state: "attached" });
+    await page.locator('#work textarea[data-key="msg:new-session"]').waitFor({ state: "attached" });
   }
   await startComposer();
-  const area = page.locator('#sessions textarea[data-key="msg:new-session"]');
-  const editor = page.locator("#sessions .cm-content");
-  const status = page.locator("#sessions .cm-vim-panel");
+  const area = page.locator('#work textarea[data-key="msg:new-session"]');
+  const editor = page.locator("#work .cm-content");
+  const status = page.locator("#work .cm-vim-panel");
   assert.equal(await page.locator(".cm-editor").count(), 0);
   await area.fill("alpha beta gamma");
   await command("Enable Vim editing");
@@ -80,7 +80,7 @@ let browser, page;
   assert.match(await status.innerText(), /NORMAL/);
   await press("/"); await page.keyboard.type("beta");
   await page.evaluate(() => render(false));
-  assert.equal(await page.locator("#sessions .cm-vim-panel input").evaluate((node) => node === document.activeElement), true);
+  assert.equal(await page.locator("#work .cm-vim-panel input").evaluate((node) => node === document.activeElement), true);
   await press("Enter");
   assert.equal(await page.locator(".command-dialog[open]").count(), 0);
   await press("?"); await page.keyboard.type("alpha"); await press("Enter");
@@ -169,7 +169,7 @@ let browser, page;
   const refused = page.waitForResponse((response) => response.status() === 409 && response.url().endsWith("/api/messages"));
   await press(`${mod}+Enter`);
   await refused;
-  await page.waitForFunction((text) => document.querySelector('#sessions textarea[data-key="msg:new-session"]')?.value === text, failedText);
+  await page.waitForFunction((text) => document.querySelector('#work textarea[data-key="msg:new-session"]')?.value === text, failedText);
   assert.equal(await editor.isVisible(), true);
   await page.unroute("**/api/messages");
   console.log("PASS Sending from Normal mode uses the same delivery path; a refused send restores the edited draft");
@@ -183,7 +183,7 @@ let browser, page;
   await blocked.locator("#next [data-step]").waitFor();
   assert.equal(await blocked.evaluate(() => CockpitEditor.get()), false);
   await blocked.keyboard.press(`${mod}+k`);
-  await blocked.getByRole("combobox").fill("Enable Vim editing");
+  await blocked.getByRole("combobox", { name: "Search commands, work, and sessions" }).fill("Enable Vim editing");
   await blocked.keyboard.press("Enter");
   assert.equal(await blocked.evaluate(() => CockpitEditor.get()), true);
   await blocked.close();
@@ -196,8 +196,8 @@ let browser, page;
   console.error(error);
   if (page) {
     console.error(await page.evaluate(() => ({ active: document.activeElement?.outerHTML.slice(0, 500),
-      fields: [...document.querySelectorAll("#sessions textarea")].map((n) => ({ key: n.dataset.key, value: n.value })),
-      status: document.querySelector("#sessions .cm-vim-panel")?.textContent })));
+      fields: [...document.querySelectorAll("#work textarea")].map((n) => ({ key: n.dataset.key, value: n.value })),
+      status: document.querySelector("#work .cm-vim-panel")?.textContent })));
     await page.screenshot({ path: path.join(work, "failure.png") });
     console.error(`Screenshot: ${path.join(work, "failure.png")}`);
   }

@@ -127,6 +127,8 @@ const reopened = takeReopened();
 
 const ui = {
   state: null,
+  // The composers a poll left in place this redraw (render).
+  heldKeys: new Set(),
   fingerprint: "",
   usagePrint: "",
   // Whether the last report had a second account, so a failed read keeps the account mark's room.
@@ -2829,7 +2831,7 @@ function quickMark(step) {
 // How big the user's part of a step is (the bar's height) and how much of the user's time on its item is behind
 // them (the fill, left to right), as the step's session judged them (SPEC NEXT-35); no bar while either is unset.
 // Once enough estimates are checked against the user's timer, the fill takes off their typical lead
-// (ui.state.progress_correction). A press opens Your time on Board, where both estimates are checked.
+// (ui.state.progress_correction). A press opens Your time, lower on the page, where both estimates are checked.
 const SIZE_WORDS = { small: "small", medium: "medium", large: "large" };
 
 function sizeBar(step) {
@@ -2842,12 +2844,12 @@ function sizeBar(step) {
   const words = `Your part: ${SIZE_WORDS[step.size]}. Your time on it: ${shown}% behind you.${corrected}`;
   const fill = h("span", { class: "size-fill" });
   fill.style.width = `${shown}%`;
-  return h("a", { class: `size-bar size-${step.size}`, href: "#board", "aria-label": `${words} How accurate these estimates are`,
+  return h("a", { class: `size-bar size-${step.size}`, href: "#home/time", "aria-label": `${words} How accurate these estimates are`,
     title: `${words}\nPress to see how accurate these estimates are`, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
   h("span", { class: "size-track" }, fill));
 }
 
-// Your time on Board, open at the checks of the size and progress estimates (SPEC NEXT-35): renderTime scrolls
+// Your time, lower on the page, open at the checks of the size and progress estimates (SPEC NEXT-35): renderTime scrolls
 // to them once the report is in.
 function openEstimates() {
   ui.open.add("time");
@@ -6181,12 +6183,38 @@ function itemControls(item, state, place) {
     h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks));
 }
 
-// The sessions on an item, each with its state and what it does now.
-function sessionList(linked) {
-  return linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) =>
-    h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
-      sessionName(session, sessionId, "", "name"),
-      session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) }))));
+// The sessions on an item, each with its state, what it does now, its marks, Claude use and age (VIEW-3: the list of
+// work shows each session in its item's row). In the row (`talk`), a press on a session after the first opens a
+// composer to it; the row's own composer talks to the first.
+// The sessions an item lists, in its row or on its step's card. A session's name opens its own composer where the
+// session lives (sessionHome), so its draft has one field on the page; elsewhere the name goes there.
+function sessionList(linked, item, step, state) {
+  return linked.length > 0 && h("div", { class: "session-list" }, linked.map(([sessionId, session]) => {
+    const key = `msg:side:${sessionId}`;
+    const home = session && sessionHome(state, sessionId);
+    const talks = Boolean(home) && home.item.id === item.id && (home.step?.id ?? null) === (step?.id ?? null) && !ui.heldKeys.has(key);
+    const name = sessionName(session, sessionId, "", "name");
+    if (talks) { opens(name, key); name.addEventListener("click", () => toggle(key)); }
+    else if (session) {
+      name.setAttribute("role", "button");
+      name.tabIndex = 0;
+      name.title = "Open where you can write to this session";
+      name.addEventListener("click", () => openKeyboardSession(sessionId));
+      name.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openKeyboardSession(sessionId);
+      });
+    }
+    return h("div", { class: "session-item", "data-session": sessionId },
+      h("span", { class: "session-entry" }, stateDot(session ? sessionState(session) : "stopped", session ? sessionState(session) : "not running"),
+        name,
+        session && sessionMarks(session),
+        session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) }),
+        session && sessionSpend(session),
+        session && h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
+      talks && (ui.expanded.has(key) ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state)));
+  }));
 }
 
 // The task behind a step (VIEW-18): work that waits for the user shows as its steps and has no row of its own, so
@@ -6202,7 +6230,7 @@ function taskFold(item, step, state) {
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
-      sessionList(item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)])),
+      sessionList(item.sessions.map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
 
@@ -6536,7 +6564,7 @@ function itemRow(item, state, sessions, line) {
       thumbs(item, "small", new Set()),
       historyBlock(item, state, null),
       linkList(key, itemLinks(item), ""),
-      sessionList(linked),
+      sessionList(linked, item, null, state),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
         class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, at the end of the list, keeps it with Unarchive",
         onclick: (event) => closeItemRow(item, event.currentTarget),
@@ -6588,17 +6616,45 @@ function renderPinned(state) {
     pinKey(item, "button small ghost reveal")))));
 }
 
-// The work beyond the queue (VIEW-18, feedback 263, 266, 275). It continues the queue's list under no heading of its
-// own, and each item shows once on the page: an item with a step on Next up, in the queue, Ready next or Snoozed
-// shows as that step, so no group here repeats it, also when its session works on and its step is a result to
-// read. Matters most comes first: the sweep's pick of the 3–5 that matter most among what waits on
-// someone else (VIEW-17), each with the sweep's line. Then the groups by who has the next move. With agents starts
-// with the steps the user handed an agent, the asks themselves; each one's item keeps its own row in its group.
-// Each group says in a line what it holds. Finished this week ends the list: the tasks done or closed as not needed
-// in the last week, with the last day's closed steps folded at its end (VIEW-20).
+// The one list of work and sessions (VIEW-3, VIEW-18, feedback 263, 266, 275, 332), the board the Sessions tab
+// scrolls to. It continues the queue's list under no heading of its own; its head holds Sort, Group and New session
+// (VIEW-21). Each session shows once: in the row of the item that lists it, or in a row of its own when no item does.
+// Grouped by who moves next, as it was before Sessions joined it, each item shows once on the page: an item with a
+// step on Next up, in the queue, Ready next or Snoozed shows as that step, so no group here repeats it, also when
+// its session works on and its step is a result to read. Matters most comes first: the sweep's pick of the 3–5 that
+// matter most among what waits on someone else (VIEW-17), each with the sweep's line. Then the groups by who has
+// the next move. With agents starts with the steps the user handed an agent, the asks themselves; each one's item
+// keeps its own row in its group. Each group says in a line what it holds. Sessions on no item come next, the first
+// ten until Show all. Finished this week ends the list: the tasks done or closed as not needed in the last week,
+// with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
+// the sessions on no item, with nothing left out for showing above.
 function renderWork(state) {
   const sessions = sessionMap(state);
   if (ui.find) { renderFoundWork(state, sessions); return; }
+  const sort = storedChoice("cockpit:work-sort", WORK_SORTS, "recent");
+  const group = storedChoice("cockpit:work-group", WORK_GROUPS, "next");
+  const entries = (items) => items.map((item) => workEntry(item, null, sessions)).sort(workSorter(sort));
+  const loose = looseSessions(state).map((session) => workEntry(null, session, sessions)).sort(workSorter(sort));
+  const row = (entry) => entry.item ? itemRow(entry.item, state, sessions, null) : sessionRow(entry.session, state);
+  const count = (number) => h("span", { class: "group-count", text: number });
+  const head = workHead(state, sort, group);
+  if (group !== "next") {
+    const all = [...entries(state.items.filter((item) => !item.archived && item.ball !== "done")), ...loose].sort(workSorter(sort));
+    const list = !all.length ? h("p", { class: "note", text: "No open work and no sessions in the last day." })
+      : group === "none" ? h("div", { class: "list" }, all.map(row))
+        : groupEntries(group, all).map((part) => disclosure(`view:${group}:${part.name}`, "group view", [part.name, count(part.entries.length)],
+          h("div", { class: "list" }, part.entries.map(row)), true));
+    // The steps handed to an agent keep their list, with Take back, as at the top of With agents.
+    fill("work", head, state.with_agents.length > 0 && handedList(state), list);
+    return;
+  }
+  const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
+  const looseGroup = loose.length > 0 && disclosure("ball:loose", "group loose", [LOOSE_NAME, count(loose.length)],
+    [h("p", { class: "note group-caption", text: "Sessions of the last day that no item lists: the sweep, quick questions, work not on Cockpit yet." }),
+      h("div", { class: "list" }, (cut ? loose.slice(0, SESSIONS_TOP) : loose).map(row),
+        loose.length > SESSIONS_TOP && h("div", { class: "more-row" },
+          h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
+            cut ? `Show all ${loose.length}` : "Show fewer")))], true);
   const items = new Map(state.items.map((item) => [item.id, item]));
   const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
   const focus = state.in_progress.filter((entry) => items.has(entry.item_id) && !asSteps.has(entry.item_id));
@@ -6613,24 +6669,25 @@ function renderWork(state) {
     const handed = ball === "agents" ? handedList(state) : null;
     const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
     const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
-    if (ball === "done") return finishedGroup(shown, above, state, sessions);
-    const count = shown.length + (handed ? state.with_agents.length : 0);
-    if (!count) return null;
+    if (ball === "done") return [looseGroup, finishedGroup(shown, above, state, sessions)];
+    const total = shown.length + (handed ? state.with_agents.length : 0);
+    if (!total) return null;
     const words = above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball];
-    return disclosure(`ball:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: count })],
-      [caption(words), handed, h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null)))],
+    return disclosure(`ball:${ball}`, `group ${ball}`, [label, count(total)],
+      [caption(words), handed, h("div", { class: "list" }, entries(shown).map(row))],
       !BALLS_COLLAPSED.has(ball));
   });
-  fill("work", mattersMost, groups);
+  fill("work", head, mattersMost, groups);
 }
 
 // Search's filter on the page (VIEW-21). Feedback 332: "Search should also just jump there and filter those imo.
 // Filtering for closed as well should be an option of search". The command menu's "Show matches on the page"
 // (keyboard.js) sets `ui.find` to {text, closed, target, found, error}, also through #find/<words> and
-// #find-closed/<words> from another page. All work then shows every task holding all the words, also one whose
-// step shows above, in its group by who moves next; Sessions shows every session holding them. With `closed`
-// the server adds the closed work it still keeps (`found`), in a Closed group. A bar at the top of All work
-// holds the words, the switch, the counts and Clear. The filter lives in this tab until Clear.
+// #find-closed/<words> from another page. The list of work then shows every task holding all the words or with a
+// session that holds them, also one whose step shows above, in its group by who moves next, and every session on
+// no item that holds them. With `closed` the server adds the closed work it still keeps (`found`), in a Closed
+// group. A bar at the top of the list holds the words, the switch, the counts and Clear. The filter lives in this
+// tab until Clear.
 function wordsOf(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   return words.length ? words : null;
@@ -6655,6 +6712,19 @@ function sessionMatches(session, words, state) {
   const work = state.items.filter((item) => item.sessions.includes(session.session_id) || (item.step_sessions || []).includes(session.session_id));
   return holdsWords(words, session.name, session.cwd, session.session_id, session.detail, session.needs, session.provider,
     session.account, ...work.flatMap((item) => [item.title, item.summary, item.agent_summary, item.key, item.project]));
+}
+
+// What the filter shows for the words: the open tasks that hold them or list a session that does, the sessions on no
+// item that hold them, and how many sessions hold them in all.
+function foundWork(state, words) {
+  const matching = state.sessions.filter((session) => sessionMatches(session, words, state));
+  const ids = new Set(matching.map((session) => session.session_id));
+  const loose = new Set(looseSessions(state).map((session) => session.session_id));
+  return {
+    items: state.items.filter((item) => itemFound(item, words, ids)),
+    loose: matching.filter((session) => loose.has(session.session_id)),
+    sessions: matching.length,
+  };
 }
 
 // `text` is the field's value as typed, spaces and all, so typing on keeps them; the words are it trimmed.
@@ -6694,9 +6764,16 @@ function revealSession(sessionId) {
 
 window.revealItem = (itemId) => {
   const words = findWords();
-  const item = words && ui.state?.items.find((one) => one.id === itemId);
-  if (words && !(item && !item.archived && itemMatches(item, words))) { dropFind(); render(false); }
+  if (!words || !ui.state) return;
+  const item = ui.state.items.find((one) => one.id === itemId);
+  const ids = new Set(ui.state.sessions.filter((session) => sessionMatches(session, words, ui.state)).map((session) => session.session_id));
+  if (!(item && itemFound(item, words, ids))) { dropFind(); render(false); }
 };
+
+// An open task the filter shows: it holds the words, or lists a session that does (`ids`).
+function itemFound(item, words, ids) {
+  return !item.archived && (itemMatches(item, words) || item.sessions.some((id) => ids.has(id)));
+}
 
 let findTimer = null;
 function typeFind(text) {
@@ -6719,8 +6796,8 @@ async function loadClosedWork() {
   if (ui.find.target) jumpToFound();
 }
 
-// Brings the matches into view: the task the menu picked (`target`), else All work when a task matches, else
-// Sessions. A load waits for the first redraw, which draws them.
+// Brings the matches into view: the task the menu picked (`target`), else the list's top. A load waits for the first
+// redraw, which draws them.
 function jumpToFound() {
   if (!ui.state) { document.addEventListener("cockpit:redraw", jumpToFound, { once: true }); return; }
   const target = ui.find && ui.find.target !== null && document.querySelector(`#work .row[data-item="${ui.find.target}"]`);
@@ -6731,8 +6808,7 @@ function jumpToFound() {
     window.CockpitKeys?.highlight(target, false);
     return;
   }
-  const section = document.querySelector("#work .row[data-item]") || !document.querySelector("#sessions [data-session]") ? "work" : "sessions";
-  document.getElementById(section).scrollIntoView({ block: "start" });
+  document.getElementById("work").scrollIntoView({ block: "start" });
 }
 
 // #find/<words>, #find-closed/<words> and either with /<item id>: the filter, from a link or another page.
@@ -6751,22 +6827,21 @@ function findBar(tasks, sessionCount) {
     oninput: (event) => typeFind(event.target.value),
     onkeydown: (event) => { if (event.key === "Escape") { event.preventDefault(); clearFind(); } },
   });
-  const sessionWords = plural(sessionCount, "session", "sessions");
   return h("div", { class: "find-bar", role: "search" },
     h("span", { class: "find-label", text: "Filter" }), field,
     h("label", { class: "find-closed", title: "Also search the work closed earlier: done, or closed as not needed" },
       h("input", { type: "checkbox", "data-key": "find:closed", checked: ui.find.closed, onchange: (event) => setFind(ui.find.text, event.target.checked, null, false) }),
       "Include closed"),
-    findWords() && h("span", { class: "find-count" }, plural(tasks, "task", "tasks"), ", ",
-      sessionCount ? h("a", { href: "#board/sessions", onclick: (event) => { event.preventDefault(); scrollToId("sessions"); } }, sessionWords) : sessionWords),
+    findWords() && h("span", { class: "find-count", text: `${plural(tasks, "task", "tasks")}, ${plural(sessionCount, "session", "sessions")}` }),
     h("button", { class: "button small ghost find-clear", type: "button", title: "Show everything again (Esc)", onclick: clearFind }, "Clear"));
 }
 
 function renderFoundWork(state, sessions) {
   const words = findWords();
-  const sessionCount = words ? state.sessions.filter((session) => sessionMatches(session, words, state)).length : 0;
-  if (!words) { fill("work", findBar(0, 0), h("p", { class: "note find-note", text: "Type words to filter All work and Sessions." })); return; }
-  const found = state.items.filter((item) => !item.archived && itemMatches(item, words));
+  if (!words) { fill("work", findBar(0, 0), h("p", { class: "note find-note", text: "Type words to filter the list of work and sessions." })); return; }
+  const { items: found, loose, sessions: sessionCount } = foundWork(state, words);
+  const looseGroup = loose.length > 0 && disclosure("find:loose", "group loose", [LOOSE_NAME, h("span", { class: "group-count", text: loose.length })],
+    h("div", { class: "list" }, loose.map((session) => sessionRow(session, state))), true);
   const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => {
     const shown = found.filter((item) => item.ball === ball);
     return shown.length > 0 && disclosure(`find:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: shown.length })],
@@ -6788,9 +6863,9 @@ function renderFoundWork(state, sessions) {
         h("span", { class: "group-count", text: older.length })],
       h("div", { class: "list" }, older.map((entry) => closedItemRow(entry, state))), true));
   const tasks = found.length + archived.length + older.length;
-  const nothing = !tasks && !(ui.find.closed && ui.find.found === null) && h("p", { class: "note find-note",
-    text: ui.find.closed ? "No task holds these words, open or closed." : "No open task holds these words. Include closed to search the work closed earlier." });
-  fill("work", findBar(tasks, sessionCount), groups, finishedGroup, closedGroup, nothing);
+  const nothing = !tasks && !loose.length && !(ui.find.closed && ui.find.found === null) && h("p", { class: "note find-note",
+    text: ui.find.closed ? "No task or session holds these words, open or closed." : "No open task or session holds these words. Include closed to search the work closed earlier." });
+  fill("work", findBar(tasks, sessionCount), groups, looseGroup, finishedGroup, closedGroup, nothing);
 }
 
 // Images on items (CONTROL-8): pasted or dropped onto the add box, a to-do row or an open to-do,
@@ -7018,7 +7093,7 @@ function renderAddBox() {
       h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
       h("h2", { id: "add-title", text: "Add to your work" }),
       iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
-    h("p", { class: "add-kind" }, "It shows in All work, and a session starts on it now. Only a note for the next sweep? ",
+    h("p", { class: "add-kind" }, "It shows in Sessions, the list of work, and a session starts on it now. Only a note for the next sweep? ",
       h("button", { class: "link-button", type: "button", title: "Leave feedback instead: pick the part of the page it is about", onclick: addAsFeedback },
         "Leave feedback instead")),
     h("div", { class: "add-inner" },
@@ -7482,129 +7557,176 @@ function sessionOrder(session) {
   return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
 
-// How Sessions sorts and groups its list (VIEW-21), as the user last picked in this browser. Feedback 332: "we
-// should also have some options to resort the sessions in different way and split them in different way for
-// example we might want to have the most recent ones".
-const SESSION_SORTS = { active: "Active first", recent: "Most recent", use: "Most Claude use", name: "Name" };
-const SESSION_GROUPS = { none: "No groups", state: "By state", item: "By item", repo: "By repo", account: "By account" };
+// How the one list of work sorts and groups (VIEW-3, VIEW-21), as the user last picked in this browser. Feedback 332:
+// "we should also have some options to resort the sessions in different way and split them in different way for
+// example we might want to have the most recent ones"; on its first build, 27 Oct: "It's all very duplicate it should
+// be different views of the same all sessions really". Who moves next is the list as it was, its groups by who
+// has the next move; every other grouping shows all the open work, also the work whose steps show above.
+const WORK_SORTS = { recent: "Most recent", active: "Active first", use: "Most Claude use", name: "Name" };
+const WORK_GROUPS = { next: "Who moves next", state: "By session state", stage: "By stage", priority: "By priority",
+  repo: "By repo", account: "By account", none: "No groups" };
 const SESSION_STATE_GROUPS = { blocked: "Waiting for a permission", working: "Working", idle: "Waiting on a background task",
   failed: "Failed", done: "Finished their turn", stopped: "Stopped" };
+const PRIORITY_GROUPS = [["urgent", "Urgent"], ["high", "High priority"], ["normal", "Normal priority"], ["low", "Low priority"]];
+const LOOSE_NAME = "Sessions on no item";
 
 function storedChoice(key, choices, fallback) {
   const value = readStored(key, fallback);
   return Object.hasOwn(choices, value) ? value : fallback;
 }
 
-function sessionSorter(sort) {
-  const recent = (a, b) => (b.updated_at || "").localeCompare(a.updated_at || "");
-  if (sort === "recent") return recent;
-  if (sort === "use") return (a, b) => (b.spend ? b.spend.usd : 0) - (a.spend ? a.spend.usd : 0) || recent(a, b);
-  if (sort === "name") return (a, b) => sessionLabel(a, a.cwd).localeCompare(sessionLabel(b, b.cwd), undefined, { sensitivity: "base" }) || recent(a, b);
-  return (a, b) => sessionOrder(a) - sessionOrder(b) || recent(a, b);
+// The sessions of the last day that no open item lists: the sweep, quick questions, work not on Cockpit yet. Each
+// has a row of its own in the list; every other session shows in its item's row.
+function looseSessions(state) {
+  return state.sessions.filter((session) => !listingItem(state, session.session_id));
 }
 
-// A session's group's name, and its place among the groups: by state in the order Active first uses, the
-// others in the order of their first session, with the sessions that belong nowhere last. Groups by item go by
-// the item's id, so two items with one title stay apart.
-function sessionGroup(group, session, item) {
-  if (group === "state") return { name: SESSION_STATE_GROUPS[sessionState(session)] || sessionState(session), rank: sessionOrder(session) };
-  if (group === "item") return item ? { id: `item:${item.id}`, name: item.title, rank: 0 } : { name: "Not on Cockpit", rank: 1 };
-  if (group === "repo") return repoOf(session.cwd) ? { name: repoOf(session.cwd), rank: 0 } : { name: "No checkout known", rank: 1 };
-  if (session.provider === "codex") return { name: "Codex", rank: 0 };
-  return session.account ? { name: `${capitalize(session.account)} account`, rank: 0 } : { name: "Account not known", rank: 1 };
+// The open item a session works on: the first that lists it and is neither archived nor finished.
+function listingItem(state, sessionId) {
+  return state.items.find((item) => !item.archived && item.ball !== "done" && item.sessions.includes(sessionId));
 }
 
-// The sessions in their groups: [{name, sessions}] in the groups' order, the sorted order inside each.
-function groupSessions(group, sessions, itemOf) {
+// Where a session's composer lives: the first place the page draws its open item, which is the item's step on Next
+// up, in the queue, Ready next or Snoozed (in that order, as openItemStep finds it), else the item's row in the list.
+// Null for a session on no open item, whose own row holds its composer.
+function sessionHome(state, sessionId) {
+  const item = listingItem(state, sessionId);
+  if (!item) return null;
+  const step = [ui.next, ...state.queue, ...state.ready_next, ...state.snoozed].find((one) => one && one.item_id === item.id);
+  return { item, step: step || null };
+}
+
+// A row of the list: an item with the sessions of the last day it lists (`live`, its first session first), or a
+// session no item lists.
+function workEntry(item, session, sessions) {
+  return { item, session, live: item ? item.sessions.map((id) => sessions.get(id)).filter(Boolean) : [session] };
+}
+
+// When the row last changed: the item, or the latest turn of a session on it.
+function entryTime(entry) {
+  return [entry.item ? entry.item.updated_at : "", ...entry.live.map((session) => session.updated_at || "")]
+    .reduce((latest, at) => at > latest ? at : latest, "");
+}
+
+function entryLabel(entry) {
+  return entry.item ? entry.item.title : sessionLabel(entry.session, entry.session.cwd);
+}
+
+// The row's most active session: the one Active first puts first.
+function entryLead(entry) {
+  return [...entry.live].sort((a, b) => sessionOrder(a) - sessionOrder(b))[0];
+}
+
+function workSorter(sort) {
+  const recent = (a, b) => entryTime(b).localeCompare(entryTime(a));
+  const use = (entry) => entry.live.reduce((sum, session) => sum + (session.spend ? session.spend.usd : 0), 0);
+  const order = (entry) => entryLead(entry) ? sessionOrder(entryLead(entry)) : 6;
+  if (sort === "active") return (a, b) => order(a) - order(b) || recent(a, b);
+  if (sort === "use") return (a, b) => use(b) - use(a) || recent(a, b);
+  if (sort === "name") return (a, b) => entryLabel(a).localeCompare(entryLabel(b), undefined, { sensitivity: "base" }) || recent(a, b);
+  return recent;
+}
+
+// A row's group's name, and its place among the groups: by session state in the order Active first uses, stages
+// and priorities in their own order, the others in the order of their first row, with the rows that belong
+// nowhere last. An item goes by its most active session's state, and by its first session's repo and account.
+function entryGroup(group, entry) {
+  const { item } = entry;
+  const lead = entryLead(entry);
+  const first = entry.session || entry.live[0];
+  if (group === "state") return lead ? { name: SESSION_STATE_GROUPS[sessionState(lead)] || sessionState(lead), rank: sessionOrder(lead) } : { name: "No session in the last day", rank: 7 };
+  if (!item && (group === "stage" || group === "priority")) return { name: LOOSE_NAME, rank: 9 };
+  if (group === "stage") return item.stage ? { name: capitalize(STAGE_LABELS[item.stage] || item.stage), rank: Object.keys(STAGE_LABELS).indexOf(item.stage) }
+    : { name: "No stage yet", rank: 8 };
+  if (group === "priority") {
+    const at = PRIORITY_GROUPS.findIndex(([priority]) => priority === item.priority);
+    return at < 0 ? { name: "Normal priority", rank: 2 } : { name: PRIORITY_GROUPS[at][1], rank: at };
+  }
+  if (group === "repo") {
+    const repo = (item && item.project) || repoOf(first && first.cwd);
+    return repo ? { name: repo, rank: 0 } : { name: "No repo known", rank: 1 };
+  }
+  if (!first) return { name: "No session in the last day", rank: 2 };
+  if (first.provider === "codex") return { name: "Codex", rank: 0 };
+  return first.account ? { name: `${capitalize(first.account)} account`, rank: 0 } : { name: "Account not known", rank: 1 };
+}
+
+// The rows in their groups: [{name, entries}] in the groups' order, the sorted order inside each.
+function groupEntries(group, entries) {
   const groups = new Map();
-  sessions.forEach((session, at) => {
-    const { id, name, rank } = sessionGroup(group, session, itemOf(session.session_id));
-    const key = id || name;
-    if (!groups.has(key)) groups.set(key, { name, rank, first: at, sessions: [] });
-    groups.get(key).sessions.push(session);
+  entries.forEach((entry, at) => {
+    const { name, rank } = entryGroup(group, entry);
+    if (!groups.has(name)) groups.set(name, { name, rank, first: at, entries: [] });
+    groups.get(name).entries.push(entry);
   });
   return [...groups.values()].sort((a, b) => a.rank - b.rank || a.first - b.first);
 }
 
-function sessionPicker(label, key, choices, value, pick) {
+function listPicker(label, key, choices, value, pick) {
   return h("label", { class: "list-pick" }, h("span", { text: label }),
     h("select", { "data-key": key, onchange: (event) => pick(event.target.value) },
       Object.entries(choices).map(([id, words]) => h("option", { value: id, selected: id === value }, words))));
 }
 
-function renderSessions(state) {
-  const linked = new Set(state.linked_sessions);
-  // A session with a card under Blocked and waiting shows its dialog there, not twice.
-  const carded = new Set(state.waiting_sessions.map((session) => session.session_id));
-  // A session's item, for its priority tag and its group: the first item that lists it, else the first whose
-  // step it answers.
-  const itemOf = (sessionId) => state.items.find((item) => item.sessions.includes(sessionId))
-    || state.items.find((item) => (item.step_sessions || []).includes(sessionId));
-  const sort = storedChoice("cockpit:session-sort", SESSION_SORTS, "active");
-  const group = storedChoice("cockpit:session-group", SESSION_GROUPS, "none");
-  const all = [...state.sessions].sort(sessionSorter(sort));
-  // Search's filter (VIEW-21) shows every session that matches, uncut.
-  const finding = findWords();
-  const sessions = finding ? all.filter((session) => sessionMatches(session, finding, state)) : all;
-  const cut = !finding && !ui.showAllSessions;
-  const shown = cut ? sessions.slice(0, SESSIONS_TOP) : sessions;
+// The list's head: Sort and Group, and New session with its composer under it once pressed.
+function workHead(state, sort, group) {
   const newKey = "msg:new-session";
   const starting = ui.expanded.has(newKey);
-  const row = (session) => {
-    // Its own key: a waiting session also has a card with a composer keyed msg:session:<id>.
-    const key = `msg:side:${session.session_id}`;
-    const open = ui.expanded.has(key);
-    const item = itemOf(session.session_id);
-    const detail = !carded.has(session.session_id) && (session.needs || session.detail);
-    return h("li", { "data-session": session.session_id },
-      h("div", { class: "side-row", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
-        stateDot(sessionState(session), sessionDotWords(session)),
-        opens(sessionName(session, session.session_id, session.cwd, "name"), key),
-        session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
-        session.is_sweep
-          ? h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar"))
-          : !linked.has(session.session_id) && h("span", {
-              class: "side-mark", role: "img", "aria-label": "Not on Cockpit", title: "Not on Cockpit: no item on Cockpit links this session",
-            }, icon("unlinked")),
-        item && priorityTag(item, `Its item: ${item.title}`),
-        session.move_waits && h("span", {
-          class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
-          title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
-        }, icon("clock")),
-        session.archive && h("span", {
-          class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
-        }, icon("archive")),
-        itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
-        session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend)),
-        h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
-      detail && h("div", { class: "side-detail", title: detail, text: detail }),
-      open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
-  };
-  const rows = group === "none" ? shown.map(row) : groupSessions(group, shown, itemOf).flatMap((part) => [
-    h("li", { class: "side-group" }, h("span", { class: "side-group-name", text: part.name }), h("span", { class: "group-count", text: part.sessions.length })),
-    ...part.sessions.map(row),
-  ]);
-  fill("sessions",
-    sectionHead("Sessions",
-      h("span", {
-        class: "info-mark", role: "img", "aria-label": "What a session is",
-        title: `${SESSION_MEANING} A step names the session that prepared it. The terminal icon opens a session in iTerm2, in your tmux.`,
-      }, icon("info")),
-      state.counts.agents_working > 0 && h("span", { class: "hint", text: `${state.counts.agents_working} working` }),
-      iconButton(starting ? "x" : "plus", starting ? "Close" : "Start a new session", { class: "button small ghost head-action", onclick: () => toggle(newKey) })),
-    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }) : keyReceipt(newKey, ui.state),
-    all.length > 1 && h("div", { class: "list-picks" },
-      sessionPicker("Sort", "sessions:sort", SESSION_SORTS, sort, (value) => { writeStored("cockpit:session-sort", value); render(false); }),
-      sessionPicker("Group", "sessions:group", SESSION_GROUPS, group, (value) => { writeStored("cockpit:session-group", value); render(false); })),
-    finding && h("p", { class: "note find-note" }, `${sessions.length} of ${all.length} match “${ui.find.text}”. `,
-      h("button", { class: "link-button", type: "button", onclick: clearFind }, "Show all")),
-    sessions.length
-      ? h("ul", { class: "side-list" }, rows)
-      : !finding && h("p", { class: "note", text: "No sessions in the last day." }),
-    cut && sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = true; render(false); } },
-      `Show all ${sessions.length}`),
-    !finding && ui.showAllSessions && sessions.length > SESSIONS_TOP && h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = false; render(false); } },
-      "Show fewer"));
+  return [
+    h("div", { class: "list-picks work-picks" },
+      listPicker("Sort", "work:sort", WORK_SORTS, sort, (value) => { writeStored("cockpit:work-sort", value); render(false); }),
+      listPicker("Group", "work:group", WORK_GROUPS, group, (value) => { writeStored("cockpit:work-group", value); render(false); }),
+      h("button", {
+        class: "button small ghost new-session", type: "button", "aria-expanded": String(starting),
+        title: `${starting ? "Close the new session's composer" : "Start a new session"}\n${SESSION_MEANING} The terminal icon on a session opens it in iTerm2, in your tmux.`,
+        onclick: () => toggle(newKey),
+      }, icon(starting ? "x" : "plus"), h("span", { class: "label", text: starting ? "Close" : "New session" }))),
+    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }) : keyReceipt(newKey, state),
+  ];
+}
+
+// What marks a session beside its name: Codex, the sweeper, the move to another account it waits for, the user's
+// Archive of it, and the link that opens it in iTerm2.
+function sessionMarks(session) {
+  return [
+    session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
+    session.is_sweep && h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar")),
+    session.move_waits && h("span", {
+      class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
+      title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
+    }, icon("clock")),
+    session.archive && h("span", {
+      class: `side-mark archive ${session.archive.state}`, role: "img", "aria-label": archiveWords(session.archive).split("\n")[0], title: archiveWords(session.archive),
+    }, icon("archive")),
+    itermLink(session, { class: "side-mark iterm", "aria-label": "Open in iTerm2" }, icon("terminal")),
+  ];
+}
+
+function sessionSpend(session) {
+  return session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend));
+}
+
+// A session no item lists (VIEW-3), as a row of the list like an item's: its name, what it does now, its marks,
+// Claude use, state and age; a press opens a composer to it. A session with a card under Blocked and waiting
+// shows its dialog there, not twice.
+function sessionRow(session, state) {
+  const key = `msg:side:${session.session_id}`;
+  const open = ui.expanded.has(key) && !ui.heldKeys.has(key);
+  const carded = state.waiting_sessions.some((one) => one.session_id === session.session_id);
+  const detail = !carded && (session.needs || session.detail);
+  const head = h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
+    h("div", { class: "row-main" },
+      h("div", { class: "row-line1" },
+        opens(h("span", { class: "row-title", title: session.name ? null : `Session ${session.session_id}`, text: sessionLabel(session, session.cwd) }), key),
+        sessionMarks(session)),
+      detail && h("div", { class: "row-line2" }, h("span", { class: "row-sub", title: detail, text: detail }))),
+    h("div", { class: "row-side" },
+      sessionSpend(session),
+      h("span", { class: "dots" }, stateDot(sessionState(session), sessionDotWords(session))),
+      h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })));
+  return h("div", { class: `row session-row${open ? " open" : ""}`, "data-session": session.session_id }, head,
+    open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false }))
+      : keyReceipt(key, state));
 }
 
 // A retry shows the message as sending at once; if the server refuses, it shows as failed again.
@@ -8182,7 +8304,6 @@ const SECTIONS = [
   [["next", "queue"], renderSteps],
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["sessions"], renderSessions],
   [["messages"], renderMessages],
   [["patterns"], renderPatterns],
   [["time"], renderTime],
@@ -8239,6 +8360,9 @@ function render(keepFocused) {
   ui.pendingRender = false;
   keepLeftSteps(state);
   const focus = captureFocus();
+  // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
+  ui.heldKeys = new Set(SECTIONS.filter(([ids]) => keepFocused && holdsField(ids))
+    .flatMap(([ids]) => ids.flatMap((id) => [...document.querySelectorAll(`#${id} textarea[data-key]`)].map((field) => field.dataset.key))));
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
     renderCounts(state);
@@ -8365,7 +8489,7 @@ document.addEventListener("keydown", (event) => {
   }
   const step = ui.next;
   if (!step || !["r", "e", "x", "z"].includes(event.key)) return;
-  // Next up's keys act on its card only while some of it is on screen: lower on the page, at Board's sections
+  // Next up's keys act on its card only while some of it is on screen: lower on the page, in the list of work or below
   // (VIEW-3), they would close a step the user cannot see.
   const card = document.getElementById("next")?.getBoundingClientRect();
   if (!card || card.bottom <= header.getBoundingClientRect().bottom || card.top >= window.innerHeight) {
@@ -8774,14 +8898,34 @@ function openItemStep(itemId) {
 }
 window.openItemStep = openItemStep;
 
-function openKeyboardSession(sessionId) {
+// A session's own composer (VIEW-3), where sessionHome puts it: under The task on its item's step card, in its
+// item's row in the list of work, or in the session's own row when no open item lists it.
+async function openKeyboardSession(sessionId) {
+  if (!ui.state) return;
   revealSession(sessionId);
+  const home = sessionHome(drawn(ui.state), sessionId);
+  const key = `msg:side:${sessionId}`;
+  ui.expanded.add(key);
   ui.showAllSessions = true;
-  ui.expanded.add(`msg:side:${sessionId}`);
-  render(false);
-  const row = document.querySelector(`#sessions [data-session="${CSS.escape(sessionId)}"]`);
-  row?.scrollIntoView({ block: "center" });
-  focusDraft(row?.querySelector("textarea"), { preventScroll: true });
+  let place;
+  if (home?.step) {
+    ui.open.add(`task:${home.step.id}`);
+    ui.closed.delete(`task:${home.step.id}`);
+    render(false);
+    place = openItemStep(home.item.id);
+  } else if (home) {
+    ui.expanded.add(`item:${home.item.id}`);
+    render(false);
+    place = await window.openInWork?.(home.item.id, home.item.ball);
+  } else {
+    render(false);
+    place = document.querySelector(`#work .row[data-session="${CSS.escape(sessionId)}"]`);
+    for (let group = place?.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+  }
+  const field = place?.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+  if (!field) return;
+  field.closest(".composer").scrollIntoView({ block: "center" });
+  focusDraft(field, { preventScroll: true });
 }
 
 function keyboardReply(row) {
@@ -8794,14 +8938,19 @@ function keyboardReply(row) {
   const attr = row.dataset.item ? "data-item" : "data-step";
   const value = row.getAttribute(attr);
   render(false);
-  focusDraft(document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea`));
+  // A row or step card also holds composers to the item's sessions; R writes in the row's or step's own.
+  const own = `[data-key="msg:${row.dataset.item ? "item" : "step"}:${CSS.escape(value)}"]`;
+  focusDraft(document.querySelector(`[${attr}="${CSS.escape(value)}"] .composer textarea${own}`));
 }
 
+// New session sits in the list's head, which the filter's bar takes the place of, so it clears the filter.
 function startKeyboardSession() {
+  if (ui.find) dropFind();
   ui.expanded.add("msg:new-session");
   render(false);
-  document.getElementById("sessions")?.scrollIntoView({ block: "center" });
-  focusDraft(document.querySelector("#sessions .composer textarea"), { preventScroll: true });
+  const field = document.querySelector('#work textarea[data-key="msg:new-session"]');
+  field?.closest(".composer").scrollIntoView({ block: "center" });
+  focusDraft(field, { preventScroll: true });
 }
 
 window.CockpitKeys?.connect({
@@ -8815,10 +8964,8 @@ window.CockpitKeys?.connect({
   findCount: (text) => {
     const words = wordsOf(text);
     if (!ui.state || !words) return null;
-    return {
-      tasks: ui.state.items.filter((item) => !item.archived && itemMatches(item, words)).length,
-      sessions: ui.state.sessions.filter((session) => sessionMatches(session, words, ui.state)).length,
-    };
+    const found = foundWork(ui.state, words);
+    return { tasks: found.items.length, sessions: found.sessions };
   },
   // G P shows Priorities folded out.
   showSection: (id) => { if (id === "goals") foldGoals(false); },

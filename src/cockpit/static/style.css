@@ -884,14 +884,13 @@ summary.button::-webkit-details-marker { display: none; }
 /* The work beyond the queue continues the queue's list (VIEW-18): its groups sit as close as the queue's own. */
 #queue:not(:empty) + #work { margin-top: calc(12px - var(--section-gap)); }
 
-/* Board (VIEW-3): how the agents run, in one band under both columns, its panels side by side. It wears the side
-   column's look, so its panels read as the margin of the page and the user's work stays in front. The Board
-   tab scrolls here (views.js), its top clear of the sticky header as a section's is. */
-.board { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
-  align-items: start; scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
+/* Messages, Patterns, Your time and Permissions (VIEW-3): one band under both columns, its panels side by side. It
+   wears the side column's look, so its panels read as the margin of the page and the user's work stays in front. */
+.board { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); align-items: start; }
 .board:not(:has(> section:not(:empty))) { display: none; }
-/* Board takes focus when its tab scrolls there, for Tab to go on into Sessions; the band shows no ring for it. */
-.board:focus { outline: none; }
+/* The list of work takes focus when the Sessions tab scrolls there (views.js), for Tab to go on into it; it shows
+   no ring for it. */
+#work:focus { outline: none; }
 
 /* The status lights (views.js): a strip at the top of both views, one light per open item,
    grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
@@ -2331,8 +2330,13 @@ details.menu:not([open]) > .menu-list { display: none; }
 .blocks-field { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; max-width: 320px; color: var(--text-3); }
 .item-controls input { padding: 4px 8px; height: 30px; }
 .session-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
-.session-entry { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.session-entry .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An item's sessions in its open row (VIEW-3): one line each, its dot, name, marks, what it does now, Claude use and
+   age; a session after the first opens a composer to it under its line. */
+.session-entry { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.session-entry .meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-entry .row-age { margin-left: auto; }
+.session-entry .session-ref[role="button"] { cursor: pointer; }
+.session-item .composer { margin: 8px 0 4px; }
 
 /* Side panels: no boxes, 32 px of space between them, quieter text. */
 
@@ -2356,7 +2360,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more > summary .head-action { margin-left: auto; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
-#sessions details.more { margin-top: 8px; border-bottom: 0; }
 
 /* The user's goals, most important first: the place and how many items serve the goal, the text, then move
    up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
@@ -2418,9 +2421,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .side-list > li { padding: 8px 0; }
 .side-list > li + li { border-top: 1px solid var(--line); }
 .side-list > li:first-child { padding-top: 2px; }
-.side-row { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; border-radius: var(--radius-xs); }
-.side-row .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.side-row .row-age { min-width: 0; }
 .side-mark { display: inline-flex; color: var(--text-3); cursor: help; }
 .side-mark .icon { width: 12px; height: 12px; }
 /* An Archive under way is the agent's to finish (blue); one that failed is red; kept running stays grey. */
@@ -2433,11 +2433,10 @@ details.menu:not([open]) > .menu-list { display: none; }
 .side-spend { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-3); text-decoration: none; white-space: nowrap; }
 .side-spend:hover, .side-spend:focus-visible { color: var(--text); }
 a.button { text-decoration: none; }
-.side-detail { color: var(--text-3); font-size: var(--fs-meta); margin: 2px 0 0 16px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .side-list .composer { margin: 8px 0 4px; }
 
 /* The Pinned list (CONTROL-13): one entry per pinned item, its title over its open steps, stage and note,
-   then Unpin on hover. The entry opens the item in Board's All work. */
+   then Unpin on hover. The entry opens the item in the list of work. */
 .pin-list > li { display: flex; align-items: center; gap: 8px; }
 .pin-open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin: -2px -4px; padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pin-open:hover, .pin-open:focus-visible { background: var(--hover); }
@@ -2490,19 +2489,18 @@ a.button { text-decoration: none; }
 .delivered { display: inline-flex; flex-shrink: 0; color: var(--ok); cursor: help; }
 .delivered .icon { width: 12px; height: 12px; }
 .side-list > li.more-row { padding: 8px 0 0; }
-/* Sessions' Sort and Group (VIEW-21): two quiet pickers under the heading, each a word and its choice; a group's
-   name heads its sessions in the list, with their count. */
-.list-picks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; font-size: var(--fs-meta); color: var(--text-3); }
+/* The list of work's head (VIEW-3, VIEW-21): Sort and Group, two quiet pickers, each a word and its choice, and New
+   session at the line's end. */
+.list-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 8px; font-size: var(--fs-meta); color: var(--text-3); }
+.work-picks .new-session { margin-left: auto; }
+.work-picks + .composer { margin: 0 0 12px; }
 .list-pick { display: inline-flex; align-items: center; gap: 4px; }
 .list-pick select { border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
   padding: 2px 0; font-size: var(--fs-meta); font-weight: 500; cursor: pointer; field-sizing: content; }
 .list-pick select:hover { color: var(--text); }
-.side-list > li.side-group { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 4px; border-top: 0;
-  font-size: var(--fs-meta); font-weight: 600; color: var(--sepia); }
-.side-list > li.side-group:first-child { padding-top: 2px; }
-.side-list > li.side-group + li { border-top: 0; }
-.side-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-group .group-count { font-weight: 400; color: var(--text-3); }
+/* A session on no item is a row like an item's (VIEW-3): its marks follow its name; its Claude use, dot and age end
+   the line. */
+.session-row .row-line1 > .side-mark { flex-shrink: 0; }
 
 /* Search's filter at the top of All work (VIEW-21): the words in a field, Include closed, the counts and Clear. */
 .find-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px;
@@ -2514,10 +2512,8 @@ a.button { text-decoration: none; }
 .find-closed { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--text-2); cursor: pointer; }
 .find-closed input { margin: 0; accent-color: var(--accent); }
 .find-count { font-size: var(--fs-meta); color: var(--text-2); font-variant-numeric: tabular-nums; }
-.find-count a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .find-clear { margin-left: auto; }
 .find-note { margin: 8px 0 0; }
-#sessions .find-note { margin: 0 0 8px; }
 
 .panel h3 { font-size: var(--fs-meta); line-height: 16px; font-weight: 600; color: var(--text-2); margin: 16px 0 4px; }
 .pattern-list { margin: 0 0 8px; padding-left: 16px; color: var(--text-2); }
@@ -2813,7 +2809,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .links a:hover { color: var(--text); text-decoration: underline; }
   .menu-list :is(button:not(:disabled), a):hover { background: var(--hover); }
   .row-head:hover { background: var(--hover); }
-  .side-row:hover .name { text-decoration: underline; text-decoration-color: var(--text-4); text-underline-offset: 2px; }
+  .session-entry .session-ref[role="button"]:hover { text-decoration: underline; text-decoration-color: var(--text-4); text-underline-offset: 2px; }
   details.more > summary:hover, .req-more > summary:hover { color: var(--text); }
   .group > summary:hover { background: var(--hover); }
   .panel > details.more > summary:hover { color: var(--text-2); }
@@ -2867,8 +2863,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .menu-list button > .menu-label { white-space: normal; }
   .group > summary { padding-block: 10px; }
   :is(.prose details, .detail) > summary { padding-block: 8px; }
-  #sessions details.more > summary { padding-block: 11px; }
-  .side-row { min-height: 40px; }
   .composer-target select { height: 40px; }
 
   .layout { padding-block: 12px 32px; gap: 24px; }

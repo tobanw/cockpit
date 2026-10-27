@@ -13,7 +13,7 @@
 // - the handed step shows under You handed these at the top of With agents, and its arrow key opens its item's row;
 // - every item shows once, a handed step's item too;
 // - every group's heading count matches the tasks it shows when open;
-// - the work shows on Cockpit and not on Board, and Board shows Sessions;
+// - the Sessions tab scrolls down to the list of work on the same page, which holds the sessions too;
 // - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and
 //   opening one that waits for the user opens its step, whose card folds in the task's controls and sessions;
 // - an old item link (#board/item/N) opens the item on Cockpit too;
@@ -104,7 +104,8 @@ async function main() {
           queueGroups: queueGroups.map((each) => each.className),
           heading: [...work.querySelectorAll(":scope > .section-head, :scope > .group-caption, :scope > h2")].map((el) => el.textContent),
           rule: getComputedStyle(work).borderTopStyle,
-          gap: Math.round(groups[0].getBoundingClientRect().top - queue.getBoundingClientRect().bottom),
+          // The list starts with its Sort, Group and New session row (VIEW-21).
+          gap: Math.round(work.firstElementChild.getBoundingClientRect().top - queue.getBoundingClientRect().bottom),
           queueGap: queueGroups.length > 1 ? Math.round(queueGroups[1].getBoundingClientRect().top - queueGroups[0].getBoundingClientRect().bottom) : null,
           youGroup: document.querySelectorAll("details.group.you").length,
           repeated: rows.filter((id) => stepItems.has(id)),
@@ -124,7 +125,7 @@ async function main() {
       check(`${width} px: the queue holds only the user's groups`,
         seen.queueGroups.every((cls) => !/with-agents|in-progress/.test(cls)), JSON.stringify(seen.queueGroups));
       check(`${width} px: no heading or line sets the work below the queue apart`, seen.heading.length === 0 && seen.rule === "none", JSON.stringify([seen.heading, seen.rule]));
-      check(`${width} px: the first group below sits as close to the queue as the queue's groups to each other`,
+      check(`${width} px: the list below starts as close to the queue as the queue's groups to each other`,
         seen.queueGap !== null && Math.abs(seen.gap - seen.queueGap) <= 4, JSON.stringify([seen.gap, seen.queueGap]));
       check(`${width} px: there is no Waiting for you group`, seen.youGroup === 0, String(seen.youGroup));
       check(`${width} px: no item with a step in the queue, Ready next or Snoozed has a row below`, seen.repeated.length === 0, JSON.stringify(seen.repeated));
@@ -210,21 +211,22 @@ async function main() {
       check(`${width} px: the step's card folds in the task's pin and stage, and no second Close`, task.pin && task.stage && !task.close, JSON.stringify(task));
       check(`${width} px: the step's card folds in where the task stands`, task.stands && task.note && task.status, JSON.stringify(task));
 
-      // Board is a band lower on the same page (VIEW-3): its tab scrolls down to it and reads as current there.
-      await page.locator(".page-tabs a[data-view='board']").click();
-      // The band rises to just under the header, or as far as the page's end lets it.
+      // Sessions is the list of work lower on the same page (VIEW-3): its tab scrolls down to it and reads as
+      // current there. The list rises to just under the header, or as far as the page's end lets it.
+      await page.locator(".page-tabs a[data-view='sessions']").click();
       const board = await waitFor(() => page.evaluate(() => {
         const header = document.querySelector("header").getBoundingClientRect().bottom;
-        const top = document.getElementById("board").getBoundingClientRect().top;
+        const top = document.getElementById("work").getBoundingClientRect().top;
         const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
         return {
           hash: location.hash, top: Math.round(top), header: Math.round(header), atEnd,
           work: getComputedStyle(document.getElementById("work")).display,
           current: document.querySelector(".page-tabs [aria-current]")?.dataset.view,
+          sessionsPanel: !!document.getElementById("sessions"),
         };
-      }), (now) => (now.top < now.header + 40 || now.atEnd) && now.current === "board");
-      check(`${width} px: the Board tab scrolls down to Sessions on the same page`,
-        board.hash === "#board" && (board.top < board.header + 40 || board.atEnd) && board.top < 900 && board.work !== "none" && board.current === "board",
+      }), (now) => (now.top < now.header + 40 || now.atEnd) && now.current === "sessions");
+      check(`${width} px: the Sessions tab scrolls down to the list of work on the same page`,
+        board.hash === "#sessions" && (board.top < board.header + 40 || board.atEnd) && board.work !== "none" && board.current === "sessions" && !board.sessionsPanel,
         JSON.stringify(board));
 
       await page.goto(`${info.origin}/#board/item/${picked[2].id}`);

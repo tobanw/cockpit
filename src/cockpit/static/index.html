@@ -43,7 +43,7 @@
           <form method="post" action="/auth/sign-out"><button type="submit"><span class="menu-label"><svg class="icon icon-logout" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/></svg>Sign out</span></button></form>
         </div>
       </details>
-      <nav class="page-tabs" aria-label="Pages"><a href="/" data-view="cockpit" aria-current="page">Cockpit</a><a href="/#board" data-view="board" title="Sessions, messages, patterns, your time and permissions, lower on this page">Board</a><a href="/briefing">Briefing</a><a href="/pages">Pages</a><a href="/usage">Usage</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
+      <nav class="page-tabs" aria-label="Pages"><a href="/" data-view="cockpit" aria-current="page">Cockpit</a><a href="/#sessions" data-view="sessions" title="All your work and its sessions in one list, lower on this page; sort and group it there">Sessions</a><a href="/briefing">Briefing</a><a href="/pages">Pages</a><a href="/usage">Usage</a><a href="/spec">Spec</a><a href="/skills">Skills</a></nav>
       <div id="counts" class="counts"></div>
       <div id="timer"></div>
       <div id="usage"></div>
@@ -67,14 +67,13 @@
       <section id="blocked" aria-label="Blocked tool calls and sessions at a dialog"></section>
       <section id="next" aria-label="Next up"></section>
       <section id="queue" aria-label="Queue"></section>
-      <section id="work" aria-label="Work by who moves next"></section>
+      <section id="work" aria-label="Work and sessions" tabindex="-1"></section>
     </div>
     <aside class="side">
       <section id="pinned" class="panel" aria-label="Pinned"></section>
       <section id="goals" class="panel" aria-label="Priorities"></section>
     </aside>
-    <div id="board" class="side board" aria-label="Board: how the agents run" tabindex="-1">
-      <section id="sessions" class="panel" aria-label="Sessions"></section>
+    <div class="side board" aria-label="Messages, patterns, your time and permissions">
       <section id="messages" class="panel" aria-label="Messages"></section>
       <section id="patterns" class="panel" aria-label="Patterns"></section>
       <section id="time" class="panel" aria-label="Your time"></section>

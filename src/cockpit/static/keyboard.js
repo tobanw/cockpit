@@ -8,9 +8,7 @@
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["work", "Work by who moves next", "/#home/work", "w", "all work projects items in progress done"],
-    ["board", "Board", "/#board", "b", "sessions agents"],
-    ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
+    ["sessions", "Sessions", "/#sessions", "s", "all work board projects items agents conversations in progress done"],
     ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
     ["priorities", "Priorities", "/#home/goals", "p", "goals"],
     ["briefing", "Briefing", "/briefing", "r", "morning team"],
@@ -54,7 +52,7 @@
   };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
-      "#next [data-step], #queue .row[data-step], #work .row[data-item], #sessions li[data-session], "
+      "#next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
     )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
     return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
@@ -87,7 +85,7 @@
     if (!rows.length) return;
     const at = rows.findIndex((node) => identity(node) === selected);
     // With no row selected, J starts at the first row on screen and K at the last, so the page stays where the
-    // user is: lower on the page at Board's sections, J starts there (VIEW-3).
+    // user is: lower on the page in the list of work, J starts there (VIEW-3).
     const top = document.querySelector("header")?.getBoundingClientRect().bottom || 0;
     const onScreen = (node) => { const box = node.getBoundingClientRect(); return box.bottom > top && box.top < window.innerHeight; };
     const shown = delta > 0 ? rows.findIndex(onScreen) : rows.findLastIndex(onScreen);
@@ -123,8 +121,8 @@
       if (section) bridge.showSection?.(section[1]);
       if (target.hash !== location.hash) location.hash = target.hash;
       else followRoute();
-      // Board is a band lower on the page (VIEW-3): G B scrolls down to it.
-      if (target.hash === "#board") document.getElementById("board")?.scrollIntoView({ block: "start" });
+      // Sessions is the list of work lower on the page (VIEW-3): G S scrolls down to it.
+      if (target.hash === "#sessions") document.getElementById("work")?.scrollIntoView({ block: "start" });
       else if (!target.hash) window.scrollTo(0, 0);
     } else {
       if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
@@ -160,8 +158,8 @@
       if (!bridge.state?.()) return;
       routeHandled = location.href;
       if (takeShowAsk() === route) bridge.showSection?.(route);
-      // A task lets the page finish this hashchange (views.js scrolls to Board on #board) before the scroll.
-      setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
+      // A task lets the page finish this hashchange before the scroll. Sessions is the list of work (VIEW-3).
+      setTimeout(() => document.getElementById(route === "sessions" ? "work" : route)?.scrollIntoView({ block: "start" }));
     }
   }
 
@@ -173,7 +171,7 @@
     // the open work it is on (`context`), not of finished work, which the state still lists for a while.
     const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
     const openWork = liveItems.filter((item) => item.stage !== "done");
-    // A session works on an item it is listed on or that one of the item's steps goes to, as on Board.
+    // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
     return [
       ...destinations.map(([id, title, url, key, words]) => ({

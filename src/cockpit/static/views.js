@@ -1,12 +1,14 @@
 "use strict";
 
-// Board's place on the page (VIEW-3) and the status lights (VIEW-2) at the page's top.
+// The Sessions tab (VIEW-3) and the status lights (VIEW-2) at the page's top.
 //
 // Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
-// out of the user's hands, All work, Priorities and Feedback. Board, how the agents run (Sessions, Messages,
-// Patterns, Your time and Permissions), is a band lower on the same page: the Board tab and #board scroll down
-// to it, and the tab reads as the current one while the band fills the view. Feedback 332 (27 Oct): "Board
-// should be removed as it's own tab instead clicking it should just scroll down to the sections".
+// out of the user's hands, then one list of all the work and its sessions, which is the board, with Priorities
+// beside it and Messages, Patterns, Your time and Permissions in a band under it. The Sessions tab, #sessions and
+// the older #board scroll down to the list, and the tab reads as the current one while the list fills the view.
+// Feedback 332 (27 Oct): "Board should be removed as it's own tab instead clicking it should just scroll down to
+// the sections"; on its first build: "we already had a list of items below the main card, that should probably
+// just be the "board" but maybe not called board, sessions?".
 //
 // The status lights: one light per open item, grouped by who the work waits for (the user, another person,
 // a bot, a merge to the next stage), the agents working on it, or no one, in that group's colour. An item
@@ -24,32 +26,33 @@
 (() => {
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // The tab that reads as current: Board once the band's top is in the upper half of the view.
+  // The tab that reads as current: Sessions once the list's top is in the upper half of the view.
   function markTabs() {
-    const board = document.getElementById("board");
-    const top = board && board.getClientRects().length ? board.getBoundingClientRect().top : Infinity;
-    // A short page cannot scroll the band up to the header; at the page's end with the band in view, that is Board.
+    const list = document.getElementById("work");
+    const top = list && list.getClientRects().length ? list.getBoundingClientRect().top : Infinity;
+    // A short page cannot scroll the list up to the header; at the page's end with the list in view, that is Sessions.
     const atEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-    const view = top < window.innerHeight / 2 || (atEnd && top < window.innerHeight) ? "board" : "cockpit";
+    const view = top < window.innerHeight / 2 || (atEnd && top < window.innerHeight) ? "sessions" : "cockpit";
     for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
       if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
     }
   }
 
-  // Scrolls down to Board. On a load with #board the band fills only once app.js drew the state, so the scroll
-  // waits for its first redraw.
-  function showBoard(smooth) {
-    const board = document.getElementById("board");
-    if (!board) return;
-    if (!document.getElementById("sessions").childElementCount) {
-      document.addEventListener("cockpit:redraw", () => showBoard(false), { once: true });
+  // Scrolls down to the list. On a load with #sessions the list fills only once app.js drew the state, so the
+  // scroll waits for its first redraw.
+  function showList(smooth) {
+    const list = document.getElementById("work");
+    if (!list) return;
+    if (!list.childElementCount) {
+      document.addEventListener("cockpit:redraw", () => showList(false), { once: true });
       return;
     }
-    board.scrollIntoView({ behavior: smooth && !still() ? "smooth" : "auto", block: "start" });
-    // Focus moves with the view, so Tab goes on into Sessions rather than along the header's tabs.
-    board.focus({ preventScroll: true });
+    list.scrollIntoView({ behavior: smooth && !still() ? "smooth" : "auto", block: "start" });
+    // Focus moves with the view, so Tab goes on into the list rather than along the header's tabs.
+    list.focus({ preventScroll: true });
   }
+  const LIST_HASHES = new Set(["#sessions", "#board"]);
 
   // The status lights.
 
@@ -595,17 +598,17 @@
       tab.addEventListener("click", (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        if (tab.dataset.view === "board") {
-          if (location.hash !== "#board") history.pushState(null, "", "#board");
-          showBoard(true);
+        if (tab.dataset.view === "sessions") {
+          if (location.hash !== "#sessions") history.pushState(null, "", "#sessions");
+          showList(true);
         } else {
           if (location.hash) history.pushState(null, "", `${location.pathname}${location.search}`);
           window.scrollTo({ top: 0, behavior: still() ? "auto" : "smooth" });
         }
       });
     }
-    if (location.hash === "#board") showBoard(false);
-    window.addEventListener("hashchange", () => { if (location.hash === "#board") showBoard(true); });
+    if (LIST_HASHES.has(location.hash)) showList(false);
+    window.addEventListener("hashchange", () => { if (LIST_HASHES.has(location.hash)) showList(true); });
     let marking = false;
     window.addEventListener("scroll", () => {
       if (marking) return;

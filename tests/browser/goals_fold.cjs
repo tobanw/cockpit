@@ -159,12 +159,12 @@ async function main() {
     await page.mouse.up();
     check("leaving the window during a press on the heading ends the hold", held === true && leftHold === false, `held ${held}, after blur ${leftHold}`);
 
-    // Board's band (VIEW-3) spans the page under both columns, whatever the side column's width.
+    // The band of Messages, Patterns, Your time and Permissions (VIEW-3) spans the page under both columns, whatever the side column's width.
     const board = await page.evaluate(() => ({
-      band: Math.round(document.getElementById("board").getBoundingClientRect().width),
+      band: Math.round(document.querySelector(".side.board").getBoundingClientRect().width),
       main: Math.round(document.querySelector(".layout").getBoundingClientRect().width),
     }));
-    check("Board's band keeps the page's width while Priorities are folded", board.band > board.main - 80, JSON.stringify(board));
+    check("The band keeps the page's width while Priorities are folded", board.band > board.main - 80, JSON.stringify(board));
 
     const item = state.items.find((other) => !other.archived && other.stage !== "done");
     await call("PATCH", `/api/items/${item.id}`, { pinned: true });
