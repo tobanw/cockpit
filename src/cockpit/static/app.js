@@ -8544,6 +8544,9 @@ function pauseOutside(event) {
   if (!timer || !el.closest || !el.isConnected) return;
   if (event.type === "focusin" && !el.matches("input, textarea, select, [contenteditable]")) return;
   if (el.closest(`[data-step="${timer.step_id}"], ${KEEPS_TIMER}`)) return;
+  // The Comment button floats in the page's body, yet it writes into the reply box of the step whose words
+  // are selected: for the step on the clock, that is working inside it (feedback 333).
+  if (el.closest(".quote-button") && quotable()?.key === `msg:step:${timer.step_id}`) return;
   setTimeout(() => {
     const now = ui.state && drawn(ui.state).timer;
     if (!now || now.step_id !== timer.step_id) return;

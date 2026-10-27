@@ -141,7 +141,7 @@ def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     assert all(step["queued_at"] for step in steps)
     weak = put_step(world, need="weak", ask="Weak step", score=20)["step"]
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=68)["step"]  # stronger, within PLACE_MARGIN
     assert weak["queued_at"] is None and strong["queued_at"] is None
     queue, ready = queue_ids(world)
     assert sorted(queue) == [step["id"] for step in steps] and ready == [strong["id"], weak["id"]]
@@ -191,7 +191,7 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
     weak = put_step(world, need="weak", ask="Weak step", why="Sam owns the call.", body="The full story.", score=40)
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=48)["step"]  # stronger, within PLACE_MARGIN
     agent = agent_client(world)
 
     yielded = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
@@ -216,9 +216,9 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     weak = put_step(world, need="weak", ask="Weak step", score=40)["step"]
     # A step the user snoozed keeps its place; another takes the free one, and both are queued once it wakes.
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    put_step(world, need="late", ask="Late step", score=30)
+    put_step(world, need="late", ask="Late step", score=35)
     run_sql(world, "UPDATE steps SET snoozed_until = '2026-10-04T08:00:00Z' WHERE id = ?", (steps[0]["id"],))
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=42)["step"]  # within PLACE_MARGIN of both
     assert len(queue_ids(world)[0]) == 5 and strong["id"] in queue_ids(world)[1]
 
     yielded = agent_client(world).post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
@@ -228,7 +228,7 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     assert {step["id"] for step in steps} <= set(queue)
 
 
-def test_a_quick_step_that_outranks_a_long_one_takes_its_place(world: World) -> None:
+def test_a_clearly_stronger_step_takes_the_place_of_a_weaker_one(world: World) -> None:
     put_item(world)
     on, taken, long, weak_long = (
         put_step(world, need=need, ask=need, size="large", score=score)["step"]
@@ -236,7 +236,8 @@ def test_a_quick_step_that_outranks_a_long_one_takes_its_place(world: World) -> 
     )
     start_timer(world, on["id"])
     run_sql(world, "UPDATE steps SET taken_at = queued_at WHERE id = ?", (taken["id"],))
-    # A quick step that ranks below every long one waits; one that outranks the weakest takes its place.
+    # A step that ranks below every one in the queue waits; one that outranks the weakest by more than
+    # PLACE_MARGIN takes its place.
     low = put_step(world, need="low", ask="Low quick step", size="small", score=20)["step"]
     assert low["queued_at"] is None
     quick = put_step(world, need="quick", ask="Quick step", size="small", score=60)["step"]
@@ -247,17 +248,17 @@ def test_a_quick_step_that_outranks_a_long_one_takes_its_place(world: World) -> 
     queue, ready = queue_ids(world)
     assert set(queue) == {on["id"], taken["id"], quick["id"], second["id"]}
     assert ready[:2] == [long["id"], weak_long["id"]]
-    # A medium step gains nothing, and a place that frees goes by rank as before.
+    # A medium step within PLACE_MARGIN of the weakest waits; one clearly stronger takes that place.
+    near = put_step(world, need="near", ask="Near step", size="medium", score=80)["step"]
+    assert queue_ids(world)[0] == queue and near["queued_at"] is None
     medium = put_step(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
-    assert queue_ids(world)[0] == queue
-    world.client.post(f"/api/steps/{second['id']}/done", json={}, headers=world.user())
-    assert medium["id"] in queue_ids(world)[0]
-    # A finish step waiting in ready next does not hold back a quick step behind it.
-    world.client.post(f"/api/steps/{medium['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    assert long["id"] in queue_ids(world)[0]
+    queue, ready = queue_ids(world)
+    assert medium["id"] in queue and quick["id"] in ready
+    # A finish step waiting in ready next does not hold back a stronger step behind it.
     run_sql(world, "UPDATE steps SET queued_at = NULL, need = 'complete', size = 'small', score = 0 WHERE id = ?", (low["id"],))
-    late = put_step(world, need="late", ask="Late quick step", size="small", score=90)["step"]
-    assert late["id"] in queue_ids(world)[0] and long["id"] in queue_ids(world)[1]
+    late = put_step(world, need="late", ask="Late quick step", size="small", score=99)["step"]
+    queue, ready = queue_ids(world)
+    assert late["id"] in queue and second["id"] in ready
 
 
 def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
@@ -338,9 +339,10 @@ def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: W
     queue, ready = queue_ids(world)
     assert queue == [weak["id"]] + [step["id"] for step in steps[:3]] and ready == [steps[3]["id"]]
 
-    # A stronger step put later waits; the taken step keeps the top.
+    # A clearly stronger step put later takes the weakest place; the taken step keeps the top.
     strong = put_step(world, need="strong", ask="Strong step", score=95)["step"]
-    assert queue_ids(world)[0][0] == weak["id"] and strong["id"] in queue_ids(world)[1]
+    queue, ready = queue_ids(world)
+    assert queue[0] == weak["id"] and strong["id"] in queue and steps[2]["id"] in ready
 
 
 def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: World) -> None:
