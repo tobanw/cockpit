@@ -16,7 +16,7 @@ def step(step_id: int, score: int, **fields) -> dict:
             "created_at": iso(NOW - timedelta(hours=step_id))} | fields
 
 
-ITEM = {1: {"id": 1, "touched_at": None, "pinged_at": None, "priority": "normal", "goal_id": None,
+ITEM = {1: {"id": 1, "key": "note:work", "touched_at": None, "pinged_at": None, "priority": "normal", "goal_id": None,
             "created_at": iso(NOW - timedelta(hours=1)), "seen_at": None, "set_aside": 0}}
 
 

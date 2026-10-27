@@ -783,9 +783,11 @@ function ranked(queue) {
 }
 
 const finishStep = (step) => /^complete(:.+)?$/.test(step.need);
-const pressingStep = (step) => raisedPriority(step.item) && !finishStep(step);
+// A read: step on a to-do the user added brings the answer to their question (CONTROL-8, rank.answering).
+const answeringStep = (step) => step.item.key.startsWith("todo-") && step.need.startsWith("read:") && step.item.priority !== "low";
+const pressingStep = (step) => (raisedPriority(step.item) || answeringStep(step)) && !finishStep(step);
 
-// Steps on urgent or high-priority work first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
+// Steps on urgent or high-priority work and answers to the user's questions first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
 // rank.finishing), then by rank, then the oldest, as rank.order sorts.
 function byRank(a, b) {
   return pressingStep(b) - pressingStep(a) || finishStep(b) - finishStep(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);

@@ -4,7 +4,7 @@ behind four steps agents had returned to the user and then behind finish steps."
 from __future__ import annotations
 
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client, put_item, put_step, queue_ids, run_sql, start_timer
+from tests.test_api import add_item, agent_client, put_item, put_step, queue_ids, run_sql, start_timer
 
 
 def returned(world: World, step_id: int) -> None:
@@ -234,3 +234,18 @@ def test_a_finish_step_that_arrives_waits_when_urgent_steps_hold_every_place(wor
     queue, ready = queue_ids(world)
     assert sorted(queue) == sorted(urgent)
     assert ready == [finish]
+
+
+def test_the_answer_to_a_question_the_user_added_comes_before_steps_agents_returned(world: World) -> None:
+    """Item 325: the answer to a quick question (to-do 310) came at 06:11 and the user reached it at 10:42, after
+    steps agents had returned to them."""
+    put_item(world, sessions=[SESSION_A])
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
+    for step in steps:
+        returned(world, step["id"])
+    question = add_item(world, "How do the usage bars work?")
+    answer = put_step(world, item_key=question["key"], need="read:usage-bars", ask="Read how the bars work", score=20)["step"]
+    queue, ready = queue_ids(world)
+    assert queue[0] == answer["id"] and len(queue) == 4
+    set_priority(world, question["key"], "low")
+    assert queue_ids(world)[0][0] != answer["id"]
