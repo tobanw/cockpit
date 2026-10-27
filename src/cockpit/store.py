@@ -1133,9 +1133,26 @@ def remove_page_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, 
     return comment
 
 
+# The line that follows the user's words in a hand-off carrying page comments: "Sam's 2 page comments on this step:".
+COMMENTS_HEADER_END = "on this step:"
+
+
+def _own_words(text: str) -> str:
+    """A hand-off message's text without the page comments `hand_off` added after the user's words: what Take back
+    puts back in the reply box, as the comments themselves wait again (SPEC NEXT-38)."""
+    header = re.compile(rf"(?:^|\n\n){re.escape(user_name())}'s \d+ page comments? {re.escape(COMMENTS_HEADER_END)}\n\n")
+    found = list(header.finditer(text))
+    return text[:found[-1].start()] if found else text
+
+
 def _comment_lines(conn: sqlite3.Connection, comments: list[dict[str, Any]]) -> str:
     """Page comments as text a session reads: per page its title, id and version, then each comment on its words
     or part, numbered."""
+    # The page's words and paths come from the page, whose scripts can propose anything: each goes on one line, so
+    # none can start a line that passes for a sender header in the message.
+    def one_line(text: str) -> str:
+        return " ".join(text.split())
+
     pages: dict[int, list[dict[str, Any]]] = {}
     for comment in comments:
         pages.setdefault(comment["page_id"], []).append(comment)
@@ -1143,16 +1160,16 @@ def _comment_lines(conn: sqlite3.Connection, comments: list[dict[str, Any]]) -> 
     for page_id, on_page in pages.items():
         page = _page_info(conn, page_id)
         lines = [
-            f'On the page "{page["title"]}" (page {page_id}, version {page["revision"]};'
+            f'On the page "{one_line(page["title"])}" (page {page_id}, version {page["revision"]};'
             f" `cockpit page get {page_id} --out FILE` saves it):"
         ]
         for number, comment in enumerate(on_page, 1):
             anchor = comment["anchor"]
             if anchor["kind"] == "text":
-                on = f'the words "{anchor["quote"]}"'
+                on = f'the words "{one_line(anchor["quote"])}"'
             else:
-                shown = _clip(anchor["text"], 200)
-                on = f"the part `{anchor['path']}`" + (f' showing "{shown}"' if shown else "")
+                shown = _clip(one_line(anchor["text"]), 200)
+                on = f"the part `{one_line(anchor['path'])}`" + (f' showing "{shown}"' if shown else "")
             older = f" (left on version {comment['revision']})" if comment["revision"] != page["revision"] else ""
             lines.append(f"{number}. On {on}{older}: {comment['text']}")
         blocks.append("\n".join(lines))
@@ -2024,7 +2041,7 @@ def step_action(
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
         # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
         step["stopped"] = stopped is not None
-        step["unsent"] = stopped["text"] if stopped is not None and stopped["author"] == "user" else None
+        step["unsent"] = _own_words(stopped["text"]) if stopped is not None and stopped["author"] == "user" else None
     return step
 
 
@@ -2142,7 +2159,7 @@ def hand_off(
     ).fetchall()) if author == "user" else []
     if comments:
         count = f"{len(comments)} page comment{'s' if len(comments) > 1 else ''}"
-        text = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count} on this step:", _comment_lines(conn, comments)) if part)
+        text = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count} {COMMENTS_HEADER_END}", _comment_lines(conn, comments)) if part)
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
     conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
     if comments:

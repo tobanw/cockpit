@@ -89,7 +89,7 @@ window.PageComments = (() => {
     let draft = null;
     let activeId = null;
     let picking = false;
-    let error = carried ? `The page changed before your comment was saved. Select its words or part again on this version. Your comment: “${carried}”` : "";
+    let error = carried ? `The page has a new version, so your comment was not saved. Select its words or part again on this version. Your comment: “${carried}”` : "";
     let saving = false;
     const float = h("button", { class: "button small primary pc-float", type: "button", hidden: true, onmousedown: (event) => event.preventDefault(), onclick: startDraft },
       Icons.icon("chat"), "Comment");
@@ -269,9 +269,11 @@ window.PageComments = (() => {
         selection = anchor && anchor.kind === "text" && box ? { anchor, box } : null;
         placeFloat();
       } else if (message.type === "part") {
+        // Only the pick the user started; the page's own scripts can post this message at any time.
+        if (!picking) return;
         const anchor = validAnchor(message.anchor);
         picking = false;
-        if (anchor && anchor.kind === "part") draft = { anchor, text: "" };
+        if (anchor && anchor.kind === "part" && !(draft && draft.text.trim())) draft = { anchor, text: "" };
         draw(Boolean(draft));
       } else if (message.type === "mark" && Number.isInteger(message.id)) {
         if (comments.some((comment) => comment.id === message.id)) {
@@ -280,10 +282,8 @@ window.PageComments = (() => {
         }
       } else if (message.type === "key") {
         if (message.key === "p") setPicking(!picking);
-        else if (message.key === "Escape") {
-          if (picking) setPicking(false);
-          else if (draft) cancelDraft();
-        }
+        // Escape in the page stops picking; a draft is the comment box's, which its own Escape and Cancel close.
+        else if (message.key === "Escape" && picking) setPicking(false);
       }
     }
 
@@ -314,6 +314,9 @@ window.PageComments = (() => {
       },
       // The user's unsent comments here, which Send or Add as new item take.
       mine: () => comments.filter(mine),
+      stepId,
+      // The words of a comment being written, which a new column for the page carries.
+      draftText: () => (draft ? draft.text.trim() : ""),
       detach() {
         removeEventListener("message", onMessage);
         removeEventListener("scroll", reposition, { capture: true });

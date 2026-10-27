@@ -212,14 +212,23 @@ function renderPreview() {
   const src = `/pages/${page.id}/figure?comments=1&v=${page.revision}`;
   const frame = pane.querySelector("iframe");
   const step = theStep();
-  if (frame && frame.dataset.src === src) {
+  const takes = stepTakes(step) ? step.id : null;
+  if (frame && frame.dataset.src === src && column && column.stepId === takes) {
     pane.querySelector(".pages-preview-head").replaceWith(previewHead(page));
     pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
     column.refresh();
     renderReply();
     return;
   }
+  // A comment being written goes on to the new column, which shows it to place again.
+  if (column && column.draftText()) carried = column.draftText();
   detachColumn();
+  if (frame && frame.dataset.src === src) {
+    // The step started or stopped taking comments: the same frame gets a column for where comments now go.
+    attachColumn(frame, page, takes, pane.querySelector(".pc-column"));
+    pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
+    return;
+  }
   const fresh = h("iframe", {
     class: "pages-frame", src, "data-src": src, "aria-label": page.title,
     sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
@@ -231,8 +240,12 @@ function renderPreview() {
     h("div", { class: "pages-reader" }, fresh, aside),
     h("div", { class: "pages-reply", id: "pages-reply" }),
   ].filter(Boolean));
+  attachColumn(fresh, page, takes, aside);
+}
+
+function attachColumn(frame, page, takes, aside) {
   column = PageComments.attach({
-    frame: fresh, page: { id: page.id, revision: page.revision }, stepId: stepTakes(step) ? step.id : null, column: aside,
+    frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
     onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried,
   });
   carried = "";
@@ -349,16 +362,20 @@ async function release() {
 async function takeBack() {
   if (!sent || busy) return;
   busy = true;
+  // The notice's timer would release the message while Take back is on its way.
+  clearTimeout(sent.timer);
+  const words = sent.text;
   renderReply();
   try {
     await write(`/api/steps/${stepId}/return`, {});
-    clearTimeout(sent.timer);
     // The words come back into the box, and the comments come back unsent.
-    keepReply(sent.text);
+    keepReply(words);
     sent = null;
   } catch (error) {
     replyError = `Not taken back: ${error.message}`;
     logError("taking back an answer from a page", error);
+    // Take back stays a moment for a second try; Cockpit sends the message once its minute is over in any case.
+    if (sent) sent.timer = setTimeout(release, 5e3);
   } finally {
     busy = false;
   }

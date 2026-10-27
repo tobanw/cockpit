@@ -3215,11 +3215,14 @@ function aboutStep(step, group, checked) {
 // A step's details as collapsed sections, one under the other: each shows its whole title and opens
 // in place to its text, the way a Markdown <details> block in the body does. Several can be open at
 // once, and a redraw keeps each as the user left it.
-function detailList(key, details) {
+// `step`: the step the details belong to, whose page links open the page for it (NEXT-38).
+function detailList(key, details, step) {
   if (!details.length) return null;
   return h("div", { class: "details" }, details.map((detail, index) => {
     const openKey = `${key}:detail:${index}`;
-    return disclosure(openKey, "detail", detail.title, prose(openKey, "prose", detail.body_html), false);
+    const body = prose(openKey, "prose", detail.body_html);
+    pageComments(body, step);
+    return disclosure(openKey, "detail", detail.title, body, false);
   }));
 }
 
@@ -3322,7 +3325,7 @@ function stepBody(step, state, group) {
     historyBlock(item, state, step.id),
     body && body.children.length > 0 && body,
     full && thumbs(full, isNext ? "large" : "small", figureImages(step)),
-    detailList(key, step.details),
+    detailList(key, step.details, step),
     step.draft && draftBox(key, step),
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
     lastRun(key, step),

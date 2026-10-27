@@ -103,6 +103,14 @@ async function main() {
       await shot("1-selected");
       await page.locator(".pc-float").click();
       await page.locator(".pc-draft textarea").fill("Say which month it compares with");
+      // The page's own script proposes a part and presses Escape while the user writes: the comment stays.
+      await frame.evaluate(() => {
+        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "h1", text: "Signups report" }, box: { top: 0, bottom: 9, left: 0, right: 9 } } }, "*");
+        parent.postMessage({ cockpitPage: { type: "key", key: "Escape" } }, "*");
+      });
+      await sleep(300);
+      const writing = await page.locator(".pc-draft textarea").inputValue().catch(() => "");
+      check(`${at}: the page's own messages leave the comment being written`, writing === "Say which month it compares with", writing);
       await page.locator(".pc-draft .button.primary").click();
       await page.locator(".pc-card.own").first().waitFor();
       check(`${at}: the comment shows on its words`, (await page.locator(".pc-card.own .pc-on").first().textContent()) === "“doubled in March”", "");

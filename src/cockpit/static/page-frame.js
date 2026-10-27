@@ -97,20 +97,38 @@
     };
   }
 
+  // Where the words stand once, the words just before or just after them must match too, so words that left
+  // their place for another one that says the same count as gone; where they stand more than once, the whole
+  // context on both sides picks the one.
+  const NEAR = 12;
   function findText(index, anchor) {
     const hits = [];
     for (let at = index.text.indexOf(anchor.quote); at !== -1; at = index.text.indexOf(anchor.quote, at + 1)) hits.push(at);
-    if (hits.length === 1) return hits[0];
-    const fitting = hits.filter((at) => index.text.slice(0, at).endsWith(anchor.prefix)
-      && index.text.slice(at + anchor.quote.length).startsWith(anchor.suffix));
+    const before = (at, words) => index.text.slice(0, at).endsWith(words);
+    const after = (at, words) => index.text.slice(at + anchor.quote.length).startsWith(words);
+    if (hits.length === 1) {
+      const at = hits[0];
+      return before(at, anchor.prefix.slice(-NEAR)) || after(at, anchor.suffix.slice(0, NEAR)) ? at : -1;
+    }
+    const fitting = hits.filter((at) => before(at, anchor.prefix) && after(at, anchor.suffix));
     return fitting.length === 1 ? fitting[0] : -1;
   }
 
-  // The words a part shows: a chart's label when it has one, else its text.
+  // The words a part shows, by which it is found again: a chart's label when it has one, an image's alt text or
+  // file name, else its text.
   const partText = (element) => {
-    const label = element.localName === "svg" && (element.getAttribute("aria-label") || element.querySelector(":scope > title")?.textContent);
-    return (label || element.textContent).replace(/\s+/g, " ").trim().slice(0, QUOTE_MAX);
+    let words = element.textContent;
+    if (element.localName === "svg") words = element.getAttribute("aria-label") || element.querySelector(":scope > title")?.textContent || words;
+    else if (element.localName === "img") words = `Image: ${element.alt || imageName(element.getAttribute("src") || "")}`;
+    return words.replace(/\s+/g, " ").trim().slice(0, QUOTE_MAX);
   };
+  // An image's file name, or for an image inside the page a short fingerprint of its data.
+  function imageName(src) {
+    if (!src.startsWith("data:")) return src.split(/[?#]/)[0].split("/").pop().slice(0, 120);
+    let hash = 0;
+    for (let at = 0; at < src.length; at++) hash = (hash * 31 + src.charCodeAt(at)) | 0;
+    return `embedded ${(hash >>> 0).toString(16)}`;
+  }
 
   // The part a click picks: a whole chart, an image, a table row, a list entry or the nearest block.
   function partOf(element) {
