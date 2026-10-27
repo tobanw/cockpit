@@ -304,12 +304,13 @@ It prints one line per check and exits 0 when all passed. A run takes about a mi
 ## A step the user opened keeps its place
 
 `held_step.cjs` starts `serve_preview.py` on a copy of the live database, snoozes the copied steps and
-puts four steps on a new item. It presses Next up's ask without starting the timer and types in the
-second step's reply box, then puts four urgent steps (SPEC NEXT-16, item 318). It checks that both
-touched steps keep their places on the server and on the page, that the two untouched steps give way,
-that Next up shows the accent Resorted key whose tooltip names the urgent item, that nothing on Next up
-runs past its edge at 390 px, and that a press on Resorted brings the urgent step to Next up while
-the pressed step stays in the queue. It saves `resorted-light.png`, `resorted-dark.png` and
+puts four steps on a new item. It presses Next up's ask without starting the timer, checks that J moves
+the highlight without holding a step and that O opens a row and holds it, and types in the second step's
+reply box, then puts four urgent steps (SPEC NEXT-16, item 318). It checks that the touched steps keep
+their places on the server and on the page, that the untouched steps give way, that Next up shows the
+accent Resorted key whose tooltip names the urgent item, that nothing on Next up runs past its edge at
+390 px, that a press on Resorted brings the urgent step to Next up while the pressed step stays in the
+queue, and that an opened row shows Resorted too and its press takes the waiting urgent step. It saves `resorted-light.png`, `resorted-dark.png` and
 `resorted-phone.png` in its work folder and prints the folder.
 
 ```bash
