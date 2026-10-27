@@ -773,18 +773,21 @@ function withoutStep(state, id) {
   return recount(shown);
 }
 
-// The queue in the server's order (rank.order): a step the user took to the top leads, newest take first.
+// The queue in the server's order (rank.order, rank.lead): the steps the user took to the top, then urgent and
+// high-priority work, then the steps agents returned, newest take first within each, then the rest.
 function ranked(queue) {
   const takenAt = (step) => taken(step) ? step.taken_at : "";
-  return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
+  const lead = (step) => taken(step) && !step.returned ? 0 : pressingStep(step) ? 1 : taken(step) ? 2 : 3;
+  return [...queue].sort((a, b) => lead(a) - lead(b) || takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
 }
+
+const finishStep = (step) => /^complete(:.+)?$/.test(step.need);
+const pressingStep = (step) => raisedPriority(step.item) && !finishStep(step);
 
 // Steps on urgent or high-priority work first (RANK-17, rank.pressing), then finish steps (CONTROL-15,
 // rank.finishing), then by rank, then the oldest, as rank.order sorts.
 function byRank(a, b) {
-  const finishing = (step) => /^complete(:.+)?$/.test(step.need);
-  const pressing = (step) => raisedPriority(step.item) && !finishing(step);
-  return pressing(b) - pressing(a) || finishing(b) - finishing(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
+  return pressingStep(b) - pressingStep(a) || finishStep(b) - finishStep(a) || b.rank - a.rank || a.created_at.localeCompare(b.created_at);
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).
@@ -823,7 +826,7 @@ function applyAction(state, step, action, body) {
     const now = isoUtc(new Date(Math.max(Date.now(), last)));
     // The take gives the step a new place, so only a timer that runs now has run in it (`_started_in_place`);
     // a step that waits in Ready next has none.
-    const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
+    const shown = withStep(state, current, { queued_at: now, taken_at: now, returned: false, started_in_place: timerRuns(current) });
     if (shown.queue.length <= QUEUE_LIMIT) return shown;
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
     const back = others.filter((other) => !other.started_in_place).at(-1) || others.at(-1);

@@ -1,7 +1,7 @@
 // Urgent work first (SPEC RANK-17). On a copy of the live database, puts a step on a new high-priority item and a
 // finish step on a new normal one, then checks that the page's queue lists, top to bottom: the steps the user
-// took or an agent returned, then the steps on urgent or high-priority work, then finish steps, then the rest by
-// rank, and that the new high-priority step holds a place.
+// took, then the steps on urgent or high-priority work, then the steps agents returned (feedback 334), then finish
+// steps, then the rest by rank, and that the new high-priority step holds a place.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -74,13 +74,13 @@ async function main() {
         const taken = Boolean(step.taken_at) && step.taken_at === step.queued_at;
         const finish = step.need === "complete" || step.need === "close";
         const pressing = !finish && (item.priority === "urgent" || item.priority === "high");
-        return { id, taken, finish, pressing, rank: step.rank };
+        return { id, taken: taken && !step.returned, returned: taken && Boolean(step.returned), finish, pressing, rank: step.rank };
       });
     });
-    console.error(`  queue as shown: ${seen.map((s) => `${s.id}${s.taken ? "T" : s.pressing ? "P" : s.finish ? "F" : ""}`).join(" ")}`);
-    const tier = (s) => (s.taken ? 0 : s.pressing ? 1 : s.finish ? 2 : 3);
+    console.error(`  queue as shown: ${seen.map((s) => `${s.id}${s.taken ? "T" : s.pressing ? "P" : s.returned ? "R" : s.finish ? "F" : ""}`).join(" ")}`);
+    const tier = (s) => (s.taken ? 0 : s.pressing ? 1 : s.returned ? 2 : s.finish ? 3 : 4);
     const tiers = seen.map(tier);
-    check("taken, then urgent or high, then finish, then the rest", tiers.every((t, i) => i === 0 || tiers[i - 1] <= t), tiers.join(","));
+    check("own takes, then urgent or high, then agent-returned, then finish, then the rest", tiers.every((t, i) => i === 0 || tiers[i - 1] <= t), tiers.join(","));
     check("the new high-priority step holds a place", seen.some((s) => s.id === highStep.id), seen.map((s) => s.id).join(","));
     check("no page errors", errors.length === 0, errors.join("; "));
   } finally {

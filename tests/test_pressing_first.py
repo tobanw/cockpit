@@ -202,3 +202,23 @@ def test_add_leaves_the_priority_alone_for_a_mention_or_a_negation(world: World)
     assert priority("This is very urgent. Check the DAG.") == "urgent"
     assert priority("It’s urgent: the DAG fails.") == "urgent"
     assert priority("Investigate the DAG." + "\n" * 100_000 + "Could you check?") == "normal"
+
+
+def test_urgent_work_sorts_above_steps_agents_returned_and_below_the_user_s_own_take(world: World) -> None:
+    # Feedback 334: an urgent quick read sat third in the queue, under two steps agents had returned hours before.
+    put_item(world, sessions=[SESSION_A])
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(2)]
+    for step in steps:
+        returned(world, step["id"])
+    put_item(world, key="note:aq", title="AutoQuant scores")
+    set_priority(world, "note:aq", "urgent")
+    urgent = put_step(world, item_key="note:aq", need="read:aq-v2", ask="Did Nameer upload?", score=20)["step"]
+    queue, _ = queue_ids(world)
+    assert queue == [urgent["id"], steps[1]["id"], steps[0]["id"]]
+    assert world.client.get("/api/state").json()["queue"][1]["returned"] is True
+    put_step(world, need="n2", ask="Step 2", score=10)  # fills the fourth place, so the next step waits
+    own = put_step(world, need="n3", ask="Step 3", score=5)["step"]
+    taken = world.client.post(f"/api/steps/{own['id']}/take", json={}, headers=world.user())
+    assert taken.status_code == 200, taken.text
+    queue, _ = queue_ids(world)
+    assert queue == [own["id"], urgent["id"], steps[1]["id"], steps[0]["id"]]

@@ -1190,8 +1190,10 @@ def _ranked_open(
     """Open steps of the given (unarchived) items: the user's queue, ready next and snoozed, each in rank order,
     and the steps the user handed to agents, in the order the user handed them."""
     # `items` was read just before: a step whose item another request created in between joins on the next read.
+    # A step an agent returned holds a place as a take does, but ranks after urgent work (`rank.returned`).
+    by_user = _taken_by_user(conn)
     open_steps = [
-        step for step in db.rows(
+        step | {"returned": rank.taken(step) and step["id"] not in by_user} for step in db.rows(
             conn.execute(f"SELECT s.* FROM steps s JOIN items i ON i.id = s.item_id WHERE {OPEN} AND i.archived = 0").fetchall()
         )
         if step["item_id"] in items
