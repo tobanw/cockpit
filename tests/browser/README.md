@@ -234,6 +234,25 @@ node tests/browser/add_time.cjs [screenshot folder]
 
 It prints one line per check and exits 0 when all passed. A run takes under a minute.
 
+## Writing in the step's reply box keeps its timer running
+
+`reply_keeps_timer.cjs` checks that working inside the step on the clock keeps its timer running (TRACK-6,
+feedback 333), at laptop width, against `serve_preview.py`:
+
+- typing in the step's reply box leaves the timer running, with no "Paused: you left the step" toast;
+- selecting words in the step and pressing Comment, which floats outside the card and quotes them into
+  the reply box, leaves it running too, and typing on at once goes into the box;
+- the command menu opened from the reply box, a redraw of the step while it is open, and Escape put the
+  cursor back in the new reply box, so typing on keeps the timer running;
+- focus in a field outside the step (the Add box, opened with `a`) and a click outside it still pause it
+  and toast the pause; the toast's Continue starts the timer again.
+
+```
+node tests/browser/reply_keeps_timer.cjs [screenshot folder]
+```
+
+It prints one line per check and exits 0 when all passed. A run takes under a minute.
+
 ## Take back after Send
 
 `take_back.cjs` checks Take back on the notice after Send (MSG-8, feedback 244), at laptop and phone width,
