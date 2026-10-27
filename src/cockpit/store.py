@@ -3665,7 +3665,8 @@ def page_state(
         # Every failed message that is not dismissed stays listed with its Retry,
         # and every waiting one with its Send now, however many messages came
         # after it; a dismissed one shows like any other message while it is
-        # among the newest, so the list does not grow.
+        # among the newest, so the list does not grow. The user's own messages
+        # of the last day all stay, for the work list's Your latest message view.
         "messages": [
             message | {
                 "failure": failure_sentence(message, session_names) if message["state"] == "failed" else None,
@@ -3675,8 +3676,9 @@ def page_state(
                 conn.execute(
                     "SELECT * FROM messages WHERE (state = 'failed' AND dismissed_at IS NULL)"
                     " OR (state = 'queued' AND waits_since IS NOT NULL)"
+                    " OR (author = 'user' AND created_at >= ?)"
                     " OR id IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id DESC",
-                    (RECENT_MESSAGES,),
+                    (recent_since, RECENT_MESSAGES),
                 ).fetchall()
             )
         ],

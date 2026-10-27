@@ -31,6 +31,7 @@ from cockpit import (
     moves,
     permissions,
     questions,
+    removals,
     resets,
     sessions,
     spend,
@@ -107,7 +108,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     signed in again, the sweeper with a full sweep (logins.py); send the
     messages of the user's that waited for a session's turn to end (delivery.waiting_due) and the hand-offs
     whose wait for Take back reached its limit (delivery.take_back_due); stop the sessions
-    The user archived once their turn on Cockpit's message is over (delivery.archives_due); fill free places in
+    The user archived once their turn on Cockpit's message is over (delivery.archives_due); take the finished
+    sessions whose items are all closed off `claude agents` (removals.due); fill free places in
     The user's queue; then stop sweeps when the user has been away long enough (with a last check),
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
@@ -129,6 +131,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             to_send: list[int] = []
             to_archive: list[int] = []
             to_stop: list[str] = []
+            to_remove: list[str] = []
+            busy: set[Path] = set()
             idle_after = delivery.IDLE_STOP_AFTER
             to_move: list[dict[str, Any]] = []
             try:
@@ -162,6 +166,8 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
                     to_move = moves.waits_due(listed, config.DB_PATH)
+                    busy = removals.busy(config.ACCOUNTS, listed)
+                    to_remove = removals.due(conn, listed, removals.pinned(config.ACCOUNTS), busy)
                 idle_after = idle_stop_after(Path("/proc/meminfo"))
                 to_stop = delivery.stops_due(conn, sure, datetime.now(UTC), idle_after)
                 if to_stop and idle_after < delivery.IDLE_STOP_AFTER:
@@ -218,6 +224,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
                 for waiting in to_move:
                     threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
+                if to_remove and REMOVING.acquire(blocking=False):
+                    threading.Thread(
+                        target=remove_finished, args=(deliverer, session_cache, to_remove), daemon=True
+                    ).start()
             if message_id is not None:
                 log.info("%s with message %s", purpose, message_id)
                 deliverer.send(message_id)
@@ -250,6 +260,34 @@ def stop_idle(deliverer: delivery.Deliverer, session_id: str, after: timedelta) 
         log.info("left idle session %s running: %s", session_id, exc)
     except delivery.DeliveryError as exc:
         log.error("stopping idle session %s failed: %s", session_id, exc)
+
+
+# Held while finished sessions are taken off `claude agents`. They go one at a time: a removal that deletes a worktree
+# other sessions share must be recorded before the next one finds the worktree gone (removals.worktree).
+REMOVING = threading.Lock()
+
+
+def remove_finished(
+    deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, session_ids: list[str]
+) -> None:
+    """Take finished sessions off `claude agents` (removals.due), one after another, each judged on a fresh listing
+    of the folders running sessions work in; releases REMOVING."""
+    def busy() -> set[Path]:
+        session_cache.invalidate()
+        listing = session_cache.snapshot(wait=True)
+        if listing.failed:
+            # A session on that account may work in the worktree, unseen.
+            raise RuntimeError(f"listing the {', '.join(sorted(listing.failed))} account's sessions failed")
+        return removals.busy(config.ACCOUNTS, listing.sessions)
+
+    try:
+        for session_id in session_ids:
+            try:
+                deliverer.remove(session_id, busy)
+            except Exception:
+                log.exception("taking finished session %s off `claude agents` failed", session_id)
+    finally:
+        REMOVING.release()
 
 
 def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache, waiting: dict[str, Any]) -> None:
@@ -392,7 +430,7 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
 
 
 def find_session(session_id: str) -> sessions.Session | None:
-    return sessions.find_session(config.ACCOUNTS, moves.moved(config.DB_PATH), session_id)
+    return sessions.find_session(config.ACCOUNTS, moves.moved(config.DB_PATH), removals.listed(config.DB_PATH), session_id)
 
 
 def short_id_to_uuid(account: config.Account, short_id: str) -> str | None:
@@ -467,7 +505,9 @@ def main() -> None:
         default_provider=setup.default_provider,
     )
     agent = codex_agent.CodexAgent(config.DB_PATH, setup.codex_command) if "codex" in setup.providers else None
-    claude_cache = sessions.SessionCache(config.ACCOUNTS, lambda: moves.moved(config.DB_PATH)) if "claude" in setup.providers else None
+    claude_cache = sessions.SessionCache(
+        config.ACCOUNTS, lambda: moves.moved(config.DB_PATH), lambda: removals.listed(config.DB_PATH)
+    ) if "claude" in setup.providers else None
     session_cache = codex_agent.ProviderSessions(claude_cache, agent)
 
     def lookup(session_id: str) -> sessions.Session | None:

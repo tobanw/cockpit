@@ -1030,6 +1030,22 @@ MIGRATIONS: list[str] = [
     """
     CREATE INDEX events_step ON events(step_id, kind, at);
     """,
+    # The finished sessions Cockpit took off `claude agents` (removals.py, SPEC SESSION-4): the session as Cockpit
+    # listed it just before, the options its job file held, which `claude rm` deletes and a later resume passes again,
+    # and the git worktree it ran in (JSON: path, repo, branch, commit), which `claude rm` deletes when clean and a
+    # later resume adds again. `refusal`: why `claude rm` refused, such as a worktree with unpushed work; Cockpit then
+    # leaves it listed.
+    """
+    CREATE TABLE session_removals (
+        session_id TEXT PRIMARY KEY,
+        session TEXT NOT NULL,
+        flags TEXT NOT NULL,
+        worktree TEXT,
+        asked_at TEXT NOT NULL,
+        removed_at TEXT,
+        refusal TEXT
+    );
+    """,
     # When the user last opened, pressed or answered in a queued step on the page (SPEC NEXT-16, 2026-10-27, item
     # 318): from then on it keeps its place, as a step whose timer ran there does.
     """

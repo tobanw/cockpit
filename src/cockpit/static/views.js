@@ -4,7 +4,7 @@
 //
 // Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
 // out of the user's hands, then one list of all the work and its sessions, which is the board, with Priorities
-// beside it and Messages, Patterns, Your time and Permissions in a band under it. The Sessions tab, #sessions and
+// beside it and Patterns, Your time and Permissions in a band under it. The Sessions tab, #sessions and
 // the older #board scroll down to the list, and the tab reads as the current one while the list fills the view.
 // Feedback 332 (27 Oct): "Board should be removed as it's own tab instead clicking it should just scroll down to
 // the sections"; on its first build: "we already had a list of items below the main card, that should probably

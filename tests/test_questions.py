@@ -839,7 +839,7 @@ def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pyt
         raise subprocess.CalledProcessError(1, ["claude", "agents"])
 
     monkeypatch.setattr(sessions, "list_account", fail)
-    cache = sessions.SessionCache(config.ACCOUNTS, dict)
+    cache = sessions.SessionCache(config.ACCOUNTS, dict, list)
     listing = cache.snapshot(wait=False)
     assert listing.sessions == []
     assert listing.failed

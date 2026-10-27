@@ -62,7 +62,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, limits, moves, patterns, rank
+from cockpit import accounts, config, db, limits, moves, patterns, rank, removals
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, claude_command, turn_ended
@@ -454,8 +454,8 @@ class Deliverer:
 
     def archive(self, archive_id: int) -> None:
         """Stop the session of one of the user's archives (SPEC SESSION-4) whose turn on Cockpit's message is
-        over (archives_due), and record the outcome; safe to run in a thread. A stopped session whose turn
-        ended done leaves the main view of `claude agents`; Claude keeps its conversation."""
+        over (archives_due), and record the outcome; safe to run in a thread. Once every item the stopped session
+        belongs to is closed, Cockpit takes it off `claude agents` (removals.py); Claude keeps its conversation."""
         conn = db.connect(self.db_path)
         try:
             archive = db.row(conn.execute("SELECT * FROM session_archives WHERE id = ?", (archive_id,)).fetchone())
@@ -527,6 +527,52 @@ class Deliverer:
                 if reason is None:
                     raise Conflict(f"session {session.id} is no longer idle with nothing running or waiting in it")
                 return self._stop_closed(conn, session, reason, "cockpit")
+        finally:
+            conn.close()
+
+    def remove(self, session_id: str, busy: Callable[[], set[Path]]) -> None:
+        """Take a finished session off `claude agents` (removals.due), judged again on a fresh listing under the
+        session's lock, on every account that lists it. Its options and worktree are recorded first, for a later
+        resume. When `claude rm` refuses, as for a worktree with unpushed work, the session stays listed and the
+        refusal is recorded. `busy` lists afresh the folders running sessions work in (removals.busy); no worktree
+        is added again meanwhile (removals.WORKTREES)."""
+        conn = db.connect(self.db_path)
+        try:
+            with self._lock(session_id), removals.WORKTREES:
+                session = self.lookup(session_id)
+                if session is None:
+                    return
+                reason = removals.keeps(conn, session, removals.pinned(config.ACCOUNTS), busy())
+                if reason is not None:
+                    log.info("kept session %s in `claude agents`: %s", session.id, reason)
+                    return
+                holders = removals.holders(config.ACCOUNTS, session)
+                if not session.removed_at:
+                    own = holders.pop(0)
+                    tree = removals.entered(session)
+                    with db.transaction(conn):
+                        removals.ask(
+                            conn, session, removals.job_flags(own, session.id), tree and removals.worktree(tree)
+                        )
+                    try:
+                        _run_claude(self.run, own, ["claude", "rm", session.id], Path.home(), "claude rm")
+                    except DeliveryError as exc:
+                        with db.transaction(conn):
+                            removals.refused(conn, session_id, str(exc))
+                        log.warning("left finished session %s in `claude agents`: %s", session.id, exc)
+                        return
+                    with db.transaction(conn):
+                        removals.removed(conn, session_id)
+                    log.info("took finished session %s off `claude agents`", session.id)
+                # A copy another account still lists, as after a move; one left behind is due again next poll.
+                for account in holders:
+                    try:
+                        _run_claude(self.run, account, ["claude", "rm", session.id], Path.home(), "claude rm")
+                    except DeliveryError as exc:
+                        with db.transaction(conn):
+                            removals.refused(conn, session_id, f"on the {account.name} account: {exc}")
+                        log.error("left the %s account's copy of removed session %s in `claude agents`: %s",
+                                  account.name, session.id, exc)
         finally:
             conn.close()
 
@@ -778,6 +824,14 @@ class Deliverer:
             except OSError as exc:
                 raise uncertain(f"writing to the live session (pid {session.pid}) failed: {exc}") from exc
             return Sent("socket", session.session_id, f"written to the live session (pid {session.pid}){lowered}")
+        # A removal may have deleted the worktree this session works in: its own, or one it shared.
+        conn = db.connect(self.db_path)
+        try:
+            removals.restore(conn, session.session_id, session.cwd)
+        except RuntimeError as exc:
+            raise DeliveryError(f"The session's worktree was removed with a finished session, and {exc}") from exc
+        finally:
+            conn.close()
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
         if session.effort == RETIRED_EFFORT:
@@ -785,12 +839,10 @@ class Deliverer:
             lowered = LOWERED
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
-        # No other flags: a background session keeps the options it started with, and a resume that passes any
-        # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing the session.
-        output = _run_claude(
-            self.run, account, ["claude", "--bg", "--resume", session.session_id, text], Path(session.cwd),
-            "claude --bg --resume",
-        )
+        # No other flags for a listed session: it keeps the options it started with, and a resume that passes any
+        # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing it. A session Cockpit removed has
+        # no job file left, so its resume passes the options it had and continues under its own id (_resume).
+        output = _run_claude(self.run, account, self._resume(session, text), Path(session.cwd), "claude --bg --resume")
         _refuse_copy(output, session, "this message")
         if not self._wait_for_process(session.session_id):
             raise uncertain(
@@ -807,8 +859,7 @@ class Deliverer:
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
         output = _run_claude(
-            self.run, account, ["claude", "--bg", "--resume", session.session_id, command], Path(session.cwd),
-            f"claude --bg --resume with {command}",
+            self.run, account, self._resume(session, command), Path(session.cwd), f"claude --bg --resume with {command}"
         )
         _refuse_copy(output, session, command)
         deadline = time.monotonic() + RESUME_SETTLE_SECONDS
@@ -823,6 +874,18 @@ class Deliverer:
             f" {RESUME_SETTLE_SECONDS} s its process did not show with {NEW_SESSION_EFFORT} in its options; the"
             " message was not sent"
         )
+
+    def _resume(self, session: Session, prompt: str) -> list[str]:
+        """The command that resumes the stopped `session` with `prompt`. One Cockpit removed from `claude agents` gets
+        the options its job file held (removals.py); a listed one keeps its own."""
+        if not session.removed_at:
+            return ["claude", "--bg", "--resume", session.session_id, prompt]
+        conn = db.connect(self.db_path)
+        try:
+            flags = removals.flags(conn, session.session_id)
+        finally:
+            conn.close()
+        return ["claude", "--bg", "--resume", session.session_id, *flags, prompt]
 
     def _stop(self, session: Session) -> Session:
         """Stop the session's process and return it stopped. Claude keeps its conversation, so the resume
