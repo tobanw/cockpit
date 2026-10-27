@@ -315,8 +315,20 @@
     if (!dialog.open) return;
     dialog.close();
     resetPrefix();
-    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    focusBack(previousFocus);
     previousFocus = null;
+  }
+
+  // A redraw while the menu was open swaps a reply box for a new one under the same draft key; focus goes to
+  // that one, so typing on stays in the step and keeps its timer running (TRACK-6).
+  function focusBack(was) {
+    if (was?.isConnected) { was.focus({ preventScroll: true }); return; }
+    const key = was?.dataset?.key;
+    const box = key && document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+    if (!box) return;
+    if (window.CockpitEditor) window.CockpitEditor.focus(box, { preventScroll: true });
+    else box.focus({ preventScroll: true });
+    if (!box.hidden && typeof was.selectionStart === "number") box.setSelectionRange(was.selectionStart, was.selectionEnd);
   }
 
   function showHelp() {
