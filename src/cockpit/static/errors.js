@@ -24,6 +24,11 @@
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
+//
+// A page left open across a deploy runs the code it loaded against the newer Cockpit's answers, and may
+// read a field Cockpit no longer sends (page error 9). A page that knows it is older sets
+// `window.pageOutdated`; its errors then say so in their place, so the sweep reads them apart from the
+// running code's errors and a reload may be all they need.
 
 (() => {
   const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15000];
@@ -526,9 +531,10 @@
     }, (failure) => console.warn("Cockpit did not log an error on this page:", failure));
   }
 
-  function logError(place, error) {
-    console.error(`Cockpit, ${place}:`, error);
+  function logError(spot, error) {
+    console.error(`Cockpit, ${spot}:`, error);
     try {
+      const place = window.pageOutdated && window.pageOutdated() ? `${spot}, on a page older than the running Cockpit` : spot;
       const inner = root(error);
       // Cockpit's own answers: a refusal is the server's word, shown to the user; a 401 signs in again.
       // The server's failures (5xx) are errors all the same.

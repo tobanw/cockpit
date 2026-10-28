@@ -168,6 +168,21 @@ node tests/browser/page_errors.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about five minutes.
 
+## A page older than the running Cockpit
+
+`stale_page.cjs` covers a page left open across a deploy (page error 9, SPEC CODE-2 and UI-13). It starts
+`serve_preview.py`, loads the main page, then answers its polls with the live state less the queue steps'
+`details`. Under the page's own version, the error it meets is logged as the running code's. Under a newer
+version, the page shows Reload, its status says it is older and to press Reload, and its error reaches the
+log with ", on a page older than the running Cockpit" in its place. Once the state is whole again, the page
+draws it.
+
+```
+node tests/browser/stale_page.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about two minutes.
+
 ## Timer presses: a press goes through a connection that is not back yet
 
 `timer_retry.cjs` checks the timer's play and pause on the main page at phone width, against

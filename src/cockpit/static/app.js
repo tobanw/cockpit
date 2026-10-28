@@ -640,6 +640,7 @@ function refused(what, error) {
 async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
+  const okBefore = ui.lastOk;
   try {
     const asked = ++ui.tick;
     const state = await bootOr("state", "/api/state");
@@ -691,7 +692,12 @@ async function refresh() {
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
     logError("refreshing the page", error);
-    ui.error = error.message;
+    // A state that came but did not draw counts as not read: the next poll draws it again, and a lasting
+    // failure reaches the banner.
+    ui.fingerprint = "";
+    ui.lastOk = okBefore;
+    // A page older than the running Cockpit may not draw its newer state (page error 9): Reload fixes it.
+    ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
     renderStatus();
     if (ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
   } finally {
@@ -8576,6 +8582,8 @@ function renderStatus() {
 function newerVersion() {
   return Boolean(ui.version && ui.state && ui.state.version && ui.state.version !== ui.version);
 }
+// errors.js marks the errors of a page older than the running Cockpit.
+window.pageOutdated = newerVersion;
 
 // A newer Cockpit shows the Reload button and waits for the user (UI-13): the page never reloads by
 // itself, since the user may be reading it or working on a step in another tab. Reload brings back the
