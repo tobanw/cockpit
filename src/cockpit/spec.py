@@ -326,7 +326,8 @@ def _restore(repo: Path, files: list[str]) -> str:
     """Put each clashed file back as the commit has it, or remove it when the commit deleted it; say what is left."""
     for name in files:
         in_head, _ = _git(repo, ["cat-file", "-e", f"HEAD:{name}"])
-        _git(repo, ["checkout", "HEAD", "--", name] if in_head else ["rm", "-q", "-f", "--", name])
+        # Literal, so a name like "a [1].md" touches only that file and not "a 1.md".
+        _git(repo, ["--literal-pathspecs", *(["checkout", "HEAD"] if in_head else ["rm", "-q", "-f"]), "--", name])
     ok, left = _git(repo, ["diff", "-z", "--name-only", "--diff-filter=U"])
     return left.replace("\0", ", ").strip(", ") if ok else left
 
@@ -370,5 +371,5 @@ def _git(repo: Path, args: list[str]) -> tuple[bool, str]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
     if result.returncode == 0:
-        return True, result.stdout.strip()
+        return True, result.stdout.rstrip()  # a file name in -z output may start with a space
     return False, (result.stderr or result.stdout).strip()[-500:] or f"git exited {result.returncode}"

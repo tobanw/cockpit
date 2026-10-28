@@ -145,11 +145,13 @@ def test_uncommitted_work_that_clashes_with_the_pull_stops_the_edit_without_conf
     assert subprocess.run(["git", "--git-dir", remote, "log", "--format=%s", "main"], check=True, capture_output=True, text=True).stdout.split("\n")[0] == "ONE-1 upstream"
 
 
-def test_a_clash_on_a_file_with_a_space_or_deleted_upstream_leaves_the_checkout_usable(world: World, tmp_path: Path) -> None:
-    """Sol's second review of CODE-7: such files once stayed unmerged and blocked every later edit."""
-    (world.spec_repo / "a note.md").write_text("one\n")
-    (world.spec_repo / "old.md").write_text("one\n")
-    git(world.spec_repo, "add", "a note.md", "old.md")
+def test_a_clash_on_an_oddly_named_file_or_one_deleted_upstream_leaves_the_checkout_usable(world: World, tmp_path: Path) -> None:
+    """Sol's second and third reviews of CODE-7: such files once stayed unmerged, or took a neighbour along."""
+    # A leading space and brackets: once trimmed, and read as a pattern that also matched " a 1.md".
+    note = " a [1].md"
+    for name in (note, " a 1.md", "old.md"):
+        (world.spec_repo / name).write_text("one\n")
+    git(world.spec_repo, "add", "--", note, " a 1.md", "old.md")
     git(world.spec_repo, "commit", "-q", "-m", "Two files")
     git(world.spec_repo, "push", "-q", "origin", "main")
     remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
@@ -157,11 +159,12 @@ def test_a_clash_on_a_file_with_a_space_or_deleted_upstream_leaves_the_checkout_
     subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
     git(worktree, "config", "user.name", "Test")
     git(worktree, "config", "user.email", "test@example.test")
-    (worktree / "a note.md").write_text("two\n")
+    (worktree / note).write_text("two\n")
     git(worktree, "rm", "-q", "old.md")
     git(worktree, "commit", "-q", "-am", "Upstream")
     git(worktree, "push", "-q", "origin", "main")
-    (world.spec_repo / "a note.md").write_text("three\n")
+    (world.spec_repo / note).write_text("three\n")
+    (world.spec_repo / " a 1.md").write_text("mine\n")
     (world.spec_repo / "old.md").write_text("three\n")
 
     row = block(world, "spec:ONE-2")
@@ -169,7 +172,8 @@ def test_a_clash_on_a_file_with_a_space_or_deleted_upstream_leaves_the_checkout_
     response = world.client.post("/api/spec/part", json=edit, headers=world.user())
     assert response.status_code == 409 and "fixing by hand" not in response.json()["detail"], response.json()
     assert git(world.spec_repo, "diff", "--name-only", "--diff-filter=U") == ""
-    assert (world.spec_repo / "a note.md").read_text() == "two\n" and not (world.spec_repo / "old.md").exists()
+    assert (world.spec_repo / note).read_text() == "two\n" and not (world.spec_repo / "old.md").exists()
+    assert (world.spec_repo / " a 1.md").read_text() == "mine\n"
     # With the clash cleared, the next edit goes through and is pushed.
     response = world.client.post("/api/spec/part", json=edit, headers=world.user())
     assert response.status_code == 200 and response.json()["committed"] is True, response.json()
