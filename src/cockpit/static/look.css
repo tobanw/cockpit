@@ -452,14 +452,36 @@
   :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-/* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. It wears the accent,
-   on Next up and on a queue row, so it reads at a glance among the grey marks beside it. */
-:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted {
-  color: var(--accent-text);
-  background: var(--accent-bg);
-  box-shadow: inset 0 0 0 1px var(--accent-line);
-  border-radius: 999px;
+/* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. Orange up-and-down
+   arrows, on a queue row and on Next up's top edge. On Next up the key comes before the card in #next, on a
+   zero-height sticky line: it rides 16 px below the header while any of the card shows, above the card's own
+   controls. */
+:root .row .reorder.resorted, :root .resorted-pin > .reorder.resorted { color: var(--accent-text); }
+:root .row .reorder.resorted > .icon, :root .resorted-pin > .reorder.resorted > .icon { color: currentColor; }
+:root .row .reorder.resorted:hover { color: var(--accent-hover); }
+:root #next > .resorted-pin {
+  position: sticky;
+  top: calc(var(--top-h, var(--header-h)) + 16px);
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  padding-right: 12px;
 }
-:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted:hover { background: var(--accent-wash); color: var(--accent-hover); }
-:root :is(.next-card > .step-context > .context-marks, .row) .reorder.resorted > .icon { color: currentColor; }
-:root .next-card > .step-context > .context-marks > .reorder.resorted { padding: 0 8px; font-weight: 600; }
+:root .resorted-pin > .reorder.resorted {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  transform: translateY(-50%);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-flat), inset 0 0 0 1px var(--accent-line);
+}
+:root .resorted-pin > .reorder.resorted:hover { background: var(--accent-bg); color: var(--accent-hover); }
+:root .resorted-pin > .reorder.resorted > .icon { width: 16px; height: 16px; }
+/* On a phone the card's marks sit at its top right, so the key stands clear of the info mark's tap area. */
+@media (max-width: 640px) {
+  :root #next > .resorted-pin { padding-right: 56px; }
+  :root .resorted-pin > .reorder.resorted { width: 24px; height: 24px; }
+}

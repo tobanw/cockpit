@@ -106,19 +106,56 @@ async function main() {
     await page.locator("#next .ask").click();
     await page.waitForFunction((ids) => ids.every((id) => [...ui.state.queue, ...ui.state.ready_next].some((s) => s.id === id)),
       urgent.map((step) => step.id), { timeout: 20e3 });
-    const resorted = `#next [data-step="${steps[0].id}"] .reorder.resorted`;
-    const shown = await page.waitForSelector(resorted, { timeout: 20e3 }).then(() => true, () => false);
+    const resorted = "#next > .resorted-pin > .reorder.resorted";
+    const shown = await page.waitForFunction((id) => ui.next && ui.next.id === id && document.querySelector("#next > .resorted-pin > .reorder.resorted"),
+      steps[0].id, { timeout: 20e3 }).then(() => true, () => false);
     check("Next up stays the pressed step and shows Resorted", shown,
       await page.evaluate(() => `order ${ui.order.join(",")}; state ${ui.state.queue.map((s) => s.id).join(",")}; placed ${[...ui.placed].join(";")}; active ${document.activeElement && document.activeElement.dataset.key}`));
-    const words = shown ? await page.locator(resorted).innerText() : "";
-    check("the key reads Resorted", words.trim() === "Resorted", words);
+    const words = shown ? await page.locator(resorted).evaluate((el) => `${el.getAttribute("aria-label")}|${el.innerText.trim()}`) : "";
+    check("the key is the arrows icon, named Resorted", words.startsWith("Resorted:") && words.endsWith("|"), words);
     const tip = shown ? await page.locator(resorted).evaluate((el) => el.getAttribute("title") || el.dataset.tip || "") : "";
     check("its tooltip names the stronger step and its score", tip.includes("Prod login broken") && tip.includes("score 95"),
       `${tip} | ${await page.evaluate(() => JSON.stringify({ first: ui.state.queue[0].item, ids: ui.state.queue.map((s) => s.id) }))}`);
     const order = await page.evaluate(() => ui.order);
     check("the answered row keeps its place under Next up", order[1] === steps[1].id, order.join(","));
-    const look = shown ? await page.locator(resorted).evaluate((el) => getComputedStyle(el).backgroundColor) : "";
-    check("Resorted wears the accent", look !== "" && look !== "rgba(0, 0, 0, 0)", look);
+    const look = shown ? await page.locator(resorted).evaluate((el) => [getComputedStyle(el).color,
+      getComputedStyle(document.querySelector("#next .info-mark") || document.body).color]) : ["", ""];
+    check("Resorted is orange, unlike the grey marks beside it", look[0] !== "" && look[0] !== look[1], look.join(" vs "));
+
+    const stray = await page.evaluate(() => { const walk = document.createTreeWalker(document.querySelector("#next"), NodeFilter.SHOW_TEXT);
+      const found = []; while (walk.nextNode()) if (["false", "true", "null", "undefined"].includes(walk.currentNode.data.trim())) found.push(walk.currentNode.parentElement.className);
+      return found; });
+    check("Next up shows no stray false or null text", stray.length === 0, stray.join(","));
+
+    // Scrolled down a long step, with only part of the card on screen, the key stays in sight below the header.
+    if (shown) {
+      await page.screenshot({ path: path.join(work, "resorted-top.png") });
+      await page.setViewportSize({ width: 1280, height: 420 });
+      const kept = await page.evaluate(async (sel) => {
+        const card = document.querySelector("#next .next-card");
+        const header = document.querySelector(".top").getBoundingClientRect().bottom;
+        window.scrollBy(0, card.getBoundingClientRect().top - header + 120);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const key = document.querySelector(sel).getBoundingClientRect();
+        const box = card.getBoundingClientRect();
+        return { cardTop: Math.round(box.top), cardBottom: Math.round(box.bottom), header: Math.round(header),
+          keyTop: Math.round(key.top), keyBottom: Math.round(key.bottom), height: innerHeight };
+      }, resorted);
+      check("scrolled with the card's top out of sight, Resorted stays below the header",
+        kept.cardTop < kept.header && kept.cardBottom > kept.keyBottom && kept.keyTop >= kept.header && kept.keyBottom <= kept.height, JSON.stringify(kept));
+      await page.screenshot({ path: path.join(work, "resorted-scrolled.png") });
+      const end = await page.evaluate(async (sel) => {
+        const card = document.querySelector("#next .next-card");
+        const header = document.querySelector(".top").getBoundingClientRect().bottom;
+        window.scrollBy(0, card.getBoundingClientRect().bottom - header - 30);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const key = document.querySelector(sel).getBoundingClientRect();
+        return { cardBottom: Math.round(card.getBoundingClientRect().bottom), header: Math.round(header), keyTop: Math.round(key.top), keyBottom: Math.round(key.bottom) };
+      }, resorted);
+      check("with only 30 px of the card on screen, Resorted still shows", end.keyBottom > end.header && end.keyTop < end.cardBottom, JSON.stringify(end));
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
 
     if (shown) {
       await page.locator("#next").screenshot({ path: path.join(work, "resorted-light.png") });
@@ -135,6 +172,12 @@ async function main() {
           .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} ${Math.round(el.getBoundingClientRect().right)}/${Math.round(card.right)}/${window.innerWidth}`);
         return { page: document.documentElement.scrollWidth - window.innerWidth, over: over.slice(0, 8) };
       });
+      const hit = await page.evaluate((sel) => {
+        const key = document.querySelector(sel).getBoundingClientRect();
+        const top = document.elementFromPoint(key.left + key.width / 2, key.top + key.height / 2);
+        return top && top.closest(sel) ? "key" : top ? `${top.tagName.toLowerCase()}.${[...top.classList].join(".")}` : "nothing";
+      }, resorted);
+      check("at phone width a tap on Resorted's centre reaches it", hit === "key", hit);
       check("at phone width nothing on Next up runs past its edge", wide.page <= 0 && wide.over.length === 0, JSON.stringify(wide));
       await page.setViewportSize({ width: 1280, height: 900 });
       // Two urgent steps wait in Ready next while the two opened steps hold their places: the press takes one.

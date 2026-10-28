@@ -3027,7 +3027,7 @@ function composer(key, { session, context, project, step, handOff }) {
   select.addEventListener("change", explain);
   explain();
   box.append(
-    comments.length > 0 && pendingComments(step, comments),
+    ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, askButton, sendButton));
@@ -3381,7 +3381,7 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       stepOf(step, state),
       tags.length > 0 && h("span", { class: "context-tags" }, tags),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), isNext && reorderButton(step, state, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -4321,8 +4321,10 @@ function reorderButton(step, state, isNext) {
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
-  if (!isNext) return iconButton("sort", words, props);
-  return h("button", { ...props, type: "button", title: words }, icon("sort"), h("span", { class: "label", text: "Resorted" }));
+  const key = iconButton("sort", words, props);
+  // On Next up it sits on the card's top edge, before the card in #next, and stays in sight below the header
+  // while any of the card shows.
+  return isNext ? h("div", { class: "resorted-pin" }, key) : key;
 }
 
 // How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
@@ -5185,8 +5187,8 @@ function renderNext(step, state) {
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
-  fill("next", h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-parts": true,
-    "data-drop-item": full && full.todo ? full.id : null }, mergedNote(state), stepBody(step, state, "next")));
+  fill("next", reorderButton(step, state, true), h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`,
+    "data-step": step.id, "data-parts": true, "data-drop-item": full && full.todo ? full.id : null }, mergedNote(state), stepBody(step, state, "next")));
 }
 
 // One line on top of Next up for the items an agent closed because their PR merged, which ask no finish step
