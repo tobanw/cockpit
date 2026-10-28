@@ -2,8 +2,9 @@
 // wait in its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a
 // step in Next up and one in the queue:
 // - no mark and no triangle while the box is empty;
-// - typing shows "Unsent draft" in the card's head at once; the box has no "Not sent yet" line (feedback 352) and,
-//   as the step has a session, no picker of where the words go, Send going to that session (feedback 353);
+// - typing shows "Unsent draft" in the card's head at once, a chip in the box's blue (feedback 354); the box has
+//   no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the words go, Send
+//   going to that session (feedback 353);
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
 // - the whole box holding the draft is blue, clearly unlike the card and an empty box, while typing and away from
 //   it, and its words keep the text colour and weight (feedback 346: no blue text);
@@ -154,6 +155,12 @@ async function main() {
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       const away = await boxLook(box);
       check(`${at}: away from the box, it stays blue`, marked(away), JSON.stringify({ empty, away }));
+      // The Unsent draft chip is the same blue box: the box's fill, a frame, and blue words (feedback 354).
+      // The frame shows against the fill, and the words are blue and readable on it (4.5:1).
+      const sameBlue = (look) => Boolean(look) && distance(look.bg, away.bg) < 2 && Boolean(look.frame) && look.width >= 1
+        && distance(look.frame, look.bg) >= 25 && look.text[2] - look.text[0] >= 60 && contrast(look.text, look.bg) >= 4.5;
+      const chip = await chipLook(mark);
+      check(`${at}: the Unsent draft chip has the box's blue fill, a frame and blue words`, sameBlue(chip), JSON.stringify({ chip, box: away.bg }));
       // The card's top in view and its reply box below the window (a short window): the triangle still says it.
       await page.setViewportSize({ width, height: 360 });
       const outCorner = await cornerLook(page, card);
@@ -180,6 +187,8 @@ async function main() {
       const rowMark = row.locator(".row-line1 .draft-mark");
       check(`${at}: a collapsed queue row holding a draft shows Draft`,
         await waitFor(() => rowMark.isVisible(), Boolean) && (await rowMark.textContent()).includes("Draft"), "hidden");
+      const rowChip = await chipLook(rowMark);
+      check(`${at}: a collapsed row's Draft chip is the same blue box`, sameBlue(rowChip), JSON.stringify({ rowChip, box: away.bg }));
       const foldedCorner = await cornerLook(page, row);
       check(`${at}: a collapsed queue row holding a draft has the blue triangle in its top right corner`,
         blueCorner(foldedCorner) && foldedCorner.boxOut, JSON.stringify(foldedCorner));
@@ -242,6 +251,30 @@ async function main() {
 // its box and in the card under it (every fill beneath painted first, so a transparent box shows what is under
 // it), and the colour and weight of the words as drawn (the editor's lines, and the text box itself when it
 // shows). Colours are sRGB from a canvas, so that any CSS colour compares.
+// A draft chip's look: its fill as seen over what lies behind it, its words' colour, and whether it has a frame.
+function chipLook(mark) {
+  return mark.evaluate((el) => {
+    const paint = document.createElement("canvas").getContext("2d");
+    const over = (colours) => {
+      paint.fillStyle = "#fff";
+      paint.fillRect(0, 0, 1, 1);
+      for (const colour of colours) {
+        paint.fillStyle = colour;
+        paint.fillRect(0, 0, 1, 1);
+      }
+      return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const fills = [];
+    for (let at = el; at; at = at.parentElement) fills.unshift(getComputedStyle(at).backgroundColor);
+    const style = getComputedStyle(el);
+    // The frame's colour leads the computed shadow ("oklch(…) 0px 0px 0px 1px inset"), painted over the fill.
+    const frame = style.boxShadow === "none" ? null : style.boxShadow.match(/^(\w+\([^)]*\)|#\w+|\w+)/)[1];
+    // Its width is the shadow's spread, the fourth length.
+    const width = frame ? parseFloat((style.boxShadow.slice(frame.length).match(/-?[\d.]+px/g) || [])[3] || "0") : 0;
+    return { bg: over(fills), text: over([...fills, style.color]), frame: frame && over([...fills, frame]), width };
+  });
+}
+
 function boxLook(area) {
   return waitFor(() => area.evaluate((el) => {
     const box = el.isConnected && el.closest(".composer");
@@ -345,6 +378,14 @@ async function pixel(page, x, y) {
 }
 
 // How far apart two sRGB colours are, 0 to 441.
+// The WCAG contrast ratio of two sRGB colours.
+function contrast(a, b) {
+  const light = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [high, low] = [light(a), light(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
 function distance(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }

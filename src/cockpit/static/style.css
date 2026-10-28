@@ -1963,9 +1963,10 @@ details.menu:not([open]) > .menu-list { display: none; }
 .composer:not(.filled) > .composer-target,
 .composer:not(.filled) > .composer-foot { display: none; }
 .composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
-/* Words the user wrote and did not send (feedback 345, 349, 351): the whole box is blue and its card carries a
-   blue corner (look.css), so a draft left for later is plain to see on return. */
-.draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--accent-bg); }
+/* Words the user wrote and did not send (feedback 345, 349, 351, 354): the whole box is blue and its card carries
+   a blue corner (look.css), and the Unsent draft chip is the same blue box, so all of a draft's marks read as one
+   colour and a draft left for later is plain to see on return. */
+.draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--working); background: var(--draft-bg); box-shadow: inset 0 0 0 1px var(--draft-line); }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
 /* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
