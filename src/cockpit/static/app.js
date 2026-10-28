@@ -3451,14 +3451,16 @@ function answerButtons(step, target) {
 }
 
 // A command only the user may run (NEXT-18), in full: Run sends the server the command shown here,
-// and the server runs only that.
+// and the server runs only that. What it does, part by part, comes first in the session's words (NEXT-40,
+// feedback 348), and the command below it one part per line, its words coloured (PERM-22).
 function commandBlock(step, target) {
-  const { run: command, cwd } = step.command;
+  const { run: command, cwd, explain_html: explained } = step.command;
   return h("div", { class: "step-run", role: "group", "aria-label": "Command" },
+    explained && prose(`run:${step.id}`, "prose step-run-explain", explained),
     h("div", { class: "step-run-head" },
       h("span", { text: `Runs as you in ${cwd}` }),
       iconButton("copy", "Copy the command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget, null) })),
-    h("pre", { class: "step-run-text", text: command }),
+    h("pre", { class: "step-run-text" }, shellCall(command)),
     h("button", {
       class: "button primary", type: "button", disabled: !step.target,
       title: step.target

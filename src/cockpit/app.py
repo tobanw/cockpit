@@ -278,6 +278,7 @@ class AnswerButton(Body):
 # A plain string is an answer that does not close.
 Answer = AnswerText | AnswerButton
 CommandText = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_CHARS)]
+CommandExplain = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_EXPLAIN_CHARS)]
 RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
@@ -285,6 +286,8 @@ class StepCommand(Body):
     # The command as the user would type it, and the absolute folder it runs in.
     run: CommandText
     cwd: Annotated[str, StringConstraints(min_length=2, max_length=1000, pattern=r"^/")]
+    # What each part of the command does, in plain words, and what it changes (SPEC NEXT-40).
+    explain: CommandExplain
 
 
 class StepPermission(Body):

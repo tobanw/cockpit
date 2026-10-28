@@ -193,7 +193,7 @@ def handed_step(world: World, fields: dict, to: str) -> dict:
 def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(world: World) -> None:
     """CODEX-48, CODEX-49: the step asks the session's question, of the session that asked it, and nothing else."""
     put_item(world, "note:a", [SESSION_A])
-    fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp"}}
+    fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp", "explain": "Does nothing."}}
     step = handed_step(world, fields, SESSION_B)
     world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
     sync(world)

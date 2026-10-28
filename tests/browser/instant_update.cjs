@@ -155,7 +155,7 @@ async function seed(info, work) {
   const extra = {
     timer: { body: "Instant test body: the overlay over it is the timer's play." },
     start: { body: "Instant test body: the content Start this step shows." },
-    run: { command: { run: "true", cwd: work } },
+    run: { command: { run: "true", cwd: work, explain: "Does nothing." } },
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
     closing: { answers: [{ text: "I've sent it myself; close", closes: true }, "Change it"] },
   };

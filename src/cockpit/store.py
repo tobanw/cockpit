@@ -114,6 +114,9 @@ ACTION_NEED = re.compile(r"(?:merge|approve)\b")
 # checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
 MERGE_NEED = re.compile(r"merge\b")
 COMMAND_CHARS = 2000
+# A command comes with what it does, part by part, in plain words, shown above it (SPEC NEXT-40): the user reads
+# that before pressing Run rather than the shell.
+COMMAND_EXPLAIN_CHARS = 1200
 # An agent's message may not carry a line that reads like one of Cockpit's sender headers (delivery.prefixed):
 # the user's or an agent's, under Cockpit's old name Desk included (sessions with the old skill still trust
 # that one), or Cockpit's own.
@@ -3501,6 +3504,8 @@ def _rendered_step(step: dict[str, Any], revisions: dict[int, int]) -> dict[str,
         "body_html": step_markdown_html(step["body"], revisions),
         "draft_html": markdown_html(step["draft"]),
         "details": [detail | {"body_html": step_markdown_html(detail["body"], revisions)} for detail in step["details"]],
+        # A command put before NEXT-40 has no explanation; it shows without one.
+        "command": step["command"] and step["command"] | {"explain_html": markdown_html(step["command"].get("explain", ""))},
     }
 
 

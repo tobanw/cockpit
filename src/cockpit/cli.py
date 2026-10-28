@@ -136,9 +136,11 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               $user sends one with one press. Offer them when $user very likely picks one. [] clears them.
               A reply that also completes the item is {"text": "I've sent it myself; close", "closes": true}.
               Its press closes every step of the item, moves it to stage done and sends the reply.
-  command     {"run": "<shell command>", "cwd": "/absolute/folder"}: a command only $user may run.
-              Run on the page runs it as $user in bash -lc, for at most 30 minutes, and sends its output
-              to the step's session. null clears it.
+  command     {"run": "<shell command>", "cwd": "/absolute/folder", "explain": "<what it does>"}: a command
+              only $user may run. explain (required, Markdown, at most 1200 characters) says in plain words
+              what each part of the command does and whether it changes anything; the page shows it above
+              the command. Run on the page runs it as $user in bash -lc, for at most 30 minutes, and sends
+              its output to the step's session. null clears it.
   permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
               Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
 Exits 3 when the (item, need) is closed: the put changed nothing. Use a new need.
