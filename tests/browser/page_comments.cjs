@@ -198,7 +198,9 @@ async function main() {
       await page.locator(".pages-reply-sent .button").click();
       await page.locator("#pages-reply-text").waitFor();
       check(`${at}: Take back shows the comments again`, (await page.locator(".pc-column").count()) === 1, "no column");
-      check(`${at}: Take back puts the words back`, (await page.locator("#pages-reply-text").inputValue()) === "Yes, after these fixes", "");
+      // Until the reload shows the step taking answers again, the box is the page's own message to the item's session.
+      const words = await waitFor(() => page.locator("#pages-reply-text").inputValue(), (text) => text === "Yes, after these fixes");
+      check(`${at}: Take back puts the words back`, words === "Yes, after these fixes", words);
       const back = await user("GET", `/api/item-pages/${report.id}/comments`);
       check(`${at}: Take back makes the comments unsent`, back.comments.every((comment) => comment.state === "unsent"), JSON.stringify(back.comments.map((c) => c.state)));
 
