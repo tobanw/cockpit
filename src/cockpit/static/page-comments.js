@@ -80,8 +80,9 @@ window.PageComments = (() => {
   // `onChange(comments)`: after the comments load or change. `onStale(text)`: Cockpit refused a comment because the
   // page has a new version, which the host then loads; `carried` is the refused comment's text, which the new
   // column shows so the user can comment again, or "". `kept`: the placed comment the user was writing when they
-  // hid the column ({anchor, text}, from `writing()`), which comes back as it was, or null.
-  function attach({ frame, page, stepId, column, onChange, onStale, carried, kept }) {
+  // hid the column ({anchor, text}, from `writing()`), which comes back as it was, or null. `onUnsaved` gets that
+  // comment back when its save fails after the column went.
+  function attach({ frame, page, stepId, column, onChange, onStale, onUnsaved, carried, kept }) {
     let comments = [];
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
     // `looked`, the ones it looked for. A comment it has not looked for yet (just loaded or saved) counts as found.
@@ -162,6 +163,7 @@ window.PageComments = (() => {
         activeId = null;
         onChange(comments);
       } catch (failure) {
+        if (detached) onUnsaved({ anchor: draft.anchor, text: draft.text });
         error = `Not saved: ${failure.message}`;
         logError("saving a page comment", failure);
         if (failure.status === 409 && /changed since/.test(failure.message)) onStale(text);
@@ -337,7 +339,8 @@ window.PageComments = (() => {
       // The words of a comment being written, which a new column for the page carries.
       draftText: () => (draft ? draft.text.trim() : waiting),
       // The comment being written, for a column that comes back when the user shows the comments again: its
-      // anchor is null while its words wait to be placed. A comment being saved is the save's, so none.
+      // anchor is null while its words wait to be placed. A comment being saved is the save's: none, and
+      // `onUnsaved` brings it back if the save fails.
       writing: () => (saving ? null : draft ? { anchor: draft.anchor, text: draft.text } : waiting ? { anchor: null, text: waiting } : null),
       // The column goes: the page stops picking and drops its marks, unless the frame went with it.
       detach() {

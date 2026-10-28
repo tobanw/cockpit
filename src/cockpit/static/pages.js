@@ -313,6 +313,7 @@ function placeColumn(frame, page, takes) {
   column = PageComments.attach({
     frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
     onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried, kept,
+    onUnsaved: (writing) => unfinished.set(page.id, { revision: page.revision, writing }),
   });
   carried = "";
   renderReply();

@@ -289,6 +289,29 @@ async function main() {
         await tab.locator(".pc-head").waitFor();
         const waiting = (await tab.locator(".pc-column .pc-error").textContent().catch(() => "")) || "";
         check(`${at}: a new version keeps a hidden comment's words to place again`, waiting.includes("Look at February again"), waiting);
+        // Hidden while it is saved, a comment whose save fails comes back.
+        const placing = await frameOf(tab, report.id);
+        await placing.evaluate(() => {
+          const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await tab.locator(".pc-float:not([hidden])").click();
+        await tab.route("**/api/item-pages/*/comments", async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          await sleep(1000);
+          await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "refused for the test" }) });
+        });
+        await tab.locator(".pc-draft .button.primary").click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
+        await sleep(1500);
+        await tab.unroute("**/api/item-pages/*/comments");
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-draft textarea").waitFor();
+        check(`${at}: a comment hidden during a failed save comes back`, (await tab.locator(".pc-draft textarea").inputValue()) === "Look at February again",
+          await tab.locator(".pc-draft textarea").inputValue());
       }
       await tab.close();
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
