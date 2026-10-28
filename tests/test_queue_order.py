@@ -43,8 +43,10 @@ def test_priority_and_kind_of_step_give_no_place_of_their_own(world: World) -> N
     question = add_item(world, "How do the usage bars work?")
     answer = put_step(world, item_key=question["key"], need="read:usage-bars", ask="Read how the bars work", score=20)["step"]
     put_item(world, key="note:done", title="Done work")
-    finish = agent_client(world).put("/api/items", json={"key": "note:done", "stage": "done", "note": "Shipped."},
-                                     headers=world.agent()).json()["finish_step"]
+    finish = put_step(world, item_key="note:done", need="complete", ask="Shipped: live on prod since Tuesday")["step"]["id"]
+    closed = agent_client(world).put("/api/items", json={"key": "note:done", "stage": "done", "note": "Shipped."},
+                                     headers=world.agent())
+    assert closed.json()["finish_step"] == finish, closed.text
     queue, ready = queue_ids(world)
     assert queue == [step["id"] for step in steps]
     assert {urgent["id"], answer["id"], finish} <= set(ready)
@@ -146,13 +148,15 @@ def test_a_quick_return_after_a_hand_off_holds_no_place(world: World) -> None:
     assert sorted(queue_ids(world)[0]) == sorted(step["id"] for step in strong)
 
 
-def test_a_finish_step_from_an_agent_s_close_takes_a_place_by_its_score(world: World) -> None:
+def test_a_finish_step_the_closing_session_wrote_takes_a_place_by_its_score(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=10)["step"] for n in range(4)]
     put_item(world, key="note:shipped", title="Shipped")
-    finish = agent_client(world).put(
+    finish = put_step(world, item_key="note:shipped", need="complete", ask="Released: live on prod")["step"]["id"]
+    closed = agent_client(world).put(
         "/api/items", json={"key": "note:shipped", "stage": "done", "note": "Released."}, headers=world.agent()
-    ).json()["finish_step"]
+    )
+    assert closed.json()["finish_step"] == finish, closed.text
     queue, ready = queue_ids(world)
     assert finish in queue and len(queue) == 4 and len(ready) == 1 and ready[0] in {step["id"] for step in steps}
 

@@ -335,10 +335,12 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     added with Add, whose summary is the user's text, an agent's summary goes to
     `agent_summary`, the owning session's latest status that the card shows beside it
     (SPEC VIEW-16). Only the user closes a task (SPEC CONTROL-17): an agent's put that would
-    archive the item or move it to stage done leaves both as they are and asks the user to
-    finish it on a finish step instead (`_ask_to_finish`), whose id the response gives in
-    `finish_step`, with `note` as its body; a note on any other put is refused. An agent's put
-    that leaves shipped work with no next move asks the same (`_shipped_untended`, SPEC STATE-5);
+    archive the item or move it to stage done leaves both as they are, and the user finishes it
+    on the finish step the agent put first (`_ask_to_finish`), whose id the response gives in
+    `finish_step`; without an open one the put is refused (`_require_finish_step`, SPEC
+    CONTROL-19). `note` becomes a merged close's note or a returned finish step's check note; a
+    note on any other put is refused. An agent's put
+    that leaves shipped work with no next move gets a finish step Cockpit writes (`_shipped_untended`, SPEC STATE-5);
     `finish_how` says which of these asked. An agent's move to stage done of an item whose PR merged closes it with
     no finish step (`_merged_pull`, SPEC CONTROL-15): the response names the PR in `merged`, and the user's next
     step shows a line on it (`merged_closes`). `pinned` is
@@ -383,6 +385,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 finishes = None
             else:
                 merged = None
+            if finishes is not None:
+                _require_finish_step(conn, existing)
             if changes.get("archived"):
                 del changes["archived"]
             if changes.get("stage") == "done" and merged is None:
@@ -444,6 +448,41 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         "kept": kept, "held": None, "finish_step": finish_step, "finish_how": finishes if finish_step else None,
         "merged": merged,
     }
+
+
+# Why an agent's close of an item with no open finish step is refused (SPEC CONTROL-19).
+NO_FINISH_STEP = (
+    "{first} a step with need {need}, written as the cockpit skill's"
+    " \"The last step of finished work\" says, with what {user} asked and when, what was done and how it was"
+    " checked, what is left and who has it, and a closing answer. That step asks {user} to close the task, and the"
+    " item keeps the stage its work is in. A close put is needed only for a merged PR, which closes its item with no"
+    " finish step when GitHub confirms the merge and no other step is open on the item."
+)
+
+
+def _require_finish_step(conn: sqlite3.Connection, item: dict[str, Any] | None) -> None:
+    """An agent's close needs a finish step open on the item: the session that closes a task writes it, checked
+    like any step, rather than Cockpit filling a form around its note (SPEC CONTROL-19). The refusal names the need
+    to put: a withdrawn finish step's, to write it again, or else the first one free. The user, 2026-10-28, on step
+    722: "Yes, both: the skill rule and Cockpit's refusal", after 7 of the 66 form-made finish steps since 22 Oct
+    drew a complaint from the user and none of the 15 written by sessions did."""
+    steps = [] if item is None else db.rows(
+        conn.execute("SELECT need, status, withdrawn_at FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall()
+    )
+    finishing = [step for step in steps if rank.finishing(step)]
+    if any(step["status"] == "open" and not step["withdrawn_at"] for step in finishing):
+        return
+    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
+    need = withdrawn or _free_finish_need({step["need"] for step in finishing})
+    first = ("No finish step is open on this item. Put it first:" if item is not None else
+             "This item does not exist yet, so it has no finish step. Put the item first at the stage its work is"
+             " in, then")
+    raise Invalid(NO_FINISH_STEP.format(first=first, need=need, user=user_name()))
+
+
+def _free_finish_need(taken: set[str]) -> str:
+    """The first finish need an item has free: complete, then complete:2 and on (a closed need stays closed)."""
+    return next(need for need in ("complete", *(f"complete:{n}" for n in range(2, len(taken) + 2))) if need not in taken)
 
 
 def _merged_pull(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> str | None:
@@ -515,17 +554,12 @@ def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     return conn.execute(f"SELECT 1 FROM steps s WHERE s.item_id = ? AND {OPEN}", (item["id"],)).fetchone() is None
 
 
-# The finish step Cockpit puts for an agent's close, by what the agent meant: done, or no longer needed, or for
-# shipped work left with no next move (`_shipped_untended`). Its ask when the agent left no note, its why when the
-# note has nothing past its first sentence, and the label of the note's line in its body.
-FINISH_ASKS = {
-    "complete": ("{who} reports it done", "{who} reports it done; it closes when you press Task done",
-                 "Why {who} thinks it is done"),
-    "close": ("{who} reports it no longer needed", "{who} reports it is no longer needed; it closes when you press Close",
-              "Why {who} thinks it is no longer needed"),
-    "shipped": ("On prod and waiting on no one", "{who}: it is on prod and waits on no one; it closes when you press Task done",
-                "Why {who} thinks it is done"),
-}
+# The ask and why of the finish step Cockpit puts for shipped work left with no next move (`_shipped_untended`).
+# Every other finish step is written by the session that closes the task (SPEC CONTROL-19).
+SHIPPED_ASK = "On prod and waiting on no one"
+SHIPPED_WHY = "{who} reports this is on prod and waiting on no one. Press Task done to close it."
+# The why of a returned finish step whose reply is one sentence.
+REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
 # Where the first sentence of an agent's note ends: at a full stop, question or exclamation mark before a space, or
 # at a line break.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\s*\n\s*")
@@ -536,32 +570,21 @@ def _clip(text: str, limit: int) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 
 
-def _finish_text(
-    conn: sqlite3.Connection, item: dict[str, Any], how: str, who: str, note: str, asked: dict[str, Any] | None
-) -> dict[str, str]:
-    """The ask, why and body of the finish step Cockpit puts for an agent's close (`who`, `note`). It says what the
-    task was, what happened last and why the agent thinks it is over, so the user recalls the task without opening
-    its history (SPEC CONTROL-15, feedback 290). The ask is the note's first sentence, what was done ("PR
-    renamed"), and the why the rest of the note, which shows before the card opens: the user, 2026-10-23 (feedback
-    311), on the ask "Is this task done?": "Is this task done is a bit of a bad description\n\nPR renamed would
-    be a better title I would guess". The body holds the task, where it stands, the item's last closed step and
-    the whole note.
-
-    `asked` is the user's message when the agent gives back a finish step the user handed it, and the note is the
-    agent's reply to it. The body then opens with the message and the reply, which are the item's last step, so
-    the user finds the answer first on the step they asked on (SPEC NEXT-37). The user, 2026-10-26 (feedback 329),
-    on finish step 676, whose reply sat only in its check note while its body still named the person the user had
-    just ruled out: "the answer is totally in the wrong place"."""
-    ask, why, because = FINISH_ASKS[how]
-    sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
-    done = sentences[0]
-    rest = sentences[1] if len(sentences) > 1 else ""
-    lines = _reply_lines(asked, who, note) if asked is not None else []
-    lines.append(f"**The task:** {_clip(item['title'], 300)}")
+def _task_lines(item: dict[str, Any]) -> list[str]:
+    """What the task was and where it stands, the lines a finish step Cockpit writes opens with, so the user recalls
+    the task without opening its history (SPEC CONTROL-15, feedback 290)."""
+    lines = [f"**The task:** {_clip(item['title'], 300)}"]
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
     stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
     if stands and stands != item["title"]:
         lines.append(f"**Where it stands:** {_clip(stands, 300)}")
+    return lines
+
+
+def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> dict[str, str]:
+    """The ask, why and body of the finish step Cockpit puts for shipped work left with no next move (SPEC STATE-5):
+    the task, where it stands and the item's last closed step, its status, closer and note each on a line."""
+    lines = _task_lines(item)
     # Who closed a step last is its latest close event; only an agent's close records a closure with a note.
     closed = conn.execute(
         "SELECT s.need, s.ask, s.status, s.closed_at, s.updated_by, e.actor AS closed_by,"
@@ -573,31 +596,33 @@ def _finish_text(
         (item["id"],),
     ).fetchall()
     last = next((step for step in closed if not rank.finishing(step)), None)
-    if asked is not None:
-        return {
-            "ask": _clip(done.removesuffix("."), TEXT_LIMITS["ask"]),
-            "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who),
-            "body": "\n\n".join(lines),
-        }
     if last is not None:
         closer = last["closed_by"] or last["updated_by"]
         by = "you" if closer == "user" else closer.removeprefix("agent:")
         moment = rank.parse_time(last["closed_at"])
         when = f" on {moment.day} {moment:%b}" if moment else ""
         how_closed = "closed as done" if last["status"] == "done" else "dismissed"
-        said = f": {_clip(last['note'], 250)}" if last["note"] else ""
-        lines.append(f"**Last step:** {_clip(last['ask'], 250)} ({how_closed} by {by}{when}{said})")
-    if note:
-        lines.append(f"**{because.format(who=who)}:** {_clip(note, 500)}")
+        parts = [f"**Last step:** {_clip(last['ask'], 250)}", f"- Status: {how_closed}", f"- Closed by: {by}{when}"]
+        if last["note"]:
+            parts.append(f"- Last note: {_clip(last['note'], 250)}")
+        lines.append("\n".join(parts))
+    return {"ask": SHIPPED_ASK, "why": SHIPPED_WHY.format(who=who), "body": "\n\n".join(lines)}
+
+
+def _returned_finish_text(item: dict[str, Any], who: str, note: str, asked: dict[str, Any]) -> dict[str, str]:
+    """The ask, why and body of a finish step the user handed an agent, which the agent gives back with its reply
+    (`note`): the user's message and the reply first, then the task and where it stands, so the user finds the
+    answer on the step they asked on (SPEC NEXT-37). The ask is the reply's
+    first sentence, what was done ("PR renamed"), and the why the rest of it. The user, 2026-10-26 (feedback 329),
+    on finish step 676, whose reply sat only in its check note while its body still named the person the user had
+    just ruled out: "the answer is totally in the wrong place"."""
+    sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
+    rest = sentences[1] if len(sentences) > 1 else ""
     return {
-        "ask": _clip(done.removesuffix("."), TEXT_LIMITS["ask"]) if done else ask.format(who=who),
-        "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else why.format(who=who),
-        "body": "\n\n".join(lines),
+        "ask": _clip(sentences[0].removesuffix("."), TEXT_LIMITS["ask"]),
+        "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who),
+        "body": "\n\n".join([*_reply_lines(asked, who, note), *_task_lines(item)]),
     }
-
-
-# The why of a returned finish step whose reply is one sentence.
-REPLIED_WHY = "{who} replied to your message on this step; only your press closes the task"
 
 
 def _reply_lines(asked: dict[str, Any], who: str, note: str) -> list[str]:
@@ -614,13 +639,14 @@ def _reply_lines(asked: dict[str, Any], who: str, note: str) -> list[str]:
 def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, note: str, now: str) -> None:
     """An agent gives back a step the user handed it: its reply to the user's message goes first on that step
     (SPEC NEXT-37), inside the caller's transaction. A finish step is written again from the item and the reply
-    (`_finish_text`), whose note `_require_done_note` asks for. Another step that an agent wrote again since the
-    hand-off keeps that text; one left as it was opens with the message and the note, and without a note it stays
-    with the agent, since its text answers nothing yet."""
+    (`_returned_finish_text`), whose note `_require_done_note` asks for: an agent's rewrite of it since the hand-off
+    says what was still left (the cockpit skill's "Handed a step"), which the reply now answers. Another step that
+    an agent wrote again since the hand-off keeps that text; one left as it was opens with the message and the note,
+    and without a note it stays with the agent, since its text answers nothing yet."""
     asked = get_message(conn, step["handoff_message_id"])
     who = actor.removeprefix("agent:")
     if rank.finishing(step):
-        text = _finish_text(conn, get_item(conn, step["item_id"]), "complete", who, note, asked)
+        text = _returned_finish_text(get_item(conn, step["item_id"]), who, note, asked)
     elif conn.execute(
         "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ?",
         (step["id"], asked["step_version"] or 0),
@@ -669,10 +695,11 @@ def _ask_to_finish(
     """An agent would have closed the item (`how`: complete or close), or left shipped work with no next move
     (`how` shipped, SPEC STATE-5): the user finishes it on a finish step instead (SPEC CONTROL-17). The item's
     open finish step stays as it is, unless the user handed it to an agent ("not done yet"): then it comes back to
-    the user, with the note as its check note, which an agent's close must give (`_require_done_note`).
-    Otherwise Cockpit puts one, as the agent's, written from the item and the agent's note (`_finish_text`), under
-    the first finish need the item has free (a closed need stays closed). Either way it takes a place by its
-    score, as any step does (SPEC RANK-18). Returns the step's id."""
+    the user, with the note as its check note, which an agent's close must give (`_require_done_note`). An agent's
+    close always finds one open, since `upsert_item` refuses it otherwise (SPEC CONTROL-19). For shipped work with
+    none, Cockpit puts one, as the agent's (`_shipped_text`), under the first finish need the item has free (a
+    closed need stays closed). Either way it takes a place by its score, as any step does (SPEC RANK-18). Returns
+    the step's id."""
     finishing = [
         step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
         if rank.finishing(step)
@@ -690,7 +717,8 @@ def _ask_to_finish(
             )
             patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
         return shown["id"]
-    sent = _finish_text(conn, item, how, actor.removeprefix("agent:"), note, None) | {"size": "small"}
+    assert how == "shipped", f"an agent's close of item {item['id']} found no finish step open"
+    sent = _shipped_text(conn, item, actor.removeprefix("agent:")) | {"size": "small"}
     stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor,
              "checked_at": now, "checked_by": actor, "check_note": ""}
     withdrawn = next((step for step in finishing if step["status"] == "open"), None)
@@ -700,8 +728,7 @@ def _ask_to_finish(
         assignments = ", ".join(f"{name} = ?" for name in values)
         conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
     else:
-        taken = {step["need"] for step in finishing}
-        need = next(need for need in ("complete", *(f"complete:{n}" for n in range(2, len(taken) + 2))) if need not in taken)
+        need = _free_finish_need({step["need"] for step in finishing})
         values = _encode(sent, STEP_JSON) | stamp | {"item_id": item["id"], "need": need, "created_at": now}
         columns = ", ".join(values)
         marks = ", ".join("?" for _ in values)
@@ -712,12 +739,18 @@ def _ask_to_finish(
 
 
 def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
-    """The item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken."""
+    """The item with every step it ever had (open, closed, withdrawn), so an agent sees which needs are taken, and
+    the user's messages on it, so a session that closes a task it did not work on can say what the user asked
+    (SPEC CONTROL-19)."""
     item = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (key,)).fetchone())
     if item is None:
         raise NotFound(f"no item with key {key}")
     steps = db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
-    return _with_attachments(conn, [item])[0] | {"steps": steps}
+    messages = db.rows(conn.execute(
+        "SELECT id, step_id, step_ask, text, created_at FROM messages WHERE item_id = ? AND author = 'user' ORDER BY id",
+        (item["id"],),
+    ).fetchall())
+    return _with_attachments(conn, [item])[0] | {"steps": steps, "messages": messages}
 
 
 def patch_item(conn: sqlite3.Connection, item_id: int, fields: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -1536,6 +1569,12 @@ def _apply_held(conn: sqlite3.Connection, change: dict[str, Any]) -> bool:
         else:
             upsert_item(conn, data, change["actor"])
     except (Conflict, Invalid, NotFound, Forbidden) as error:
+        if change["kind"] == "item_put":
+            # Only a server up to 20 Oct held item puts; one with no finish step is a close no one will
+            # hear about (SPEC CONTROL-19), so it is an error to see, not a step that moved on.
+            log.error("%s's close of item %s, held on step %s since %s, is dropped: %s",
+                      change["actor"], data.get("key"), change["step_id"], change["created_at"], error)
+            return False
         log.info("%s's %s on step %s, held while %s was on it, no longer applies: %s",
                  change["actor"], change["kind"], change["step_id"], user_name(), error)
         return False

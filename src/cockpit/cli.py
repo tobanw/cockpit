@@ -104,10 +104,10 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   archived    true | false. Only ${user}'s press sets true; see note.
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
   note        one line: why the work is finished, such as "merged". It goes with "stage": "done" or
-              "archived": true. Only $user closes a task, so such a put leaves the item open and puts
-              a finish step with your note, where $user presses Task done or Close. One exception:
-              "stage": "done" on an item whose PR has merged closes it with no finish step, when no
-              other step is open on it. Otherwise it gets a finish step.
+              "archived": true. Only $user closes a task, so such a put needs an open finish step, which
+              you put first: a step with need complete, where $user presses Task done or Close. The put
+              leaves the item open; without that step it is refused. One exception: "stage": "done" on
+              an item whose PR has merged closes it with no finish step, when no other step is open on it.
 Once $user sets priority, goal_id, blocks or archived on the page, your value for that
 field is ignored. The response lists the fields it left alone in "kept"."""
 
@@ -919,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
         "put", parents=[agent], help="create or update an item by its key; reads JSON on stdin",
         epilog=Template(ITEM_FIELDS).substitute(user=user_name()), formatter_class=raw,
     )
-    item_get = item_commands.add_parser("get", help="one item with all its steps, open and closed, as JSON")
+    item_get = item_commands.add_parser("get", help=f"one item with all its steps, open and closed, and {user_name()}'s messages on it, as JSON")
     item_get.add_argument("key")
 
     step = commands.add_parser("step", help="create, update or close a step")

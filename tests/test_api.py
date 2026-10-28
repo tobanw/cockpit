@@ -459,9 +459,10 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     start_timer(world, step["id"])
+    finish = put_step(world, need="complete", ask="PR 1 merged; nothing left")["step"]
     archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
     asked = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
-    assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
+    assert not asked["archived"] and asked["held"] is None and asked["finish_step"] == finish["id"]
     assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
     assert shown_step(world, step["id"])["user_on_it"]
 
@@ -501,6 +502,7 @@ def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
+    put_step(world, need="complete", ask="PR 1 merged; nothing left")
     start_timer(world, step["id"])
     # Held by a Cockpit that did not check titles yet: it replays as it was accepted.
     archive = {"key": "gh:Keeper-Dating/algo#1", "title": "Scorer refuses IQs that have no confidence", "archived": True, "note": "merged"}
@@ -518,6 +520,26 @@ def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> N
     item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
     assert not item["archived"] and item["title"] == "Scorer refuses IQs that have no confidence"
     assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["review@abc", "complete"]
+
+
+def test_a_held_close_with_no_finish_step_is_dropped_as_an_error(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, 'item_put', 'agent:pr-1', ?, ?)",
+            (step["id"], json.dumps(archive), "2026-10-17T12:00:00Z"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    assert not item["archived"]
+    assert any(record.levelname == "ERROR" and "is dropped" in record.getMessage() for record in caplog.records)
 
 
 def test_handing_off_the_step_user_is_on_applies_what_waited(world: World) -> None:
@@ -1837,7 +1859,9 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
         " VALUES ('item', ?, ?, 'stage done', 'agent:sweep', ?, '')", (other["id"], other["id"], hour_ago),
     )
     put_item(world, key="note:other", title="Other work", summary="still done")
-    # An agent's archive now asks the user instead, and the user's stage done is in All work, not here.
+    # An agent's archive now asks the user on its finish step instead, and the user's stage done is in All work,
+    # not here.
+    put_step(world, need="complete", ask="Answered in Slack; nothing left")
     put_item(world, archived=True, note="answered in Slack")
     users_item = put_item(world, key="note:users", title="Sam's work")
     world.client.patch(f"/api/items/{users_item['id']}", json={"stage": "done"}, headers=world.user())
@@ -2091,3 +2115,12 @@ def test_a_message_that_waited_quotes_the_step_as_user_saw_it(world: World) -> N
     assert "The step asked: Pick A or B\nThe step has changed since; it now asks: Pick C or D" in returned
     assert "no longer hands you the step" in returned and "cockpit step done" not in returned
     assert closed.endswith("The step is done now.")
+
+
+def test_an_item_read_gives_the_user_s_messages_on_it(world: World) -> None:
+    """A session that closes a task it did not work on quotes what the user asked (SPEC CONTROL-19)."""
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    hand_off(world, step["id"])
+    item = agent_client(world).get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}, headers=world.agent()).json()
+    assert [(message["step_id"], message["text"]) for message in item["messages"]] == [(step["id"], "Rebase it")]
