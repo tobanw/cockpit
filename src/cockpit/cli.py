@@ -199,6 +199,9 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
     def step(entry: dict[str, Any]) -> dict[str, Any]:
         kept = {key: value for key, value in entry.items() if key != "item" and not key.endswith("_html")}
         kept["details"] = [{"title": detail["title"], "body": detail["body"]} for detail in entry["details"]]
+        # The command as put, so an agent can send it back unchanged (its explanation's HTML is the page's).
+        if entry["command"]:
+            kept["command"] = {key: value for key, value in entry["command"].items() if not key.endswith("_html")}
         return kept
 
     def session(entry: dict[str, Any]) -> dict[str, Any]:

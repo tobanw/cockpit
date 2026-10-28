@@ -15,7 +15,8 @@ def test_summary_and_lean_json(world: World) -> None:
     agent.put("/api/items", json={"key": "note:a", "title": "A", "stage": "building"}, headers=world.agent())
     step = agent.post(
         "/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick **A**", "body": "*context*",
-                            "details": [{"title": "More", "body": "x"}]},
+                            "details": [{"title": "More", "body": "x"}],
+                            "command": {"run": "true", "cwd": "/tmp", "explain": "Does *nothing*."}},
         headers=world.agent(),
     ).json()["step"]
     world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
@@ -26,6 +27,10 @@ def test_summary_and_lean_json(world: World) -> None:
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued
     assert queued["details"] == [{"title": "More", "body": "x"}]
+    # The command as put, so a put can send it back unchanged (Sol's review of NEXT-40).
+    assert queued["command"] == {"run": "true", "cwd": "/tmp", "explain": "Does *nothing*."}
+    resent = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "command": queued["command"]}, headers=world.agent())
+    assert resent.status_code == 200, resent.text
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 

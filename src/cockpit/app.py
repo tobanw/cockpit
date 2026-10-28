@@ -280,7 +280,8 @@ class AnswerButton(Body):
 # A plain string is an answer that does not close.
 Answer = AnswerText | AnswerButton
 CommandText = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_CHARS)]
-CommandExplain = Annotated[str, StringConstraints(min_length=1, max_length=store.COMMAND_EXPLAIN_CHARS)]
+# Words, not only spaces: an empty explanation would show Run with nothing above it.
+CommandExplain = Annotated[str, StringConstraints(max_length=store.COMMAND_EXPLAIN_CHARS, pattern=r"\S")]
 RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 

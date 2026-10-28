@@ -123,6 +123,28 @@ def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: 
     assert (world.spec_repo / "code.py").is_file()
 
 
+def test_uncommitted_work_that_clashes_with_the_pull_stops_the_edit_without_conflict_markers(world: World, tmp_path: Path) -> None:
+    """Sol's review of CODE-7: the pull succeeds while putting back clashing work with conflict markers."""
+    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
+    worktree = tmp_path / "worktree"
+    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
+    git(worktree, "config", "user.name", "Test")
+    git(worktree, "config", "user.email", "test@example.test")
+    spec_file = worktree / "docs" / "SPEC.md"
+    spec_file.write_text(SPEC_TEXT.replace("The tool does one thing.", "The tool does two things."))
+    git(worktree, "commit", "-q", "-am", "ONE-1 upstream")
+    git(worktree, "push", "-q", "origin", "main")
+    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT.replace("The tool does one thing.", "The tool does three things."))
+
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
+    assert response.status_code == 409 and "kept in git's stash" in response.json()["detail"], response.json()
+    assert "<<<<<<<" not in spec_text(world) and "two things" in spec_text(world)
+    assert "three things" in git(world.spec_repo, "stash", "show", "-p")
+    assert git(world.spec_repo, "diff", "--name-only", "--diff-filter=U") == ""
+    assert subprocess.run(["git", "--git-dir", remote, "log", "--format=%s", "main"], check=True, capture_output=True, text=True).stdout.split("\n")[0] == "ONE-1 upstream"
+
+
 def test_a_spec_edit_waits_for_the_checkout_to_be_on_the_deploy_branch(world: World) -> None:
     git(world.spec_repo, "switch", "-q", "-c", "elsewhere")
     row = block(world, "spec:ONE-2")

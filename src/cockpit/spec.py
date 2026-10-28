@@ -308,6 +308,18 @@ def _pull(doc: Doc) -> None:
     if not ok:
         _git(doc.repo, ["rebase", "--abort"])  # leave the checkout usable; the error is what counts
         raise store.Conflict(f"could not bring {doc.repo} up to date with {doc.branch}: {error}")
+    # The pull succeeds even when uncommitted work it set aside clashes with what came in: git puts it back with
+    # conflict markers, which the edit would then commit and push. Those files go back to the commit, the work
+    # stays in git's stash, and the edit stops.
+    ok, clashed = _git(doc.repo, ["diff", "--name-only", "--diff-filter=U"])
+    if not ok or clashed:
+        files = clashed.split()
+        if files:
+            _git(doc.repo, ["checkout", "HEAD", "--", *files])
+        raise store.Conflict(
+            f"uncommitted work in {doc.repo} clashed with {doc.branch} on GitHub"
+            f" ({', '.join(files) or clashed}); it is kept in git's stash, and nothing was pushed"
+        )
 
 
 def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:
