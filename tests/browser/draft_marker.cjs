@@ -1,9 +1,12 @@
-// A step holding an unsent draft (SPEC NEXT-16, feedback 345): the step shows plainly that words wait in its box.
-// Checks, at phone and desktop width, on a step in Next up and one in the queue:
+// A step holding an unsent draft (SPEC NEXT-16, feedback 345, 346): the step shows plainly that words wait in its box.
+// Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a step in Next up
+// and one in the queue:
 // - no mark while the box is empty;
 // - typing shows "Unsent draft" in the card's head at once, and "Not sent yet" by Send;
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
-// - away from the box, the box has its accent edge;
+// - the whole box holding the draft is a clearly different colour from the card and from an empty box, while
+//   typing and away from it, and its words keep the text colour and weight (feedback 346: no blue text);
+// - an expanded queue row's box holding a draft takes the same colour;
 // - after a reload the mark is there again;
 // - a collapsed queue row whose step holds a draft shows "Draft";
 // - emptying the box takes the mark away;
@@ -69,8 +72,9 @@ async function main() {
     const second = await put("draft-second", "Merge the fix", 90);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const [width, height] of [[390, 844], [1280, 900]]) {
-      const context = await browser.newContext({ viewport: { width, height } });
+    for (const [width, height, scheme] of [[390, 844, "light"], [1280, 900, "light"], [1280, 900, "dark"]]) {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+      const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
@@ -88,10 +92,11 @@ async function main() {
       const mark = card.locator(".step-context .draft-mark");
       const box = card.locator(`textarea[data-key="msg:step:${first}"]`);
 
-      check(`${width} px: no mark while the box is empty`, (await mark.count()) === 1 && await mark.isHidden(), `${await mark.count()} marks`);
+      check(`${at}: no mark while the box is empty`, (await mark.count()) === 1 && await mark.isHidden(), `${await mark.count()} marks`);
+      const empty = await boxLook(box);
       await box.click();
       await page.keyboard.type("A call per pair would be 2 M calls");
-      check(`${width} px: typing shows Unsent draft in the head at once`,
+      check(`${at}: typing shows Unsent draft in the head at once`,
         await mark.isVisible() && (await mark.textContent()).includes("Unsent draft"), "hidden");
       // The "Next up" label is the head's ::before, leading the item's line: the room from the head's left edge
       // to the line's first part, as tall as that part.
@@ -102,7 +107,7 @@ async function main() {
         const own = el.getBoundingClientRect();
         return own.right <= box.left || own.left >= first.left || own.bottom <= first.top || own.top >= first.bottom;
       });
-      check(`${width} px: the mark stays clear of the Next up label`, await clearOfLabel(), "overlaps it");
+      check(`${at}: the mark stays clear of the Next up label`, await clearOfLabel(), "overlaps it");
       // A crowded head: Updated and a running timer beside the draft (the page's own state, drawn once).
       await page.evaluate((id) => {
         const step = ui.state.queue.find((one) => one.id === id);
@@ -118,21 +123,27 @@ async function main() {
           .filter((rect) => rect.width && own.left < rect.right && rect.left < own.right && own.top < rect.bottom && rect.top < own.bottom);
         return { overlaps: others.length, inside: own.left >= card.left && own.right <= card.right };
       });
-      check(`${width} px: beside Updated and a running timer the mark overlaps nothing and stays in the card`,
+      check(`${at}: beside Updated and a running timer the mark overlaps nothing and stays in the card`,
         crowded.overlaps === 0 && crowded.inside && await clearOfLabel(), JSON.stringify(crowded));
       const note = card.locator(".composer .unsent-note");
-      check(`${width} px: Not sent yet shows by Send`, await note.isVisible() && (await note.textContent()).includes("Not sent yet"), "hidden");
+      check(`${at}: Not sent yet shows by Send`, await note.isVisible() && (await note.textContent()).includes("Not sent yet"), "hidden");
+      // The whole box takes its own colour while typing and away from it; its words keep the text's look.
+      const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;
+      const marked = (look) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25;
+      const typing = await boxLook(box);
+      check(`${at}: while typing, the whole box is a clearly different colour and its words keep the text colour`,
+        marked(typing), JSON.stringify({ empty, typing }));
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
-      const edge = await card.locator(".composer").evaluate((el) => getComputedStyle(el).boxShadow);
-      check(`${width} px: away from the box, the box has its accent edge`, / 3px 0px 0px 0px inset/.test(edge), edge);
+      const away = await boxLook(box);
+      check(`${at}: away from the box, it keeps that colour`, marked(away), JSON.stringify({ empty, away }));
       await sleep(300);
-      const shot = path.join(work, `draft-marker-${width}.png`);
+      const shot = path.join(work, `draft-marker-${width}-${scheme}.png`);
       await card.screenshot({ path: shot, timeout: 30e3 });
       console.error(`  screenshot: ${shot}`);
 
       await page.reload();
       await card.waitFor({ timeout: 30e3 });
-      check(`${width} px: after a reload the mark is there again`, await waitFor(() => mark.isVisible(), Boolean), "hidden");
+      check(`${at}: after a reload the mark is there again`, await waitFor(() => mark.isVisible(), Boolean), "hidden");
 
       const row = page.locator(`.step-row[data-step="${second}"]`).first();
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
@@ -141,16 +152,22 @@ async function main() {
       await page.keyboard.type("Later");
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
       const rowMark = row.locator(".row-line1 .draft-mark");
-      check(`${width} px: a collapsed queue row holding a draft shows Draft`,
+      check(`${at}: a collapsed queue row holding a draft shows Draft`,
         await waitFor(() => rowMark.isVisible(), Boolean) && (await rowMark.textContent()).includes("Draft"), "hidden");
+      await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
+      const rowLook = await boxLook(rowBox);
+      check(`${at}: an open queue row's box holding a draft takes the same colour`,
+        plain(rowLook) && distance(rowLook.bg, away.bg) < 2, JSON.stringify({ rowLook, away }));
+      await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
 
       await uncover();
       await box.click();
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Delete");
-      check(`${width} px: emptying the box takes the mark and the box's edge away`,
-        await mark.isHidden() && (await card.locator(".composer.unsent").count()) === 0, "still shown");
-      check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
+      check(`${at}: emptying the box takes the mark and the box's colour away`,
+        await mark.isHidden() && (await card.locator(".composer.drafted").count()) === 0
+          && plain(await boxLook(box)) && distance((await boxLook(box)).bg, empty.bg) < 2, "still shown");
+      check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
   } finally {
@@ -160,6 +177,47 @@ async function main() {
   const failedChecks = results.filter((result) => !result.ok);
   console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
   process.exitCode = failedChecks.length ? 1 : 0;
+}
+
+// A reply box's look once it is on the page, or null if it does not settle within 5 s: the fill the eye sees in
+// its box and in the card under it (every fill beneath painted first, so a transparent box shows what is under
+// it), and the colour and weight of the words as drawn (the editor's lines, and the text box itself when it
+// shows). Colours are sRGB from a canvas, so that any CSS colour compares.
+function boxLook(area) {
+  return waitFor(() => area.evaluate((el) => {
+    const box = el.isConnected && el.closest(".composer");
+    if (!box) return null;
+    const paint = document.createElement("canvas").getContext("2d");
+    const over = (colours) => {
+      paint.fillStyle = "#fff";
+      paint.fillRect(0, 0, 1, 1);
+      for (const colour of colours) {
+        paint.fillStyle = colour;
+        paint.fillRect(0, 0, 1, 1);
+      }
+      return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const seen = (node) => {
+      const fills = [];
+      for (let at = node; at; at = at.parentElement) fills.unshift(getComputedStyle(at).backgroundColor);
+      return over(fills);
+    };
+    const drawn = [...box.querySelectorAll(".cm-line"), el].filter((node) => node.getBoundingClientRect().width > 0)
+      .map((node) => getComputedStyle(node));
+    if (!drawn.length || !drawn[0].fontWeight) return null;
+    return {
+      bg: seen(box),
+      card: seen(box.closest(".card, .step-row")),
+      text: over([drawn[0].color]),
+      weight: drawn[0].fontWeight,
+      same: drawn.every((style) => style.color === drawn[0].color && style.fontWeight === drawn[0].fontWeight),
+    };
+  }), Boolean);
+}
+
+// How far apart two sRGB colours are, 0 to 441.
+function distance(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
 // The value `read` gives once `ok` holds it, or its last value after `ms` (5 s unless given).

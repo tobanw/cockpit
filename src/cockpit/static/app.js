@@ -2991,8 +2991,8 @@ function composer(key, { session, context, project, step, handOff }) {
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
-  // `unsent`: the box holds words not sent (feedback 345); other boxes styled as composers stay `filled` while open.
-  const box = h("div", { class: `composer${area.value.trim() ? " filled unsent" : ""}` });
+  // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
+  const box = h("div", { class: `composer${area.value.trim() ? " filled drafted" : ""}` });
   const where = () => {
     const picked = select.value;
     return picked.startsWith("session:")
@@ -3012,7 +3012,7 @@ function composer(key, { session, context, project, step, handOff }) {
     saveDrafts();
     const filled = Boolean(area.value.trim());
     box.classList.toggle("filled", filled);
-    box.classList.toggle("unsent", filled);
+    box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
     if (askButton) askButton.disabled = !filled;
   });
