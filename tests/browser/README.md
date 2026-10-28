@@ -245,15 +245,15 @@ It prints one line per check and exits 0 when all passed. A run takes about half
 
 ## An unsent draft is marked
 
-`draft_marker.cjs` checks the marks for a step holding words the user did not send (SPEC NEXT-16, feedback
-345, 346) against `serve_preview.py`, at phone and desktop width in the light theme and at desktop width in the
-dark. With the box empty no mark shows. Typing in Next up's reply box shows "Unsent draft" in the card's head at
-once, clear of the Next up label, and "Not sent yet" by Send. Beside Updated and a running timer the mark
-overlaps nothing and stays in the card. While typing and away from the box, the whole box is a clearly different
-colour from the card and from an empty box, and its words keep the text colour and weight. After a reload the
-mark is there again. A collapsed queue row whose step holds a draft shows "Draft", and opened, its box takes the
-same colour. Emptying the box takes the mark and the colour away. It saves a screenshot of the Next up card per
-run.
+`draft_marker.cjs` checks the marks for a step holding words the user did not send (SPEC NEXT-39, feedback
+345, 346, 349) against `serve_preview.py`, at phone and desktop width in the light theme and at desktop width in
+the dark. With the box empty no mark and no corner show. Typing in Next up's reply box shows "Unsent draft" in
+the card's head at once, clear of the Next up label, and "Not sent yet" by Send. Beside Updated and a running
+timer the mark overlaps nothing and stays in the card. While typing and away from the box, the whole box is blue,
+clearly unlike the card and an empty box, with a small blue triangle in its top right corner that covers none of
+its controls, and its words keep the text colour and weight. After a reload the mark is there again. A collapsed
+queue row whose step holds a draft shows "Draft", and opened, its box is marked the same. Emptying the box takes
+the mark, the colour and the corner away. It saves a screenshot of the Next up card per run.
 
 ```
 node tests/browser/draft_marker.cjs

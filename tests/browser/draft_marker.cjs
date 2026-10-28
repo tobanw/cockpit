@@ -1,15 +1,16 @@
-// A step holding an unsent draft (SPEC NEXT-16, feedback 345, 346): the step shows plainly that words wait in its box.
-// Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a step in Next up
-// and one in the queue:
-// - no mark while the box is empty;
+// A step holding an unsent draft (SPEC NEXT-39, feedback 345, 346, 349): the step shows plainly that words wait in
+// its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a step in
+// Next up and one in the queue:
+// - no mark and no corner while the box is empty;
 // - typing shows "Unsent draft" in the card's head at once, and "Not sent yet" by Send;
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
-// - the whole box holding the draft is a clearly different colour from the card and from an empty box, while
-//   typing and away from it, and its words keep the text colour and weight (feedback 346: no blue text);
-// - an expanded queue row's box holding a draft takes the same colour;
+// - the whole box holding the draft is blue, clearly unlike the card and an empty box, with a small blue triangle
+//   in its top right corner that covers none of its controls, while typing and away from it; its words keep the
+//   text colour and weight (feedback 346: no blue text);
+// - an expanded queue row's box holding a draft is marked the same;
 // - after a reload the mark is there again;
 // - a collapsed queue row whose step holds a draft shows "Draft";
-// - emptying the box takes the mark away;
+// - emptying the box takes the mark, the colour and the corner away;
 // - no page errors.
 // Saves a screenshot of the Next up card per width in the work dir.
 //
@@ -127,15 +128,20 @@ async function main() {
         crowded.overlaps === 0 && crowded.inside && await clearOfLabel(), JSON.stringify(crowded));
       const note = card.locator(".composer .unsent-note");
       check(`${at}: Not sent yet shows by Send`, await note.isVisible() && (await note.textContent()).includes("Not sent yet"), "hidden");
-      // The whole box takes its own colour while typing and away from it; its words keep the text's look.
+      // The whole box is marked blue while typing and away from it: a blue fill clearly unlike the card's and an
+      // empty box's, and the blue corner. Its words keep the text's look (feedback 346, 349).
       const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;
-      const marked = (look) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25;
+      const marked = (look, paint) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25
+        && look.bg[2] - look.bg[0] >= 20 && blueCorner(look.corner, paint, look.bg);
+      check(`${at}: an empty box has no corner mark`, empty.corner === null, JSON.stringify(empty));
       const typing = await boxLook(box);
-      check(`${at}: while typing, the whole box is a clearly different colour and its words keep the text colour`,
-        marked(typing), JSON.stringify({ empty, typing }));
+      const typingPaint = await cornerPaint(page, box);
+      check(`${at}: while typing, the box is blue with a blue corner at its top right, and its words keep the text colour`,
+        marked(typing, typingPaint), JSON.stringify({ empty, typing, typingPaint }));
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       const away = await boxLook(box);
-      check(`${at}: away from the box, it keeps that colour`, marked(away), JSON.stringify({ empty, away }));
+      const awayPaint = await cornerPaint(page, box);
+      check(`${at}: away from the box, it stays marked`, marked(away, awayPaint), JSON.stringify({ empty, away, awayPaint }));
       await sleep(300);
       const shot = path.join(work, `draft-marker-${width}-${scheme}.png`);
       await card.screenshot({ path: shot, timeout: 30e3 });
@@ -156,17 +162,20 @@ async function main() {
         await waitFor(() => rowMark.isVisible(), Boolean) && (await rowMark.textContent()).includes("Draft"), "hidden");
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
       const rowLook = await boxLook(rowBox);
-      check(`${at}: an open queue row's box holding a draft takes the same colour`,
-        plain(rowLook) && distance(rowLook.bg, away.bg) < 2, JSON.stringify({ rowLook, away }));
+      const rowPaint = rowLook && await cornerPaint(page, rowBox);
+      check(`${at}: an open queue row's box holding a draft is marked the same`,
+        plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && blueCorner(rowLook.corner, rowPaint, rowLook.bg),
+        JSON.stringify({ rowLook, rowPaint, away }));
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
 
       await uncover();
       await box.click();
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Delete");
-      check(`${at}: emptying the box takes the mark and the box's colour away`,
+      const emptied = await boxLook(box);
+      check(`${at}: emptying the box takes the mark, the box's colour and its corner away`,
         await mark.isHidden() && (await card.locator(".composer.drafted").count()) === 0
-          && plain(await boxLook(box)) && distance((await boxLook(box)).bg, empty.bg) < 2, "still shown");
+          && plain(emptied) && distance(emptied.bg, empty.bg) < 2 && emptied.corner === null, JSON.stringify(emptied));
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -205,14 +214,57 @@ function boxLook(area) {
     const drawn = [...box.querySelectorAll(".cm-line"), el].filter((node) => node.getBoundingClientRect().width > 0)
       .map((node) => getComputedStyle(node));
     if (!drawn.length || !drawn[0].fontWeight) return null;
+    // The corner mark (the box's ::after): its colour, size, and whether it sits in the box's top right corner
+    // clear of the box's controls (the target, the comments above, the foot's keys).
+    const after = getComputedStyle(box, "::after");
+    const frame = box.getBoundingClientRect();
+    const size = parseFloat(after.width) || 0;
+    const spot = { left: frame.right - size, right: frame.right, top: frame.top, bottom: frame.top + size };
+    const controls = [...box.querySelectorAll(".composer-target > *, .composer-foot > *, .pending-comments")]
+      .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0);
+    const covers = controls.filter((rect) => rect.left < spot.right && spot.left < rect.right && rect.top < spot.bottom && spot.top < rect.bottom);
     return {
       bg: seen(box),
       card: seen(box.closest(".card, .step-row")),
       text: over([drawn[0].color]),
       weight: drawn[0].fontWeight,
       same: drawn.every((style) => style.color === drawn[0].color && style.fontWeight === drawn[0].fontWeight),
+      corner: after.content !== "none" && after.position === "absolute" ? {
+        colour: over([after.backgroundColor]),
+        size,
+        atCorner: after.top === "0px" && after.right === "0px",
+        covers: covers.length,
+      } : null,
     };
   }), Boolean);
+}
+
+// A corner mark that shows: blue, at least 10 px, in the box's top right corner, covering none of its controls,
+// and painted there: the screen 3 px in from the corner is blue and unlike the box's fill (`paint`, from cornerPaint).
+function blueCorner(corner, paint, fill) {
+  return Boolean(corner) && corner.colour[2] - corner.colour[0] >= 60 && corner.size >= 10 && corner.atCorner && corner.covers === 0
+    && paint[2] - paint[0] >= 60 && distance(paint, fill) >= 60;
+}
+
+// The colour on screen 3 px in from the top right corner of the box holding `area`, from a screenshot, so a
+// corner hidden by opacity, clipping or overflow reads as the fill under it. The box's top is scrolled into view
+// first, as a screenshot holds only what the window shows.
+async function cornerPaint(page, area) {
+  const frame = await area.evaluate((el) => {
+    const box = el.closest(".composer");
+    box.scrollIntoView({ block: "center" });
+    const rect = box.getBoundingClientRect();
+    return { x: rect.right, y: rect.top };
+  });
+  const shot = await page.screenshot({ clip: { x: frame.x - 4, y: frame.y + 2, width: 1, height: 1 }, scale: "css" });
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const paint = document.createElement("canvas").getContext("2d");
+    paint.drawImage(image, 0, 0);
+    return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  }, shot.toString("base64"));
 }
 
 // How far apart two sRGB colours are, 0 to 441.
