@@ -602,8 +602,10 @@ def _edit_outcome(result: dict[str, Any]) -> str:
     if not result["changed"]:
         return f"nothing changed; version {result['version']}"
     if not result["committed"]:
-        raise CockpitError(f"the spec is saved (version {result['version']}) but the commit failed: {result['commit_error']}")
-    return f"saved and committed; version {result['version']}"
+        raise CockpitError(
+            f"the spec is saved (version {result['version']}) but not committed and pushed: {result['commit_error']}"
+        )
+    return f"saved, committed and pushed to the deploy branch; version {result['version']}"
 
 
 def spec_command(args: argparse.Namespace) -> str:
