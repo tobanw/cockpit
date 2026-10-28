@@ -1,13 +1,16 @@
 """Markdown files the user reads and edits block by block: the living spec and the user's skills.
 
-The spec is docs/SPEC.md in Cockpit's repo. Each skill is a SKILL.md in the
-checkout every session loads the user's skills from, on its sync branch.
+The spec is docs/SPEC.md in Cockpit's repo, on the branch Cockpit deploys. Each
+skill is a SKILL.md in the checkout every session loads the user's skills from, on
+its sync branch.
 
 The server is the one writer that both the page and every session can reach, so
 edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
-own; a skill's edit is also pushed, as the manage-skills skill does. The user's
+own and pushed, as the manage-skills skill does for skills. A spec edit that stayed
+unpushed left Cockpit's checkout out of step with GitHub after each code push from a
+worktree, so `cockpit deploy` would have installed older code (SPEC CODE-7). The user's
 edit of a requirement row replaces its "Last change" cell, which holds only the
 latest change (the repo's history holds the earlier ones); agents write that cell
 themselves, as the spec's rules ask.
@@ -56,12 +59,13 @@ class Doc:
     name: str
     # Starts the commit message.
     subject: str
-    # A skill's branch: an edit pulls it first and pushes its commit to it. None: commit only.
+    # The branch an edit pulls first and pushes its commit to. None: commit only.
     branch: str | None
 
 
-def spec_doc(repo: Path) -> Doc:
-    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", None)
+def spec_doc(repo: Path, branch: str) -> Doc:
+    """The spec, synced on `branch`, the one Cockpit deploys; "" (deploy turned off) commits only."""
+    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", branch or None)
 
 
 def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
@@ -288,7 +292,7 @@ def _changed_words(before: list[dict[str, Any]], after: list[dict[str, Any]]) ->
 
 
 def _sync(doc: Doc) -> None:
-    """A skill's checkout must be on its branch, and is brought up to date with it before an edit."""
+    """The checkout must be on the doc's branch, and is brought up to date with it before an edit."""
     if doc.branch is None:
         return
     ok, branch = _git(doc.repo, ["rev-parse", "--abbrev-ref", "HEAD"])
@@ -318,7 +322,7 @@ def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:
 
 
 def _commit(doc: Doc, message: str) -> str | None:
-    """Commit the file alone, and push a skill's commit to its branch; returns what failed, or None.
+    """Commit the file alone, and push the commit to the doc's branch; returns what failed, or None.
 
     Uncommitted changes an agent left in that file go into the same commit.
     """

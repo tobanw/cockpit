@@ -150,6 +150,8 @@ def main(work: Path) -> None:
         sweep_cwd=work,
         sweep_prompt="run a sweep",
         spec_repo=ROOT,
+        # Commit only: this fixture's spec is the real checkout, which must not be pushed.
+        spec_branch="",
         skills_repo=work / "skills-repo",
         skills_folder="user-skills/user",
         skills_branch="user/skills-sync",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -94,6 +95,40 @@ def test_user_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
     assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Sam on Cockpit", spec.cells(edited)[6])
     assert text.count("Sam edited") == 0  # no change log: git keeps the history
     assert commits(world)[0] == "Spec: Sam edited ONE-1 on Cockpit"
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: World, tmp_path: Path) -> None:
+    """CODE-7: a code push from a worktree no longer leaves the deploy checkout behind and ahead of the remote."""
+    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
+    worktree = tmp_path / "worktree"
+    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
+    git(worktree, "config", "user.name", "Test")
+    git(worktree, "config", "user.email", "test@example.test")
+    (worktree / "code.py").write_text("print('new')\n")
+    git(worktree, "add", "code.py")
+    git(worktree, "commit", "-q", "-m", "Code from a worktree")
+    git(worktree, "push", "-q", "origin", "main")
+
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
+    assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+    assert commits(world)[:2] == ["Spec: Sam edited ONE-2 on Cockpit", "Code from a worktree"]
+    # The checkout and the remote hold the same commits: nothing ahead, nothing behind.
+    git(world.spec_repo, "fetch", "-q", "origin")
+    assert git(world.spec_repo, "rev-list", "--left-right", "--count", "HEAD...origin/main").split() == ["0", "0"]
+    assert (world.spec_repo / "code.py").is_file()
+
+
+def test_a_spec_edit_waits_for_the_checkout_to_be_on_the_deploy_branch(world: World) -> None:
+    git(world.spec_repo, "switch", "-q", "-c", "elsewhere")
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
+    assert response.status_code == 409 and "is on elsewhere, not main" in response.json()["detail"]
+    assert spec_text(world) == SPEC_TEXT
 
 
 def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:

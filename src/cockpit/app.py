@@ -141,6 +141,8 @@ class Settings:
     sweep_cwd: Path
     sweep_prompt: str
     spec_repo: Path
+    # The branch of spec_repo a spec edit pulls first and pushes to: the deploy branch; "" commits only.
+    spec_branch: str
     # The checkout of the user's skills the skills page edits: a folder each in skills_folder, on skills_branch.
     skills_repo: Path
     skills_folder: str
@@ -1842,16 +1844,16 @@ def create_app(
 
     @app.get("/api/spec")
     def get_spec(conn: Conn) -> dict[str, Any]:
-        return doc_view(spec.spec_doc(settings.spec_repo), conn)
+        return doc_view(spec.spec_doc(settings.spec_repo, settings.spec_branch), conn)
 
     @app.post("/api/spec/part")
     def edit_spec_part(body: SpecPart, request: Request) -> dict[str, Any]:
-        doc = spec.spec_doc(settings.spec_repo)
+        doc = spec.spec_doc(settings.spec_repo, settings.spec_branch)
         return spec.edit_part(doc, body.old, body.new, request.state.actor, datetime.now(UTC))
 
     @app.put("/api/spec")
     def edit_spec(body: SpecWhole, request: Request) -> dict[str, Any]:
-        doc = spec.spec_doc(settings.spec_repo)
+        doc = spec.spec_doc(settings.spec_repo, settings.spec_branch)
         return spec.edit_all(doc, body.version, body.text, request.state.actor)
 
     # The user's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.

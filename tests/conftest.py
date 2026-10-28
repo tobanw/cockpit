@@ -193,12 +193,17 @@ def world(tmp_path: Path) -> World:
     spec_repo = tmp_path / "spec-repo"
     (spec_repo / "docs").mkdir(parents=True)
     (spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
+    # The spec's checkout on the deploy branch, which spec edits push to a bare remote (SPEC CODE-7).
+    spec_remote = tmp_path / "spec-remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(spec_remote)], check=True, capture_output=True)
     for command in (
-        ["init", "-q"],
+        ["init", "-q", "-b", "main"],
         ["config", "user.name", "Test"],
         ["config", "user.email", "test@example.test"],
         ["add", "docs/SPEC.md"],
         ["commit", "-q", "-m", "spec"],
+        ["remote", "add", "origin", str(spec_remote)],
+        ["push", "-q", "-u", "origin", "main"],
     ):
         subprocess.run(["git", "-C", str(spec_repo), *command], check=True, capture_output=True)
     claude_settings = tmp_path / "claude" / "settings.json"
@@ -220,6 +225,7 @@ def world(tmp_path: Path) -> World:
         sweep_cwd=tmp_path,
         sweep_prompt="run a sweep",
         spec_repo=spec_repo,
+        spec_branch="main",
         # Created by the skills tests that need it (test_skills.py).
         skills_repo=tmp_path / "skills-repo",
         skills_folder="user-skills/sam",

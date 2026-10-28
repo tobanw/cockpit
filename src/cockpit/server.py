@@ -489,6 +489,7 @@ def main() -> None:
         sweep_cwd=setup.checkouts,
         sweep_prompt=config.SWEEP_PROMPT,
         spec_repo=setup.spec_repo,
+        spec_branch=setup.deploy_branch,
         skills_repo=setup.skills_repo,
         skills_folder=setup.skills_folder,
         skills_branch=setup.skills_branch,
