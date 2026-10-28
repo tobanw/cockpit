@@ -28,7 +28,7 @@ BRIEFING_HOUR = 7
 # The first briefing's window; each later one starts where the one before ended.
 BRIEFING_HOURS = 24
 RETRY_MINUTES = 60
-SESSION_NAME = "Cockpit briefing"
+SESSION_NAME = store.BRIEFING_SESSION_NAME
 BODY_LIMIT = 20000
 # The page lists this many earlier briefings.
 LISTED = 30

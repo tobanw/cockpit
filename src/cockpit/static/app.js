@@ -6787,7 +6787,7 @@ function renderWork(state) {
   }
   const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
   const looseGroup = loose.length > 0 && disclosure("ball:loose", "group loose", [LOOSE_NAME, count(loose.length)],
-    [h("p", { class: "note group-caption", text: "Sessions of the last day on no open item: sessions of tasks that are done or closed, named by their task, then the sweep, quick questions and work not on Cockpit yet." }),
+    [h("p", { class: "note group-caption", text: "Sessions of the last day that no open item lists: Cockpit's own sweep and briefing, sessions of finished tasks, named by their task, and sessions started outside the list of work. Each says who started it and what is left to do." }),
       h("div", { class: "list" }, (cut ? loose.slice(0, SESSIONS_TOP) : loose).map(row),
         loose.length > SESSIONS_TOP && h("div", { class: "more-row" },
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
@@ -7833,8 +7833,8 @@ function storedChoice(key, choices, fallback) {
   return Object.hasOwn(choices, value) ? value : fallback;
 }
 
-// The sessions of the last day that no open item lists: the sweep, quick questions, work not on Cockpit yet. Each
-// has a row of its own in the list; every other session shows in its item's row.
+// The sessions of the last day that no open item lists: Cockpit's own sweep and briefing, sessions of finished tasks,
+// and work not on Cockpit. Each has a row of its own in the list; every other session shows in its item's row.
 function looseSessions(state) {
   return state.sessions.filter((session) => !listingItem(state, session.session_id));
 }
@@ -7978,6 +7978,28 @@ function sessionSpend(session) {
   return session.spend && h("a", { class: "side-spend", href: "/usage", title: spendWords(session.spend) }, spendShown(session.spend));
 }
 
+// Where a session on no item came from and what is left to do with it, in one line, so the user sees whether to
+// close it or give it an item (feedback 337): Cockpit's own sweep and briefing need no item made for them; a session
+// waiting on a dialog or request is answered under Blocked and waiting; a stopped session needs no closing; a running
+// background Claude session Cockpit stops once idle (delivery.idle_stop_after); and one that asks the user something
+// gets an item and a step by itself (questions.asks).
+function sessionOrigin(session, ended) {
+  if (session.is_sweep) return "Cockpit's own session: it ranks and checks your steps. You need not make an item for it.";
+  if (session.is_briefing) return "Cockpit's own session: it writes your morning briefing. You need not make an item for it.";
+  const start = session.started;
+  const day = start && dayWords(new Date(start.created_at));
+  const by = !start ? "Started outside Cockpit"
+    : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
+      + (day === "today" ? " today" : ` on ${day}`);
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it under Blocked and waiting.`;
+  if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
+  if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
+  // Cockpit stops only a background session (one with a job file) once it is idle.
+  const left = session.job_state ? "Still running; Cockpit stops it after an hour idle, or 15 minutes when memory is low."
+    : "Still running in its terminal.";
+  return `${by}. ${left}${ended ? "" : " If it asks you something, it gets an item and a step."}`;
+}
+
 // A session no item lists (VIEW-3), as a row of the list like an item's: its name, what it does now, its marks,
 // Claude use, state and age; a press opens a composer to it. A session with a card under Blocked and waiting
 // shows its dialog there, not twice.
@@ -7986,19 +8008,23 @@ function sessionRow(session, state) {
   const open = ui.expanded.has(key) && !ui.heldKeys.has(key);
   const carded = state.waiting_sessions.some((one) => one.session_id === session.session_id);
   const detail = !carded && (session.needs || session.detail);
-  // A session whose task is done or closed goes by the task's title, marked so (feedback 336), and its own name
-  // shows on hover.
-  const ended = endedItem(state, session.session_id);
+  // Cockpit's own sweep and briefing go by what they are. A session whose task is done or closed goes by the task's
+  // title, marked so (feedback 336). Either way the session's own name shows on hover.
+  const own = session.is_sweep ? "Cockpit sweep" : session.is_briefing ? "Cockpit briefing" : null;
+  const ended = !own && endedItem(state, session.session_id);
   const name = sessionLabel(session, session.cwd);
+  const title = own || (ended && ended.title);
+  const origin = sessionOrigin(session, ended);
   const head = h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
     h("div", { class: "row-main" },
       h("div", { class: "row-line1" },
-        opens(h("span", { class: "row-title", title: ended ? `Session: ${name}` : session.name ? null : `Session ${session.session_id}`,
-          text: ended ? ended.title : name }), key),
+        opens(h("span", { class: "row-title", title: title ? `Session: ${name}` : session.name ? null : `Session ${session.session_id}`,
+          text: title || name }), key),
         sessionMarks(session)),
-      (ended || detail) && h("div", { class: "row-line2" },
+      h("div", { class: "row-line2" },
         ended && h("span", { class: "chip ended-chip", text: ended.archived ? "Task closed" : "Task done" }),
-        detail && h("span", { class: "row-sub", title: detail, text: detail }))),
+        h("span", { class: "row-sub session-origin", title: origin, text: origin })),
+      detail && h("div", { class: "row-line2" }, h("span", { class: "row-sub", title: detail, text: detail }))),
     h("div", { class: "row-side" },
       sessionSpend(session),
       h("span", { class: "dots" }, stateDot(sessionState(session), sessionDotWords(session))),

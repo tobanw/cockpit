@@ -6,8 +6,10 @@ finish it. Add more puts the rest on the same item: its text and its session get
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from cockpit import db, store
-from tests.conftest import SESSION_A, World
+from tests.conftest import SESSION_A, SESSION_B, World, make_session
 from tests.test_api import add_item, agent_client, put_item, run_sql
 from tests.test_delivery import message
 
@@ -89,3 +91,29 @@ def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) ->
     listed = world.client.get("/api/state", headers=world.user()).json()["ended_items"]
     assert sorted((entry["id"], entry["title"], entry["archived"]) for entry in listed) == [
         (closed["id"], "Run the reranker test", 1), (done["id"], "Renew the passport", 0)]
+
+
+def test_a_finished_session_leaves_the_list_and_each_listed_one_says_who_started_it(world: World) -> None:
+    """The user, on Sessions on no item (feedback 337): "where are they from should we close them? should we create
+    an item for them?". A session Cockpit took off `claude agents` is finished, though its transcript last showed it
+    blocked; each listed session carries the message it started with, and the sweep and briefing are marked."""
+    removed = replace(make_session(SESSION_B, pid=None), removed_at="2026-10-27T16:13:57Z")
+    world.cache.sessions = [make_session(SESSION_A, pid=None), removed]
+    item = add_item(world, "Run the reranker test")
+    conn = db.connect(world.db_path)
+    try:
+        target = {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": str(world.checkout)}
+        started = store.create_message(conn, "user", "Run the reranker test", target, world.checkout.parent)
+    finally:
+        conn.close()
+    run_sql(world, "UPDATE messages SET session_id = ?, via = 'new' WHERE id = ?", (SESSION_A, started["id"]))
+    listed = world.client.get("/api/state", headers=world.user()).json()["sessions"]
+    assert [session["session_id"] for session in listed] == [SESSION_A]
+    assert {key: listed[0]["started"][key] for key in ("author", "item_id")} == {"author": "user", "item_id": item["id"]}
+    assert (listed[0]["is_sweep"], listed[0]["is_briefing"]) == (False, False)
+    run_sql(world, "UPDATE messages SET author = 'cockpit', new_name = ? WHERE id = ?",
+            (store.BRIEFING_SESSION_NAME, started["id"]))
+    listed = world.client.get("/api/state", headers=world.user()).json()["sessions"]
+    assert (listed[0]["is_sweep"], listed[0]["is_briefing"]) == (False, True)
+    run_sql(world, "UPDATE messages SET new_name = ? WHERE id = ?", (store.SWEEP_SESSION_NAME, started["id"]))
+    assert world.client.get("/api/state", headers=world.user()).json()["sessions"][0]["is_sweep"] is True

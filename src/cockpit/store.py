@@ -72,6 +72,7 @@ NEW_SESSION_NAME_CHARS = 60
 SWEEP_SESSION_NAME = "Cockpit sweep"
 # Sweep sessions from before the rename from Desk keep their old name.
 SWEEP_SESSION_NAMES = frozenset({SWEEP_SESSION_NAME, "Desk sweep"})
+BRIEFING_SESSION_NAME = "Cockpit briefing"
 
 # Item fields that are the user's judgement. Once the user sets one on the page, agent
 # upserts leave it alone and report it in `kept`. Stage, summary and the rest
@@ -2594,6 +2595,20 @@ def end_archive(conn: sqlite3.Connection, archive_id: int, failure: str) -> None
         )
 
 
+def session_starts(conn: sqlite3.Connection, session_ids: set[str]) -> dict[str, dict[str, Any]]:
+    """The message each session started with, by session id: its author, the name it gave the session, its item
+    and when it was written. A session started outside Cockpit has none."""
+    marks = ",".join("?" * len(session_ids))
+    return {
+        start["session_id"]: start
+        for start in db.rows(conn.execute(
+            "SELECT session_id, author, new_name, item_id, created_at FROM messages WHERE id IN"
+            f" (SELECT MIN(id) FROM messages WHERE new_cwd IS NOT NULL AND session_id IN ({marks}) GROUP BY session_id)",
+            sorted(session_ids),
+        ).fetchall())
+    }
+
+
 def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[str, Any]]:
     """Each session's latest archive that still holds, by session id. `state` is archiving (Cockpit's
     message waits, or the session's turn on it runs), archived (stopped; Sessions leaves it out) or failed
@@ -3724,10 +3739,12 @@ def page_state(
     listed_sessions = [
         session
         for session in sorted(sessions, key=lambda session: session.updated_at, reverse=True)
-        if (session.alive or session.state == "blocked" or session.updated_at >= recent_since)
+        # A session Cockpit took off `claude agents` is finished, whatever state its transcript last showed.
+        if (session.alive or (session.state == "blocked" and not session.removed_at) or session.updated_at >= recent_since)
         and archives.get(session.session_id, {}).get("state") != "archived"
     ]
     listed_session_ids = {session.session_id for session in listed_sessions}
+    starts = session_starts(conn, listed_session_ids)
     # A snoozed result to read keeps its item from stalling only when nothing else holds it (VIEW-2): an item
     # handed to an agent, or waiting on one, still stalls when that agent stops.
     agent_held = handed_items | {
@@ -3805,7 +3822,12 @@ def page_state(
         "sessions": [
             as_dict(session)
             | {
-                "is_sweep": session.name in SWEEP_SESSION_NAMES,
+                "is_sweep": session.name in SWEEP_SESSION_NAMES
+                or starts.get(session.session_id, {}).get("new_name") in SWEEP_SESSION_NAMES,
+                "is_briefing": starts.get(session.session_id, {}).get("new_name") == BRIEFING_SESSION_NAME,
+                # Who started it and when, from the message Cockpit started it with; None for a session started
+                # in a terminal, so a session on no item says where it came from (SPEC VIEW-3).
+                "started": starts.get(session.session_id),
                 "last_agent_message_at": last_send_by_session.get(session.session_id),
                 "archive": archives.get(session.session_id),
                 # Why the sweeper cannot close it now; None when it can (SPEC SESSION-13).

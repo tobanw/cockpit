@@ -1,4 +1,4 @@
-// Add more (SPEC CONTROL-18; to-do 330, feedback 336). On 27 Oct the user sent an Add before they finished writing
+// Add more (SPEC CONTROL-18; to-do 330, feedbacks 336 and 337). On 27 Oct the user sent an Add before they finished writing
 // and could not find the item again. Checks, on the main page at 1280 and 390 px:
 // - the notice after Add names the item and offers Open and Add more;
 // - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
@@ -107,8 +107,12 @@ async function main() {
       // The copy's fake sessions belong to no ended task, so the page gets one more: the session of a done task.
       const ended = await page.evaluate(() => {
         const done = ui.state.items.find((one) => one.ball === "done" && one.sessions.length);
+        const base = { ...ui.state.sessions[0], alive: false, pid: null, is_sweep: false, is_briefing: false, started: null };
         ui.state = { ...ui.state, sessions: [...ui.state.sessions,
-          { ...ui.state.sessions[0], session_id: done.sessions[0], name: "No idea what happened with my review of the new dashboard bu" }] };
+          { ...base, session_id: done.sessions[0], name: "No idea what happened with my review of the new dashboard bu",
+            started: { author: "user", new_name: "No idea", item_id: done.id, created_at: new Date().toISOString() } },
+          { ...base, session_id: "sweep-337", name: "cockpit check sweep", is_sweep: true },
+          { ...base, session_id: "briefing-337", name: "friday morning briefing", is_briefing: true }] };
         render(false);
         const rows = [...document.querySelectorAll("#work .session-row")].filter((row) => row.querySelector(".ended-chip"));
         const titles = new Set(ui.state.items.map((one) => one.title));
@@ -117,6 +121,18 @@ async function main() {
       });
       check(`${width} px: sessions of ended tasks show the task's title and a done or closed mark`,
         ended.count > 0 && ended.named && ended.chips.every((chip) => chip === "Task done" || chip === "Task closed"), JSON.stringify(ended));
+      // Feedback 337: each session on no item says who started it and what is left to do; the sweep and the briefing
+      // go by what they are.
+      const origins = await page.evaluate(() => [...document.querySelectorAll("#work .group.loose .session-row")].map((row) => ({
+        title: row.querySelector(".row-title").textContent, origin: (row.querySelector(".session-origin") || {}).textContent || "" })));
+      const titled = (title) => origins.find((one) => one.title === title);
+      check(`${width} px: every session on no item says where it came from`,
+        origins.length > 0 && origins.every((one) => /^(Started|Cockpit's own session)/.test(one.origin)), JSON.stringify(origins));
+      check(`${width} px: the sweep and the briefing go by what they are`,
+        Boolean(titled("Cockpit sweep") && titled("Cockpit briefing")) && /need not make an item/.test(titled("Cockpit sweep").origin),
+        JSON.stringify(origins));
+      check(`${width} px: a stopped session of a done task says there is nothing to close`,
+        /^Started by you today\. Stopped, with its task finished: nothing to close\.$/.test(titled(ended.done)?.origin || ""), JSON.stringify(titled(ended.done)));
       const group = page.locator("#work .group.loose").first();
       if (await group.count()) {
         await group.scrollIntoViewIfNeeded();

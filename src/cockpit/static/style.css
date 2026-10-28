@@ -2607,6 +2607,9 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .ended-icon.done { color: var(--complete); }
 /* A session under Sessions on no item whose task is done or closed: the mark of a closed task (CONTROL-17). */
 .chip.ended-chip { background: transparent; color: var(--complete); box-shadow: inset 0 0 0 1px currentColor; }
+/* Where a session on no item came from and what is left of it: the whole line shows, wrapping on a phone. */
+.row-line2:has(> .session-origin) { flex-wrap: wrap; overflow: visible; }
+.row-sub.session-origin { display: block; white-space: normal; -webkit-line-clamp: none; }
 .row.closed-item .row-title { font-weight: 400; color: var(--text-2); }
 .row.closed-item .button { background: transparent; box-shadow: none; color: var(--text-2); }
 /* The day's closed steps, folded at the end of Finished this week, a notch under the group's heading. */
