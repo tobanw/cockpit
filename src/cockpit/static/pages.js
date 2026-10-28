@@ -40,7 +40,6 @@ let busy = false;
 let replyError = "";
 // A comment Cockpit refused because the page changed, for the next version's column to show.
 let carried = "";
-const REPLY_KEY = `cockpit.pages.reply:${stepId}`;
 if (stepId) document.body.classList.add("pages-step-mode");
 
 function h(tag, props, ...children) {
@@ -223,16 +222,16 @@ function theStep() {
 // Whether the user's answer to the step can take comments now: open, and not with its session.
 const stepTakes = (step) => Boolean(step && !step.handoff && !step.left);
 
+// Where comments go when the step takes none is said once, under the page, by renderReply.
 function stepHead(step) {
   if (!step) {
     return h("div", { class: "pages-step" },
-      h("p", { class: "pages-step-item", text: state ? "This step is closed" : "Loading the step…" }),
-      state && commenting && h("p", { class: "note", text: "Comments you leave here go only with Add as new item." }));
+      h("p", { class: "pages-step-item", text: state ? "This step is closed" : "Loading the step…" }));
   }
   return h("div", { class: "pages-step" },
     h("p", { class: "pages-step-item" }, h("a", { href: `/#home/item/${step.item_id}`, text: step.item.title })),
     h("p", { class: "pages-step-ask", text: step.ask }),
-    commenting && !stepTakes(step) && !sent && h("p", { class: "note", text: "This step is with its session now. Comments you leave here go only with Add as new item." }));
+    commenting && !stepTakes(step) && !sent && h("p", { class: "note", text: "This step is with its session now, so comments here no longer go with your answer." }));
 }
 
 function renderPreview() {
@@ -331,34 +330,41 @@ function detachColumn() {
   column = null;
 }
 
-// The words in the reply box: localStorage holds them across a reload and between tabs where the browser
-// allows it, and the page keeps its own copy, which counts while storage did not take the last words.
-let reply = "";
-let replyStored = true;
+// The words in the reply box: the answer to the step, or, when no step takes them, the message to the item's session
+// that goes with the comments on the page shown; each has its own draft, so an answer never goes to another session.
+// localStorage holds them across a reload and between tabs where the browser allows it, and the page keeps its own
+// copy, which counts for a draft while storage did not take its last words.
+const replies = new Map();
+const unstored = new Set();
 
-function savedReply() {
-  if (!replyStored) return reply;
+function replyKey(toStep) {
+  return toStep ? `cockpit.pages.reply:${stepId}` : `cockpit.pages.reply:page-${shown}`;
+}
+
+function savedReply(key) {
+  if (unstored.has(key)) return replies.get(key) || "";
   try {
-    reply = localStorage.getItem(REPLY_KEY) || "";
+    replies.set(key, localStorage.getItem(key) || "");
   } catch {
     // Storage blocked: the page's own copy holds the words.
   }
-  return reply;
+  return replies.get(key) || "";
 }
 
-function keepReply(text) {
-  reply = text;
+function keepReply(key, text) {
+  replies.set(key, text);
   try {
-    if (text) localStorage.setItem(REPLY_KEY, text); else localStorage.removeItem(REPLY_KEY);
-    replyStored = true;
+    if (text) localStorage.setItem(key, text); else localStorage.removeItem(key);
+    unstored.delete(key);
   } catch {
     // A private window or a full storage keeps no draft across a reload; the box still works.
-    replyStored = false;
+    unstored.add(key);
   }
 }
 
 // Under the page: the step's reply box, whose Send takes the user's words and their page comments on the step,
-// and Add as new item, which makes a to-do of the comments on this page. Without a step only Add shows.
+// and Add as new item, which makes a to-do of the comments on this page. Without a step that takes them, Send takes
+// the words and the comments on this page to the session working on the page's item, when the item has one.
 function renderReply() {
   const box = document.getElementById("pages-reply");
   if (!box) return;
@@ -375,6 +381,8 @@ function renderReply() {
   }
   const step = theStep();
   const takes = stepTakes(step);
+  const page = pages.find((entry) => entry.id === shown);
+  const toItem = !takes && Boolean(page && page.item_has_session);
   const here = column.mine();
   // This step's unsent comments on its item's other pages go with the answer too.
   const elsewhere = takes && state ? state.page_comments.filter((entry) => entry.step_id === step.id && entry.page_id !== shown) : [];
@@ -384,12 +392,21 @@ function renderReply() {
     ? (count ? h("p", { class: "pages-pending" }, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }),
       " go with this answer", elsewhere.length ? ` (${elsewhere.length} on another page)` : "", ".")
       : h("p", { class: "pages-pending quiet", text: "No page comments yet. Select words on the page, or pick a part, to comment." }))
-    : h("p", { class: "pages-pending" + (here.length ? "" : " quiet"),
-      text: here.length ? `${here.length} unsent comment${here.length === 1 ? "" : "s"} on this page.` : "Comments you leave here go to a new item with Add as new item." });
-  const area = takes && h("textarea", { class: "field", id: "pages-reply-text", rows: 2, "aria-label": "Your answer to the step",
-    placeholder: "Your answer to the step (optional with page comments)", disabled: busy });
-  if (area) area.value = savedReply();
-  const sendButton = takes && h("button", { class: "button primary", type: "button", disabled: busy || (!count && !savedReply().trim()), onclick: send },
+    : h("p", { class: "pages-pending" + (here.length ? "" : " quiet"), text: here.length
+      ? `${here.length} unsent comment${here.length === 1 ? "" : "s"} on this page. ${toItem ? "Send sends" : "Its item has no session, so Add as new item makes a to-do of"} ${here.length === 1 ? "it" : "them"}${toItem ? " to the session working on the page's item" : ""}.`
+      : toItem ? "Comments you leave here go to the session working on this page's item with Send, or to a new item with Add as new item."
+        : "Comments you leave here go to a new item with Add as new item." });
+  const sending = takes ? send : sendToItem;
+  const key = replyKey(takes);
+  // Without a step, Send needs comments to send: the words alone are a message, which the item's own view sends.
+  const ready = (text) => !busy && (takes ? count > 0 || Boolean(text.trim()) : here.length > 0);
+  const area = (takes || toItem) && h("textarea", {
+    class: "field", id: "pages-reply-text", rows: 2, disabled: busy,
+    "aria-label": takes ? "Your answer to the step" : "Your message to the item's session",
+    placeholder: takes ? "Your answer to the step (optional with page comments)" : "A message to go with the comments (optional)",
+  });
+  if (area) area.value = savedReply(key);
+  const sendButton = (takes || toItem) && h("button", { class: "button primary", type: "button", disabled: !ready(savedReply(key)), onclick: sending },
     icon("send"), "Send");
   const addButton = h("button", {
     class: "button ghost", type: "button", disabled: busy || !here.length, onclick: addAsItem,
@@ -397,11 +414,11 @@ function renderReply() {
   }, icon("plus"), "Add as new item");
   if (area) {
     area.addEventListener("input", () => {
-      keepReply(area.value);
-      sendButton.disabled = busy || (!count && !area.value.trim());
+      keepReply(key, area.value);
+      sendButton.disabled = !ready(area.value);
     });
     area.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sending(); }
     });
   }
   box.replaceChildren(...[
@@ -420,9 +437,9 @@ async function send() {
   replyError = "";
   renderReply();
   try {
-    const text = savedReply();
+    const text = savedReply(replyKey(true));
     const message = await write(`/api/steps/${step.id}/hand-off`, { text });
-    keepReply("");
+    keepReply(replyKey(true), "");
     sent = { message, text };
     // The message waits for Take back (SPEC MSG-8); once the notice goes, it goes at once.
     sent.releaseAt = Date.now() + TAKE_BACK_SHOWN_MS;
@@ -459,7 +476,7 @@ async function takeBack() {
   try {
     await write(`/api/steps/${stepId}/return`, {});
     // The words come back into the box, and the comments come back unsent, in the column.
-    keepReply(words);
+    keepReply(replyKey(true), words);
     sent = null;
     commenting = true;
   } catch (error) {
@@ -467,6 +484,29 @@ async function takeBack() {
     logError("taking back an answer from a page", error);
     // Take back stays for a second try until the notice's time is up.
     if (sent) sent.timer = setTimeout(release, Math.max(0, sent.releaseAt - Date.now()));
+  } finally {
+    busy = false;
+  }
+  await reload();
+}
+
+// Without a step that takes them: the words in the box and the user's unsent comments on this page go to the
+// session working on the page's item, at once.
+async function sendToItem() {
+  const page = pages.find((entry) => entry.id === shown);
+  const ids = column ? column.mine().map((comment) => comment.id) : [];
+  if (busy || !page || !ids.length) return;
+  const key = replyKey(false);
+  busy = true;
+  replyError = "";
+  renderReply();
+  try {
+    await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) });
+    keepReply(key, "");
+    notice(`Sent to the session working on ${page.item_title}.`);
+  } catch (error) {
+    replyError = `Not sent: ${error.message}`;
+    logError("sending page comments to the item's session", error);
   } finally {
     busy = false;
   }

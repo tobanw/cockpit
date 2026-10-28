@@ -992,10 +992,11 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
 
 def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     """Every shared page with its item's title, stage and state, last changed first, for the Pages tab (SPEC API-4).
-    `item_on_board` says whether All work shows the item, so the tab links to it only then. Metadata only, never the HTML."""
+    `item_on_board` says whether All work shows the item, so the tab links to it only then; `item_has_session` whether
+    comments can go to the item's session. Metadata only, never the HTML."""
     pages = db.rows(conn.execute(
         "SELECT p.id, p.title, p.size, p.created_at, p.updated_at, p.revision, p.added_by, p.item_id,"
-        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived,"
+        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived, i.sessions != '[]' AS item_has_session,"
         " i.updated_at AS item_updated_at, i.pinned_at AS item_pinned_at"
         " FROM item_pages p JOIN items i ON i.id = p.item_id ORDER BY p.updated_at DESC, p.id DESC"
     ).fetchall())
@@ -1003,6 +1004,7 @@ def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
         item = {"archived": page["item_archived"], "stage": page["item_stage"], "updated_at": page.pop("item_updated_at"),
                 "pinned_at": page.pop("item_pinned_at")}
         page["item_on_board"] = on_all_work(item, now)
+        page["item_has_session"] = bool(page["item_has_session"])
     return pages
 
 
@@ -1202,6 +1204,36 @@ def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: 
             (item["id"], db.now_iso(), *[comment["id"] for comment in comments]),
         )
     return item
+
+
+def send_page_comments(
+    conn: sqlite3.Connection, page_id: int, comment_ids: list[int], text: str, checkouts_dir: Path
+) -> dict[str, Any]:
+    """Send to the item's session (SPEC NEXT-38): unsent comments on a page that no open step takes go, after the
+    user's words, as a message to the primary session of the page's item, and are marked sent in the same
+    transaction. Returns the queued message."""
+    if not comment_ids:
+        raise Invalid("no page comments given")
+    with db.transaction(conn):
+        page = _page_info(conn, page_id)
+        comments = [_page_comment(conn, comment_id) for comment_id in dict.fromkeys(comment_ids)]
+        for comment in comments:
+            if comment["page_id"] != page_id:
+                raise Invalid(f"page comment {comment['id']} is on page {comment['page_id']}, not page {page_id}")
+            if comment["state"] != "unsent":
+                raise Conflict(f"page comment {comment['id']} was already {comment['state']}")
+            if comment["step_open"]:
+                raise Conflict(f"page comment {comment['id']} goes with step {comment['step_id']}'s answer")
+        count = f"{len(comments)} page comment{'s' if len(comments) > 1 else ''}"
+        body = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count}:", _comment_lines(conn, comments)) if part)
+        target = {"item_id": page["item_id"], "step_id": None, "session_id": None, "new_cwd": None}
+        message = create_message(conn, "user", body, target, checkouts_dir)
+        conn.execute(
+            f"UPDATE page_comments SET state = 'sent', message_id = ?, updated_at = ?"
+            f" WHERE id IN ({','.join('?' * len(comments))})",
+            (message["id"], db.now_iso(), *[comment["id"] for comment in comments]),
+        )
+    return message
 
 
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:

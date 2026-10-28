@@ -9,7 +9,8 @@
 //   lists an unsent comment whose words left under "Their words are no longer on the page";
 // - a page whose own script rebuilds its content keeps its marks;
 // - the step card's reply box lists the comments that go with its answer;
-// - from the Pages tab, Add as new item makes a to-do of the comments.
+// - from the Pages tab, Add as new item makes a to-do of the comments, and Send takes them to the session working on
+//   the page's item.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives headless Chromium; at phone width with touch, picking the chart by a tap.
@@ -247,9 +248,11 @@ async function main() {
         check(`${at}: Hide comments keeps the comment being written`, (await tab.locator(".pc-draft textarea").inputValue()) === "Check February against last year",
           await tab.locator(".pc-draft textarea").inputValue());
         await tab.locator(".pc-draft .button.primary").click();
-        await tab.locator(".pages-reply-buttons .button:not([disabled])").waitFor();
-        check(`${at}: the Pages tab offers only Add as new item`, (await tab.locator("#pages-reply-text").count()) === 0, "");
-        await tab.locator(".pages-reply-buttons .button").click();
+        await tab.locator(".pages-reply-buttons .button:not([disabled])").first().waitFor();
+        const offered = await tab.locator(".pages-reply-buttons .button").allTextContents();
+        check(`${at}: the Pages tab offers Add as new item and Send to the item's session`,
+          offered.join("|") === "Add as new item|Send" && (await tab.locator("#pages-reply-text").count()) === 1, offered.join("|"));
+        await tab.locator(".pages-reply-buttons .button", { hasText: "Add as new item" }).click();
         await tab.locator("#banner .banner").waitFor();
         const added = await tab.locator("#banner .banner").textContent();
         check(`${at}: Add as new item makes a to-do`, /^Added as item \d+/.test(added), added);
@@ -258,6 +261,32 @@ async function main() {
         await tab.goto(`${info.origin}/pages?id=${report.id}&comment=1`);
         await tab.locator(".pc-head").waitFor();
         check(`${at}: &comment=1 opens the column`, (await tab.locator(".pc-column").count()) === 1, "");
+
+        // Without a step that takes them, Send takes the comments and the words with them to the item's session.
+        const sending = await frameOf(tab, report.id);
+        await sleep(900);
+        await sending.evaluate(() => {
+          const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "March").firstChild;
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await tab.locator(".pc-float:not([hidden])").click();
+        await tab.locator(".pc-draft textarea").fill("Is March a full month?");
+        await tab.locator(".pc-draft .button.primary").click();
+        await tab.locator(".pc-draft").waitFor({ state: "detached" });
+        await tab.locator("#pages-reply-text").fill("From the Pages tab");
+        await tab.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-6-send-to-item.png`) });
+        await tab.locator(".pages-reply-buttons .button.primary:not([disabled])").click();
+        await tab.waitForFunction(() => /^Sent to the session working on /.test(document.querySelector("#banner .banner")?.textContent || ""));
+        const sentNow = (await user("GET", `/api/item-pages/${report.id}/comments`)).comments.find((entry) => entry.text === "Is March a full month?");
+        const message = sentNow && sentNow.message_id ? await user("GET", `/api/messages/${sentNow.message_id}`) : null;
+        check(`${at}: Send takes comments no step takes to the item's session`,
+          Boolean(message) && message.session_id === SESSION_B && /^From the Pages tab\n\n.+'s 1 page comment:\n\n/.test(message.text),
+          JSON.stringify(message && { session: message.session_id, text: message.text.slice(0, 80) }));
+        const emptied = await waitFor(() => tab.locator("#pages-reply-text").inputValue(), (text) => text === "");
+        check(`${at}: the box is empty after Send`, emptied === "", emptied);
 
         // A comment being written waits while another page is read, and through a new version of its own page.
         const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Other report", html: REPORT("") });

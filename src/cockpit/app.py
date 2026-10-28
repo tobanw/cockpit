@@ -461,6 +461,12 @@ class PageCommentsItem(Body):
     comment_ids: Annotated[list[int], Field(min_length=1, max_length=500)]
 
 
+class PageCommentsSend(Body):
+    # The unsent comments on the page that go to the item's session, after the user's own words (may be empty).
+    comment_ids: Annotated[list[int], Field(min_length=1, max_length=500)]
+    text: Text
+
+
 class ItemAdd(Body):
     nullable = frozenset({"part"})
 
@@ -1204,6 +1210,14 @@ def create_app(
     def add_page_comments_item(page_id: int, body: PageCommentsItem, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
         return store.add_page_comments_item(conn, page_id, body.comment_ids)
+
+    # Send to the item's session (SPEC NEXT-38): comments no open step takes go to the page's item's session.
+    @app.post("/api/item-pages/{page_id}/comments/send", dependencies=[Depends(user_only)])
+    def send_page_comments(page_id: int, body: PageCommentsSend, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "wrote a message")
+        message = store.send_page_comments(conn, page_id, body.comment_ids, body.text, settings.checkouts_dir)
+        background.add_task(deliverer.send, message["id"])
+        return message
 
     @app.post("/api/steps")
     def put_step(body: StepPut, request: Request, conn: Conn) -> dict[str, Any]:
