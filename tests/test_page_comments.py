@@ -186,6 +186,42 @@ def test_add_as_new_item_makes_a_to_do_from_the_comments(world: World) -> None:
     assert other["id"] not in {entry["id"] for entry in comments(world, page)}
 
 
+def test_send_takes_comments_no_step_takes_to_the_items_session(world: World) -> None:
+    page, step = setup(world)
+    loose = comment(world, page, None, WORDS, "Check March against February").json()
+    on_step = comment(world, page, step["id"], CHART, "Axis from zero").json()
+    assert world.client.get("/api/pages").json()["pages"][0]["item_has_session"] is True
+    sent = world.client.post(f"/api/item-pages/{page['id']}/comments/send",
+                             json={"comment_ids": [loose["id"]], "text": "Keep the raters who agree"}, headers=world.user())
+    assert sent.status_code == 200, sent.text
+    message = sent.json()
+    assert (message["session_id"], message["item_id"], message["step_id"]) == (SESSION_A, page["item_id"], None)
+    assert message_text(world, message["id"]) == (
+        "Keep the raters who agree\n\nSam's 1 page comment:\n\n"
+        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        '1. On the words "doubled in March": Check March against February'
+    )
+    states = {entry["id"]: (entry["state"], entry["message_id"]) for entry in comments(world, page)}
+    assert states == {loose["id"]: ("sent", message["id"]), on_step["id"]: ("unsent", None)}
+    # Once sent it goes nowhere else, and a comment an open step takes goes with that step's answer.
+    for ids in ([loose["id"]], [on_step["id"]]):
+        assert world.client.post(f"/api/item-pages/{page['id']}/comments/send",
+                                 json={"comment_ids": ids, "text": ""}, headers=world.user()).status_code == 409
+
+
+def test_send_to_the_items_session_needs_a_session(world: World) -> None:
+    agent(world).put("/api/items", json={"key": "note:b", "title": "Loose report"}, headers=world.agent()).raise_for_status()
+    item_id = agent(world).get("/api/items", params={"key": "note:b"}, headers=world.agent()).json()["id"]
+    page = agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Loose", "html": REPORT},
+                             headers=world.agent("algo")).json()
+    assert world.client.get("/api/pages").json()["pages"][0]["item_has_session"] is False
+    loose = comment(world, page, None, WORDS, "Check March").json()
+    refused = world.client.post(f"/api/item-pages/{page['id']}/comments/send",
+                                json={"comment_ids": [loose["id"]], "text": ""}, headers=world.user())
+    assert refused.status_code == 400 and "no linked session" in refused.text
+    assert comments(world, page)[0]["state"] == "unsent"
+
+
 def test_a_page_opened_for_comments_carries_the_frame_script(world: World) -> None:
     page, _ = setup(world)
     plain = world.client.get(f"/pages/{page['id']}/figure")
