@@ -45,7 +45,7 @@ def record(conn: sqlite3.Connection, session_id: str, account: str) -> None:
     conn.execute(
         "INSERT INTO session_moves (session_id, account, at) VALUES (?, ?, ?)"
         " ON CONFLICT (session_id) DO UPDATE SET account = excluded.account, at = excluded.at",
-        (session_id, account, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"),
+        (session_id, account, db.now_iso_ms()),
     )
 
 
@@ -174,13 +174,16 @@ def close_steps(conn: sqlite3.Connection, session_id: str) -> None:
 
 
 def _urgent_item(conn: sqlite3.Connection, session_id: str) -> dict[str, Any] | None:
-    """The unarchived urgent or high-priority item the session works for, the most urgent first."""
-    return db.row(conn.execute(
-        "SELECT i.id, i.title, i.priority FROM items i WHERE i.archived = 0 AND i.priority IN ('urgent', 'high')"
-        " AND EXISTS (SELECT 1 FROM json_each(i.sessions) WHERE json_each.value = ?)"
-        " ORDER BY i.priority = 'urgent' DESC, i.id LIMIT 1",
-        (session_id,),
-    ).fetchone())
+    """The unarchived urgent or high-priority item the session works for, the most urgent first: one that lists it,
+    or one whose open steps count it (store.sessions_of_steps), as the overview counts it."""
+    by_steps = store.sessions_of_steps(store.open_steps_with_handoff(conn))
+    for item in db.rows(conn.execute(
+        "SELECT i.id, i.title, i.priority, i.sessions FROM items i WHERE i.archived = 0"
+        " AND i.priority IN ('urgent', 'high') ORDER BY i.priority = 'urgent' DESC, i.id"
+    ).fetchall()):
+        if session_id in item.pop("sessions") + by_steps.get(item["id"], []):
+            return item
+    return None
 
 
 def _open_moves(conn: sqlite3.Connection) -> list[dict[str, Any]]:

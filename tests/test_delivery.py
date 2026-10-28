@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -225,6 +226,23 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
     assert message(world, first["id"])["detail"].endswith(f"; messages {second['id']} and {third['id']} went in the same prompt")
     assert message(world, third["id"])["detail"].endswith(f"; messages {first['id']} and {second['id']} went in the same prompt")
     assert waiting_due(world) == []
+
+
+def test_a_failure_while_claiming_the_waiting_messages_leaves_none_sending(world: World, tmp_path: Path, monkeypatch) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    first = send(world, {"session_id": SESSION_A}, "First")
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+
+    def locked(conn, message):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(delivery, "_claim_waiting", locked)
+    second = send(world, {"session_id": SESSION_A}, "Second")
+    assert message(world, second["id"])["state"] == "failed"
+    assert "database is locked" in message(world, second["id"])["detail"]
+    assert message(world, first["id"])["state"] == "queued"
+    assert world.runner.calls == []
 
 
 def test_messages_that_wait_together_keep_waiting_together(world: World, tmp_path: Path, monkeypatch) -> None:

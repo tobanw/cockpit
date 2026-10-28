@@ -239,6 +239,25 @@ def test_a_run_is_answered_only_by_the_session_it_went_to(world: World) -> None:
     )
 
 
+def test_a_codex_turn_stamped_to_the_millisecond_reads_as_whole_seconds(world: World) -> None:
+    """A Codex turn's ended_at has milliseconds (codex_agent.py); the history compares times as text in whole
+    seconds, so it reads the turn as ending in its second, as a turn stamped without them does."""
+    item = put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    message(conn, item["id"], step["id"], "Is it merged?", "2026-10-14T09:00:00Z")
+    message(conn, item["id"], step["id"], "And deployed?", "2026-10-14T10:00:00Z")
+    turn = conn.execute(
+        "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
+        (SESSION_A, "2026-10-14T09:00:00Z", "2026-10-14T10:00:00.500Z", "Merged."),
+    ).lastrowid
+    stamped = history.item_history(conn, item["id"], NOW, set())["entries"]
+    conn.execute("UPDATE session_turns SET ended_at = '2026-10-14T10:00:00Z' WHERE id = ?", (turn,))
+    assert stamped == history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert stamped[0]["answer"]["at"] == "2026-10-14T10:00:00Z"
+
+
 def test_the_wait_on_the_user_ends_when_an_agent_closes_the_item_s_last_step(world: World) -> None:
     """SPEC VIEW-13: with no step open, the item waits on no one in the user's queue."""
     item = put_item(world)

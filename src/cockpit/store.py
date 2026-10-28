@@ -2910,6 +2910,27 @@ def stalled_since(
     return _iso(last) if last is not None and now - last >= STALL_AFTER else None
 
 
+def sessions_of_steps(steps: list[dict[str, Any]]) -> dict[int, list[str]]:
+    """Each item's sessions by its open `steps`: the session a step asks for, and for a step handed to an agent
+    (its `handoff` attached) the session the user's message went to. The overview and move recommendations
+    count an item's sessions as its `sessions` and these."""
+    by_item: dict[int, list[str]] = {}
+    for step in steps:
+        for session_id in (step["session_id"], (step.get("handoff") or {}).get("session_id")):
+            if session_id:
+                by_item.setdefault(step["item_id"], []).append(session_id)
+    return by_item
+
+
+def open_steps_with_handoff(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every open step, a handed one with its `handoff` message, for `sessions_of_steps`."""
+    steps = db.rows(conn.execute(f"SELECT s.* FROM steps s WHERE {OPEN}").fetchall())
+    for step in steps:
+        if step["handoff_message_id"]:
+            step["handoff"] = get_message(conn, step["handoff_message_id"])
+    return steps
+
+
 def _on_board(
     item: dict[str, Any],
     queued_by_item: dict[int, int],
@@ -3117,12 +3138,7 @@ def page_state(
     asking_items = {step["item_id"] for step in queue + ordered["ready_next"] if not is_read(step)}
     reading_items = {step["item_id"] for step in queue + ordered["ready_next"] if is_read(step)}
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
-    step_sessions: dict[int, list[str]] = {}
-    for step in [step for group in ordered.values() for step in group]:
-        # A step handed to an agent counts the session the user's message went to.
-        for session_id in (step["session_id"], (step.get("handoff") or {}).get("session_id")):
-            if session_id:
-                step_sessions.setdefault(step["item_id"], []).append(session_id)
+    step_sessions = sessions_of_steps([step for group in ordered.values() for step in group])
     # A session Cockpit does not list (an interactive one, with no job file) may be working: only a listed one
     # shows that its work stopped, as in `stalled_since`.
     working_items = {

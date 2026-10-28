@@ -130,6 +130,22 @@ def test_archive_tells_the_session_then_stops_it_once_that_turn_is_over(world: W
     assert "archived: stopped, out of the main view" in cli.summary(state)
 
 
+def test_a_session_that_started_another_turn_since_the_poll_is_not_stopped(world: World, monkeypatch) -> None:
+    archive = _told(world, monkeypatch)
+    world.cache.sessions = [_turn_over(world.cache.sessions[0])]
+    assert _due(world) == [archive["id"]]
+    # Before the archive's thread runs, a message starts another turn: the archive waits for that one to end.
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working", status="busy")]
+    world.runner.calls.clear()
+    world.deliverer.archive(archive["id"])
+    assert world.runner.calls == []
+    [pending] = _archives(world)
+    assert pending["stopped_at"] is None
+    world.cache.sessions = [_turn_over(world.cache.sessions[0])]
+    world.deliverer.archive(archive["id"])
+    assert world.runner.calls == [(["claude", "stop", SESSION_A[:8]], Path.home())]
+
+
 def test_a_session_has_no_keep_after_an_archive(world: World, monkeypatch) -> None:
     """SPEC SESSION-4: the sweep's check of each archive is the override; a session cannot keep itself running."""
     _told(world, monkeypatch)

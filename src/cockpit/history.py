@@ -364,6 +364,10 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
             list(item_session_ids),
         ).fetchall()
     )
+    # A Codex turn's times are kept to the millisecond (two turns can end in one second); every time below is
+    # compared as text in whole seconds, where "10:00:00.500Z" would sort before "10:00:00Z".
+    for turn in turns:
+        turn["started_at"], turn["ended_at"] = _iso(_parse(turn["started_at"])), _iso(_parse(turn["ended_at"]))
     others = db.rows(
         conn.execute(
             f"SELECT id, author, text, created_at, sent_at FROM messages WHERE author != 'user'"
