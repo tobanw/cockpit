@@ -347,6 +347,34 @@ async function main() {
         await tab.locator(".pc-draft textarea").waitFor();
         check(`${at}: a comment hidden during a failed save comes back`, (await tab.locator(".pc-draft textarea").inputValue()) === "Look at February again",
           await tab.locator(".pc-draft textarea").inputValue());
+        // Refused as stale after the user went on to another page, it stays with its own page (CODEX-123).
+        await tab.route("**/api/item-pages/*/comments", async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          await sleep(1000);
+          await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "the page changed since you opened it" }) });
+        });
+        await tab.locator(".pc-draft .button.primary").click();
+        await tab.locator(".pages-back").click();
+        await tab.locator(`.pages-row[data-page="${other.id}"]`).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-head").waitFor();
+        await sleep(1500);
+        await tab.unroute("**/api/item-pages/*/comments");
+        // The next column built takes what a refusal carried: hide and show this page's comments.
+        await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-head").waitFor();
+        const elsewhere = `${(await tab.locator(".pc-column .pc-error").textContent().catch(() => "")) || ""}`
+          + `${await tab.locator(".pc-draft textarea").inputValue().catch(() => "")}`;
+        check(`${at}: a comment refused as stale after the user moved on stays off the other page`, !elsewhere.includes("Look at February again"), elsewhere);
+        await tab.locator(".pages-back").click();
+        await tab.locator(`.pages-row[data-page="${report.id}"]`).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-head").waitFor();
+        await sleep(500);
+        const home = `${(await tab.locator(".pc-column .pc-error").textContent().catch(() => "")) || ""}`
+          + `${await tab.locator(".pc-draft textarea").inputValue().catch(() => "")}`;
+        check(`${at}: it comes back on its own page`, home.includes("Look at February again"), home);
       }
       await tab.close();
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));

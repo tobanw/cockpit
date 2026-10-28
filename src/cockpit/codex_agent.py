@@ -166,7 +166,9 @@ class CodexAgent:
     def _save(self, session_id: str, **changes) -> None:
         conn = db.connect(self.db_path)
         try:
-            changes["updated_at"] = db.now_iso()
+            # To the millisecond: a turn that ends in the second Cockpit's message was sent still ends after it
+            # (delivery.archives_due).
+            changes["updated_at"] = db.now_iso_ms()
             conn.execute(f"UPDATE codex_threads SET {', '.join(k + ' = ?' for k in changes)} WHERE session_id = ?",
                          [*changes.values(), session_id])
         finally:
@@ -251,7 +253,14 @@ class CodexAgent:
                 raise CodexError("Codex is still working; no new prompt was sent")
             self._active[session_id] = ("starting", db.now_iso())
             self._items[session_id] = {}
-        self._save(session_id, state="working")
+        try:
+            self._save(session_id, state="working")
+        except Exception:
+            # Nothing went to Codex: the reservation goes, so the thread is not busy for later messages.
+            with self._lock:
+                if self._active.get(session_id, (None,))[0] == "starting":
+                    self._active.pop(session_id)
+            raise
         try:
             result = self.rpc.request("turn/start", {"threadId": session_id, "input": [{"type": "text", "text": prompt}]})
             turn_id = result.get("turn", {}).get("id")
@@ -364,7 +373,7 @@ class CodexAgent:
                     conn = db.connect(self.db_path)
                     try:
                         conn.execute("INSERT OR IGNORE INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
-                                     (session_id, active[1], db.now_iso(), reply[:12000]))
+                                     (session_id, active[1], db.now_iso_ms(), reply[:12000]))
                     finally:
                         conn.close()
                 self._items.pop(session_id, None)

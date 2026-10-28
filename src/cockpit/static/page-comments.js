@@ -163,10 +163,12 @@ window.PageComments = (() => {
         activeId = null;
         onChange(comments);
       } catch (failure) {
-        if (detached) onUnsaved({ anchor: draft.anchor, text: draft.text });
         error = `Not saved: ${failure.message}`;
         logError("saving a page comment", failure);
-        if (failure.status === 409 && /changed since/.test(failure.message)) onStale(text);
+        // A column that went keeps the comment for its own page, which brings it back there (stale or not); only
+        // the column on view loads the new version with it.
+        if (detached) onUnsaved({ anchor: draft.anchor, text: draft.text });
+        else if (failure.status === 409 && /changed since/.test(failure.message)) onStale(text);
       } finally {
         saving = false;
         draw(false);

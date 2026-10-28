@@ -257,7 +257,8 @@ def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
     world: World, tmp_path: Path, monkeypatch
 ) -> None:
     # Two of the user's messages wait for the session's turn (SPEC MSG-7); a follow-up joins the second after
-    # delivery listed it and before it claimed it. The batch reads it once claimed.
+    # delivery claimed the first and just before it claims the others. The batch reads it once claimed. (Listing
+    # and claiming the others is one transaction, so a follow-up lands before it or waits for it.)
     busy = live("working", "busy", str(tmp_path))
     stops_and_resumes(world, busy, monkeypatch)
     first = send(world, {"session_id": SESSION_A}, "First")
@@ -266,14 +267,16 @@ def test_a_follow_up_joined_to_a_message_that_waited_goes_with_the_batch(
     claim = delivery._claim_waiting
 
     class JoinsBeforeTheClaim:
-        """The delivery's connection: the follow-up joins the second message after delivery listed it, just
-        before its claim."""
+        """The delivery's connection: the follow-up joins the second message just before the claim's transaction."""
 
         def __init__(self, conn):
             self.conn = conn
 
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
         def execute(self, sql, params=()):
-            if sql.startswith("UPDATE messages SET state = 'sending'") and params == (second["id"],):
+            if sql == "BEGIN IMMEDIATE":
                 follower = db.connect(world.db_path)
                 try:
                     store.add_follow_up(follower, second["id"], "and the second's follow-up", world.checkout.parent)

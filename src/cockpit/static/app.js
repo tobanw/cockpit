@@ -2083,12 +2083,14 @@ function sendFeedback(key, body, reopen) {
     try {
       await apiWritten("POST", "/api/feedback", { text, seconds, ...body }, { key, text: sent });
     } catch (error) {
-      // The box of another part, picked since, keeps its own words and part; this one's words stay in the notice.
-      // Signed out, the page goes to sign-in and no part stays picked, so the words go back into the stored box.
-      if (key === PICK_KEY && ui.pick && error.status !== 401) throw new Error(`Feedback not saved: ${error.message}. It said: ${text}`, { cause: error });
+      // The box of another part, picked since, or kept words of one closed, keeps its own words and part; these
+      // wait for it (`waitForPickBox`). Signed out, the page goes to sign-in and no part stays picked, so the words
+      // go back into the stored box.
+      const notice = `Feedback not saved: ${error.message}`;
+      if (key === PICK_KEY && error.status !== 401 && pickBoxTaken()) throw waitForPickBox(sent, reopen, notice, error);
       restoreDraft(key, sent);
       if (reopen) reopen();
-      throw new Error(`Feedback not saved: ${error.message}`, { cause: error });
+      throw new Error(notice, { cause: error });
     }
   });
 }
@@ -2234,17 +2236,70 @@ function closePick() {
   ui.pick = null;
   releaseFeedbackHold();
   renderPick();
+  reopenWaitingPick();
+}
+
+// Refused words whose part's box gave way to another part's: each waits with its words and `reopen` (or null, for
+// words from a page the user left, which name no part), and its box comes back once the pick box is closed with
+// no words left in it.
+const waitingPicks = [];
+
+// Whether the pick box is open, or closed with words kept for the next part: words put back now would join them.
+function pickBoxTaken() {
+  return Boolean(ui.pick || (ui.drafts.get(PICK_KEY) || "").trim());
+}
+
+// Returns the error the refusal's notice shows; `notice` says what was not saved.
+function waitForPickBox(sent, reopen, notice, cause) {
+  waitingPicks.push({ sent, reopen, notice });
+  return new Error(`${notice}. Your words wait, and come back on their part once this box is sent or closed empty`, { cause });
+}
+
+// With the pick box closed and empty, the oldest refused feedback that waits gets its box back on its own part.
+function reopenWaitingPick() {
+  if (pickBoxTaken() || !waitingPicks.length) return;
+  const { sent, reopen, notice } = waitingPicks.shift();
+  if (sent.trim()) restoreDraft(PICK_KEY, sent);
+  if (reopen) reopen(); else ui.expanded.add(PICK_KEY);
+  toast(`${notice}; it is back in its box`, true);
+}
+
+// Leaving the page (to sign in after any refused request, a reload, a closed tab): the stored box takes the waiting
+// words ahead of its own, so they wait there on the next load, where no part stays picked. The page itself keeps
+// them waiting: come back from the browser's back-forward cache, it is the same page, and storage goes back to
+// what the page holds, unless another tab wrote the drafts since (`leftDrafts`, what this page wrote).
+let leftDrafts = null;
+addEventListener("pagehide", () => {
+  if (!waitingPicks.length) return;
+  const words = [...waitingPicks.map(({ sent }) => sent.trim()), (ui.drafts.get(PICK_KEY) || "").trim()].filter(Boolean);
+  const drafts = [...new Map([...ui.drafts, [PICK_KEY, words.join("\n\n")]])].filter(([, text]) => text);
+  writeStored(DRAFTS_KEY, drafts);
+  leftDrafts = JSON.stringify(drafts);
+});
+addEventListener("pageshow", (event) => {
+  let unchanged = false;
+  try { unchanged = leftDrafts !== null && localStorage.getItem(DRAFTS_KEY) === leftDrafts; } catch { /* storage blocked */ }
+  if (event.persisted && unchanged) saveDrafts();
+  leftDrafts = null;
+});
+
+// Opens the pick box again on `pick`, the part the refused words were about.
+function reopenPick(pick) {
+  ui.pick = pick;
+  if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
+  renderPick();
 }
 
 // The box closes at once; if the server refuses, it opens again with the words and the part.
 function sendPick() {
   const pick = ui.pick;
   const { target, quote, step_id, item_id } = pick;
-  const sending = sendFeedback(PICK_KEY, { target, quote, step_id, item_id }, () => { ui.pick = pick; renderPick(); });
+  const sending = sendFeedback(PICK_KEY, { target, quote, step_id, item_id }, () => reopenPick(pick));
   if (sending) {
     pick.el.classList.remove("pick-chosen");
     ui.pick = null;
     renderPick();
+    reopenWaitingPick();
   }
 }
 
@@ -2261,18 +2316,20 @@ function markPickWriting(verdict) {
   ui.pick = null;
   renderPick();
   if (ui.picking === "feedback") stopPicking();
+  reopenWaitingPick();
   markWriting({
     verdict, kind, target: kind === "part" ? pick.target : "", quote: kind === "part" ? pick.words : "", note: sent.trim(),
     step_id: pick.step_id, item_id: pick.item_id, page_id: pick.page_id, session_id: pick.session_id,
   }, sent.trim() ? { key: PICK_KEY, text: sent } : null,
   (error) => {
-    // The box of another part, picked since, keeps its own words and part; this one's note stays in the notice.
-    // Signed out, the page goes to sign-in and no part stays picked, so the words go back into the stored box.
-    if (ui.pick && error.status !== 401) return sent.trim() ? `. Its note said: ${sent.trim()}` : "";
+    // The box of another part, picked since, or kept words of one closed, keeps its own words and part; these wait
+    // for it. Signed out, the page goes to sign-in and no part stays picked, so the words go back into the stored box.
+    if (error.status !== 401 && pickBoxTaken()) {
+      waitingPicks.push({ sent, reopen: () => reopenPick(pick), notice: `Not saved as ${WRITING_WORDS[verdict]}: ${error.message}` });
+      return ". Your words wait, and come back on their part once this box is sent or closed empty";
+    }
     restoreDraft(PICK_KEY, sent);
-    ui.pick = pick;
-    pick.el.classList.add("pick-chosen");
-    renderPick();
+    reopenPick(pick);
     return "";
   });
 }
@@ -9176,9 +9233,10 @@ window.addEventListener("cockpit:not-sent", (event) => {
   event.preventDefault();
   // Feedback from the side column's box, gone since FEEDBACK-9, comes back in the pick box.
   const key = words.key === "fb:general" ? PICK_KEY : words.key;
-  // A pick box open on another part keeps its own words and part; these stay in the notice.
-  if (key === PICK_KEY && ui.pick) {
-    toast(`Not sent from the page you left: ${reason}. It said: ${words.text}`, true, null, tip);
+  // A pick box open on another part, or closed with words kept for the next part, keeps its own words and part;
+  // these wait for it to close empty. They name no part.
+  if (key === PICK_KEY && pickBoxTaken()) {
+    toast(waitForPickBox(words.text, null, `Not sent from the page you left: ${reason}`, null).message, true, null, tip);
     return;
   }
   const back = putBack(key, words.text, words.choice);

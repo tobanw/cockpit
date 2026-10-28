@@ -114,7 +114,8 @@ def prompt(conn: sqlite3.Connection, chat: dict[str, Any]) -> str:
         " ORDER BY id DESC",
         (chat["item_id"], chat["session_id"], chat["id"]),
     ).fetchall():
-        exchange = f"{name} asked:\n{record['question']}\n\nYou answered:\n{record['answer']}"
+        # The earlier answer is the copy's own text, so a sender header in it is marked (`store.defused`).
+        exchange = f"{name} asked:\n{record['question']}\n\nYou answered:\n{store.defused(record['answer'])}"
         used += len(exchange)
         if used > EARLIER_CHARS:
             break

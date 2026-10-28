@@ -470,8 +470,11 @@ class Deliverer:
                 # The session may have kept itself, or the user reopened the step, since the poll listed it. The
                 # archive is claimed in one write before the stop, so a cancel lands either before it (no stop) or
                 # after the stop, as a cancel of a stopped session; end_archive records the outcome. The lookup
-                # comes first: when it fails, the archive stays pending for the next poll.
+                # comes first: when it fails, the archive stays pending for the next poll, as it does when the
+                # session started another turn since the poll found its turn over.
                 session = self.lookup(archive["session_id"])
+                if session is not None and session.alive and not session.turn_over:
+                    return
                 claimed = conn.execute(
                     f"UPDATE session_archives AS a SET stopped_at = ? WHERE a.id = ? AND {ARCHIVE_PENDING}",
                     (db.now_iso(), archive_id),
@@ -557,7 +560,7 @@ class Deliverer:
                     tree = removals.entered(session)
                     with db.transaction(conn):
                         removals.ask(
-                            conn, session, removals.job_flags(own, session.id), tree and removals.worktree(tree)
+                            conn, session, removals.job_flags(own, session.id), removals.worktree(tree) if tree else None
                         )
                     try:
                         _run_claude(self.run, own, ["claude", "rm", session.id], Path.home(), "claude rm")
@@ -682,12 +685,14 @@ class Deliverer:
                 if claimed.rowcount == 0:
                     log.warning("message %s is no longer queued, or still waits for Take back; not sent", message_id)
                     return
-                # Read again once claimed: a follow-up (MSG-10) may have joined its text since the read above.
-                message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
-                assert message is not None  # the claim above just updated its row
-                batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
-                ids = [each["id"] for each in batch]
+                # From the claim on, a failure records the claimed messages as failed, so none stays 'sending'.
+                batch, ids = [message], [message_id]
                 try:
+                    # Read again once claimed: a follow-up (MSG-10) may have joined its text since the read above.
+                    message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())
+                    assert message is not None  # the claim above just updated its row
+                    batch = sorted([message, *_claim_waiting(conn, message)], key=lambda each: each["id"])
+                    ids = [each["id"] for each in batch]
                     if len(batch) == 1 and message["as_prompt"] and not restart and _older_waits(conn, message):
                         raise Waiting(f"an older message of {user_name()}'s to this session waits")
                     waited = message["as_prompt"] and waited_out(conn, batch[0], datetime.now(UTC))
@@ -1028,16 +1033,18 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
     if message["author"] != "user" or not message["as_prompt"] or message["session_id"] is None:
         return []
     claimed: list[dict] = []
-    for row in conn.execute(
-        "SELECT id FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
-        " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
-        (message["session_id"], message["id"]),
-    ).fetchall():
-        if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
-            # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.
-            waiting = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (row["id"],)).fetchone())
-            if waiting is not None:
-                claimed.append(waiting)
+    # One transaction: a failure part way claims none of them.
+    with db.transaction(conn):
+        for row in conn.execute(
+            "SELECT id FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
+            " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
+            (message["session_id"], message["id"]),
+        ).fetchall():
+            if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
+                # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.
+                waiting = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (row["id"],)).fetchone())
+                if waiting is not None:
+                    claimed.append(waiting)
     return claimed
 
 

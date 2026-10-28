@@ -1105,6 +1105,11 @@ def now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def now_iso_ms() -> str:
+    """Now to the millisecond, for times that order events within one second."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """One connection per request or worker, in autocommit mode.
 

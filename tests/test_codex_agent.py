@@ -210,6 +210,36 @@ def test_failed_first_turn_retry_continues_the_created_thread(world, agent):
     assert "hello" in retried and "Cockpit context: you are the session for item" in retried and "Retry me" in retried
 
 
+def test_a_failed_state_write_before_the_turn_leaves_the_thread_free(world, agent):
+    agent.start(world.checkout, "test", "hello")
+    finish(agent)
+    real_save = agent._save
+
+    def locked(session_id, **changes):
+        raise db.sqlite3.OperationalError("database is locked")
+
+    agent._save = locked
+    with pytest.raises(db.sqlite3.OperationalError):
+        agent.send(SESSION_B, "continue")
+    agent._save = real_save
+    agent.send(SESSION_B, "continue")
+    assert [m for m, _ in agent.rpc.calls].count("turn/start") == 2
+
+
+def test_two_turns_that_end_within_one_second_are_both_kept(world, agent):
+    agent.start(world.checkout, "test", "hello")
+    finish(agent, "First")
+    agent.send(SESSION_B, "continue")
+    finish(agent, "Second")
+    conn = db.connect(world.db_path)
+    try:
+        replies = [row[0] for row in conn.execute("SELECT reply FROM session_turns WHERE session_id = ? ORDER BY id",
+                                                  (SESSION_B,)).fetchall()]
+    finally:
+        conn.close()
+    assert replies == ["First", "Second"]
+
+
 def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
     agent.start(world.checkout, "test", "hello")
     finish(agent)

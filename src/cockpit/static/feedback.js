@@ -21,6 +21,9 @@
   const ui = { picking: false, pick: null, guess: null, since: null, sending: false };
   let hovered = null;
   let toastTimer = 0;
+  // Refused words whose part's box gave way to another part's: each waits with its own part, words and time, and
+  // its box reopens once the open box is closed with no words left in it (`reopenWaiting`).
+  const waiting = [];
 
   function h(tag, props, ...children) {
     const el = document.createElement(tag);
@@ -71,8 +74,9 @@
     const { words, message } = event.detail;
     if (words && words.store === DRAFT_KEY) {
       event.preventDefault();
-      // A box open on another part keeps its own words and part; these stay in the notice.
-      if (ui.pick) { toast(`Not sent from the page you left: ${event.detail.reason}. It said: ${words.text}`, true, null); return; }
+      // A box open on another part, or closed with words kept for the next part, keeps its own words and part;
+      // these wait for it to close empty. They name no part.
+      if (ui.pick || draft.trim()) { wait(null, words.text, 0, `Not sent from the page you left: ${event.detail.reason}`); return; }
       putBack(words.text);
     }
     toast(message, true, null);
@@ -92,6 +96,24 @@
     putBack(sent);
     location.href = "/auth/google";
   }
+
+  // Leaving the page (to sign in after any refused request, the host page's own included, a reload, a closed tab):
+  // the stored box takes the waiting words ahead of its own, so they wait there on the next load. The page itself
+  // keeps them waiting: come back from the browser's back-forward cache, it is the same page, and storage goes back
+  // to what the page holds, unless another tab wrote the box since (`leftDraft`, what this page wrote).
+  const boxWords = () => { const open = box.querySelector("textarea"); return open ? open.value : draft; };
+  let leftDraft = null;
+  addEventListener("pagehide", () => {
+    if (!waiting.length) return;
+    const words = [...waiting.map((each) => each.text.trim()), boxWords().trim()].filter(Boolean).join("\n\n");
+    try { localStorage.setItem(DRAFT_KEY, words); leftDraft = words; } catch { /* storage blocked */ }
+  });
+  addEventListener("pageshow", (event) => {
+    let unchanged = false;
+    try { unchanged = leftDraft !== null && localStorage.getItem(DRAFT_KEY) === leftDraft; } catch { /* storage blocked */ }
+    if (event.persisted && unchanged) saveDraft(boxWords());
+    leftDraft = null;
+  });
 
   function markHover(el) {
     if (hovered) hovered.classList.remove("pick-hover");
@@ -228,6 +250,33 @@
     ui.pick = null;
     ui.since = null;
     renderPick();
+    reopenWaiting();
+  }
+
+  // Opens the box on the part `pick` with the words that did not go, and the time spent on them. With no part
+  // (words from a page the user left), the words only go back into the closed box.
+  function reopen(pick, text, seconds) {
+    if (text.trim()) putBack(text);
+    if (!pick) return;
+    ui.since = Date.now() - seconds * 1000;
+    if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
+    ui.pick = pick;
+    renderPick();
+  }
+
+  // With the box closed and empty, the oldest refused feedback that waits gets its box back on its own part.
+  function reopenWaiting() {
+    if (ui.pick || draft.trim() || !waiting.length) return;
+    const { pick, text, seconds, notice } = waiting.shift();
+    reopen(pick, text, seconds);
+    toast(`${notice}; it is back in its box`, true, null);
+  }
+
+  // A refusal while another part's box is open: that box keeps its own words and part, and these wait for it to
+  // close. `notice` says what was not saved.
+  function wait(pick, text, seconds, notice) {
+    waiting.push({ pick, text, seconds, notice });
+    toast(`${notice}. Your words wait, and come back on their part once this box is sent or closed empty`, true, null);
   }
 
   // The box closes at once; if the server refuses, it opens again with the words and the part.
@@ -240,8 +289,8 @@
     const seconds = Math.round((Date.now() - (ui.since || Date.now())) / 1000);
     const sent = draft;
     saveDraft("");
-    closePick();
     toast("Feedback saved; a sweep reads it within minutes", false, null);
+    closePick();
     try {
       const { response, data } = await sendAction("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
@@ -252,14 +301,10 @@
       showCount();
     } catch (error) {
       logError("saving feedback", error);
-      // The box of another part, picked since, keeps its own words and part; this one's words stay in the notice.
-      if (ui.pick) { toast(`Feedback not saved: ${error.message}. It said: ${text}`, true, null); return; }
-      putBack(sent);
-      ui.since = Date.now() - seconds * 1000;
-      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
-      ui.pick = pick;
-      renderPick();
-      toast(`Feedback not saved: ${error.message}`, true, null);
+      const notice = `Feedback not saved: ${error.message}`;
+      if (ui.pick || draft.trim()) { wait(pick, sent, seconds, notice); return; }
+      reopen(pick, sent, seconds);
+      toast(notice, true, null);
     } finally {
       ui.sending = false;
     }
@@ -290,13 +335,10 @@
       toast(`Saved as ${name}`, false, { label: "See all", href: "/writing" });
     } catch (error) {
       logError(`saving ${name}`, error);
-      // The box of another part, picked since, keeps its own words and part; this one's note stays in the notice.
-      if (ui.pick) { toast(`Not saved as ${name}: ${error.message}${sent.trim() ? `. Its note said: ${sent.trim()}` : ""}`, true, null); return; }
-      if (sent.trim()) putBack(sent);
-      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
-      ui.pick = pick;
-      renderPick();
-      toast(`Not saved as ${name}: ${error.message}`, true, null);
+      const notice = `Not saved as ${name}: ${error.message}`;
+      if (ui.pick || draft.trim()) { wait(pick, sent, 0, notice); return; }
+      reopen(pick, sent, 0);
+      toast(notice, true, null);
     } finally {
       ui.sending = false;
     }

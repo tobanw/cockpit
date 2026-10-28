@@ -56,7 +56,10 @@ grant at most the exact requested permissions for the turn. Structured question
 answers return against their original request ID. Unknown interactive request types
 receive a protocol error rather than being auto-approved or left waiting silently.
 Turn completion, server resolution and disconnects clear stale prompts. Completed
-replies enter the existing `session_turns` history table. Natural-language questions
+replies enter the existing `session_turns` history table, ended to the millisecond
+(`db.now_iso_ms`, as is a thread's `updated_at`), so two turns in one second both stay and a
+turn that ends in the second Cockpit's archive message went counts as ending after it; an item's history
+(`history.item_history`) reads a turn's times in whole seconds, as it compares every other time. Natural-language questions
 can become steps through the existing question synchronizer.
 
 Cockpit only resumes threads in its own registry. It does not attempt to steer active
