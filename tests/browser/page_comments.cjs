@@ -140,6 +140,8 @@ async function main() {
       await page.locator(".pages-step-ask").click();
       await page.keyboard.press("p");
       await page.locator('.pc-head .button[aria-pressed="true"]').waitFor();
+      // On a phone the ask sits under the page, so the chart comes back into view first.
+      await frame.locator("svg").scrollIntoViewIfNeeded();
       const box = await page.locator(".pages-frame").boundingBox();
       const chart = await frame.evaluate(() => { const r = document.querySelector("svg").getBoundingClientRect(); return { x: r.left + 30, y: r.top + 80 }; });
       if (touch) await page.touchscreen.tap(box.x + chart.x, box.y + chart.y);
@@ -260,6 +262,7 @@ async function main() {
         // A comment being written waits while another page is read, and through a new version of its own page.
         const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Other report", html: REPORT("") });
         const writing = await frameOf(tab, report.id);
+        await sleep(900); // the version rebuilds itself after 300 ms, which would drop a selection made before
         await writing.evaluate(() => {
           const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
           const range = document.createRange();
@@ -291,6 +294,7 @@ async function main() {
         check(`${at}: a new version keeps a hidden comment's words to place again`, waiting.includes("Look at February again"), waiting);
         // Hidden while it is saved, a comment whose save fails comes back.
         const placing = await frameOf(tab, report.id);
+        await sleep(900);
         await placing.evaluate(() => {
           const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
           const range = document.createRange();
