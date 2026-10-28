@@ -2830,9 +2830,11 @@ function linkList(key, links, html) {
 function draftArea(key, placeholder, rows, initial) {
   const el = h("textarea", { rows, placeholder, "data-key": key });
   el.value = ui.drafts.has(key) ? ui.drafts.get(key) : initial;
+  const stepId = /^(?:msg|fb):step:(\d+)$/.exec(key)?.[1];
   el.addEventListener("input", () => {
     ui.drafts.set(key, el.value);
     saveDrafts();
+    if (stepId) showDraftMarks(stepId);
   });
   return el;
 }
@@ -2989,7 +2991,8 @@ function composer(key, { session, context, project, step, handOff }) {
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
-  const box = h("div", { class: `composer${area.value.trim() ? " filled" : ""}` });
+  // `unsent`: the box holds words not sent (feedback 345); other boxes styled as composers stay `filled` while open.
+  const box = h("div", { class: `composer${area.value.trim() ? " filled unsent" : ""}` });
   const where = () => {
     const picked = select.value;
     return picked.startsWith("session:")
@@ -3009,6 +3012,7 @@ function composer(key, { session, context, project, step, handOff }) {
     saveDrafts();
     const filled = Boolean(area.value.trim());
     box.classList.toggle("filled", filled);
+    box.classList.toggle("unsent", filled);
     sendButton.disabled = !filled && !comments.length;
     if (askButton) askButton.disabled = !filled;
   });
@@ -3037,7 +3041,9 @@ function composer(key, { session, context, project, step, handOff }) {
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
-    h("div", { class: "composer-foot" }, askButton, sendButton));
+    h("div", { class: "composer-foot" },
+      h("span", { class: "unsent-note", title: "These words are only in this browser until you press Send." }, icon("reply"), "Not sent yet"),
+      askButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
@@ -3389,7 +3395,7 @@ function stepBody(step, state, group) {
       isNext && !step.left && priorityTag(item, ""),
       h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
       stepOf(step, state),
-      tags.length > 0 && h("span", { class: "context-tags" }, tags),
+      h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
     ask,
     isNext && step.left && leftNote(step),
@@ -3710,6 +3716,20 @@ function markRequestActive(requestId) {
 
 function hasDraft(stepId) {
   return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
+}
+
+// A step that holds words the user wrote and did not send (feedback 345): a plain mark on its card and its row.
+// It is drawn on every step, hidden while there is no draft, so typing shows and hides it without a redraw.
+function draftMark(step, isNext) {
+  return h("span", {
+    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
+    title: "You started writing on this step and have not sent it yet; your words wait in its box.",
+  }, icon("reply"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
+}
+
+function showDraftMarks(stepId) {
+  const shown = Boolean(hasDraft(stepId));
+  for (const mark of document.querySelectorAll(`.draft-mark[data-draft-step="${stepId}"]`)) mark.hidden = !shown;
 }
 
 // Time on a step (TRACK-2): the user starts a step's timer with its play button and pauses it; one
@@ -5234,7 +5254,7 @@ function queueRow(step, state, group) {
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), updatedMark(step, false),
+        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
         step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
@@ -7151,7 +7171,7 @@ function closeLightbox() {
 
 // The Add dialog (CONTROL-8): a panel over the dimmed page that makes a tracked item, set apart from feedback,
 // which only leaves a note for the next sweep. Enter adds and closes it, Shift+Enter starts a new line, Escape,
-// × or a press beside the panel closes it; the draft stays. Images pasted or dropped into it wait beside the
+// × or a press beside the panel closes it; the draft stays. Images pasted, dropped or picked from files wait beside the
 // text and go up once the item exists. A long text goes whole on the item as a page, and the item's summary
 // keeps its start (store.add_item); ADD_MAX is store.ADD_MAX_CHARS.
 const ADD_KEY = "add:new";
@@ -7308,6 +7328,9 @@ function renderAddBox() {
         h("button", { class: "button small ghost", type: "button", title: "Open it in All work", onclick: () => openAdded(recent.id) }, "Open"),
         h("button", { class: "button small ghost", type: "button", title: "Write the rest of it: your words join it and go to its session",
           onclick: () => openAddMore(recent) }, "Add more"))];
+  // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
+  const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
+    onchange: () => stageImages(imageFiles(picker)) });
   const panel = h("div", { class: `add-panel${target ? " more" : ""}` },
     ...head,
     h("div", { class: "add-inner" },
@@ -7315,7 +7338,10 @@ function renderAddBox() {
       area,
       staged),
     h("div", { class: "add-foot" },
-      h("span", { class: "add-hint", title: "Paste or drop images into the box" }, icon("image")),
+      iconButton("image", "Add images from your files; you can also paste or drop them into the box", {
+        class: "button ghost", onclick: () => picker.click(),
+      }),
+      picker,
       !target && iconButton("pick", `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
         class: "button ghost", onclick: () => { startPicking("add"); renderAddBox(); },
       }),

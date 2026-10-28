@@ -230,6 +230,35 @@ node tests/browser/step_images.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
 
+## Add: images from files
+
+`add_image_key.cjs` checks the Add dialog's image key (SPEC CONTROL-8, feedback 344) against `serve_preview.py`,
+at phone and desktop width. The key shows in the dialog's foot and opens a file picker that takes several
+files. Two images picked through it wait in the dialog as thumbnails, and focus stays on the key. Add makes the
+item with both images on it. It saves a screenshot of the dialog per width.
+
+```
+node tests/browser/add_image_key.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## An unsent draft is marked
+
+`draft_marker.cjs` checks the marks for a step holding words the user did not send (SPEC NEXT-16, feedback
+345) against `serve_preview.py`, at phone and desktop width. With the box empty no mark shows. Typing in Next
+up's reply box shows "Unsent draft" in the card's head at once, clear of the Next up label, and "Not sent yet"
+by Send. Beside Updated and a running timer the mark overlaps nothing and stays in the card. Away from the box,
+the box has its accent edge. After a reload the mark is there again. A collapsed queue row whose step holds a
+draft shows "Draft", and emptying the box takes the mark and the edge away. It saves a screenshot of the Next
+up card per width.
+
+```
+node tests/browser/draft_marker.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
 ## Closing: a solid plum key, the tear, and the Closed! notice
 
 `close_seal.cjs` checks every way to close (SPEC CONTROL-17) against `serve_preview.py` (needing the same

@@ -1934,6 +1934,14 @@ details.menu:not([open]) > .menu-list { display: none; }
 .composer:not(.filled) > .composer-target,
 .composer:not(.filled) > .composer-foot { display: none; }
 .composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
+/* Words the user wrote and did not send (feedback 345): the foot says so, and away from the box an accent edge
+   marks it, so a draft left for later is plain to see on return. */
+.unsent-note { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; font-size: var(--fs-meta); font-weight: 500; color: var(--accent-text); }
+.unsent-note .icon { width: 12px; height: 12px; }
+:root .composer.unsent:not(:focus-within) { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent-line); }
+.draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--accent-bg); }
+.draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
+.draft-mark .icon { width: 12px; height: 12px; }
 /* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
 .quick-box { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; }
 .quick-box textarea, .quick-box:not(.filled) textarea { flex: 1; min-height: 28px; margin: 0; }
@@ -3061,8 +3069,6 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .add-foot .button.on { color: var(--accent-text); background: var(--accent-bg); }
 .add-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .add-foot .button.primary { margin-left: auto; }
-.add-hint { display: inline-flex; color: var(--text-4); cursor: help; }
-.add-hint .icon { width: 12px; height: 12px; }
 /* What a box makes: a tracked item (Add) in the accent, a note for the next sweep (feedback) plain. */
 .kind-chip {
   display: inline-flex; flex: none; align-items: center; gap: 4px; height: 20px; padding: 0 8px;
