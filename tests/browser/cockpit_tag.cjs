@@ -243,16 +243,19 @@ async function shows(tag, words) {
   }, words);
 }
 
-// Whether exactly one element is there, visible and inside every ancestor that clips it, its tap area (its
-// ::after, where a phone grows it) too.
+// Whether exactly one element is there, visible and inside every ancestor that clips it, its tap area too: a
+// phone grows it with an ::after of its own size or more, centred on it (style.css).
 async function whole(target) {
   if (await target.count() !== 1) return false;
   return target.evaluate((el) => {
     if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     const own = el.getBoundingClientRect();
     const after = getComputedStyle(el, "::after");
-    const out = (side) => after.content !== "none" && after.position === "absolute" ? Math.max(0, -parseFloat(after[side]) || 0) : 0;
-    const area = { left: own.left - out("left"), right: own.right + out("right"), top: own.top - out("top"), bottom: own.bottom + out("bottom") };
+    const grown = after.content !== "none" && after.position === "absolute";
+    const half = (size, pseudo) => Math.max(size, grown ? parseFloat(pseudo) || 0 : 0) / 2;
+    const [x, y] = [(own.left + own.right) / 2, (own.top + own.bottom) / 2];
+    const area = { left: x - half(own.width, after.width), right: x + half(own.width, after.width),
+      top: y - half(own.height, after.height), bottom: y + half(own.height, after.height) };
     for (let at = el.parentElement; at; at = at.parentElement) {
       const style = getComputedStyle(at);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
