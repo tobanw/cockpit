@@ -405,6 +405,24 @@ node tests/browser/queue_order.cjs
 
 It prints one line per check and exits 0 when all passed.
 
+## Next up's marks on a phone
+
+`next_strip.cjs` checks Next up's marks on a phone on `serve_preview.py` (UI-32), at 390 and 360 px unless
+said otherwise:
+
+- with its usual marks, they sit at the card's right above the item's line, which "Next up" leads;
+- with every mark showing (Updated, the size bar, a timer running over an hour, the check and the info
+  mark), running, paused or held, none covers the label or the item's line, they stay in the card, their
+  44 px tap areas (read from the page's `::after` boxes) reach no higher than its top and stay apart and
+  clear of the priority's and the chips', and the item's line starts below them;
+- at every 8 px from 320 to 640, the ask stays put across those states (UI-16), and the rules above hold.
+
+```
+node tests/browser/next_strip.cjs
+```
+
+It prints one line per check, exits 0 when all passed, and saves a screenshot of the card's top per width.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

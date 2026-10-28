@@ -93,9 +93,16 @@ async function main() {
       await page.keyboard.type("A call per pair would be 2 M calls");
       check(`${width} px: typing shows Unsent draft in the head at once`,
         await mark.isVisible() && (await mark.textContent()).includes("Unsent draft"), "hidden");
-      // The "Next up" label is the head's ::before, about 55 px wide from the card's left edge on a phone.
-      const clear = await mark.evaluate((el) => el.getBoundingClientRect().left - el.closest(".next-card").getBoundingClientRect().left);
-      check(`${width} px: the mark stays clear of the Next up label`, clear > 80, `${Math.round(clear)} px from the card's left`);
+      // The "Next up" label is the head's ::before, leading the item's line: the room from the head's left edge
+      // to the line's first part, as tall as that part.
+      const clearOfLabel = () => mark.evaluate((el) => {
+        const head = el.closest(".step-context");
+        const box = head.getBoundingClientRect();
+        const first = [...head.children].find((child) => !child.matches(".context-marks") && child.getBoundingClientRect().width).getBoundingClientRect();
+        const own = el.getBoundingClientRect();
+        return own.right <= box.left || own.left >= first.left || own.bottom <= first.top || own.top >= first.bottom;
+      });
+      check(`${width} px: the mark stays clear of the Next up label`, await clearOfLabel(), "overlaps it");
       // A crowded head: Updated and a running timer beside the draft (the page's own state, drawn once).
       await page.evaluate((id) => {
         const step = ui.state.queue.find((one) => one.id === id);
@@ -109,10 +116,10 @@ async function main() {
         const others = [...el.closest(".step-context").querySelectorAll(".context-marks > *, .item-title, .prio")]
           .filter((other) => !other.hidden).map((other) => other.getBoundingClientRect())
           .filter((rect) => rect.width && own.left < rect.right && rect.left < own.right && own.top < rect.bottom && rect.top < own.bottom);
-        return { overlaps: others.length, inside: own.left >= card.left && own.right <= card.right, left: own.left - card.left };
+        return { overlaps: others.length, inside: own.left >= card.left && own.right <= card.right };
       });
       check(`${width} px: beside Updated and a running timer the mark overlaps nothing and stays in the card`,
-        crowded.overlaps === 0 && crowded.inside && crowded.left > 80, JSON.stringify(crowded));
+        crowded.overlaps === 0 && crowded.inside && await clearOfLabel(), JSON.stringify(crowded));
       const note = card.locator(".composer .unsent-note");
       check(`${width} px: Not sent yet shows by Send`, await note.isVisible() && (await note.textContent()).includes("Not sent yet"), "hidden");
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
