@@ -31,7 +31,16 @@
   const ui = {
     state: null, items: [], byId: new Map(), sel: null, view: "step", grouping: "ball", folded: new Set(), gone: new Map(),
     history: new Map(), lastStep: new Map(), log: null, logTimer: null, closing: false, drafts: new Map(), mode: "follow",
+    selStep: null, held: new Set(),
   };
+  // Unsent words live in the main page's draft store, under its keys, so they survive a reload and show on either page.
+  const DRAFTS_KEY = "cockpit.drafts";
+  try { ui.drafts = new Map(JSON.parse(localStorage.getItem(DRAFTS_KEY) || "[]")); } catch { /* storage blocked: drafts live in this tab */ }
+  function keepDrafts() {
+    try { localStorage.setItem(DRAFTS_KEY, JSON.stringify([...ui.drafts].filter(([, text]) => text))); } catch { /* storage blocked */ }
+  }
+  function setDraft(key, text) { ui.drafts.set(key, text); keepDrafts(); }
+  function dropDraft(key) { ui.drafts.delete(key); keepDrafts(); }
   try {
     const kept = JSON.parse(localStorage.getItem("next:ui") || "{}");
     if (kept.grouping in GROUPINGS) ui.grouping = kept.grouping;
@@ -69,17 +78,20 @@
   }
   function sessionOf(state, sessionId) {
     const s = state.sessions.find((x) => x.session_id === sessionId);
-    if (!s) return { session_id: sessionId, short: sessionId.slice(0, 8), dot: "stopped", word: "stopped", name: "" };
+    if (!s) return { session_id: sessionId, short: sessionId.slice(0, 8), dot: "stopped", word: "stopped", name: "", provider: "claude" };
     const dot = s.working_now ? "working" : s.alive ? "idle" : "stopped";
     const word = s.working_now ? "working" : s.alive ? `idle ${age(s.last_agent_message_at || s.updated_at)}`.trim() : "stopped";
-    return { session_id: sessionId, short: s.id || sessionId.slice(0, 8), dot, word, name: s.name || "", account: s.account || "", effort: s.effort || "" };
+    return { session_id: sessionId, short: s.id || sessionId.slice(0, 8), dot, word, name: s.name || "", account: s.account || "", effort: s.effort || "", provider: s.provider || "claude" };
   }
   function model(state) {
     const now = Date.now();
     for (const [id, until] of ui.gone) if (until < now) ui.gone.delete(id);
     const shown = (step) => !ui.gone.has(step.id);
     const mine = new Map();
-    [...state.queue, ...state.ready_next].filter(shown).forEach((step) => { if (!mine.has(step.item_id)) mine.set(step.item_id, step); });
+    [...state.queue, ...state.ready_next].filter(shown).forEach((step) => {
+      // An item's first ranked step, unless the user has another of its steps open.
+      if (!mine.has(step.item_id) || step.id === ui.selStep) mine.set(step.item_id, step);
+    });
     const handed = new Map(state.with_agents.filter(shown).map((step) => [step.item_id, step]));
     const later = new Map(state.snoozed.filter(shown).map((step) => [step.item_id, step]));
     const lines = new Map(state.in_progress.map((p) => [p.item_id, p.line]));
@@ -87,9 +99,9 @@
     const order = new Map([...state.queue, ...state.ready_next].map((step, n) => [step.item_id, n]));
     const items = [];
     for (const item of state.items) {
-      if (item.stage === "done" || item.archived || ui.gone.has(`item:${item.id}`)) continue;
+      if ((item.stage === "done" && !mine.has(item.id)) || item.archived || ui.gone.has(`item:${item.id}`)) continue;
       const step = mine.get(item.id) || null;
-      const sessions = (item.sessions || []).map((id) => sessionOf(state, id));
+      const sessions = [...item.sessions, ...item.step_sessions.filter((id) => !item.sessions.includes(id))].map((id) => sessionOf(state, id));
       let ball = step ? "you" : item.ball === "you" ? "agents" : item.ball;
       if (!step && later.has(item.id) && ball !== "agents") ball = "later";
       if (!GROUPINGS.ball.groups.some(([k]) => k === ball)) ball = "nobody";
@@ -102,7 +114,7 @@
       else { dot = "waiting"; label = waits || (item.stage ? `on ${item.stage}` : ""); }
       items.push({
         id: item.id, key: item.key, title: item.title, ball, dot, label, step, handed: handed.get(item.id) || null, later: later.get(item.id) || null,
-        stage: item.stage || "", project: item.project || "", priority: item.priority || "normal", todo: !!item.todo, goal: goals.get(item.goal_id) || null,
+        stage: item.stage || "", project: item.project || "", images: item.images, priority: item.priority || "normal", todo: !!item.todo, goal: goals.get(item.goal_id) || null,
         summary: item.summary || "", status: lines.get(item.id) || item.agent_summary || "", waits, sessions,
         links: [...(item.links || []), ...(item.pages || []).map((p) => ({ label: p.title, url: `/pages/${p.id}` }))],
         pull: (item.pull && item.pull.ref) || "", updated: item.updated_at || "", order: order.has(item.id) ? order.get(item.id) : 1e6,
@@ -167,6 +179,7 @@
     const html = s ? session(x, s) : doc(x);
     // The pane's buttons act on what it shows: while a box has focus the model moves on but the pane does not.
     ui.shown = { x, s };
+    if (!s && x.step) holdStep(x.step);
     // A poll that changed nothing on the pane leaves it as it is, with its open sections and scroll.
     if (html === ui.paneHtml && keepScroll) return;
     const open = [...el.querySelectorAll("details")].map((d) => d.open);
@@ -197,6 +210,26 @@
       + shown.map((l) => `<li><time datetime="${esc(l.at)}">${esc(when(l.at))}</time><span>${esc(l.text)}</span></li>`).join("")
       + `</ol>${more ? `<div class="more">${more} earlier</div>` : ""}</section>`;
   }
+  // The item's images that the step's text does not already show as figures.
+  function imagesPart(x, s) {
+    const html = [s.body_html, ...s.details.map((d) => d.body_html)].join("");
+    const figures = new Set([...html.matchAll(/src="\/api\/item-images\/(\d+)"/g)].map((m) => Number(m[1])));
+    const rest = x.images.filter((image) => !figures.has(image.id));
+    if (!rest.length) return "";
+    return `<div class="part thumbs">${rest.map((image) => `<a href="/api/item-images/${image.id}" target="_blank" rel="noopener"><img src="/api/item-images/${image.id}" alt=""></a>`).join("")}</div>`;
+  }
+  // A command to run or a rule to allow: shown in full; the press is on today's page until the preview has its own.
+  function actionPart(s) {
+    if (s.command) {
+      return `<div class="part"><span class="sect-k">Run asks to run, in ${esc(s.command.cwd)}</span><p class="prose">${esc(s.command.explain)}</p>`
+        + `<pre class="cmd">${esc(s.command.run)}</pre><a class="btn" href="/">Run it on today's Cockpit page</a></div>`;
+    }
+    if (s.permission) {
+      return `<div class="part"><span class="sect-k">Allow adds this rule to the ${esc(s.permission.list)} list</span><pre class="cmd">${esc(s.permission.rule)}</pre>`
+        + `<a class="btn" href="/">Allow it on today's Cockpit page</a></div>`;
+    }
+    return "";
+  }
   function linksPart(x) {
     if (!x.links.length) return "";
     return `<div class="part links">${x.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}</div>`;
@@ -219,24 +252,25 @@
       + (s.body_html ? `<div class="part prose">${s.body_html}</div>` : "")
       + (s.draft_html ? `<div class="part"><span class="sect-k">Draft</span><div class="prose">${s.draft_html}</div></div>` : "")
       + (s.details && s.details.length ? `<div class="part dets">${s.details.map((d) => `<details><summary>${esc(d.title)}</summary><div class="prose">${d.body_html || esc(d.body)}</div></details>`).join("")}</div>` : "")
+      + imagesPart(x, s) + actionPart(s)
       + linksPart(x)
       + `<div class="part"><div class="answers">${(s.answers || []).map((a, n) => `<button class="ans" data-ans="${n}" type="button"><span class="n">${n + 1}</span>`
         + `<span>${esc(a.text)}${a.closes ? `<span class="c">Closes the task</span>` : ""}</span></button>`).join("")}</div>`
       + `<div class="tail"><button type="button" class="done" data-act="done">Task done</button><button type="button" data-act="later">Later, tomorrow 08:00</button>`
       + `<button type="button" class="done" data-act="close">Close the item</button></div>${busy}`
-      + `<div class="reply"><textarea class="field" data-draft="reply:${s.id}" placeholder="Or reply in your own words"></textarea>`
+      + `<div class="reply"><textarea class="field" data-draft="msg:step:${s.id}" placeholder="Or reply in your own words"></textarea>`
       + `<div class="rbar"><span>Goes to ${esc(targetName(x, s))}</span><button class="btn pri send" type="button" data-act="reply">Send</button></div></div></div>`
       + taskPart(x) + `</article>`;
   }
   function targetName(x, step) {
     const id = step.target && step.target.session_id;
     const s = id && (x.sessions.find((y) => y.session_id === id) || sessionOf(ui.state, id));
-    return s ? s.name || `Session ${s.short}` : "the item's session";
+    return s ? s.name || `Session ${s.short}` : `a new session in ${checkoutOf(x).split("/").pop()}`;
   }
   // The checkout a new session for the item starts in: the one named like its project, else the first, as on today's page.
   function checkoutOf(x) {
     const checkouts = ui.state.checkouts;
-    return checkouts.find((c) => x.project && c.split("/").pop() === x.project) || checkouts[0];
+    return checkouts.find((c) => x && x.project && c.split("/").pop() === x.project) || checkouts[0];
   }
   function overview(x) {
     let html = `<article class="doc">${ctx(x)}<h1 class="title">${esc(x.title)}</h1>`;
@@ -255,7 +289,7 @@
     if (x.summary && x.summary !== x.status) html += `<p class="status"><span class="sect-k">Note</span>${esc(x.summary)}</p>`;
     html += historyPart(x, false) + linksPart(x);
     const to = x.sessions[0];
-    html += `<div class="part reply"><textarea class="field" data-draft="item:${x.id}" placeholder="Write to ${esc(to ? to.name || `Session ${to.short}` : "this item")}"></textarea>`
+    html += `<div class="part reply"><textarea class="field" data-draft="msg:item:${x.id}" placeholder="Write to ${esc(to ? to.name || `Session ${to.short}` : "this item")}"></textarea>`
       + `<div class="rbar"><span>${to ? `Goes to ${esc(to.name || `Session ${to.short}`)}; it reads it at its next turn.` : `No session yet: Cockpit starts one in ${esc(checkoutOf(x).split("/").pop())}.`}</span>`
       + `<button class="btn pri send" type="button" data-act="message">Send</button></div></div>`;
     return `${html}${taskPart(x)}</article>`;
@@ -288,15 +322,16 @@
     return `<div class="sess"><div class="shead"><button class="back" data-act="back" type="button">← All work</button><span class="dot ${s.dot}"></span>`
       + `<b>${esc(s.name || `Session ${s.short}`)}</b><span>${esc(s.word)}</span>${s.account ? `<span>${esc(s.account)} account</span>` : ""}`
       + `<span>for ${esc(x.title)}</span><span>${counted}</span></div>`
-      + `<div class="log" id="log">${body || (log ? `<p class="empty">Nothing in this session yet.</p>` : "")}</div>`
-      + `<div class="composer"><textarea class="field" id="msg" data-draft="sess:${s.session_id}" placeholder="Write to ${esc(s.name || `Session ${s.short}`)}"></textarea><div class="cbar">`
+      + `<div class="log" id="log">${s.provider === "codex" ? `<p class="empty">This is a Codex session; the preview shows only Claude sessions' logs so far.</p>`
+        : body || (log ? `<p class="empty">Nothing in this session yet.</p>` : "")}</div>`
+      + `<div class="composer"><textarea class="field" id="msg" data-draft="msg:session:${s.session_id}" placeholder="Write to ${esc(s.name || `Session ${s.short}`)}"></textarea><div class="cbar">`
       + `<button class="mode${aside ? "" : " on"}" data-mode="follow" type="button">Follow-up</button><button class="mode${aside ? " on" : ""}" data-mode="aside" type="button">Ask aside</button>`
       + `<span class="hint">${aside ? "A copy of the session answers here; the session itself is not interrupted." : "The session reads it at its next turn."}</span>`
       + `<button class="btn pri send" data-act="send" type="button">Send</button></div></div></div>`;
   }
 
   // Drafts survive the page's redraws (every poll redraws the pane while no box has focus).
-  function saveDraft(box) { if (box.dataset.draft) ui.drafts.set(box.dataset.draft, box.value); }
+  function saveDraft(box) { if (box.dataset.draft) setDraft(box.dataset.draft, box.value); }
   function restoreDrafts() {
     document.querySelectorAll("#pane [data-draft]").forEach((box) => { const kept = ui.drafts.get(box.dataset.draft); if (kept) box.value = kept; });
   }
@@ -351,7 +386,7 @@
     clearTimeout(ui.logTimer);
     const x = ui.byId.get(ui.sel);
     const s = x && ui.view !== "step" && x.sessions[+ui.view.slice(1)];
-    if (!s) return;
+    if (!s || s.provider === "codex") return;
     try {
       const got = await read(`/api/sessions/${encodeURIComponent(s.session_id)}/log`);
       const same = ui.log && ui.log.session_id === s.session_id && ui.log.total === got.total;
@@ -362,6 +397,13 @@
   }
 
   function render(keepScroll) { list(); pane(keepScroll); }
+  // The step the user reads stays the item's shown step, and a queued one keeps its place in the queue (SPEC NEXT-16).
+  function holdStep(step) {
+    ui.selStep = step.id;
+    if (!step.queued_at || ui.held.has(step.id)) return;
+    ui.held.add(step.id);
+    send(`/api/steps/${step.id}/hold`).catch((error) => { ui.held.delete(step.id); logError("next: hold", error); });
+  }
   function select(id, view) {
     const x = ui.byId.get(id);
     if (!x) return;
@@ -420,19 +462,19 @@
   // A message from a step is held by Cockpit while the notice shows (Take back stops it), released once it goes.
   // `draftKey`: the box the text came from, given the text back when the server refuses it; null for an answer button.
   async function handOff(x, step, text, draftKey) {
-    if (draftKey) ui.drafts.delete(draftKey);
+    if (draftKey) dropDraft(draftKey);
     hide(step.id);
     model(ui.state);
     nextYou(x.id);
     const name = targetName(x, step);
     let message = null;
-    const sending = send(`/api/steps/${step.id}/hand-off`, step.target && step.target.session_id ? { text, session_id: step.target.session_id } : { text })
-      .then((m) => { message = m; return true; }, (error) => { unhide(step.id); if (draftKey) ui.drafts.set(draftKey, text); failed(`Not sent to ${name}`, error); return false; });
+    const sending = send(`/api/steps/${step.id}/hand-off`, step.target && step.target.session_id ? { text, session_id: step.target.session_id } : { text, new_cwd: checkoutOf(x) })
+      .then((m) => { message = m; return true; }, (error) => { unhide(step.id); if (draftKey) setDraft(draftKey, text); failed(`Not sent to ${name}`, error); return false; });
     toast(`Sent to ${name}; the step comes back only if it needs you`,
       { label: "Take back", run: async () => {
         if (!(await sending)) return;
         try { await send(`/api/steps/${step.id}/return`, {}); } catch (error) { failed("Not taken back", error); return; }
-        unhide(step.id); ui.drafts.set(`reply:${step.id}`, text); await refresh(); select(x.id, "step");
+        unhide(step.id); setDraft(`msg:step:${step.id}`, text); await refresh(); select(x.id, "step");
       } },
       async () => {
         if (!(await sending) || !message) return;
@@ -441,14 +483,14 @@
       });
   }
   async function finish(x, step, how, answerText, reason, draftKey) {
-    if (draftKey) ui.drafts.delete(draftKey);
+    if (draftKey) dropDraft(draftKey);
     hide(step.id);
     hide(`item:${x.id}`);
     model(ui.state);
     nextYou(x.id);
     let outcome = null;
     const sending = send(`/api/items/${x.id}/finish`, { step_id: step.id, how, answer: answerText, reason, session_id: (step.target && step.target.session_id) || null })
-      .then((o) => { outcome = o; return true; }, (error) => { unhide(step.id); unhide(`item:${x.id}`); if (draftKey) ui.drafts.set(draftKey, reason); failed(how === "complete" ? "Not completed" : "Not closed", error); return false; });
+      .then((o) => { outcome = o; return true; }, (error) => { unhide(step.id); unhide(`item:${x.id}`); if (draftKey) setDraft(draftKey, reason); failed(how === "complete" ? "Not completed" : "Not closed", error); return false; });
     toast(`${how === "complete" ? "Completed" : "Closed"}: ${x.title}`,
       { label: "Undo", run: async () => {
         if (!(await sending)) return;
@@ -503,9 +545,15 @@
       palList();
       return;
     }
+    try {
+      await send("/api/messages", { text: item.summary, target: { item_id: item.id, step_id: null, session_id: null, new_cwd: checkoutOf(null) } });
+    } catch (error) {
+      failed("Added, but its session did not start; the sweeper starts it", error);
+      return;
+    }
     await refresh();
-    if (item && item.id && ui.byId.has(item.id)) select(item.id, "step");
-    toast("Added; the first step asks you to define it and set its priority");
+    if (ui.byId.has(item.id)) select(item.id, "step");
+    toast("Added; a session starts on it, and the first step asks you to define it and set its priority");
   }
 
   // ---- events ----
@@ -560,7 +608,7 @@
   function sent(selector, draftKey, text) {
     const box = $(selector);
     if (box && box.value.trim() === text) box.value = "";
-    if ((ui.drafts.get(draftKey) || "").trim() === text) ui.drafts.delete(draftKey);
+    if ((ui.drafts.get(draftKey) || "").trim() === text) dropDraft(draftKey);
   }
   const actions = {
     back() { $("#app").classList.remove("show"); },
@@ -577,14 +625,14 @@
     reply(x) {
       const text = boxText(".reply textarea");
       if (!text) { $(".reply textarea").focus(); return; }
-      handOff(x, x.step, text, `reply:${x.step.id}`);
+      handOff(x, x.step, text, `msg:step:${x.step.id}`);
     },
     wake(x) { wake(x); },
     async message(x, button) {
       const text = boxText(".reply textarea");
       if (!text) { $(".reply textarea").focus(); return; }
       button.disabled = true;
-      if (await message(x, x.sessions[0] || null, text)) sent(".reply textarea", `item:${x.id}`, text);
+      if (await message(x, x.sessions[0] || null, text)) sent(".reply textarea", `msg:item:${x.id}`, text);
       button.disabled = false;
     },
     async send(x, button, s) {
@@ -592,7 +640,7 @@
       if (!s || !text) { $("#msg").focus(); return; }
       button.disabled = true;
       const ok = ui.mode === "aside" ? await askAside(x, s, text) : await message(x, s, text);
-      if (ok) sent("#msg", `sess:${s.session_id}`, text);
+      if (ok) sent("#msg", `msg:session:${s.session_id}`, text);
       button.disabled = false;
       loadLog();
     },
