@@ -80,7 +80,8 @@
 .pages-step-mode .pages-index { display: none; }
 .pages-step-mode .pages-preview { display: flex; }
 .pages-step-item { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
-.pages-step-item a { color: inherit; }
+.pages-step-item a { min-width: 0; overflow-wrap: anywhere; color: inherit; }
+.pages-preview-words .note > .chip.cockpit { margin-right: 6px; vertical-align: middle; }
 .pages-step-ask { margin: 0; font: 650 15px/1.35 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .pages-step .note { margin: 4px 0 0; }
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -766,7 +767,7 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
     version = next(n for n, script in enumerate(db.MIGRATIONS) if "UPDATE items SET project = 'cockpit'" in script)
     conn = database_at(tmp_path / "old.db", version)
     at = "2026-10-27T09:00:00Z"
-    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "algo", 6: "", 7: "desktop"}
+    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "algo", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
     for item_id, project in projects.items():
         conn.execute(
             "INSERT INTO items (id, key, title, project, created_at, updated_at, updated_by) VALUES (?, ?, 'T', ?, ?, ?, 'agent:x')",
@@ -779,4 +780,7 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
         moved = {row["id"]: row["project"] for row in conn.execute("SELECT id, project FROM items")}
     finally:
         conn.close()
-    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "algo", 6: "", 7: "desktop"}
+    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "algo", 6: "", 7: "desktop", 8: "cockpit"}
+    # It trims what a put's str.strip() trims.
+    trimmed = re.search(r"trim\(project, char\(([\d,\s]+)\)\)", db.MIGRATIONS[version]).group(1)
+    assert {chr(int(code)) for code in trimmed.split(",")} == {chr(code) for code in range(0x110000) if chr(code).isspace()}

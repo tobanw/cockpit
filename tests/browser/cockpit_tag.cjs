@@ -3,10 +3,11 @@
 // and 1280 px in the light and the dark theme:
 // - a session's put of "Cockpit" stores the project as "cockpit";
 // - the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row in the
-//   work list, in Pinned, under You handed these, in the search menu and in the Pages tab's list; the words show too
-//   except on a phone's one-line rows (handed steps), which keep the key alone;
-// - beside it, a handed step's ask keeps at least 80 px;
-// - the steps closed in the last day, Finished this week's closed item and the status lights' entry carry it;
+//   work list, in Pinned, under You handed these, in the steps closed in the last day, in Finished this week, in
+//   the status lights' entry, in the search menu, and in the Pages tab's list and (wide) reader; the words show too except
+//   on a phone's one-line rows (handed and closed rows, the lights), which keep the key alone;
+// - a step that left the queue while open keeps its tag and its whole close button, open and collapsed;
+// - beside it, a handed step's ask loses at most the key's room;
 // - a step and an item of other work carry none;
 // - its amber key is painted, unlike the card under it;
 // - the page does not scroll sideways, and has no page errors.
@@ -126,13 +127,16 @@ async function main() {
       const [withTag, without] = [await askWidth(handed.step), await askWidth(handedOther.step)];
       check(`${at}: beside the tag a handed step's ask loses at most the key's room to other work's`,
         withTag > 0 && withTag >= without - (phone ? 26 : 90), `${Math.round(withTag)} px against ${Math.round(without)} px`);
-      // Folded lists: the tag is drawn on the closed step and the closed item.
+      // Folded lists, opened: the closed step and the closed item show the tag.
       const closedStep = page.locator(`.closed-list li[data-at]`).filter({ hasText: "Shorter finish steps" });
-      check(`${at}: the steps closed in the last day carry the tag`,
-        await closedStep.count() === 1 && await closedStep.locator(".chip.cockpit").count() === 1, `${await closedStep.count()} rows`);
       const closedItem = page.locator(`#work .closed-item[data-item="${archived.item.id}"]`);
-      check(`${at}: Finished this week's closed item carries the tag`,
-        await closedItem.count() === 1 && await closedItem.locator(".chip.cockpit").count() === 1, `${await closedItem.count()} rows`);
+      for (const folded of [closedStep, closedItem]) {
+        await folded.first().evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; }).catch(() => {});
+      }
+      check(`${at}: the steps closed in the last day show the tag${phone ? ", the key alone" : ""}`,
+        await shows(closedStep.locator(".chip.cockpit"), !phone), await describe(closedStep.locator(".chip.cockpit")));
+      check(`${at}: Finished this week's closed item shows the tag${phone ? ", the key alone" : ""}`,
+        await shows(closedItem.locator(".chip.cockpit"), !phone), await describe(closedItem.locator(".chip.cockpit")));
       const paint = await headTag.evaluate((el) => {
         const key = getComputedStyle(el.querySelector(".cockpit-mark")).backgroundColor;
         const ground = getComputedStyle(el.closest(".next-card")).backgroundColor;
@@ -152,6 +156,28 @@ async function main() {
       }, ["Quieter sweep notes", "Refit the ranker"]);
       check(`${at}: the status lights' entry of Cockpit work carries the tag, other work's none`,
         lights.mine.length === 2 && lights.mine.filter(Boolean).length === 1 && lights.theirs.length > 0 && !lights.theirs.some(Boolean), JSON.stringify(lights));
+      // Its plate, shown as a pointer rests on its lamp group, shows the tag.
+      const lightTag = page.locator(".light-item").filter({ hasText: "Quieter sweep notes" }).locator(".chip.cockpit");
+      await page.locator(".light-group").filter({ has: lightTag }).hover().catch(() => {});
+      await sleep(400);
+      check(`${at}: the status lights' plate shows the tag${phone ? ", the key alone" : ""}`, await shows(lightTag, !phone), await describe(lightTag));
+      await page.mouse.move(0, 0);
+
+      // A step an agent closes while the user has it open stays as "Left your queue", with its tag and its close.
+      const leaving = await put(`tag-left-${width}-${scheme}`, "Trim the sweep log", "cockpit", 20);
+      const leavingRow = page.locator(`#queue .step-row[data-step="${leaving.step}"]`).first();
+      await leavingRow.waitFor({ timeout: 15e3 }).catch(() => {});
+      await leavingRow.locator(".row-age").click().catch(() => {});
+      await agent("POST", `/api/steps/${leaving.step}/done`, { note: "Done elsewhere" });
+      const leftRow = page.locator(`#queue .step-row.left[data-step="${leaving.step}"]`).first();
+      await leftRow.waitFor({ timeout: 15e3 }).catch(() => {});
+      check(`${at}: an open step that left the queue keeps its close button`,
+        await leftRow.count() === 1 && await whole(leftRow.locator(".left-note button")), await leftRow.count() + " rows");
+      await leftRow.locator(".row-age").click().catch(() => {});
+      check(`${at}: collapsed, it shows the tag`, await shows(leftRow.locator(".row-line2 .chip.cockpit"), true), await describe(leftRow.locator(".chip.cockpit")));
+      check(`${at}: collapsed, its close button is whole`,
+        !await leftRow.evaluate((el) => el.classList.contains("open")).catch(() => true) && await whole(leftRow.locator(".left-note button")), await leftRow.count() + " rows");
+      await leftRow.locator(".left-note button").click().catch(() => {});
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       check(`${at}: the page does not scroll sideways`, wide <= 0, `${wide} px too wide`);
 
@@ -174,6 +200,13 @@ async function main() {
       const pageRow = page.locator(".pages-row").filter({ hasText: "Sweep notes plan" }).first();
       await pageRow.waitFor({ timeout: 15e3 }).catch(() => {});
       check(`${at}: the Pages tab's row shows the tag`, await shows(pageRow.locator(".chip.cockpit"), true), await describe(pageRow.locator(".chip.cockpit")));
+      // Its reader, on a screen wide enough for one (a narrower one opens the page itself), names the item with the tag.
+      if (width > 900) {
+        await pageRow.click();
+        const readerTag = page.locator(".pages-preview-head .chip.cockpit");
+        await readerTag.first().waitFor({ timeout: 15e3 }).catch(() => {});
+        check(`${at}: the Pages reader shows the tag`, await shows(readerTag, true), await describe(readerTag));
+      }
       check(`${at}: no page errors on Pages`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -202,10 +235,32 @@ async function shows(tag, words) {
       const box = at.getBoundingClientRect();
       inside &&= own.left >= box.left - 0.5 && own.right <= box.right + 0.5 && own.top >= box.top - 0.5 && own.bottom <= box.bottom + 0.5;
     }
+    const mark = el.querySelector(".cockpit-mark");
     const label = el.querySelector(".chip-words");
-    const whole = label.checkVisibility() && label.scrollWidth <= label.clientWidth + 1 && label.textContent === "Cockpit";
-    return seen && inside && key.width === 14 && key.height === 14 && (!words || whole);
+    const keySeen = mark.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    const whole = label.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && label.scrollWidth <= label.clientWidth + 1 && label.textContent === "Cockpit";
+    return seen && keySeen && inside && key.width === 14 && key.height === 14 && (!words || whole);
   }, words);
+}
+
+// Whether exactly one element is there, visible and inside every ancestor that clips it, its tap area (its
+// ::after, where a phone grows it) too.
+async function whole(target) {
+  if (await target.count() !== 1) return false;
+  return target.evaluate((el) => {
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const own = el.getBoundingClientRect();
+    const after = getComputedStyle(el, "::after");
+    const out = (side) => after.content !== "none" && after.position === "absolute" ? Math.max(0, -parseFloat(after[side]) || 0) : 0;
+    const area = { left: own.left - out("left"), right: own.right + out("right"), top: own.top - out("top"), bottom: own.bottom + out("bottom") };
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = at.getBoundingClientRect();
+      if (area.left < box.left - 0.5 || area.right > box.right + 0.5 || area.top < box.top - 0.5 || area.bottom > box.bottom + 0.5) return false;
+    }
+    return true;
+  });
 }
 
 async function describe(tag) {

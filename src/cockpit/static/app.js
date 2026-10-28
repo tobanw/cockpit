@@ -5263,7 +5263,7 @@ function queueRow(step, state, group) {
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
-  const line2 = open ? [] : step.left ? [cockpitChip(step.item.project), leftNote(step)].filter(Boolean) : [
+  const line2 = open ? [] : step.left ? [cockpitChip(step.item.project)].filter(Boolean) : [
     PHONE.matches && tag,
     cockpitChip(step.item.project),
     reasonChips(step),
@@ -5274,7 +5274,7 @@ function queueRow(step, state, group) {
       h("div", { class: "row-main" },
         h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
-        line2.length > 0 && h("div", { class: "row-line2" }, line2)),
+        line2.length > 0 && h("div", { class: "row-line2" }, line2), step.left && leftNote(step)),
       h("div", { class: "row-side" },
         group === "ready" && !step.left && takeButton(step),
         !open && sentMark(step),

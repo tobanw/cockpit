@@ -51,11 +51,10 @@ ADD_PAGE_TITLE = "Your whole text"
 AGENT_TITLE_WORDS = 5
 AGENT_TITLE_CHARS = 40
 # Cockpit's own work is the items whose project is this; the page tags each of them and their steps Cockpit (SPEC
-# UI-43). A put stores the other spellings sessions use, and the tool's old name, as this one: any case, with the
-# ASCII spaces around it the migration also trims.
+# UI-43). A put stores the other spellings sessions use, and the tool's old name, as this one: any case, with any
+# whitespace around it (the migration trims the same characters).
 COCKPIT_PROJECT = "cockpit"
 COCKPIT_PROJECT_SPELLINGS = frozenset({"cockpit", "desk"})
-COCKPIT_PROJECT_PADDING = " \t\n\v\f\r"
 # Images the user attaches to an item: at most this many per item, each at most this big.
 ITEM_IMAGES_MAX = 10
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -356,7 +355,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         # so a finish step the user dismissed is not asked again on every put.
         untended = existing is not None and _shipped_untended(conn, existing)
         changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
-        if (changes.get("project") or "").strip(COCKPIT_PROJECT_PADDING).casefold() in COCKPIT_PROJECT_SPELLINGS:
+        if (changes.get("project") or "").strip().casefold() in COCKPIT_PROJECT_SPELLINGS:
             changes["project"] = COCKPIT_PROJECT
         if "pinned" in fields:
             if actor != "user":

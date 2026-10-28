@@ -1084,9 +1084,11 @@ MIGRATIONS: list[str] = [
     """,
     # Cockpit's own work is the items whose project is 'cockpit', which the page tags Cockpit (SPEC UI-43,
     # 2026-10-28). Puts store the other spellings as it (store.COCKPIT_PROJECT_SPELLINGS); this moves the items
-    # written before, under the tool's old name among them.
+    # written before, under the tool's old name among them. It trims what Python's str.strip() does.
     """
-    UPDATE items SET project = 'cockpit' WHERE lower(trim(project, ' ' || char(9, 10, 11, 12, 13))) IN ('cockpit', 'desk');
+    UPDATE items SET project = 'cockpit' WHERE lower(trim(project, char(9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160,
+        5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)))
+        IN ('cockpit', 'desk');
     """,
 ]
 

@@ -194,7 +194,7 @@ function previewHead(page) {
     h("div", { class: "pages-preview-words" },
       h("h2", { text: page.title }),
       h("p", { class: "note" },
-        "On ", item, closed(page) ? " (closed)" : "",
+        Icons.cockpitTag(page.item_project), "On ", item, closed(page) ? " (closed)" : "",
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
     h("div", { class: "pages-preview-buttons" },
       h("button", {

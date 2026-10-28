@@ -61,6 +61,7 @@ def test_cockpit_work_has_one_project(world: World) -> None:
     assert put_item(world, key="note:a", title="A", project=" Cockpit ")["project"] == "cockpit"
     assert put_item(world, key="note:b", title="B", project="desk")["project"] == "cockpit"
     assert put_item(world, key="note:d", title="D", project="\tDesk\n")["project"] == "cockpit"
+    assert put_item(world, key="note:e", title="E", project="\u00a0Cockpit\u00a0")["project"] == "cockpit"
     assert put_item(world, key="note:c", title="C", project="algo")["project"] == "algo"
     assert put_item(world, key="note:c", project="")["project"] == ""
 
