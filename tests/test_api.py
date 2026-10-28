@@ -56,6 +56,14 @@ def test_item_upsert_keeps_unsent_fields(world: World) -> None:
     assert again["summary"] == "CI green"
 
 
+def test_cockpit_work_has_one_project(world: World) -> None:
+    # The page tags an item Cockpit by its project (SPEC UI-43), so every spelling a session uses becomes one.
+    assert put_item(world, key="note:a", title="A", project=" Cockpit ")["project"] == "cockpit"
+    assert put_item(world, key="note:b", title="B", project="desk")["project"] == "cockpit"
+    assert put_item(world, key="note:c", title="C", project="algo")["project"] == "algo"
+    assert put_item(world, key="note:c", project="")["project"] == ""
+
+
 def test_new_item_needs_title(world: World) -> None:
     response = agent_client(world).put("/api/items", json={"key": "note:x"}, headers=world.agent())
     assert response.status_code == 400

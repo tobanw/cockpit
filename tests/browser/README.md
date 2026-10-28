@@ -428,6 +428,20 @@ node tests/browser/next_strip.cjs
 
 It prints one line per check, exits 0 when all passed, and saves a screenshot of the card's top per width.
 
+## The Cockpit tag on Cockpit's own work
+
+`cockpit_tag.cjs` checks on `serve_preview.py` that an item whose project is Cockpit, and its steps, carry the
+Cockpit tag (UI-43), at 390 and 1280 px in the light and the dark theme: a put of "Cockpit" stores `cockpit`;
+the tag shows whole in Next up's head, on a collapsed queue row and on the item's row in the work list; other
+work's step and row carry none; the tag's amber key stands out from the card; the page does not scroll sideways,
+and has no page errors.
+
+```
+node tests/browser/cockpit_tag.cjs
+```
+
+It prints one line per check, exits 0 when all passed, and saves a screenshot of the page's top per width and theme.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the

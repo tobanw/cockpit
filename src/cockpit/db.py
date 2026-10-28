@@ -1082,6 +1082,12 @@ MIGRATIONS: list[str] = [
     CREATE INDEX page_comments_step ON page_comments(step_id) WHERE state = 'unsent';
     CREATE INDEX page_comments_message ON page_comments(message_id);
     """,
+    # Cockpit's own work is the items whose project is 'cockpit', which the page tags Cockpit (SPEC UI-43,
+    # 2026-10-28). Puts store the other spellings as it (store.COCKPIT_PROJECT_SPELLINGS); this moves the items
+    # written before, under the tool's old name among them.
+    """
+    UPDATE items SET project = 'cockpit' WHERE lower(trim(project)) IN ('cockpit', 'desk');
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

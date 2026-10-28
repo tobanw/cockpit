@@ -70,8 +70,6 @@
     { id: "done", label: "Done", mark: "Done", word: "done", hint: "Finished; something on it is still open" },
     { id: "cockpit", label: "Cockpit", mark: "Cockpit", word: "Cockpit", hint: "Changes to Cockpit itself, live as soon as they are built" },
   ];
-  // The projects whose items are Cockpit's own work.
-  const COCKPIT_PROJECTS = new Set(["cockpit", "desk"]);
   // A Cockpit item's tag on its stage's plate: where its work is.
   const COCKPIT_WORDS = {
     planning: "planning", building: "building", review: "in review", dev: "live", staging: "live", prod: "live", done: "done",
@@ -138,7 +136,7 @@
     || (item.key.startsWith("gh:") && !item.links.some((link) => ISSUE_URL.test(link.url)));
 
   function stageOf(item) {
-    if (COCKPIT_PROJECTS.has(item.project)) return "cockpit";
+    if (item.project === "cockpit") return "cockpit";
     const early = !item.stage || ["planning", "building", "review"].includes(item.stage);
     if (early && !hasPull(item)) return "research";
     if (!item.stage || item.stage === "planning") return "building";

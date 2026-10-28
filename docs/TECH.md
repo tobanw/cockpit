@@ -102,7 +102,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | column | meaning |
 | --- | --- |
 | key | unique source key, matched by upserts. API pattern: `gh:<owner/repo>#<n>`, `linear:<id>`, `slack:<channel>/<ts>`, `session:<uuid>`, `note:<slug>`, or `todo-<id>` for an item the user added with Add |
-| title, summary, project | title at most 300 characters (`TITLE_CHARS`); an agent's put that sends a title is refused past 5 words or 40 characters (`AGENT_TITLE_WORDS`, `AGENT_TITLE_CHARS`, SESSION-3), also when it resends an older long title; the user's and Cockpit's own titles are not checked; summary is one line on where it stands |
+| title, summary, project | title at most 300 characters (`TITLE_CHARS`); an agent's put that sends a title is refused past 5 words or 40 characters (`AGENT_TITLE_WORDS`, `AGENT_TITLE_CHARS`, SESSION-3), also when it resends an older long title; the user's and Cockpit's own titles are not checked; summary is one line on where it stands; project names the repo or area, and `cockpit` marks Cockpit's own work, which the page tags Cockpit on the item and its steps (UI-43): a put stores "Cockpit", "desk" and other spellings of those two as `cockpit` (`COCKPIT_PROJECT_SPELLINGS`) |
 | stage | `planning, building, review, dev, staging, prod, done` or null |
 | waiting_on | list of `{kind: agent\|bot\|person\|release, who}`; an agent's write naming the user as a person (their name as the first word, or "you", "user", "the user", "me") is refused with a message to put a step instead (`check_agent_waiting`, STATE-1) |
 | priority | `urgent, high, normal, low` |

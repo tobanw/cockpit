@@ -2695,6 +2695,15 @@ function todoChip(item) {
   return item.todo ? h("span", { class: "chip todo", title: "To-do: your own task, with no PR, ticket or thread behind it" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
 }
 
+// Cockpit's own work (SPEC UI-43, feedback 350): an item whose project is Cockpit, and each of its steps, carry the
+// header's key in small, the jet on amber, and the word, so a card about the tool reads apart from the work's.
+const COCKPIT_TIP = "Cockpit: about Cockpit itself, not your work";
+const isCockpit = (item) => item.project === "cockpit";
+
+function cockpitChip(item) {
+  return isCockpit(item) ? h("span", { class: "chip cockpit", title: COCKPIT_TIP }, h("span", { class: "cockpit-mark", "aria-hidden": "true" }), h("span", { class: "chip-words", text: "Cockpit" })) : null;
+}
+
 function blocksChip(item) {
   return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
 }
@@ -3297,6 +3306,7 @@ function stepBody(step, state, group) {
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
   const tags = [
+    cockpitChip(item),
     todoChip(item),
     goalChip(item, state),
     blocksChip(item),
@@ -5261,6 +5271,7 @@ function queueRow(step, state, group) {
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
   const line2 = open || step.left ? [] : [
     PHONE.matches && tag,
+    cockpitChip(step.item),
     reasonChips(step),
   ].flat().filter(Boolean);
   return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-drop-item": full && full.todo ? full.id : null },
@@ -5451,6 +5462,7 @@ function handedList(state) {
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
         title: failed ? `Did not arrive: ${handoff.detail}` : setAside ? setAsideWords(handoff) : `${capitalize(to)} has it` },
         icon(failed ? "alert" : "handoff")),
+      cockpitChip(step.item),
       h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
       lateMark(wait),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
@@ -6701,7 +6713,7 @@ function itemRow(item, state, sessions, line) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  const tags = [stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  const tags = [cockpitChip(item), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
