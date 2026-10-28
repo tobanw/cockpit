@@ -3234,15 +3234,16 @@ function aboutStep(step, group, checked) {
 // A step's details as collapsed sections, one under the other: each shows its whole title and opens
 // in place to its text, the way a Markdown <details> block in the body does. Several can be open at
 // once, and a redraw keeps each as the user left it.
-// `step`: the step the details belong to, whose page links open the page for it (NEXT-38).
-function detailList(key, details, step) {
-  if (!details.length) return null;
+// `step`: the step the details belong to, whose page links open the page for it (NEXT-38). `otherImages`:
+// the closed section of the item's other images (feedback 343), last, or null.
+function detailList(key, details, step, otherImages) {
+  if (!details.length && !otherImages) return null;
   return h("div", { class: "details" }, details.map((detail, index) => {
     const openKey = `${key}:detail:${index}`;
     const body = prose(openKey, "prose", detail.body_html);
     pageComments(body, step);
     return disclosure(openKey, "detail", detail.title, body, false);
-  }));
+  }), otherImages);
 }
 
 // The text to post: a tinted box with Copy in its corner. A long one folds to its first lines;
@@ -3340,11 +3341,12 @@ function stepBody(step, state, group) {
   const playWords = snoozed ? "Unsnooze and start" : step.timer ? "Continue this step" : "Start this step";
   const play = () => snoozed ? wakeAndStart(step) : setTimer(step.id, true);
   const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
+  const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
   const content = [
     historyBlock(item, state, step.id),
     body && body.children.length > 0 && body,
-    full && thumbs(full, isNext ? "large" : "small", figureImages(step)),
-    detailList(key, step.details, step),
+    strip,
+    detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
     lastRun(key, step),
@@ -6704,7 +6706,7 @@ function itemRow(item, state, sessions, line) {
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
-      thumbs(item, "small", new Set()),
+      thumbs(shownImages(item), "small"),
       historyBlock(item, state, null),
       linkList(key, itemLinks(item, null), ""),
       sessionList(linked, item, null, state),
@@ -7063,10 +7065,20 @@ function figureImages(step) {
   return new Set([...html.matchAll(/class="figure-image" src="\/api\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
 }
 
-// `size`: "large" (Next up, about 96 px high) or "small" (rows and the editor, about 48 px). `figures`: the
-// saved images the step's text already shows.
-function thumbs(item, size, figures) {
-  const images = shownImages(item).filter((image) => !(image.saved && figures.has(image.id)));
+// The item images a step's card shows besides the figures its text places (feedback 343): the user's own
+// images and those on their way up stay in the strip; the agents' other images, often from earlier rounds,
+// wait under a closed "Other images".
+function stepImages(key, item, size, step) {
+  const figures = figureImages(step);
+  const rest = shownImages(item).filter((image) => !(image.saved && figures.has(image.id)));
+  const strip = rest.filter((image) => !image.saved || image.by === "user");
+  const other = rest.filter((image) => image.saved && image.by !== "user");
+  return [thumbs(strip, size),
+    other.length > 0 ? disclosure(`${key}:other-images`, "detail", `Other images on this task (${other.length})`, thumbs(other, size), false) : null];
+}
+
+// `size`: "large" (Next up, about 96 px high) or "small" (rows and the editor, about 48 px).
+function thumbs(images, size) {
   if (!images.length) return null;
   return h("div", { class: `thumbs ${size}` }, images.map((image) => h("span", { class: `thumb${image.saved ? "" : " uploading"}` },
     image.url && h("button", { class: "thumb-open", type: "button", title: `Added by ${actorWords(image.by)}; click for full size`, "aria-label": "Open image full size",

@@ -216,6 +216,20 @@ node tests/browser/page_links.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
 
+## Step images: the step's own inline, the rest closed
+
+`step_images.cjs` checks a step card's images (SPEC NEXT-17, feedback 343) against `serve_preview.py`, at
+phone and desktop width, for the step in Next up. The image the body places shows in the body and not in the
+strip, and the user's own image shows in the strip. The two agent images the text does not place sit under a
+closed "Other images on this task (2)", after the step's details. Opened, it shows them, and it stays open
+through a redraw. It saves a screenshot of the step per width.
+
+```
+node tests/browser/step_images.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
 ## Closing: a solid plum key, the tear, and the Closed! notice
 
 `close_seal.cjs` checks every way to close (SPEC CONTROL-17) against `serve_preview.py` (needing the same
