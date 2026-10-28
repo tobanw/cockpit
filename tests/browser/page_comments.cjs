@@ -256,6 +256,39 @@ async function main() {
         await tab.goto(`${info.origin}/pages?id=${report.id}&comment=1`);
         await tab.locator(".pc-head").waitFor();
         check(`${at}: &comment=1 opens the column`, (await tab.locator(".pc-column").count()) === 1, "");
+
+        // A comment being written waits while another page is read, and through a new version of its own page.
+        const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Other report", html: REPORT("") });
+        const writing = await frameOf(tab, report.id);
+        await writing.evaluate(() => {
+          const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await tab.locator(".pc-float:not([hidden])").click();
+        await tab.locator(".pc-draft textarea").fill("Look at February again");
+        await tab.locator(".pages-back").click();
+        await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await tab.locator(`.pages-row[data-page="${other.id}"]`).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-head").waitFor();
+        await tab.locator(".pages-back").click();
+        await tab.locator(`.pages-row[data-page="${report.id}"]`).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-draft textarea").waitFor();
+        check(`${at}: a comment being written waits while another page is read`, (await tab.locator(".pc-draft textarea").inputValue()) === "Look at February again",
+          await tab.locator(".pc-draft textarea").inputValue());
+        await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
+        const before = await tab.locator(".pages-frame").getAttribute("data-src");
+        await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt.replace("Signups grew a lot", "Signups grew") });
+        await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await tab.waitForFunction((src) => document.querySelector(".pages-frame")?.dataset.src !== src, before);
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-head").waitFor();
+        const waiting = (await tab.locator(".pc-column .pc-error").textContent().catch(() => "")) || "";
+        check(`${at}: a new version keeps a hidden comment's words to place again`, waiting.includes("Look at February again"), waiting);
       }
       await tab.close();
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));

@@ -79,8 +79,8 @@ window.PageComments = (() => {
   // `stepId`: the open step whose answer the comments go with, or null. `column`: the element the column draws in.
   // `onChange(comments)`: after the comments load or change. `onStale(text)`: Cockpit refused a comment because the
   // page has a new version, which the host then loads; `carried` is the refused comment's text, which the new
-  // column shows so the user can comment again, or "". `kept`: the comment the user was writing when they hid the
-  // column ({anchor, text}, from `writing()`), which comes back as it was, or null.
+  // column shows so the user can comment again, or "". `kept`: the placed comment the user was writing when they
+  // hid the column ({anchor, text}, from `writing()`), which comes back as it was, or null.
   function attach({ frame, page, stepId, column, onChange, onStale, carried, kept }) {
     let comments = [];
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
@@ -336,8 +336,9 @@ window.PageComments = (() => {
       stepId,
       // The words of a comment being written, which a new column for the page carries.
       draftText: () => (draft ? draft.text.trim() : waiting),
-      // The comment being written, for a column that comes back when the user shows the comments again.
-      writing: () => (draft ? { anchor: draft.anchor, text: draft.text } : null),
+      // The comment being written, for a column that comes back when the user shows the comments again: its
+      // anchor is null while its words wait to be placed. A comment being saved is the save's, so none.
+      writing: () => (saving ? null : draft ? { anchor: draft.anchor, text: draft.text } : waiting ? { anchor: null, text: waiting } : null),
       // The column goes: the page stops picking and drops its marks, unless the frame went with it.
       detach() {
         detached = true;

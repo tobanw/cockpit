@@ -32,8 +32,8 @@ let commenting = false;
 let commentOn = new URLSearchParams(location.search).get("comment") === "1" ? shown : null;
 // The page the frame shows, {id, revision}: a new frame for the same page (a new version) keeps commenting on.
 let framedPage = null;
-// The comment the user was writing when they hid the comments: {pageId, revision, writing}, or null.
-let hidden = null;
+// The comments the user was writing when the column went, by page id: {revision, writing}.
+const unfinished = new Map();
 // The answer just sent from here, while Take back can still stop it: {message, timer}.
 let sent = null;
 let busy = false;
@@ -261,8 +261,11 @@ function renderPreview() {
     if (focused) pane.querySelector(`.pages-preview-head [data-head="${focused}"]`)?.focus();
     pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
   } else {
-    // A comment being written goes on to the new column, which shows it to place again.
-    if (column && column.draftText()) carried = column.draftText();
+    // A comment being written on this page goes on to the new version's column, which shows it to place again;
+    // one on another page waits for that page.
+    if (page.id === framedPage?.id) {
+      if (column && column.draftText()) carried = column.draftText();
+    } else keepWriting();
     detachColumn();
     frame = h("iframe", {
       class: "pages-frame", src, "data-src": src, "aria-label": page.title,
@@ -301,21 +304,25 @@ function placeColumn(frame, page, takes) {
   const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
   reader.querySelector(".pc-column")?.remove();
   reader.append(aside);
-  const kept = hidden && hidden.pageId === page.id && hidden.revision === page.revision ? hidden.writing : null;
+  // A comment this page's column held when it went comes back: placed as it was on the same version, else to
+  // place again.
+  const left = unfinished.get(page.id);
+  unfinished.delete(page.id);
+  const kept = left && left.revision === page.revision && left.writing.anchor ? left.writing : null;
+  if (left && !kept && !carried) carried = left.writing.text;
   column = PageComments.attach({
     frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
     onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried, kept,
   });
   carried = "";
-  hidden = null;
   renderReply();
 }
 
-// A comment being written when the column goes (Hide comments, All pages) waits for the comments to show again
-// on this version of the page.
+// A comment being written when the column goes (Hide comments, All pages, another page) waits for the comments
+// to show again on that page.
 function keepWriting() {
   const writing = column && framedPage && column.writing();
-  if (writing) hidden = { pageId: framedPage.id, revision: framedPage.revision, writing };
+  if (writing) unfinished.set(framedPage.id, { revision: framedPage.revision, writing });
 }
 
 function detachColumn() {
