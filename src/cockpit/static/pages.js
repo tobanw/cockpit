@@ -272,7 +272,6 @@ function renderPreview() {
       sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
     });
     pane.replaceChildren(...[
-      stepId && stepHead(step),
       previewHead(page),
       h("div", { class: "pages-reader" }, frame),
       h("div", { class: "pages-reply", id: "pages-reply" }),
@@ -282,15 +281,16 @@ function renderPreview() {
   placeColumn(frame, page, stepTakes(step) ? step.id : null);
 }
 
-// The comment column beside the frame while the user is commenting, for where comments go now: with the step's
-// answer while the step takes them, else with Add as new item.
+// The sidebar beside the frame while the user is commenting: the step's ask, when a step opened the page, over
+// the comment column, for where comments go now: with the step's answer while the step takes them, else with Add
+// as new item. While the user reads, neither takes room from the page.
 function placeColumn(frame, page, takes) {
   const reader = frame.parentElement;
   reader.classList.toggle("commenting", commenting);
   if (!commenting) {
     keepWriting();
     detachColumn();
-    reader.querySelector(".pc-column")?.remove();
+    reader.querySelector(".pages-side")?.remove();
     renderReply();
     return;
   }
@@ -302,8 +302,8 @@ function placeColumn(frame, page, takes) {
   if (column && column.draftText()) carried = column.draftText();
   detachColumn();
   const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
-  reader.querySelector(".pc-column")?.remove();
-  reader.append(aside);
+  reader.querySelector(".pages-side")?.remove();
+  reader.append(h("div", { class: "pages-side" }, stepId && stepHead(theStep()), aside));
   // A comment this page's column held when it went comes back: placed as it was on the same version, else to
   // place again.
   const left = unfinished.get(page.id);

@@ -85,15 +85,15 @@ async function main() {
       const at = `${label} (${scheme})`;
 
       await page.goto(`${info.origin}/pages?id=${report.id}&step=${stepId}`);
-      await page.locator(".pages-step-ask").waitFor();
-      check(`${at}: the step's ask heads the page`, (await page.locator(".pages-step-ask").textContent()) === "Ship the signups report?", "");
       const frame = await frameOf(page, report.id);
-      // Reading comes first: the column shows once the user presses Comment.
+      // Reading comes first: the step's ask and the column show once the user presses Comment.
       await sleep(500);
-      check(`${at}: the page shows without comments at first`, (await page.locator(".pc-column").count()) === 0
-        && (await page.locator("#pages-reply").innerText()) === "", "a column or a reply box shows");
+      check(`${at}: the page shows without comments or the step's ask at first`, (await page.locator(".pc-column").count()) === 0
+        && (await page.locator(".pages-step-ask").count()) === 0 && (await page.locator("#pages-reply").innerText()) === "",
+        "a column, the ask or a reply box shows");
       await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
       await page.locator(".pc-hint").waitFor();
+      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the signups report?", "");
 
       // Words: select, Comment, write, save.
       await frame.evaluate(() => {
@@ -140,6 +140,8 @@ async function main() {
       await page.locator(".pages-step-ask").click();
       await page.keyboard.press("p");
       await page.locator('.pc-head .button[aria-pressed="true"]').waitFor();
+      // On a phone the ask sits under the page, so the chart comes back into view first.
+      await frame.locator("svg").scrollIntoViewIfNeeded();
       const box = await page.locator(".pages-frame").boundingBox();
       const chart = await frame.evaluate(() => { const r = document.querySelector("svg").getBoundingClientRect(); return { x: r.left + 30, y: r.top + 80 }; });
       if (touch) await page.touchscreen.tap(box.x + chart.x, box.y + chart.y);
@@ -260,6 +262,7 @@ async function main() {
         // A comment being written waits while another page is read, and through a new version of its own page.
         const other = await agent("POST", `/api/items/${item.id}/pages`, { title: "Other report", html: REPORT("") });
         const writing = await frameOf(tab, report.id);
+        await sleep(900); // the version rebuilds itself after 300 ms, which would drop a selection made before
         await writing.evaluate(() => {
           const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
           const range = document.createRange();
@@ -291,6 +294,7 @@ async function main() {
         check(`${at}: a new version keeps a hidden comment's words to place again`, waiting.includes("Look at February again"), waiting);
         // Hidden while it is saved, a comment whose save fails comes back.
         const placing = await frameOf(tab, report.id);
+        await sleep(900);
         await placing.evaluate(() => {
           const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
           const range = document.createRange();
