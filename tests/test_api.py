@@ -1419,7 +1419,7 @@ def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> N
     # tells Cockpit's page its height.
     served = world.client.get(f"/pages/{page['id']}/figure")
     assert served.status_code == 200
-    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT
     policy = served.headers["content-security-policy"]
     assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
     assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy

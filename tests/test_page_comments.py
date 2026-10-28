@@ -189,9 +189,9 @@ def test_add_as_new_item_makes_a_to_do_from_the_comments(world: World) -> None:
 def test_a_page_opened_for_comments_carries_the_frame_script(world: World) -> None:
     page, _ = setup(world)
     plain = world.client.get(f"/pages/{page['id']}/figure")
-    assert plain.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    assert plain.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT
     annotated = world.client.get(f"/pages/{page['id']}/figure", params={"comments": 1})
-    assert annotated.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.PAGE_FRAME_SCRIPT
+    assert annotated.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT + app_module.PAGE_FRAME_SCRIPT
     assert annotated.headers["content-security-policy"] == app_module.FIGURE_CSP
     # Removing the page removes its comments.
     comment(world, page, None, WORDS, "Gone with the page").raise_for_status()

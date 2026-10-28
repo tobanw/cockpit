@@ -2,18 +2,20 @@
 
 // The Pages tab (SPEC API-4): every HTML page sessions shared on an item, open or closed, last changed
 // first and grouped by the day of that change. The box finds a page by its title or its item's title.
-// On a wide screen a click shows the page beside the list, sandboxed as a step's figure is (its own
-// origin, no access to Cockpit); a phone, or a click with a modifier key, opens the page itself.
-// `?id=N` names the page shown, so a link can point at one.
+// On a wide screen a click shows the page across the whole width, sandboxed as a step's figure is (its own
+// origin, no access to Cockpit), with All pages to go back to the list; a phone, or a click with a modifier
+// key, opens the page itself. `?id=N` names the page shown, so a link can point at one.
 //
-// Comments (SPEC NEXT-38): the shown page carries a comment column (page-comments.js). A step's link to a page
-// opens `?id=N&step=M`: the step's ask on top, the page with its comments, and the step's reply box under it,
-// whose Send takes the comments with the answer. Without a step, or once the step is with its session, the
-// comments go only with Add as new item.
+// Comments (SPEC NEXT-38): reading is the main use, so a page shows without them until the user presses Comment.
+// Then a comment column (page-comments.js) shows beside the page, and the reply box under it. A step's link to a
+// page opens `?id=N&step=M`: the step's ask on top and the page; with Comment on, the reply box's Send takes the
+// comments with the answer. Without a step, or once the step is with its session, the comments go only with Add
+// as new item. Commenting starts on by itself for `&comment=1` (the step's "Comment on this page" link) and when
+// the step already has comments on the page.
 
 const POLL_MS = 60e3;
-// Below this width the list takes the whole screen and a row opens its page (pages.css hides the preview).
-const SIDE_BY_SIDE = matchMedia("(min-width: 901px)");
+// From this width a row shows its page here in place of the list; below it a row opens the page itself.
+const WIDE = matchMedia("(min-width: 901px)");
 const icon = (name) => Icons.icon(name);
 let pages = [];
 let shown = Number(new URLSearchParams(location.search).get("id")) || null;
@@ -22,8 +24,16 @@ const stepId = Number(new URLSearchParams(location.search).get("step")) || null;
 let drawnPrint = "";
 // Cockpit's state, for the step, its unsent page comments on other pages, and the checkouts Add starts in.
 let state = null;
-// The comment column on the shown frame, or null.
+// The comment column on the shown frame, or null while the user is not commenting.
 let column = null;
+// Whether the user is commenting on the shown page: they pressed Comment, or it started on by itself.
+let commenting = false;
+// The page `&comment=1` asks to comment on, until the user leaves it.
+let commentOn = new URLSearchParams(location.search).get("comment") === "1" ? shown : null;
+// The page the frame shows, {id, revision}: a new frame for the same page (a new version) keeps commenting on.
+let framedPage = null;
+// The comment the user was writing when they hid the comments: {pageId, revision, writing}, or null.
+let hidden = null;
 // The answer just sent from here, while Take back can still stop it: {message, timer}.
 let sent = null;
 let busy = false;
@@ -128,7 +138,7 @@ function row(page) {
         closed(page) && h("span", { class: "pages-closed", text: "closed" }))),
     h("time", { class: "pages-row-time", datetime: page.updated_at, text: clock(page.updated_at) }));
   link.addEventListener("click", (event) => {
-    if (!SIDE_BY_SIDE.matches || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!WIDE.matches || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     show(page.id, true);
   });
@@ -163,19 +173,45 @@ function renderList() {
   if (focused) list.querySelector(`[data-page="${focused}"]`)?.focus({ preventScroll: true });
 }
 
+// One line over the page: back to the list, what the page is, and its buttons.
 function previewHead(page) {
   const version = page.revision > 1 ? `version ${page.revision}, ` : "";
   const changed = page.updated_at === page.created_at ? "shared" : "changed";
   // All work opens only items still on it; an archived item, or one done long enough ago to have left it, is named
   // without a link.
   const item = page.item_on_board ? h("a", { href: itemHref(page), text: page.item_title }) : h("span", { text: page.item_title });
+  const back = !stepId && h("a", {
+    class: "button small ghost pages-back", href: "/pages", title: "Back to the list of pages", "data-head": "back",
+    onclick: (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      history.pushState(null, "", "/pages");
+      show(null, false);
+    },
+  }, icon("arrow"), "All pages");
   return h("header", { class: "pages-preview-head" },
+    back,
     h("div", { class: "pages-preview-words" },
       h("h2", { text: page.title }),
       h("p", { class: "note" },
         "On ", item, closed(page) ? " (closed)" : "",
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
-    h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener" }, icon("arrow"), "Open the page"));
+    h("div", { class: "pages-preview-buttons" },
+      h("button", {
+        class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment",
+        title: commenting ? "Hide the comment column" : "Comment on words or parts of this page", onclick: toggleCommenting,
+      }, icon("chat"), commenting ? "Hide comments" : "Comment"),
+      h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener", "data-head": "open" }, icon("arrow"), "Open the page")));
+}
+
+function toggleCommenting() {
+  commenting = !commenting;
+  renderPreview();
+}
+
+// Whether the step already has the user's comments on this page, which open the column by themselves.
+function stepCommentsHere(page) {
+  return Boolean(stepId && state && state.page_comments.some((entry) => entry.step_id === stepId && entry.page_id === page.id));
 }
 
 // The step the page was opened from, as Cockpit's state has it, or null when it closed.
@@ -191,67 +227,95 @@ function stepHead(step) {
   if (!step) {
     return h("div", { class: "pages-step" },
       h("p", { class: "pages-step-item", text: state ? "This step is closed" : "Loading the step…" }),
-      state && h("p", { class: "note", text: "Comments you leave here go only with Add as new item." }));
+      state && commenting && h("p", { class: "note", text: "Comments you leave here go only with Add as new item." }));
   }
   return h("div", { class: "pages-step" },
     h("p", { class: "pages-step-item" }, h("a", { href: `/#home/item/${step.item_id}`, text: step.item.title })),
     h("p", { class: "pages-step-ask", text: step.ask }),
-    !stepTakes(step) && !sent && h("p", { class: "note", text: "This step is with its session now. Comments you leave here go only with Add as new item." }));
+    commenting && !stepTakes(step) && !sent && h("p", { class: "note", text: "This step is with its session now. Comments you leave here go only with Add as new item." }));
 }
 
 function renderPreview() {
   const pane = document.getElementById("pages-preview");
   const page = pages.find((entry) => entry.id === shown);
+  // A shown page takes the whole width; without one the list does.
+  document.body.classList.toggle("pages-reading", Boolean(page));
   if (!page) {
+    keepWriting();
     detachColumn();
-    pane.replaceChildren(h("p", { class: "pages-empty", text: stepId && pages.length ? "This page no longer exists." : pages.length ? "Choose a page to read it here." : "" }));
+    framedPage = null;
+    pane.replaceChildren(...(stepId && pages.length ? [h("p", { class: "pages-empty", text: "This page no longer exists." })] : []));
     return;
   }
+  if (page.id !== framedPage?.id) commenting = page.id === commentOn || stepCommentsHere(page);
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
-  // would lose the reader's place; a new version or another page gets a new frame.
+  // would lose the reader's place; a new version or another page gets a new frame. It always carries the
+  // comment script, so pressing Comment does not reload it either.
   const src = `/pages/${page.id}/figure?comments=1&v=${page.revision}`;
-  const frame = pane.querySelector("iframe");
+  let frame = pane.querySelector("iframe");
   const step = theStep();
-  const takes = stepTakes(step) ? step.id : null;
-  if (frame && frame.dataset.src === src && column && column.stepId === takes) {
+  if (frame && frame.dataset.src === src) {
+    // The new heading keeps the keyboard on its button (Comment, a poll's redraw).
+    const focused = document.activeElement?.dataset?.head;
     pane.querySelector(".pages-preview-head").replaceWith(previewHead(page));
+    if (focused) pane.querySelector(`.pages-preview-head [data-head="${focused}"]`)?.focus();
     pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
+  } else {
+    // A comment being written goes on to the new column, which shows it to place again.
+    if (column && column.draftText()) carried = column.draftText();
+    detachColumn();
+    frame = h("iframe", {
+      class: "pages-frame", src, "data-src": src, "aria-label": page.title,
+      sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
+    });
+    pane.replaceChildren(...[
+      stepId && stepHead(step),
+      previewHead(page),
+      h("div", { class: "pages-reader" }, frame),
+      h("div", { class: "pages-reply", id: "pages-reply" }),
+    ].filter(Boolean));
+  }
+  framedPage = { id: page.id, revision: page.revision };
+  placeColumn(frame, page, stepTakes(step) ? step.id : null);
+}
+
+// The comment column beside the frame while the user is commenting, for where comments go now: with the step's
+// answer while the step takes them, else with Add as new item.
+function placeColumn(frame, page, takes) {
+  const reader = frame.parentElement;
+  reader.classList.toggle("commenting", commenting);
+  if (!commenting) {
+    keepWriting();
+    detachColumn();
+    reader.querySelector(".pc-column")?.remove();
+    renderReply();
+    return;
+  }
+  if (column && column.stepId === takes && reader.querySelector(".pc-column")) {
     column.refresh();
     renderReply();
     return;
   }
-  // A comment being written goes on to the new column, which shows it to place again.
   if (column && column.draftText()) carried = column.draftText();
   detachColumn();
-  if (frame && frame.dataset.src === src) {
-    // The step started or stopped taking comments: the same frame gets a new column for where comments now go.
-    const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
-    pane.querySelector(".pc-column").replaceWith(aside);
-    attachColumn(frame, page, takes, aside);
-    pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
-    return;
-  }
-  const fresh = h("iframe", {
-    class: "pages-frame", src, "data-src": src, "aria-label": page.title,
-    sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
-  });
   const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
-  pane.replaceChildren(...[
-    stepId && stepHead(step),
-    previewHead(page),
-    h("div", { class: "pages-reader" }, fresh, aside),
-    h("div", { class: "pages-reply", id: "pages-reply" }),
-  ].filter(Boolean));
-  attachColumn(fresh, page, takes, aside);
-}
-
-function attachColumn(frame, page, takes, aside) {
+  reader.querySelector(".pc-column")?.remove();
+  reader.append(aside);
+  const kept = hidden && hidden.pageId === page.id && hidden.revision === page.revision ? hidden.writing : null;
   column = PageComments.attach({
     frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
-    onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried,
+    onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried, kept,
   });
   carried = "";
+  hidden = null;
   renderReply();
+}
+
+// A comment being written when the column goes (Hide comments, All pages) waits for the comments to show again
+// on this version of the page.
+function keepWriting() {
+  const writing = column && framedPage && column.writing();
+  if (writing) hidden = { pageId: framedPage.id, revision: framedPage.revision, writing };
 }
 
 function detachColumn() {
@@ -289,7 +353,18 @@ function keepReply(text) {
 // and Add as new item, which makes a to-do of the comments on this page. Without a step only Add shows.
 function renderReply() {
   const box = document.getElementById("pages-reply");
-  if (!box || !column) return;
+  if (!box) return;
+  if (sent) {
+    box.replaceChildren(h("div", { class: "pages-reply-sent", role: "status" },
+      h("p", null, h("b", { text: "Sent to the step's session." }), " It goes once this notice is gone; until then Take back stops it."),
+      h("button", { class: "button small", type: "button", disabled: busy, onclick: takeBack }, icon("back"), "Take back")));
+    return;
+  }
+  // Without the comment column there is nothing to send from here: the page has the screen.
+  if (!column) {
+    box.replaceChildren(...(replyError ? [h("p", { class: "pc-error", role: "alert", text: replyError })] : []));
+    return;
+  }
   const step = theStep();
   const takes = stepTakes(step);
   const here = column.mine();
@@ -297,12 +372,6 @@ function renderReply() {
   const elsewhere = takes && state ? state.page_comments.filter((entry) => entry.step_id === step.id && entry.page_id !== shown) : [];
   const count = here.length + elsewhere.length;
   const focused = document.activeElement && document.activeElement.id === "pages-reply-text";
-  if (sent) {
-    box.replaceChildren(h("div", { class: "pages-reply-sent", role: "status" },
-      h("p", null, h("b", { text: "Sent to the step's session." }), " It goes once this notice is gone; until then Take back stops it."),
-      h("button", { class: "button small", type: "button", disabled: busy, onclick: takeBack }, icon("back"), "Take back")));
-    return;
-  }
   const pending = takes
     ? (count ? h("p", { class: "pages-pending" }, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }),
       " go with this answer", elsewhere.length ? ` (${elsewhere.length} on another page)` : "", ".")
@@ -381,9 +450,10 @@ async function takeBack() {
   renderReply();
   try {
     await write(`/api/steps/${stepId}/return`, {});
-    // The words come back into the box, and the comments come back unsent.
+    // The words come back into the box, and the comments come back unsent, in the column.
     keepReply(words);
     sent = null;
+    commenting = true;
   } catch (error) {
     replyError = `Not taken back: ${error.message}`;
     logError("taking back an answer from a page", error);
@@ -434,21 +504,27 @@ async function reload() {
   renderPreview();
 }
 
-// The page the address names, else on a wide screen the last one changed.
-function choose() {
+// The page the address names, else none: the list.
+function chosen() {
   const named = Number(new URLSearchParams(location.search).get("id")) || null;
-  if (pages.some((page) => page.id === named)) shown = named;
-  else shown = SIDE_BY_SIDE.matches && pages[0] && !stepId ? pages[0].id : null;
+  return pages.some((page) => page.id === named) ? named : null;
 }
 
 function show(id, push) {
+  const left = shown;
   shown = id;
   if (push) history.pushState(null, "", `/pages?id=${id}`);
+  if (id !== commentOn) commentOn = null;
   for (const link of document.querySelectorAll(".pages-row")) {
     if (Number(link.dataset.page) === id) link.setAttribute("aria-current", "true");
     else link.removeAttribute("aria-current");
   }
   renderPreview();
+  // Back on the list, the keyboard and the eye are on the page just read.
+  if (id === null && left !== null) {
+    document.querySelector(`.pages-row[data-page="${left}"]`)?.focus({ preventScroll: true });
+    document.querySelector(`.pages-row[data-page="${left}"]`)?.scrollIntoView({ block: "center" });
+  }
 }
 
 async function load() {
@@ -459,17 +535,17 @@ async function load() {
     // The step may have gone to its session or come back meanwhile, which moves where comments go.
     const step = theStep();
     if (column && column.stepId !== (stepTakes(step) ? step.id : null)) renderPreview();
-    else if (column) {
+    else {
       // A session may have asked the step again meanwhile: the heading shows the question the answer goes to.
       document.querySelector("#pages-preview .pages-step")?.replaceWith(stepHead(step));
-      column.refresh();
+      column?.refresh();
     }
     return;
   }
   drawnPrint = print;
   pages = data.pages;
   // A page the user chose stays while it exists, whatever the address says.
-  if (!pages.some((page) => page.id === shown)) choose();
+  if (!pages.some((page) => page.id === shown)) shown = chosen();
   renderCount();
   renderList();
   renderPreview();
@@ -492,9 +568,11 @@ function refresh() {
   });
 }
 
+// Back and Forward: the page the address names, with its comments when the address asks for them.
 function showChosen() {
-  choose();
-  show(shown, false);
+  const id = chosen();
+  if (new URLSearchParams(location.search).get("comment") === "1") commentOn = id;
+  show(id, false);
 }
 
 // How long the notice with Take back shows; the server holds the message 60 s (store.TAKE_BACK_LIMIT).
@@ -510,8 +588,6 @@ document.addEventListener("keydown", (event) => {
 });
 document.getElementById("pages-find").addEventListener("input", renderList);
 addEventListener("popstate", showChosen);
-// A phone turned or a window widened shows the preview, with a page in it.
-SIDE_BY_SIDE.addEventListener("change", showChosen);
 loadState().then(refresh);
 setInterval(() => { if (!document.hidden) loadState().then(refresh); }, POLL_MS);
 addEventListener("online", () => refresh());

@@ -25,8 +25,8 @@ const Pick = (() => {
   // The part at a point: the smallest pickable part under it, an input box included.
   function at(x, y, pickable, controls) {
     const stack = document.elementsFromPoint(x, y);
-    const disabled = stack.length > 0 && disabledAt(stack[0], x, y);
-    if (disabled) return disabled.closest(controls) ? null : disabled.closest(pickable);
+    const passed = stack.length > 0 && passedAt(stack[0], x, y);
+    if (passed) return passed.closest(controls) ? null : passed.closest(pickable);
     for (const el of stack) {
       if (el.closest(controls)) return null;
       const part = el.closest(pickable);
@@ -35,13 +35,13 @@ const Pick = (() => {
     return null;
   }
 
-  // Safari and Firefox send no click from a disabled control, such as Update while a check runs, so while
-  // picking a disabled control lets the press through to what lies under it (style.css), and drops out of
-  // the elements at the point. It is still the part picked: the innermost disabled control inside the top
-  // element whose box holds the point.
-  function disabledAt(top, x, y) {
+  // Safari and Firefox send no click from a disabled control, such as Update while a check runs, and a click
+  // in a framed page never reaches Cockpit, so while picking both let the press through to what lies under
+  // them (style.css), and drop out of the elements at the point. Each is still the part picked: the innermost
+  // disabled control or frame inside the top element whose box holds the point.
+  function passedAt(top, x, y) {
     let found = null;
-    for (const el of top.querySelectorAll(":disabled")) {
+    for (const el of top.querySelectorAll(":disabled, iframe")) {
       const r = el.getBoundingClientRect();
       if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && (!found || found.contains(el))) found = el;
     }
@@ -146,6 +146,8 @@ const Pick = (() => {
     const all = [el, ...el.querySelectorAll("*")];
     const twins = new Map(all.map((original, i) => [original, i]));
     const clones = [clone, ...clone.querySelectorAll("*")];
+    // The copy does not load a framed page again: the frame keeps its box, empty.
+    for (const frame of clones) if (frame.localName === "iframe") frame.removeAttribute("src");
     const hidden = new Set();
     const originals = all.filter((original) => {
       if (hidden.has(original.parentElement)) {

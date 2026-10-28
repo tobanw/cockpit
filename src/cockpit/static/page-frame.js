@@ -251,7 +251,11 @@
       pickedAt = Date.now();
       const part = partOf(event.target);
       setPicking(false);
-      if (!part) return;
+      // A press on no part still ends the pick, so the column's Pick a part comes up again.
+      if (!part) {
+        post({ type: "part", anchor: null });
+        return;
+      }
       const rect = part.getBoundingClientRect();
       post({
         type: "part",

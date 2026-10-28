@@ -82,7 +82,7 @@ SECURITY_HEADERS = {
 }
 # A page a session shares (SPEC API-3) is HTML an agent wrote, so it runs sandboxed in an origin of its own:
 # its scripts reach neither the user's sign-in cookie nor Cockpit's API, and fetch nothing beyond the script,
-# style and font hosts below. Links open in a new tab outside the sandbox.
+# style and font hosts below. A link that opens a new tab opens it outside the sandbox.
 PAGE_CSP = (
     "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; "
     "script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; "
@@ -107,6 +107,18 @@ FIGURE_SIZE_SCRIPT = (
     "if (height !== sent) { sent = height; parent.postMessage({ cockpitFigure: height }, '*'); } }; "
     "addEventListener('load', () => { send(); new ResizeObserver(send).observe(document.body); setInterval(send, 500); }); "
     "})();</script>"
+)
+
+# Added to a figure's page: a link opens in a new tab, as a link in a step does. In a frame a plain link would load
+# its address inside the frame, which most sites refuse, and the page would be gone from the step or the Pages
+# view. A link within the page (`#below`) still moves within it, a download still downloads, and a page's own
+# script that handles a click first keeps it. A link in an SVG chart (`href` or `xlink:href`) opens too.
+FIGURE_LINK_SCRIPT = (
+    "<script>addEventListener('click', (event) => { const link = event.target.closest && event.target.closest('a[*|href]'); "
+    "if (!link || event.defaultPrevented || link.hasAttribute('download')) return; "
+    "const href = link.getAttribute('href') || link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || ''; "
+    "if (href.startsWith('#') || /^\\s*javascript:/i.test(href)) return; "
+    "link.setAttribute('target', '_blank'); link.setAttribute('rel', 'noopener'); });</script>"
 )
 
 # Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
@@ -1171,7 +1183,7 @@ def create_app(
     def show_item_figure(page_id: int, conn: Conn, comments: bool = False) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(
-            page["html"] + FIGURE_SIZE_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
+            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
             headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         )
 

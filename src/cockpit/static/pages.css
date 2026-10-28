@@ -1,15 +1,15 @@
-/* The Pages tab (pages.html, pages.js): every shared page in a list, the chosen one beside it. It loads
-   after style.css and uses its tokens and shared parts: the header, banners, notes, fields and buttons. */
+/* The Pages tab (pages.html, pages.js): every shared page in a list; a chosen page takes the list's place
+   and the whole width, as reading is what the tab is for. It loads after style.css and uses its tokens and
+   shared parts: the header, banners, notes, fields and buttons. */
 
 .pages-layout {
-  max-width: 1600px;
+  max-width: 760px;
   margin: 0 auto;
   padding: 16px var(--page-gutter) 0;
-  display: grid;
-  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
 }
+.pages-preview { display: none; }
+.pages-reading .pages-layout { max-width: none; padding-top: 10px; }
+.pages-reading .pages-index { display: none; }
 
 .pages-head { margin-bottom: 8px; }
 .pages-head h1 { margin: 0 0 4px; font: 700 30px/1.2 var(--sans); letter-spacing: -.022em; }
@@ -43,24 +43,25 @@
 
 .pages-empty { margin: 16px 0; color: var(--text-2); }
 
-/* The chosen page, as tall as the screen below the header, so the list scrolls beside it. */
-.pages-preview {
-  position: sticky;
-  top: calc(var(--header-h) + 16px);
-  height: calc(100vh - var(--header-h) - 48px);
+/* The chosen page fills the screen below the header, under one line that says what it is. */
+.pages-reading .pages-preview {
+  height: calc(100vh - var(--header-h) - 18px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
-.pages-preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.pages-preview-words { min-width: 0; }
-.pages-preview-head h2 { margin: 0 0 2px; font: 650 19px/1.3 var(--sans); letter-spacing: -.012em; overflow-wrap: anywhere; }
-.pages-preview-head .note { margin: 0; }
-.pages-preview-head .button { flex-shrink: 0; }
+.pages-preview-head { display: flex; align-items: center; gap: 12px; }
+.pages-back .icon { transform: scaleX(-1); }
+.pages-preview-words { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.pages-preview-head h2 { margin: 0; flex-shrink: 0; max-width: 60%; font: 650 15px/1.3 var(--sans); letter-spacing: -.008em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-preview-head .note { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-preview-buttons { display: flex; gap: 6px; flex-shrink: 0; }
 .pages-frame { flex: 1; width: 100%; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 
-/* The page and its comment column (page-comments.css), side by side; the reply box under both. */
-.pages-reader { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
+/* The page alone; while the user comments, its comment column (page-comments.css) beside it and the reply box
+   under both. */
+.pages-reader { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pages-reader.commenting { grid-template-columns: minmax(0, 1fr) 280px; }
 .pages-reader .pages-frame { height: 100%; }
 .pages-reply { display: grid; gap: 8px; }
 .pages-reply:empty { display: none; }
@@ -71,32 +72,30 @@
 .pages-reply-sent { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .pages-reply-sent p { margin: 0; }
 
-/* Opened from a step (`?step=M`): the page alone, under the step's ask, with the reply box under it. */
-.pages-step-mode .pages-layout { grid-template-columns: minmax(0, 1fr); }
+/* Opened from a step (`?step=M`): the step's ask over the page, the list out of reach. */
 .pages-step-mode .pages-index { display: none; }
-.pages-step-mode .pages-preview { height: calc(100vh - var(--header-h) - 32px); }
-.pages-step { padding-bottom: 4px; }
-.pages-step-item { margin: 0 0 2px; font-size: var(--fs-meta); color: var(--text-2); }
+.pages-step-mode .pages-preview { display: flex; }
+.pages-step-item { margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
 .pages-step-item a { color: inherit; }
-.pages-step-ask { margin: 0; font: 650 19px/1.35 var(--sans); letter-spacing: -.012em; overflow-wrap: anywhere; }
+.pages-step-ask { margin: 0; font: 650 16px/1.35 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .pages-step .note { margin: 4px 0 0; }
-.pages-step-mode .pages-preview-head h2 { font-size: 15px; }
 
 @media (max-width: 1180px) {
-  .pages-reader { grid-template-columns: minmax(0, 1fr) 240px; }
+  .pages-reader.commenting { grid-template-columns: minmax(0, 1fr) 240px; }
 }
 
 @media (max-width: 900px) {
-  .pages-layout { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 48px; }
-  .pages-preview { display: none; }
-  /* From a step the page shows on a phone too: the page most of the screen high, the comments and the reply box
-     under it, all in the page's own scroll. */
-  .pages-step-mode .pages-layout { padding: 12px 16px 32px; }
-  .pages-step-mode .pages-preview { display: flex; position: static; height: auto; }
-  .pages-step-mode .pages-reader { grid-template-columns: minmax(0, 1fr); }
-  .pages-step-mode .pages-frame { height: 72vh; }
-  .pages-step-mode .pc-column { overflow: visible; }
-  .pages-step-mode .pages-preview-head { flex-wrap: wrap; }
+  .pages-layout { padding: 20px 16px 48px; }
+  /* A page shows on a phone too (from a step, or a link to it): the page most of the screen high, the comments
+     and the reply box under it, all in the page's own scroll. */
+  .pages-reading .pages-layout { padding: 8px 12px 32px; }
+  .pages-reading .pages-preview { height: auto; }
+  .pages-reader.commenting { grid-template-columns: minmax(0, 1fr); }
+  .pages-reader .pages-frame { height: 80vh; }
+  .pc-column { overflow: visible; }
+  .pages-preview-head { flex-wrap: wrap; }
+  .pages-preview-words { flex-basis: 100%; order: 3; flex-direction: column; gap: 0; }
+  .pages-preview-head h2, .pages-preview-head .note { max-width: none; white-space: normal; }
   .pages-head h1 { font-size: 24px; }
   .pages-row { min-height: 44px; padding: 8px 6px; }
 }

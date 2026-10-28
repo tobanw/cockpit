@@ -1,5 +1,6 @@
 // Comments on shared pages (SPEC NEXT-38). Opens a page from a step (`/pages?id=N&step=M`) and checks, at desktop
 // and phone width, in light and dark:
+// - the page shows without comments until Comment is pressed;
 // - selected words get a Comment button; the saved comment shows in the column and its words are marked;
 // - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page;
 // - the reply box counts the comments; Send hands the step off with the words and the comments, and Take back
@@ -87,6 +88,11 @@ async function main() {
       await page.locator(".pages-step-ask").waitFor();
       check(`${at}: the step's ask heads the page`, (await page.locator(".pages-step-ask").textContent()) === "Ship the signups report?", "");
       const frame = await frameOf(page, report.id);
+      // Reading comes first: the column shows once the user presses Comment.
+      await sleep(500);
+      check(`${at}: the page shows without comments at first`, (await page.locator(".pc-column").count()) === 0
+        && (await page.locator("#pages-reply").innerText()) === "", "a column or a reply box shows");
+      await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
       await page.locator(".pc-hint").waitFor();
 
       // Words: select, Comment, write, save.
@@ -184,8 +190,11 @@ async function main() {
       check(`${at}: Send marks both comments sent`, sentState.comments.every((comment) => comment.state === "sent"), JSON.stringify(sentState.comments.map((c) => c.state)));
       const greyed = await waitFor(() => frame.evaluate(() => CSS.highlights.get("cockpit-sent")?.size || 0), (size) => size === 1);
       check(`${at}: the sent words turn grey`, greyed === 1, `${greyed}`);
+      // Take back after hiding the comments shows them again, with the answer's words.
+      await page.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
       await page.locator(".pages-reply-sent .button").click();
       await page.locator("#pages-reply-text").waitFor();
+      check(`${at}: Take back shows the comments again`, (await page.locator(".pc-column").count()) === 1, "no column");
       check(`${at}: Take back puts the words back`, (await page.locator("#pages-reply-text").inputValue()) === "Yes, after these fixes", "");
       const back = await user("GET", `/api/item-pages/${report.id}/comments`);
       check(`${at}: Take back makes the comments unsent`, back.comments.every((comment) => comment.state === "unsent"), JSON.stringify(back.comments.map((c) => c.state)));
@@ -193,6 +202,7 @@ async function main() {
       // Reload: the comments and marks stay.
       await page.reload();
       const again = await frameOf(page, report.id);
+      // The step's comments on the page open the column by themselves.
       await page.waitForFunction(() => document.querySelectorAll(".pc-card.own").length === 2);
       const kept = await waitFor(() => again.evaluate(() => CSS.highlights.get("cockpit-open")?.size || 0), (size) => size === 1);
       check(`${at}: a reload keeps comments and marks`, kept === 1, `${kept}`);
@@ -215,6 +225,9 @@ async function main() {
       await tab.goto(`${info.origin}/pages?id=${report.id}`);
       if (width > 900) {
         const loose = await frameOf(tab, report.id);
+        await sleep(500);
+        check(`${at}: the Pages tab shows the page without comments at first`, (await tab.locator(".pc-column").count()) === 0, "a column shows");
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
         await tab.locator(".pc-head").waitFor();
         await loose.evaluate(() => {
           const cell = [...document.querySelectorAll("td")].find((td) => td.textContent === "February").firstChild;
@@ -225,6 +238,12 @@ async function main() {
         });
         await tab.locator(".pc-float:not([hidden])").click();
         await tab.locator(".pc-draft textarea").fill("Check February against last year");
+        // Hide comments keeps the comment being written for when they show again.
+        await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
+        await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+        await tab.locator(".pc-draft textarea").waitFor();
+        check(`${at}: Hide comments keeps the comment being written`, (await tab.locator(".pc-draft textarea").inputValue()) === "Check February against last year",
+          await tab.locator(".pc-draft textarea").inputValue());
         await tab.locator(".pc-draft .button.primary").click();
         await tab.locator(".pages-reply-buttons .button:not([disabled])").waitFor();
         check(`${at}: the Pages tab offers only Add as new item`, (await tab.locator("#pages-reply-text").count()) === 0, "");
@@ -233,6 +252,10 @@ async function main() {
         const added = await tab.locator("#banner .banner").textContent();
         check(`${at}: Add as new item makes a to-do`, /^Added as item \d+/.test(added), added);
         await tab.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-5-added.png`) });
+        // The step card's "Comment on this page" link opens the column at once.
+        await tab.goto(`${info.origin}/pages?id=${report.id}&comment=1`);
+        await tab.locator(".pc-head").waitFor();
+        check(`${at}: &comment=1 opens the column`, (await tab.locator(".pc-column").count()) === 1, "");
       }
       await tab.close();
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));

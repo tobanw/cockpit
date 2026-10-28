@@ -11,7 +11,7 @@
   const TOUCH = window.matchMedia("(hover: none)");
   const TOAST_MS = 7000;
   // What a pick lands on: the nearest of these around the element under the pointer.
-  const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
+  const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, iframe, "
     + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
   // The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
   const CONTROLS = "#pick-bar, #pick-box, #feedback-menu";

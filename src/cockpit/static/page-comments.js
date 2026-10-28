@@ -79,14 +79,17 @@ window.PageComments = (() => {
   // `stepId`: the open step whose answer the comments go with, or null. `column`: the element the column draws in.
   // `onChange(comments)`: after the comments load or change. `onStale(text)`: Cockpit refused a comment because the
   // page has a new version, which the host then loads; `carried` is the refused comment's text, which the new
-  // column shows so the user can comment again, or "".
-  function attach({ frame, page, stepId, column, onChange, onStale, carried }) {
+  // column shows so the user can comment again, or "". `kept`: the comment the user was writing when they hid the
+  // column ({anchor, text}, from `writing()`), which comes back as it was, or null.
+  function attach({ frame, page, stepId, column, onChange, onStale, carried, kept }) {
     let comments = [];
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
     // `looked`, the ones it looked for. A comment it has not looked for yet (just loaded or saved) counts as found.
     let found = { ids: [], looked: new Set() };
     let selection = null;
-    let draft = null;
+    let draft = kept ? { anchor: kept.anchor, text: kept.text } : null;
+    // Once the column goes, a reply still on its way changes nothing: the page keeps no marks.
+    let detached = false;
     let activeId = null;
     let picking = false;
     let error = carried ? `The page has a new version, so your comment was not saved. Select its words or part again on this version, and your comment comes back to place: “${carried}”` : "";
@@ -227,6 +230,7 @@ window.PageComments = (() => {
     }
 
     function draw(focusDraft) {
+      if (detached) return;
       sendMarks();
       placeFloat();
       // A comment found on the page shows in page order; the user's own ones that are not found go in a list of
@@ -332,7 +336,13 @@ window.PageComments = (() => {
       stepId,
       // The words of a comment being written, which a new column for the page carries.
       draftText: () => (draft ? draft.text.trim() : waiting),
+      // The comment being written, for a column that comes back when the user shows the comments again.
+      writing: () => (draft ? { anchor: draft.anchor, text: draft.text } : null),
+      // The column goes: the page stops picking and drops its marks, unless the frame went with it.
       detach() {
+        detached = true;
+        tell({ type: "pick", on: false });
+        tell({ type: "marks", marks: [] });
         removeEventListener("message", onMessage);
         removeEventListener("scroll", reposition, { capture: true });
         removeEventListener("resize", reposition);

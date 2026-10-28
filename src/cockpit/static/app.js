@@ -2097,7 +2097,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -2769,13 +2769,14 @@ const LINKS_TOP = 4;
 function itemLinks(item, step) {
   if (!item) return [];
   const own = (page) => `${location.origin}/pages/${page.id}`;
-  const pages = (item.pages || []).map((page) => ({ label: page.title, url: step && takesComments(step) ? pageForStep(page.id, step) : own(page), page: true }));
+  const pages = (item.pages || []).map((page) => ({ label: page.title, url: step && takesComments(step) ? pageForStep(page.id, step, false) : own(page), page: true }));
   const pageUrls = new Set((item.pages || []).map(own));
   return [...pages, ...item.links.filter((link) => !pageUrls.has(link.url))];
 }
 
 const takesComments = (step) => !step.handoff && !step.left;
-const pageForStep = (pageId, step) => `${location.origin}/pages?id=${pageId}&step=${step.id}`;
+// `comment`: the page opens with its comment column, as for the "Comment on this page" link.
+const pageForStep = (pageId, step, comment) => `${location.origin}/pages?id=${pageId}&step=${step.id}${comment ? "&comment=1" : ""}`;
 
 // In a step's text that takes the user's answer, a link to a shared page opens it in the Pages view for the step,
 // and under each shared page drawn in the text is the way to comment on it there.
@@ -2783,13 +2784,13 @@ function pageComments(body, step) {
   if (!takesComments(step)) return;
   for (const link of body.querySelectorAll("a[href]")) {
     const match = /^\/pages\/(\d+)$/.exec(link.origin === location.origin ? link.pathname : "");
-    if (match && !link.search && !link.hash) link.href = pageForStep(Number(match[1]), step);
+    if (match && !link.search && !link.hash) link.href = pageForStep(Number(match[1]), step, false);
   }
   for (const frame of body.querySelectorAll(".figure iframe.figure-frame")) {
     const match = /^\/pages\/(\d+)\/figure/.exec(frame.dataset.src || frame.getAttribute("src") || "");
     if (!match) continue;
     frame.closest(".figure").append(h("a", {
-      class: "figure-comment", href: pageForStep(Number(match[1]), step), target: "_blank", rel: "noopener",
+      class: "figure-comment", href: pageForStep(Number(match[1]), step, true), target: "_blank", rel: "noopener",
       title: "Opens the page with a comment column; your comments go with your answer to this step",
     }, icon("chat"), "Comment on this page"));
   }
@@ -3041,7 +3042,7 @@ function pendingComments(step, comments) {
   return h("details", { class: "page-comments-pending" },
     h("summary", null, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }), " go with this answer"),
     h("ul", null, comments.map((comment) => h("li", null,
-      h("a", { href: pageForStep(comment.page_id, step), target: "_blank", rel: "noopener", text: comment.page_title }),
+      h("a", { href: pageForStep(comment.page_id, step, true), target: "_blank", rel: "noopener", text: comment.page_title }),
       h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
       h("span", { class: "page-comment-text", text: comment.text }),
       iconButton("x", "Delete this comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
