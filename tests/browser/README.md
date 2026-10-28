@@ -431,10 +431,12 @@ It prints one line per check, exits 0 when all passed, and saves a screenshot of
 ## The Cockpit tag on Cockpit's own work
 
 `cockpit_tag.cjs` checks on `serve_preview.py` that an item whose project is Cockpit, and its steps, carry the
-Cockpit tag (UI-43), at 390 and 1280 px in the light and the dark theme: a put of "Cockpit" stores `cockpit`;
-the tag shows whole in Next up's head, on a collapsed queue row and on the item's row in the work list; other
-work's step and row carry none; the tag's amber key stands out from the card; the page does not scroll sideways,
-and has no page errors.
+Cockpit tag (UI-43), at 320, 390 and 1280 px in the light and the dark theme: a put of "Cockpit" stores
+`cockpit`; the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row
+in the work list, in Pinned, under You handed these (the key alone on a phone), in the search menu and in the Pages
+tab's list; beside it a handed step's ask loses no more than the key's room; the steps closed in the last day,
+Finished this week's closed item and the status lights' entry carry it; other work carries none; the tag's amber
+key stands out from the card; the page does not scroll sideways, and has no page errors.
 
 ```
 node tests/browser/cockpit_tag.cjs

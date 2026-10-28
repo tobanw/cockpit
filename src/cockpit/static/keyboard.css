@@ -23,7 +23,7 @@
 #cockpit-command-results [aria-selected="true"] { background: var(--selected); outline: 1px solid var(--accent); outline-offset: -1px; }
 .command-label { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .command-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.command-label small { color: var(--text-2); font-size: 11px; }
+.command-label small { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11px; }
 .command-keys { display: flex; gap: 4px; flex-shrink: 0; }
 .command-dialog kbd, .command-trigger kbd, .go-hint kbd { font-family: var(--mono, monospace); font-size: 11px; line-height: 1.6; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); white-space: nowrap; }
 .command-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 11px; }

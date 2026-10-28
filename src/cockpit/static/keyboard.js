@@ -181,7 +181,7 @@
       ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", ...action })),
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
-        id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${itemWords(item)}`,
+        id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
@@ -267,7 +267,7 @@
   function closedCommands() {
     if (!closedSwitch.checked || closedFound.query !== query.trim()) return [];
     return closedFound.items.map((item) => ({
-      id: `closed:${item.id}`, title: item.title, subtitle: item.action === "archived" ? "Closed" : "Done", found: true,
+      id: `closed:${item.id}`, title: item.title, subtitle: item.action === "archived" ? "Closed" : "Done", project: item.project, found: true,
       run: () => {
         const route = `${encodeURIComponent(query.trim())}/${item.id}`;
         if (bridge.find) bridge.find(query.trim(), true, item.id);
@@ -328,7 +328,11 @@
     for (const [at, command] of results.entries()) {
       const option = el("li", { role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index) });
       const label = el("span", { class: "command-label" });
-      label.append(el("span", {}, command.title), el("small", {}, command.subtitle));
+      const subtitle = el("small", {}, command.subtitle);
+      // Cockpit's own work carries the Cockpit tag (SPEC UI-43).
+      const cockpit = Icons.cockpitTag(command.project);
+      if (cockpit) subtitle.prepend(cockpit);
+      label.append(el("span", {}, command.title), subtitle);
       option.append(label);
       if (command.keys) {
         const keys = el("span", { class: "command-keys", "aria-hidden": "true" });

@@ -51,9 +51,11 @@ ADD_PAGE_TITLE = "Your whole text"
 AGENT_TITLE_WORDS = 5
 AGENT_TITLE_CHARS = 40
 # Cockpit's own work is the items whose project is this; the page tags each of them and their steps Cockpit (SPEC
-# UI-43). A put stores the other spellings sessions use, and the tool's old name, as this one.
+# UI-43). A put stores the other spellings sessions use, and the tool's old name, as this one: any case, with the
+# ASCII spaces around it the migration also trims.
 COCKPIT_PROJECT = "cockpit"
 COCKPIT_PROJECT_SPELLINGS = frozenset({"cockpit", "desk"})
+COCKPIT_PROJECT_PADDING = " \t\n\v\f\r"
 # Images the user attaches to an item: at most this many per item, each at most this big.
 ITEM_IMAGES_MAX = 10
 IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -354,7 +356,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         # so a finish step the user dismissed is not asked again on every put.
         untended = existing is not None and _shipped_untended(conn, existing)
         changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
-        if (changes.get("project") or "").strip().casefold() in COCKPIT_PROJECT_SPELLINGS:
+        if (changes.get("project") or "").strip(COCKPIT_PROJECT_PADDING).casefold() in COCKPIT_PROJECT_SPELLINGS:
             changes["project"] = COCKPIT_PROJECT
         if "pinned" in fields:
             if actor != "user":
@@ -980,7 +982,7 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
         return []
     text = "lower(title || ' ' || summary || ' ' || agent_summary || ' ' || key || ' ' || project)"
     rows = db.rows(conn.execute(
-        "SELECT id, key, title, stage, archived, updated_at, updated_by, pinned_at, done_at FROM items"
+        "SELECT id, key, title, project, stage, archived, updated_at, updated_by, pinned_at, done_at FROM items"
         f" WHERE (archived = 1 OR stage = 'done') AND {' AND '.join([f'instr({text}, ?) > 0'] * len(words))}"
         " ORDER BY updated_at DESC, id DESC",
         words,
@@ -989,7 +991,7 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
     ended = how_done(conn, [row["id"] for row in found if not row["archived"]])
     return [
         {
-            "id": row["id"], "key": row["key"], "title": row["title"], "stage": row["stage"],
+            "id": row["id"], "key": row["key"], "title": row["title"], "project": row["project"], "stage": row["stage"],
             "action": "archived" if row["archived"] else "stage done",
             "closed_at": row["updated_at"] if row["archived"] else row["done_at"] or row["updated_at"],
             "closed_by": row["updated_by"], "note": "", "ended": ended.get(row["id"]),
@@ -1005,7 +1007,7 @@ def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     comments can go to the item's session. Metadata only, never the HTML."""
     pages = db.rows(conn.execute(
         "SELECT p.id, p.title, p.size, p.created_at, p.updated_at, p.revision, p.added_by, p.item_id,"
-        " i.title AS item_title, i.stage AS item_stage, i.archived AS item_archived, i.sessions != '[]' AS item_has_session,"
+        " i.title AS item_title, i.project AS item_project, i.stage AS item_stage, i.archived AS item_archived, i.sessions != '[]' AS item_has_session,"
         " i.updated_at AS item_updated_at, i.pinned_at AS item_pinned_at"
         " FROM item_pages p JOIN items i ON i.id = p.item_id ORDER BY p.updated_at DESC, p.id DESC"
     ).fetchall())
@@ -3536,7 +3538,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
     steps = db.rows(
         conn.execute(
             "SELECT s.id, s.item_id, s.ask, s.status, s.closed_at, COALESCE(c.closed_by, s.updated_by) AS closed_by,"
-            " COALESCE(c.note, '') AS note, i.title AS item_title FROM steps s JOIN items i ON i.id = s.item_id"
+            " COALESCE(c.note, '') AS note, i.title AS item_title, i.project AS item_project FROM steps s JOIN items i ON i.id = s.item_id"
             " LEFT JOIN closures c ON c.kind = 'step' AND c.ref_id = s.id AND c.closed_at = s.closed_at"
             " WHERE s.status != 'open' AND s.closed_at >= ? ORDER BY s.closed_at DESC, s.id DESC",
             (since,),
@@ -3549,7 +3551,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
     items = db.rows(
         conn.execute(
             "SELECT * FROM ("
-            " SELECT i.id, i.key, i.title, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
+            " SELECT i.id, i.key, i.title, i.project, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
             " i.updated_by AS closed_by, COALESCE(c.note, (SELECT CASE WHEN e.kind = 'item.closed'"
             " THEN json_extract(e.data, '$.reason') END FROM events e WHERE e.item_id = i.id AND e.at >= (SELECT MAX(at)"
             " FROM item_finishes WHERE item_id = i.id AND how = 'close')"
@@ -3560,7 +3562,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
             " WHERE i.archived = 1 AND i.updated_at >= ?"
             " UNION ALL"
-            " SELECT i.id, i.key, i.title, i.stage, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
+            " SELECT i.id, i.key, i.title, i.project, i.stage, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
             " JOIN items i ON i.id = c.ref_id"
             " WHERE c.kind = 'item' AND c.action = 'stage done' AND c.closed_at >= ? AND i.archived = 0"
             " AND i.stage = 'done' AND c.id = (SELECT MAX(id) FROM closures WHERE kind = 'item' AND ref_id = i.id)"

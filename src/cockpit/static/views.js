@@ -328,6 +328,9 @@
     const when = el("span", "light-age", entry.age);
     if (entry.at) when.dataset.time = entry.at;
     button.append(el("span", `lamp ball-${entry.ball}${entry.stalled ? " stalled" : ""}${lampSize(entry)}`), el("span", "light-title", entry.title));
+    // A stage plate leaves the Cockpit tag out: Cockpit work is its own group there (VIEW-6).
+    const cockpit = !group.stage && Icons.cockpitTag(entry.project);
+    if (cockpit) button.append(cockpit);
     if (stalled) button.append(el("span", `light-stalled${entry.stalled ? " raised" : ""}`, stalled));
     if (moved) button.append(el("span", "light-moved", moved));
     if (tag) button.append(el("span", "entry-tag", tag));
@@ -483,6 +486,7 @@
         at: item.updated_at,
         holder: holderOf(item, queued),
         tag: tagOf(item, steps.get(item.id)),
+        project: item.project,
         who: whoOf(item),
         movedBall: movedFrom(seen.balls, item.id, item.ball, (ball) => WAS[ball] || ball),
         movedStage: movedFrom(seen.stages, item.id, stage, (was) => (STAGE_AT.has(was) ? STAGE_AT.get(was).word : was)),

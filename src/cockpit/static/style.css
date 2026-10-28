@@ -1355,6 +1355,13 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .row-line2 .chip.cockpit { display: inline-flex; padding: 0 6px 0 3px; min-width: 0; max-width: none; }
 .closed-list .chip.cockpit { flex: none; }
+.light-item > .chip.cockpit { height: 20px; }
+/* On a phone, a one-line row (the handed and closed steps, the overview's work) keeps the key alone, so its ask
+   keeps its room; the tag's tooltip still names it. */
+@media (max-width: 640px) {
+  :is(.closed-list, .light-item) .chip.cockpit { padding: 0; box-shadow: none; background: none; }
+  :is(.closed-list, .light-item) .chip.cockpit > .chip-words { display: none; }
+}
 /* Stalled agent work (SPEC SWEEP-20): grey on normal and low work, red on urgent and high work. */
 .chip.stalled { --tag: var(--text-3); flex-shrink: 0; }
 .chip.stalled.raised { --tag: var(--fail); font-weight: 500; }

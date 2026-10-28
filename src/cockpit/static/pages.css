@@ -37,7 +37,8 @@
 .pages-row-text { display: grid; gap: 2px; min-width: 0; }
 .pages-row-title { font-weight: 600; overflow-wrap: anywhere; }
 .pages-row-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--fs-meta); color: var(--text-2); }
-.pages-row-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-row-item { align-items: center; }
+.pages-row-item > span:not(.chip, .pages-closed) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-row-time { font-size: var(--fs-meta); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .pages-closed { flex-shrink: 0; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); }
 
@@ -78,7 +79,7 @@
 /* Opened from a step (`?step=M`): the list out of reach; the step's ask heads the sidebar while commenting. */
 .pages-step-mode .pages-index { display: none; }
 .pages-step-mode .pages-preview { display: flex; }
-.pages-step-item { margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
+.pages-step-item { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-meta); color: var(--text-2); }
 .pages-step-item a { color: inherit; }
 .pages-step-ask { margin: 0; font: 650 15px/1.35 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .pages-step .note { margin: 4px 0 0; }

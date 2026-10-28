@@ -133,6 +133,7 @@ function row(page) {
     h("span", { class: "pages-row-text" },
       h("span", { class: "pages-row-title", text: page.title }),
       h("span", { class: "pages-row-item" },
+        Icons.cockpitTag(page.item_project),
         h("span", { text: page.item_title }),
         closed(page) && h("span", { class: "pages-closed", text: "closed" }))),
     h("time", { class: "pages-row-time", datetime: page.updated_at, text: clock(page.updated_at) }));
@@ -229,7 +230,7 @@ function stepHead(step) {
       h("p", { class: "pages-step-item", text: state ? "This step is closed" : "Loading the step…" }));
   }
   return h("div", { class: "pages-step" },
-    h("p", { class: "pages-step-item" }, h("a", { href: `/#home/item/${step.item_id}`, text: step.item.title })),
+    h("p", { class: "pages-step-item" }, Icons.cockpitTag(step.item.project), h("a", { href: `/#home/item/${step.item_id}`, text: step.item.title })),
     h("p", { class: "pages-step-ask", text: step.ask }),
     commenting && !stepTakes(step) && !sent && h("p", { class: "note", text: "This step is with its session now, so comments here no longer go with your answer." }));
 }

@@ -155,5 +155,23 @@
     return svg;
   }
 
-  window.Icons = Object.freeze({ icon });
+  // The Cockpit tag (SPEC UI-43, feedback 350) on an item about Cockpit itself and on each of its steps, the same on
+  // every page: the header's key in small, the jet on amber, and the word, so a card about the tool reads apart from
+  // the work's. `project` is the item's project as the list carries it; other work gets null.
+  function cockpitTag(project) {
+    if (project !== "cockpit") return null;
+    const tag = document.createElement("span");
+    tag.className = "chip cockpit";
+    tag.title = "Cockpit: about Cockpit itself, not your work";
+    const mark = document.createElement("span");
+    mark.className = "cockpit-mark";
+    mark.setAttribute("aria-hidden", "true");
+    const words = document.createElement("span");
+    words.className = "chip-words";
+    words.textContent = "Cockpit";
+    tag.append(mark, words);
+    return tag;
+  }
+
+  window.Icons = Object.freeze({ icon, cockpitTag });
 })();

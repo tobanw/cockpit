@@ -1008,7 +1008,7 @@ function finished(state, step, how, answer, reason) {
   const now = new Date().toISOString();
   if (how === "close") {
     shown.items = state.items.filter((item) => item.id !== step.item_id);
-    const row = { id: step.item_id, key: step.item.key, title: step.item.title, stage: step.item.stage, action: "archived", closed_at: now, closed_by: "user", note: reason };
+    const row = { id: step.item_id, key: step.item.key, title: step.item.title, project: step.item.project, stage: step.item.stage, action: "archived", closed_at: now, closed_by: "user", note: reason };
     shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== step.item_id)] };
   } else {
     const ended = { by: "user", note: answer || "", at: now };
@@ -1500,7 +1500,7 @@ function withItem(state, item, fields) {
   if (fields.archived === true) {
     const shown = { ...state, items: state.items.filter((other) => other.id !== item.id) };
     for (const name of STEP_LISTS) shown[name] = state[name].filter((step) => step.item_id !== item.id);
-    const row = { id: item.id, key: item.key, title: item.title, stage: item.stage, action: "archived", closed_at: new Date().toISOString(), closed_by: "user", note: "" };
+    const row = { id: item.id, key: item.key, title: item.title, project: item.project, stage: item.stage, action: "archived", closed_at: new Date().toISOString(), closed_by: "user", note: "" };
     shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== item.id)] };
     return closedAs(recount(shown), "archived", item.id, true);
   }
@@ -2695,14 +2695,8 @@ function todoChip(item) {
   return item.todo ? h("span", { class: "chip todo", title: "To-do: your own task, with no PR, ticket or thread behind it" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
 }
 
-// Cockpit's own work (SPEC UI-43, feedback 350): an item whose project is Cockpit, and each of its steps, carry the
-// header's key in small, the jet on amber, and the word, so a card about the tool reads apart from the work's.
-const COCKPIT_TIP = "Cockpit: about Cockpit itself, not your work";
-const isCockpit = (item) => item.project === "cockpit";
-
-function cockpitChip(item) {
-  return isCockpit(item) ? h("span", { class: "chip cockpit", title: COCKPIT_TIP }, h("span", { class: "cockpit-mark", "aria-hidden": "true" }), h("span", { class: "chip-words", text: "Cockpit" })) : null;
-}
+// Cockpit's own work carries the Cockpit tag (SPEC UI-43), drawn by icons.js for every page.
+const cockpitChip = Icons.cockpitTag;
 
 function blocksChip(item) {
   return item.blocks ? h("span", { class: "chip blocks", title: `Blocks: ${item.blocks}` }, icon("blocks"), h("span", { class: "chip-words", text: clip(item.blocks, 28) })) : null;
@@ -3306,7 +3300,7 @@ function stepBody(step, state, group) {
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
   const tags = [
-    cockpitChip(item),
+    cockpitChip(item.project),
     todoChip(item),
     goalChip(item, state),
     blocksChip(item),
@@ -5269,9 +5263,9 @@ function queueRow(step, state, group) {
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
-  const line2 = open || step.left ? [] : [
+  const line2 = open ? [] : step.left ? [cockpitChip(step.item.project), leftNote(step)].filter(Boolean) : [
     PHONE.matches && tag,
-    cockpitChip(step.item),
+    cockpitChip(step.item.project),
     reasonChips(step),
   ].flat().filter(Boolean);
   return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-drop-item": full && full.todo ? full.id : null },
@@ -5280,7 +5274,7 @@ function queueRow(step, state, group) {
       h("div", { class: "row-main" },
         h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
-        step.left ? leftNote(step) : line2.length > 0 && h("div", { class: "row-line2" }, line2)),
+        line2.length > 0 && h("div", { class: "row-line2" }, line2)),
       h("div", { class: "row-side" },
         group === "ready" && !step.left && takeButton(step),
         !open && sentMark(step),
@@ -5367,7 +5361,7 @@ function closedItemRow(entry, state) {
     h("div", { class: "row-head" },
       h("div", { class: "row-main" },
         h("div", { class: "row-line1" }, h("span", { class: "row-title", text: entry.title })),
-        h("div", { class: "row-line2" }, endedLine(endedHow(entry, state)))),
+        h("div", { class: "row-line2" }, cockpitChip(entry.project), endedLine(endedHow(entry, state)))),
       h("div", { class: "row-side" },
         entry.action === "archived" && iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
         h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
@@ -5384,6 +5378,7 @@ function closedSteps(state) {
   const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
     h("span", { class: `closed-icon ${closedClass(step)}`, role: "img", "aria-label": closedWord(step).toLowerCase(), title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
+    cockpitChip(step.item_project),
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
@@ -5462,7 +5457,7 @@ function handedList(state) {
       h("span", { class: `closed-icon${failed ? " failed" : ""}`, role: "img", "aria-label": failed ? "Not delivered" : "With an agent",
         title: failed ? `Did not arrive: ${handoff.detail}` : setAside ? setAsideWords(handoff) : `${capitalize(to)} has it` },
         icon(failed ? "alert" : "handoff")),
-      cockpitChip(step.item),
+      cockpitChip(step.item.project),
       h("span", { class: "row-title", title: `${step.item.title}\n${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"}: ${handoff.text}`, html: step.ask_html }),
       lateMark(wait),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
@@ -6713,7 +6708,7 @@ function itemRow(item, state, sessions, line) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  const tags = [cockpitChip(item), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  const tags = [cockpitChip(item.project), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
@@ -6801,6 +6796,7 @@ function renderPinned(state) {
     },
       h("span", { class: "pin-title", text: item.title }),
       h("span", { class: "pin-line2" },
+        cockpitChip(item.project),
         item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
         itemStageChip(item, sessions),
         (item.agent_summary || item.summary) && (item.agent_summary || item.summary) !== item.title && h("span", { class: "pin-sub", text: item.agent_summary || item.summary }))),

@@ -1,17 +1,19 @@
 // Cockpit's own work carries a clear tag (SPEC UI-43, feedback 350): an item whose project is Cockpit, and each of
-// its steps, shows the Cockpit tag (the header's key in small, the jet on amber, and the word). Checks, at phone and
-// desktop width in the light and the dark theme:
+// its steps, shows the Cockpit tag (the header's key in small, the jet on amber, and the word). Checks, at 320, 390
+// and 1280 px in the light and the dark theme:
 // - a session's put of "Cockpit" stores the project as "cockpit";
-// - the tag is in the Next up card's head, on a collapsed queue row and on the item's row in the work list, whole
-//   (not cut by an ellipsis) and inside its card;
+// - the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row in the
+//   work list, in Pinned, under You handed these, in the search menu and in the Pages tab's list; the words show too
+//   except on a phone's one-line rows (handed steps), which keep the key alone;
+// - beside it, a handed step's ask keeps at least 80 px;
+// - the steps closed in the last day, Finished this week's closed item and the status lights' entry carry it;
 // - a step and an item of other work carry none;
-// - its amber key is painted, unlike the tag's own ground;
+// - its amber key is painted, unlike the card under it;
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed. A run takes about half a
-// minute.
+// and drives a headless Chromium. Prints one line per check and exits 1 when one failed. A run takes about a minute.
 //
 // Usage, from the checkout: node tests/browser/cockpit_tag.cjs
 
@@ -67,18 +69,30 @@ async function main() {
     const tool = await put("tag-tool", "Tag the tool's work", "Cockpit", 100);
     const toolQueued = await put("tag-tool-two", "Tighter card spacing", "cockpit", 95);
     const other = await put("tag-other", "Merge the scorer fix", "algo", 90);
-    // Items with no step: the work list shows them as rows, with agents.
+    // A step the user hands to its session, one an agent closes, and an item the user closes.
+    const handed = await put("tag-hand", "Explain the Run key", "cockpit", 50);
+    await user("POST", `/api/steps/${handed.step}/hand-off`, { text: "Go ahead with the shorter wording" });
+    const handedOther = await put("tag-hand-other", "Explain the ranker key", "algo", 45);
+    await user("POST", `/api/steps/${handedOther.step}/hand-off`, { text: "Go ahead with the shorter wording" });
+    const closed = await put("tag-closed", "Shorter finish steps", "cockpit", 40);
+    await agent("POST", `/api/steps/${closed.step}/done`, { note: "Built and deployed" });
+    const archived = await put("tag-archived", "Drop the old strip", "cockpit", 30);
+    await user("PATCH", `/api/items/${archived.item.id}`, { archived: true });
+    // Items with no step: the work list shows them as rows, with agents. One is pinned and has a page.
     const resting = (slug, title, project) => agent("PUT", "/api/items", {
       key: `note:${slug}-${run}`, title, project, stage: "building", waiting_on: [{ kind: "agent", who: SESSION_B }], sessions: [SESSION_B],
     });
-    const toolWork = await resting("tag-tool-work", "Explain the Run key", "cockpit");
+    const toolWork = await resting("tag-tool-work", "Quieter sweep notes", "cockpit");
     const otherWork = await resting("tag-other-work", "Refit the ranker", "algo");
+    await user("PATCH", `/api/items/${toolWork.id}`, { pinned: true });
+    await agent("POST", `/api/items/${toolWork.id}/pages`, { title: "Sweep notes plan", html: "<!doctype html><title>Plan</title><p>Plan</p>" });
     check("a put of \"Cockpit\" stores the project as cockpit", tool.item.project === "cockpit", tool.item.project);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const [width, height, scheme] of [[390, 844, "light"], [390, 844, "dark"], [1280, 900, "light"], [1280, 900, "dark"]]) {
+    for (const [width, height, scheme] of [[320, 740, "light"], [390, 844, "light"], [390, 844, "dark"], [1280, 900, "light"], [1280, 900, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
       const at = `${width} px, ${scheme}`;
+      const phone = width <= 640;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
@@ -91,18 +105,34 @@ async function main() {
       await page.screenshot({ path: path.join(work, `cockpit-tag-${width}-${scheme}.png`) });
 
       const headTag = card.locator(".step-context .chip.cockpit");
-      check(`${at}: Next up's head shows the Cockpit tag`, await headTag.count() === 1 && await shows(headTag, ".next-card"), await describe(headTag));
+      check(`${at}: Next up's head shows the Cockpit tag`, await shows(headTag, true), await describe(headTag));
       const toolRow = page.locator(`#queue .step-row[data-step="${toolQueued.step}"]`).first();
       const otherRow = page.locator(`#queue .step-row[data-step="${other.step}"]`).first();
-      const rowTag = toolRow.locator(".chip.cockpit");
-      check(`${at}: a collapsed queue row of Cockpit work shows the tag`, await rowTag.count() === 1 && await shows(rowTag, ".step-row"), await describe(rowTag));
+      check(`${at}: a collapsed queue row of Cockpit work shows the tag`, await shows(toolRow.locator(".chip.cockpit"), true), await describe(toolRow.locator(".chip.cockpit")));
       check(`${at}: a queue row of other work shows none`, await otherRow.count() === 1 && await otherRow.locator(".chip.cockpit").count() === 0,
         `${await otherRow.count()} rows`);
-      const workTag = page.locator(`#work .row[data-item="${toolWork.id}"] .chip.cockpit`).first();
+      const workTag = page.locator(`#work .row[data-item="${toolWork.id}"] .chip.cockpit`);
       const otherRow2 = page.locator(`#work .row[data-item="${otherWork.id}"]`).first();
-      check(`${at}: the item's row in the work list shows the tag`, await workTag.count() === 1 && await shows(workTag, ".row"), await describe(workTag));
+      check(`${at}: the item's row in the work list shows the tag`, await shows(workTag, true), await describe(workTag));
       check(`${at}: other work's row in the work list shows none`, await otherRow2.count() === 1 && await otherRow2.locator(".chip.cockpit").count() === 0,
         `${await otherRow2.count()} rows`);
+      const pinTag = page.locator(`#pinned [data-pinned="${toolWork.id}"] .chip.cockpit`);
+      check(`${at}: Pinned shows the tag`, await shows(pinTag, true), await describe(pinTag));
+      const handedRow = page.locator(`#work .with-agents li[data-step="${handed.step}"]`).first();
+      check(`${at}: You handed these shows the tag${phone ? ", the key alone" : ""}`, await shows(handedRow.locator(".chip.cockpit"), !phone),
+        await describe(handedRow.locator(".chip.cockpit")));
+      const askWidth = (step) => page.locator(`#work .with-agents li[data-step="${step}"] .row-title`).first()
+        .evaluate((el) => el.getBoundingClientRect().width).catch(() => 0);
+      const [withTag, without] = [await askWidth(handed.step), await askWidth(handedOther.step)];
+      check(`${at}: beside the tag a handed step's ask loses at most the key's room to other work's`,
+        withTag > 0 && withTag >= without - (phone ? 26 : 90), `${Math.round(withTag)} px against ${Math.round(without)} px`);
+      // Folded lists: the tag is drawn on the closed step and the closed item.
+      const closedStep = page.locator(`.closed-list li[data-at]`).filter({ hasText: "Shorter finish steps" });
+      check(`${at}: the steps closed in the last day carry the tag`,
+        await closedStep.count() === 1 && await closedStep.locator(".chip.cockpit").count() === 1, `${await closedStep.count()} rows`);
+      const closedItem = page.locator(`#work .closed-item[data-item="${archived.item.id}"]`);
+      check(`${at}: Finished this week's closed item carries the tag`,
+        await closedItem.count() === 1 && await closedItem.locator(".chip.cockpit").count() === 1, `${await closedItem.count()} rows`);
       const paint = await headTag.evaluate((el) => {
         const key = getComputedStyle(el.querySelector(".cockpit-mark")).backgroundColor;
         const ground = getComputedStyle(el.closest(".next-card")).backgroundColor;
@@ -112,9 +142,39 @@ async function main() {
       });
       check(`${at}: the tag's amber key with the jet stands out from the card`,
         paint.jet && paint.key[0] - paint.key[2] >= 80 && distance(paint.key, paint.ground) >= 80, JSON.stringify(paint));
+      // The status lights' plates (folded): the item's entry by who holds it carries the tag; its entry in the stage
+      // strip's Cockpit group needs none, and other work's carries none.
+      const lights = await page.evaluate(([mine, theirs]) => {
+        const entries = [...document.querySelectorAll(".light-item")];
+        const tagged = (title) => entries.filter((entry) => entry.querySelector(".light-title")?.textContent === title)
+          .map((entry) => Boolean(entry.querySelector(".chip.cockpit")));
+        return { mine: tagged(mine), theirs: tagged(theirs) };
+      }, ["Quieter sweep notes", "Refit the ranker"]);
+      check(`${at}: the status lights' entry of Cockpit work carries the tag, other work's none`,
+        lights.mine.length === 2 && lights.mine.filter(Boolean).length === 1 && lights.theirs.length > 0 && !lights.theirs.some(Boolean), JSON.stringify(lights));
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       check(`${at}: the page does not scroll sideways`, wide <= 0, `${wide} px too wide`);
+
+      // The search menu: the item's entry carries the tag, other work's none.
+      await page.keyboard.press("Control+k");
+      await page.locator(".command-dialog input[type=search]").fill("Quieter sweep notes");
+      const command = page.locator(".command-dialog li[role=option]").filter({ hasText: "Quieter sweep notes" }).first();
+      await command.waitFor().catch(() => {});
+      check(`${at}: the search menu's entry shows the tag`, await shows(command.locator(".chip.cockpit"), true), await describe(command.locator(".chip.cockpit")));
+      await page.locator(".command-dialog input[type=search]").fill("Refit the ranker");
+      const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Refit the ranker" }).first();
+      await otherCommand.waitFor().catch(() => {});
+      check(`${at}: other work's entry in the search menu shows none`, await otherCommand.count() === 1 && await otherCommand.locator(".chip.cockpit").count() === 0,
+        `${await otherCommand.count()} entries`);
+      await page.keyboard.press("Escape");
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
+
+      // The Pages tab lists the item's page with the tag.
+      await page.goto(`${info.origin}/pages`);
+      const pageRow = page.locator(".pages-row").filter({ hasText: "Sweep notes plan" }).first();
+      await pageRow.waitFor({ timeout: 15e3 }).catch(() => {});
+      check(`${at}: the Pages tab's row shows the tag`, await shows(pageRow.locator(".chip.cockpit"), true), await describe(pageRow.locator(".chip.cockpit")));
+      check(`${at}: no page errors on Pages`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
     console.error(`screenshots in ${work}`);
@@ -127,21 +187,32 @@ async function main() {
   process.exitCode = failedChecks.length ? 1 : 0;
 }
 
-// Whether the tag shows whole inside its `holder`: visible, its words not cut by an ellipsis, and within the
-// holder's left and right edges.
-function shows(tag, holder) {
-  return tag.evaluate((el, selector) => {
+// Whether exactly one tag is there and shows: visible (not hidden, transparent or folded away), inside every
+// ancestor that clips it, its key 14 px, and, when `words`, its word "Cockpit" whole (not cut by an ellipsis).
+async function shows(tag, words) {
+  if (await tag.count() !== 1) return false;
+  return tag.evaluate((el, words) => {
     const own = el.getBoundingClientRect();
-    const box = el.closest(selector).getBoundingClientRect();
-    const words = el.querySelector(".chip-words");
-    return own.width > 0 && el.scrollWidth <= el.clientWidth + 1 && words.scrollWidth <= words.clientWidth + 1
-      && words.textContent === "Cockpit" && own.left >= box.left && own.right <= box.right;
-  }, holder);
+    const key = el.querySelector(".cockpit-mark").getBoundingClientRect();
+    const seen = el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    let inside = true;
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = at.getBoundingClientRect();
+      inside &&= own.left >= box.left - 0.5 && own.right <= box.right + 0.5 && own.top >= box.top - 0.5 && own.bottom <= box.bottom + 0.5;
+    }
+    const label = el.querySelector(".chip-words");
+    const whole = label.checkVisibility() && label.scrollWidth <= label.clientWidth + 1 && label.textContent === "Cockpit";
+    return seen && inside && key.width === 14 && key.height === 14 && (!words || whole);
+  }, words);
 }
 
 async function describe(tag) {
   if (await tag.count() === 0) return "no tag";
-  return tag.first().evaluate((el) => JSON.stringify({ box: el.getBoundingClientRect(), scroll: el.scrollWidth, client: el.clientWidth }));
+  return tag.first().evaluate((el) => JSON.stringify({
+    box: el.getBoundingClientRect(), scroll: el.scrollWidth, client: el.clientWidth, seen: el.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+  }));
 }
 
 // How far apart two sRGB colours are, 0 to 441.

@@ -1086,7 +1086,7 @@ MIGRATIONS: list[str] = [
     # 2026-10-28). Puts store the other spellings as it (store.COCKPIT_PROJECT_SPELLINGS); this moves the items
     # written before, under the tool's old name among them.
     """
-    UPDATE items SET project = 'cockpit' WHERE lower(trim(project)) IN ('cockpit', 'desk');
+    UPDATE items SET project = 'cockpit' WHERE lower(trim(project, ' ' || char(9, 10, 11, 12, 13))) IN ('cockpit', 'desk');
     """,
 ]
 
