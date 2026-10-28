@@ -421,6 +421,80 @@ def transcript_after(session_id: str, tool_use_id: str, budget: int) -> list[dic
     return parts
 
 
+# The session view of the redesign preview (/next, SPEC VIEW-25): its last parts, each text cut this long.
+SESSION_LOG_PARTS = 60
+SESSION_LOG_TEXT_MAX = 12000
+SESSION_LOG_RESULT_MAX = 1500
+
+
+def session_log(session_id: str) -> dict[str, Any]:
+    """The end of the session's conversation as a classic session view shows it, oldest first: `parts`, each
+    {at, kind, text}, where kind is `instruction` (with `author`, as in _instruction), `says` (the session's words,
+    Markdown) or `call` (with `tool_name`, `title`, its `result` and whether it was an `error`), and `total`, the parts
+    read. The read widens from the transcript's end until it holds SESSION_LOG_PARTS parts."""
+    size = TRANSCRIPT_TAIL_BYTES
+    while True:
+        entries = _tail_entries(session_id, size)
+        parts = _log_parts(entries)
+        if len(parts) >= SESSION_LOG_PARTS or size >= INSTRUCTION_SEARCH_BYTES:
+            return {"parts": parts[-SESSION_LOG_PARTS:], "total": len(parts)}
+        widened = _tail_entries(session_id, size * 4)
+        if len(widened) == len(entries):
+            return {"parts": parts, "total": len(parts)}
+        size *= 4
+
+
+def _log_parts(entries: list[Any]) -> list[dict[str, Any]]:
+    """session_log's parts from transcript entries given newest first; a call's result comes after it, so the
+    results are gathered on the way back and joined to their calls."""
+    results: dict[str, tuple[str, bool]] = {}
+    parts: list[dict[str, Any]] = []
+    for entry in entries:
+        instruction = _instruction(entry)
+        if instruction is not None:
+            parts.append({**instruction, "kind": "instruction"})
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("message"), dict):
+            continue
+        content = entry["message"].get("content")
+        at = _text(entry.get("timestamp"))[:19] + "Z"
+        for block in reversed(content if isinstance(content, list) else []):
+            if not isinstance(block, dict):
+                continue
+            if entry.get("type") == "user" and block.get("type") == "tool_result":
+                result = block.get("content")
+                if isinstance(result, list):
+                    result = "\n".join(_text(part.get("text")) for part in result if isinstance(part, dict))
+                results[_text(block.get("tool_use_id"))] = (_text(result), bool(block.get("is_error")))
+            elif entry.get("type") == "assistant" and block.get("type") == "text" and _text(block.get("text")).strip():
+                parts.append({"at": at, "kind": "says", "text": _text(block["text"])[:SESSION_LOG_TEXT_MAX]})
+            elif entry.get("type") == "assistant" and block.get("type") == "tool_use":
+                tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
+                title, text = _call_words(_text(block.get("name")), tool_input)
+                result, error = results.get(_text(block.get("id")), ("", False))
+                cut = result if len(result) <= SESSION_LOG_RESULT_MAX else result[:SESSION_LOG_RESULT_MAX] + " …"
+                parts.append({"at": at, "kind": "call", "tool_name": _text(block.get("name")), "title": title,
+                              "text": text[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error})
+    return parts[::-1]
+
+
+def _call_words(name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
+    """A tool call as one title line and its input, as a terminal shows it."""
+    home = str(Path.home())
+    short = lambda value: _text(value).replace(home, "~")  # noqa: E731
+    if name == "Bash":
+        return _text(tool_input.get("description")), short(tool_input.get("command"))
+    if name in ("Read", "Write", "Edit"):
+        return short(tool_input.get("file_path")), ""
+    if name in ("Grep", "Glob"):
+        return _text(tool_input.get("pattern")), short(tool_input.get("path"))
+    if name == "Agent":
+        return _text(tool_input.get("description")), _text(tool_input.get("prompt"))
+    if name == "Skill":
+        return _text(tool_input.get("skill")), _text(tool_input.get("args"))
+    return "", json.dumps(tool_input, ensure_ascii=False)
+
+
 def _entries_from_call(session_id: str, tool_use_id: str) -> tuple[list[Any], int] | None:
     """The transcript's last entries, newest first, and the index of the one that makes the call `tool_use_id`; it
     reads further back, up to INSTRUCTION_SEARCH_BYTES, until it finds the call. None when it does not."""

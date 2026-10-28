@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
 from cockpit import cli, db, delivery, store
+from cockpit import sessions as sessions_module
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -2124,3 +2125,23 @@ def test_an_item_read_gives_the_user_s_messages_on_it(world: World) -> None:
     hand_off(world, step["id"])
     item = agent_client(world).get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}, headers=world.agent()).json()
     assert [(message["step_id"], message["text"]) for message in item["messages"]] == [(step["id"], "Rebase it")]
+
+
+def test_the_redesign_preview_is_its_own_page_on_the_live_api(world: World) -> None:
+    page = world.client.get("/next")
+    assert page.status_code == 200 and '<script src="/static/next.js?v=' in page.text
+    assert page.headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
+    assert 'style="' not in page.text  # the policy refuses inline styles
+
+
+def test_a_session_log_shows_its_words_as_html_to_the_user_only(world: World, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(sessions_module, "PROJECTS_DIR", tmp_path)
+    project = tmp_path / "-home-x"
+    project.mkdir()
+    entry = {"type": "assistant", "timestamp": "2026-10-28T15:00:00Z",
+             "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "**Done**: see `/next`."}]}}
+    (project / f"{SESSION_A}.jsonl").write_text(json.dumps(entry) + "\n")
+    log = world.client.get(f"/api/sessions/{SESSION_A}/log").json()
+    assert log["total"] == 1
+    assert log["parts"][0]["kind"] == "says" and "<strong>Done</strong>" in log["parts"][0]["html"]
+    assert agent_client(world).get(f"/api/sessions/{SESSION_A}/log", headers=world.agent()).status_code == 403

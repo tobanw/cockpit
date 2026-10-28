@@ -43,6 +43,7 @@ from cockpit import (
     patterns,
     permissions,
     rank,
+    render,
     sidechat,
     spec,
     spend,
@@ -53,7 +54,7 @@ from cockpit import (
 )
 from cockpit.codex_agent import ProviderSessions
 from cockpit.config import Account, user_name
-from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running
+from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running, session_log
 
 log = logging.getLogger(__name__)
 
@@ -1017,6 +1018,13 @@ def create_app(
     def pages_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
 
+    # The redesign's preview (SPEC VIEW-25): one sidebar of all open work, the selected item as its step or as one of
+    # its sessions. It acts through the same API as the main page, which stays as it is until the user moves to it.
+    @app.get("/next")
+    def next_page() -> HTMLResponse:
+        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "next.html").read_text())
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     # API
@@ -1647,6 +1655,13 @@ def create_app(
         return message
 
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
+    # A session's conversation as the preview's session view shows it (/next).
+    @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
+    def read_session_log(session_id: SessionId) -> dict[str, Any]:
+        log = session_log(session_id)
+        log["parts"] = [part | {"html": render.markdown_html(part["text"])} if part["kind"] == "says" else part for part in log["parts"]]
+        return log
+
     @app.post("/api/sessions/{session_id}/close")
     def close_session(session_id: str, body: SessionClose, request: Request) -> Any:
         if request.state.actor != "agent:sweep":

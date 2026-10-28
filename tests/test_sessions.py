@@ -287,3 +287,32 @@ def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over()
         replace(make_session(SESSION, pid=12, state="done", account="personal"), status="busy", in_flight=["local_bash"]),
     ]
     assert sessions.running(listed) == {"work": 2, "personal": 1}
+
+
+def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_result(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    stamp = {"timestamp": "2026-10-28T15:00:00.000Z"}
+    write_transcript(tmp_path, [
+        {"type": "user", "message": {"role": "user", "content": "Build the preview"}} | stamp,
+        assistant("m1", text("Reading the prototype first."),
+                  {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls docs", "description": "List the docs"}},
+                  {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "/x/missing.md"}}) | stamp,
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "REDESIGN-PLAN.md"},
+            {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "File does not exist."}], "is_error": True},
+        ]}} | stamp,
+        assistant("m2", text("Done: the page is at /next.")) | stamp,
+    ])
+    log = sessions.session_log(SESSION)
+    assert log["total"] == 5
+    assert [part["kind"] for part in log["parts"]] == ["instruction", "says", "call", "call", "says"]
+    assert log["parts"][0]["text"] == "Build the preview"
+    assert log["parts"][2] | {"at": None} == {"at": None, "kind": "call", "tool_name": "Bash", "title": "List the docs", "text": "ls docs",
+                                              "result": "REDESIGN-PLAN.md", "error": False}
+    assert (log["parts"][3]["title"], log["parts"][3]["result"], log["parts"][3]["error"]) == ("/x/missing.md", "File does not exist.", True)
+    assert log["parts"][4]["text"] == "Done: the page is at /next."
+
+
+def test_session_log_without_transcript_is_empty(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    assert sessions.session_log(SESSION) == {"parts": [], "total": 0}

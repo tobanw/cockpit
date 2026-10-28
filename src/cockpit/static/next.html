@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Cockpit</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/next.css">
+  <script src="/static/errors.js"></script>
+  <script src="/static/next.js" defer></script>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="rail" aria-label="All open work">
+    <div class="rail-top">
+      <a class="mark" href="/" title="Back to today's Cockpit">Cockpit <span class="preview">preview</span></a>
+      <button class="ico" id="b-search" type="button" title="Find an item (/)" aria-label="Find an item">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2L13.5 13.5"/></svg></button>
+      <button class="ico" id="b-add" type="button" title="Add a to-do (n)" aria-label="Add a to-do">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+    </div>
+    <section class="prios" aria-label="Priorities"><ol id="prios"></ol></section>
+    <div class="grouping"><button id="b-group" type="button"></button></div>
+    <nav id="list" aria-label="Items"><p class="loading">Loading your work…</p></nav>
+    <div class="keys"><span><kbd>j</kbd><kbd>k</kbd> move</span><span><kbd>s</kbd> view</span><span><kbd>/</kbd> find</span>
+      <button class="ico sp" id="b-theme" type="button" title="Light or dark" aria-label="Switch light or dark">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" class="fill"/></svg></button></div>
+  </aside>
+  <main class="pane" id="pane" tabindex="-1"></main>
+</div>
+<div class="palette" id="palette" hidden><div class="pal" role="dialog" aria-modal="true" aria-labelledby="pal-head"><div class="head" id="pal-head"></div><input id="pal-in" autocomplete="off" aria-labelledby="pal-head"><ul id="pal-list"></ul></div></div>
+<div class="hov" id="hov" hidden></div>
+<div class="toast" id="toast" role="status"><span id="toast-t"></span><button id="toast-undo" type="button"></button></div>
+</body>
+</html>
