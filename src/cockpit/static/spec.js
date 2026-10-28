@@ -43,9 +43,9 @@ function pageDoc(path) {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
     commentSent: "Comment sent: a sweep records it in the spec within minutes",
-    saveWords: "Saves and commits.",
-    saved: "Saved and committed",
-    published: "committed",
+    saveWords: "Saves, commits and pushes to the deploy branch, so the next deploy keeps it.",
+    saved: "Saved and pushed to the deploy branch",
+    published: "committed and pushed",
   };
 }
 
