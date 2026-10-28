@@ -1,16 +1,18 @@
-// A step holding an unsent draft (SPEC NEXT-39, feedback 345, 346, 349): the step shows plainly that words wait in
-// its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a step in
-// Next up and one in the queue:
-// - no mark and no corner while the box is empty;
-// - typing shows "Unsent draft" in the card's head at once, and "Not sent yet" by Send;
+// A step holding an unsent draft (SPEC NEXT-39, feedback 345, 346, 349, 351): the step shows plainly that words
+// wait in its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a
+// step in Next up and one in the queue:
+// - no mark and no triangle while the box is empty;
+// - typing shows "Unsent draft" in the card's head at once; the box has no "Not sent yet" line (feedback 352) and,
+//   as the step has a session, no picker of where the words go, Send going to that session (feedback 353);
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
-// - the whole box holding the draft is blue, clearly unlike the card and an empty box, with a small blue triangle
-//   in its top right corner that covers none of its controls, while typing and away from it; its words keep the
-//   text colour and weight (feedback 346: no blue text);
-// - an expanded queue row's box holding a draft is marked the same;
+// - the whole box holding the draft is blue, clearly unlike the card and an empty box, while typing and away from
+//   it, and its words keep the text colour and weight (feedback 346: no blue text);
+// - the whole card has a small blue triangle in its top right corner, painted on screen and covering no control,
+//   also while its reply box is out of view (feedback 351);
 // - after a reload the mark is there again;
-// - a collapsed queue row whose step holds a draft shows "Draft";
-// - emptying the box takes the mark, the colour and the corner away;
+// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is blue and
+//   the row keeps the triangle;
+// - emptying the box takes the mark, the colour and the triangle away;
 // - no page errors.
 // Saves a screenshot of the Next up card per width in the work dir.
 //
@@ -93,7 +95,8 @@ async function main() {
       const mark = card.locator(".step-context .draft-mark");
       const box = card.locator(`textarea[data-key="msg:step:${first}"]`);
 
-      check(`${at}: no mark while the box is empty`, (await mark.count()) === 1 && await mark.isHidden(), `${await mark.count()} marks`);
+      check(`${at}: no mark and no triangle while the box is empty`,
+        (await mark.count()) === 1 && await mark.isHidden() && await cornerLook(page, card) === null, `${await mark.count()} marks`);
       const empty = await boxLook(box);
       await box.click();
       await page.keyboard.type("A call per pair would be 2 M calls");
@@ -126,22 +129,37 @@ async function main() {
       });
       check(`${at}: beside Updated and a running timer the mark overlaps nothing and stays in the card`,
         crowded.overlaps === 0 && crowded.inside && await clearOfLabel(), JSON.stringify(crowded));
-      const note = card.locator(".composer .unsent-note");
-      check(`${at}: Not sent yet shows by Send`, await note.isVisible() && (await note.textContent()).includes("Not sent yet"), "hidden");
-      // The whole box is marked blue while typing and away from it: a blue fill clearly unlike the card's and an
-      // empty box's, and the blue corner. Its words keep the text's look (feedback 346, 349).
+      // The box holds no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the
+      // words go (feedback 353): Send goes to the step's own session.
+      const lines = await card.locator(".composer").evaluate((el) => ({
+        notSent: el.textContent.includes("Not sent yet"),
+        // Words straight in the box, outside its parts (a stray "false").
+        stray: [...el.childNodes].filter((node) => node.nodeType === 3 && node.textContent.trim()).map((node) => node.textContent),
+        pickers: el.querySelectorAll("select, .composer-target").length,
+        // motion.js moves a title to data-tip.
+        send: el.querySelector(".send").dataset.tip || el.querySelector(".send").title,
+      }));
+      check(`${at}: the box has no Not sent yet line and no picker, and Send goes to the step's session`,
+        !lines.notSent && !lines.stray.length && lines.pickers === 0 && /gets your message as your own prompt/.test(lines.send), JSON.stringify(lines));
+      // The whole box is blue while typing and away from it, clearly unlike the card's and an empty box's fill,
+      // with no triangle of its own; its words keep the text's look (feedback 346, 349, 351).
       const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;
-      const marked = (look, paint) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25
-        && look.bg[2] - look.bg[0] >= 20 && blueCorner(look.corner, paint, look.bg);
-      check(`${at}: an empty box has no corner mark`, empty.corner === null, JSON.stringify(empty));
+      const marked = (look) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25
+        && look.bg[2] - look.bg[0] >= 20 && !look.ownCorner;
       const typing = await boxLook(box);
-      const typingPaint = await cornerPaint(page, box);
-      check(`${at}: while typing, the box is blue with a blue corner at its top right, and its words keep the text colour`,
-        marked(typing, typingPaint), JSON.stringify({ empty, typing, typingPaint }));
+      check(`${at}: while typing, the box is blue and its words keep the text colour`, marked(typing), JSON.stringify({ empty, typing }));
+      const typingCorner = await cornerLook(page, card);
+      check(`${at}: while typing, the card has a blue triangle in its top right corner, covering no control`,
+        blueCorner(typingCorner), JSON.stringify(typingCorner));
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       const away = await boxLook(box);
-      const awayPaint = await cornerPaint(page, box);
-      check(`${at}: away from the box, it stays marked`, marked(away, awayPaint), JSON.stringify({ empty, away, awayPaint }));
+      check(`${at}: away from the box, it stays blue`, marked(away), JSON.stringify({ empty, away }));
+      // The card's top in view and its reply box below the window (a short window): the triangle still says it.
+      await page.setViewportSize({ width, height: 360 });
+      const outCorner = await cornerLook(page, card);
+      check(`${at}: with the reply box out of view, the card's triangle shows`,
+        blueCorner(outCorner) && outCorner.boxOut, JSON.stringify(outCorner));
+      await page.setViewportSize({ width, height });
       await sleep(300);
       const shot = path.join(work, `draft-marker-${width}-${scheme}.png`);
       await card.screenshot({ path: shot, timeout: 30e3 });
@@ -150,6 +168,8 @@ async function main() {
       await page.reload();
       await card.waitFor({ timeout: 30e3 });
       check(`${at}: after a reload the mark is there again`, await waitFor(() => mark.isVisible(), Boolean), "hidden");
+      const reloadCorner = await cornerLook(page, card);
+      check(`${at}: after a reload the card's triangle is there again`, blueCorner(reloadCorner), JSON.stringify(reloadCorner));
 
       const row = page.locator(`.step-row[data-step="${second}"]`).first();
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
@@ -160,22 +180,52 @@ async function main() {
       const rowMark = row.locator(".row-line1 .draft-mark");
       check(`${at}: a collapsed queue row holding a draft shows Draft`,
         await waitFor(() => rowMark.isVisible(), Boolean) && (await rowMark.textContent()).includes("Draft"), "hidden");
+      const foldedCorner = await cornerLook(page, row);
+      check(`${at}: a collapsed queue row holding a draft has the blue triangle in its top right corner`,
+        blueCorner(foldedCorner) && foldedCorner.boxOut, JSON.stringify(foldedCorner));
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
       const rowLook = await boxLook(rowBox);
-      const rowPaint = rowLook && await cornerPaint(page, rowBox);
-      check(`${at}: an open queue row's box holding a draft is marked the same`,
-        plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && blueCorner(rowLook.corner, rowPaint, rowLook.bg),
-        JSON.stringify({ rowLook, rowPaint, away }));
-      await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
+      const openCorner = await cornerLook(page, row);
+      check(`${at}: an open queue row holding a draft has the same blue box and triangle`,
+        plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && !rowLook.ownCorner && blueCorner(openCorner),
+        JSON.stringify({ rowLook, openCorner, away }));
+      // With a new session picked for this box before (a choice kept from the picker), Send still goes to the
+      // step's own session (feedback 353). The triangle leaves with the words, and comes back with them when
+      // Cockpit refuses the reply.
+      // Cockpit holds the reply until the test has looked at the row, then refuses it.
+      let handed = null;
+      let refuse = null;
+      const looked = new Promise((resolve) => { refuse = resolve; });
+      await page.route("**/hand-off", async (route) => {
+        handed = route.request().postDataJSON();
+        await looked;
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "Test refusal" }) });
+      });
+      const rowKey = `msg:step:${second}`;
+      await page.evaluate((key) => { ui.choices.set(key, `new:${ui.state.checkouts[0]}`); render(false); }, rowKey);
+      await row.locator(".composer .send").click();
+      const shownCorner = (id) => page.evaluate((id) => [...document.querySelectorAll(`[data-draft-step="${id}"]`)].some((el) => !el.hidden), id);
+      await waitFor(async () => handed, Boolean, 30e3);
+      const left = await waitFor(() => shownCorner(second), (shown) => !shown);
+      refuse();
+      const back = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", rowKey), (words) => words === "Later", 30e3);
+      await waitFor(() => shownCorner(second), Boolean);
+      const backCorner = await cornerLook(page, row);
+      check(`${at}: Send goes to the step's session and takes the triangle away; refused, the words and triangle come back`,
+        !left && handed && handed.session_id === SESSION_B && !handed.new_cwd && back === "Later" && blueCorner(backCorner),
+        JSON.stringify({ left: !left, handed, back, backCorner }));
+      await page.unroute("**/hand-off");
+      if (await row.locator(".row-body").count()) await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
 
       await uncover();
       await box.click();
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Delete");
       const emptied = await boxLook(box);
-      check(`${at}: emptying the box takes the mark, the box's colour and its corner away`,
+      const emptiedCorner = await cornerLook(page, card);
+      check(`${at}: emptying the box takes the mark, the box's colour and the card's triangle away`,
         await mark.isHidden() && (await card.locator(".composer.drafted").count()) === 0
-          && plain(emptied) && distance(emptied.bg, empty.bg) < 2 && emptied.corner === null, JSON.stringify(emptied));
+          && plain(emptied) && distance(emptied.bg, empty.bg) < 2 && emptiedCorner === null, JSON.stringify({ emptied, emptiedCorner }));
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -214,49 +264,76 @@ function boxLook(area) {
     const drawn = [...box.querySelectorAll(".cm-line"), el].filter((node) => node.getBoundingClientRect().width > 0)
       .map((node) => getComputedStyle(node));
     if (!drawn.length || !drawn[0].fontWeight) return null;
-    // The corner mark (the box's ::after): its colour, size, and whether it sits in the box's top right corner
-    // clear of the box's controls (the target, the comments above, the foot's keys).
-    const after = getComputedStyle(box, "::after");
-    const frame = box.getBoundingClientRect();
-    const size = parseFloat(after.width) || 0;
-    const spot = { left: frame.right - size, right: frame.right, top: frame.top, bottom: frame.top + size };
-    const controls = [...box.querySelectorAll(".composer-target > *, .composer-foot > *, .pending-comments")]
-      .map((node) => node.getBoundingClientRect()).filter((rect) => rect.width > 0);
-    const covers = controls.filter((rect) => rect.left < spot.right && spot.left < rect.right && rect.top < spot.bottom && spot.top < rect.bottom);
     return {
       bg: seen(box),
       card: seen(box.closest(".card, .step-row")),
       text: over([drawn[0].color]),
       weight: drawn[0].fontWeight,
       same: drawn.every((style) => style.color === drawn[0].color && style.fontWeight === drawn[0].fontWeight),
-      corner: after.content !== "none" && after.position === "absolute" ? {
-        colour: over([after.backgroundColor]),
-        size,
-        atCorner: after.top === "0px" && after.right === "0px",
-        covers: covers.length,
-      } : null,
+      // The triangle belongs on the card, not the box (feedback 351).
+      ownCorner: getComputedStyle(box, "::after").content !== "none",
     };
   }), Boolean);
 }
 
-// A corner mark that shows: blue, at least 10 px, in the box's top right corner, covering none of its controls,
-// and painted there: the screen 3 px in from the corner is blue and unlike the box's fill (`paint`, from cornerPaint).
-function blueCorner(corner, paint, fill) {
-  return Boolean(corner) && corner.colour[2] - corner.colour[0] >= 60 && corner.size >= 10 && corner.atCorner && corner.covers === 0
-    && paint[2] - paint[0] >= 60 && distance(paint, fill) >= 60;
+// The draft triangle on a step's card or row (`holder`), or null while none shows: its colour and size, whether
+// it sits in the holder's top right corner, how many of the holder's controls it covers, whether the holder's
+// reply box is out of the window, and the colour on screen 5 px in from the corner and 3 px down, from a
+// screenshot, so a triangle hidden by opacity, clipping or overflow reads as what is under it. The holder's top
+// is first scrolled to a third of the way down the window, clear of the page's sticky bars. The page can still
+// move after that (a focused box keeps its caret in view), so the corner is read again after a pause, and a
+// screenshot that misses is tried once more.
+async function cornerLook(page, holder) {
+  try {
+    return await cornerOnce(page, holder);
+  } catch (error) {
+    if (!/Clipped area/.test(error.message)) throw error;
+    return cornerOnce(page, holder);
+  }
 }
 
-// The colour on screen 3 px in from the top right corner of the box holding `area`, from a screenshot, so a
-// corner hidden by opacity, clipping or overflow reads as the fill under it. The box's top is scrolled into view
-// first, as a screenshot holds only what the window shows.
-async function cornerPaint(page, area) {
-  const frame = await area.evaluate((el) => {
-    const box = el.closest(".composer");
-    box.scrollIntoView({ block: "center" });
-    const rect = box.getBoundingClientRect();
+async function cornerOnce(page, holder) {
+  // A redraw can leave the old card for a moment (motion.js); a triangle read off it has no size, so wait.
+  const look = await waitFor(() => holder.evaluate((el) => {
+    const mark = el.querySelector(":scope > .draft-corner");
+    if (!mark || mark.hidden) return null;
+    window.scrollBy({ top: el.getBoundingClientRect().top - innerHeight / 3, behavior: "instant" });
+    const frame = el.getBoundingClientRect();
+    const own = mark.getBoundingClientRect();
+    const covers = [...el.querySelectorAll("a, button, summary, input, textarea, select, .step-timer, .cm-editor")]
+      .map((node) => node.getBoundingClientRect())
+      .filter((rect) => rect.width > 0 && own.left < rect.right && rect.left < own.right && own.top < rect.bottom && rect.top < own.bottom);
+    // A row's closing body lingers while it shrinks (motion.js `.motion-collapse`); it is not the row's box.
+    const box = [...el.querySelectorAll(".composer")].find((node) => !node.closest(".motion-collapse"));
+    const paint = document.createElement("canvas").getContext("2d");
+    paint.fillStyle = getComputedStyle(mark).backgroundColor;
+    paint.fillRect(0, 0, 1, 1);
+    return {
+      colour: [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3),
+      size: Math.round(own.width),
+      atCorner: Math.abs(own.right - frame.right) < 1 && Math.abs(own.top - frame.top) < 1,
+      covers: covers.length,
+      boxOut: !box || box.getBoundingClientRect().top >= innerHeight || box.getBoundingClientRect().height === 0,
+    };
+  }), (value) => value === null || value.size > 0);
+  if (!look) return null;
+  await sleep(150);
+  const frame = await holder.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
     return { x: rect.right, y: rect.top };
   });
-  const shot = await page.screenshot({ clip: { x: frame.x - 4, y: frame.y + 2, width: 1, height: 1 }, scale: "css" });
+  return { ...look, paint: await pixel(page, frame.x - 5, frame.y + 3) };
+}
+
+// A triangle that shows: blue, at least 12 px, in the top right corner, covering no control, and painted there.
+function blueCorner(look) {
+  return Boolean(look) && look.colour[2] - look.colour[0] >= 60 && look.size >= 12 && look.atCorner && look.covers === 0
+    && look.paint[2] - look.paint[0] >= 60;
+}
+
+// The colour on screen at (x, y), in CSS pixels, from a 1 px screenshot.
+async function pixel(page, x, y) {
+  const shot = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "css" });
   return page.evaluate(async (data) => {
     const image = new Image();
     image.src = `data:image/png;base64,${data}`;

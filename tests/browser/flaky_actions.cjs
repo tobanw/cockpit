@@ -234,9 +234,10 @@ async function main() {
     const shown = await until(async () => (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).count()) === 1
       && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
     check("the step's reply box shows the words", shown, "no reply box with the words");
-    const to = await page.locator(`select[data-key="msg:step:${steps.refused}:to"]`).inputValue();
-    const chose = await page.evaluate(() => `new:${ui.state.checkouts[0]}`);
-    check("its To choice comes back with them", to === chose, `To shows "${to}", sent to "${chose}"`);
+    // The reply was sent with a new session picked, but a step with a session shows no To picker and its box
+    // writes to that session (feedback 353): the words come back addressed to it.
+    const to = await page.evaluate((key) => ui.choices.get(key), `msg:step:${steps.refused}`);
+    check("its words come back addressed to the step's session", to === `session:${SESSION_B}`, `the box writes to "${to}"`);
     check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);
 
     // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once

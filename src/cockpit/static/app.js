@@ -2934,7 +2934,8 @@ function defaultCheckout(project, checkouts) {
   return checkouts.find((checkout) => project && checkout.split("/").pop() === project) || checkouts[0];
 }
 
-// The composer: one text box, the target shown and changeable. Option values
+// The composer: one text box, the target shown and changeable (a step with a session has none: it goes to that
+// session, feedback 353). Option values
 // name the target itself ("session:<id>", "new:<checkout>"), and typing binds
 // the draft to the target shown, so a redraw that changes the default target
 // keeps an unsent draft addressed where the user wrote it.
@@ -2947,7 +2948,7 @@ function defaultCheckout(project, checkouts) {
 // While an item's Claude session works, the box also has Ask while it works beside Send (MSG-11, feedback
 // 274): it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
 // never hands off the step.
-// Empty and not in use, the composer is one line; the target and Send show once the user writes.
+// Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
 function composer(key, { session, context, project, step, handOff }) {
   const state = ui.state;
   const sessions = sessionMap(state);
@@ -2982,7 +2983,12 @@ function composer(key, { session, context, project, step, handOff }) {
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
-  const choice = options.some(([value]) => value === stored) ? stored : fallback;
+  // A step's reply goes to the step's own session, so that box shows no picker (feedback 353); a step without a
+  // session, and every other box, picks where the words go or which checkout a new session starts in.
+  const fixed = Boolean(step && session);
+  // A choice kept from before (a picked new session) gives way to the step's session, also in what Send records.
+  if (fixed && stored && stored !== fallback) ui.choices.set(key, fallback);
+  const choice = !fixed && options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => { ui.choices.set(key, select.value); saveDrafts(); } },
     options.map(([value, label, name, status, provider, cwd]) => h("option", {
       value, selected: value === choice, "data-name": name, "data-status": status,
@@ -3039,11 +3045,9 @@ function composer(key, { session, context, project, step, handOff }) {
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
-    h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select),
+    ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
-    h("div", { class: "composer-foot" },
-      h("span", { class: "unsent-note", title: "These words are only in this browser until you press Send." }, icon("reply"), "Not sent yet"),
-      askButton, sendButton));
+    h("div", { class: "composer-foot" }, askButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
@@ -3729,9 +3733,15 @@ function draftMark(step, isNext) {
   }, icon("reply"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
+// The same, as a small blue triangle in the top right corner of the step's whole card or row (feedback 351), so
+// a partial answer shows while the reply box is scrolled away or folded. The chip says it in words.
+function draftCorner(step) {
+  return h("span", { class: "draft-corner", "aria-hidden": "true", "data-draft-step": step.id, hidden: !hasDraft(step.id) });
+}
+
 function showDraftMarks(stepId) {
   const shown = Boolean(hasDraft(stepId));
-  for (const mark of document.querySelectorAll(`.draft-mark[data-draft-step="${stepId}"]`)) mark.hidden = !shown;
+  for (const mark of document.querySelectorAll(`[data-draft-step="${stepId}"]`)) mark.hidden = !shown;
 }
 
 // Time on a step (TRACK-2): the user starts a step's timer with its play button and pauses it; one
@@ -5219,7 +5229,8 @@ function renderNext(step, state) {
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
   fill("next", reorderButton(step, state, true), h("article", { class: `card next-card${step.left ? " left" : ""}${clockClass(step)}`,
-    "data-step": step.id, "data-parts": true, "data-drop-item": full && full.todo ? full.id : null }, mergedNote(state), stepBody(step, state, "next")));
+    "data-step": step.id, "data-parts": true, "data-drop-item": full && full.todo ? full.id : null }, mergedNote(state), stepBody(step, state, "next"),
+    !step.left && draftCorner(step)));
 }
 
 // One line on top of Next up for the items an agent closed because their PR merged, which ask no finish step
@@ -5266,7 +5277,8 @@ function queueRow(step, state, group) {
         snoozed
           ? h("span", { class: "row-age", "data-time": step.snoozed_until, title: `Snoozed until ${when(new Date(step.snoozed_until))}` }, icon("clock"), when(new Date(step.snoozed_until)))
           : h("span", { class: `row-age${check && check.classList.contains("stale") ? " overdue" : ""}`, "data-time": since, title: rankTitle(step) }, check, age(since)))),
-    open && h("div", { class: "row-body" }, h("div", { class: "step-full" }, stepBody(step, state, group))));
+    open && h("div", { class: "row-body" }, h("div", { class: "step-full" }, stepBody(step, state, group))),
+    !step.left && draftCorner(step));
 }
 
 // A group's summary: its name, its count, and what the group is in the tooltip.

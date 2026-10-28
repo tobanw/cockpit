@@ -68,7 +68,7 @@
   /* Text boxes (UI-32): a warm hairline at rest, a soft amber one while typing. */
   --field-line: oklch(0.895 0.012 78);
   --field-focus: oklch(0.79 0.08 66);
-  /* A box holding words not sent (feedback 346, 349): a light blue fill, a blue frame and a blue corner. */
+  /* A box holding words not sent (feedback 346, 349): a light blue fill and a blue frame. */
   --draft-bg: oklch(0.945 0.03 262);
   --draft-line: oklch(0.74 0.09 262);
   --accent-wash: oklch(0.966 0.03 84);
@@ -1942,10 +1942,8 @@ details.menu:not([open]) > .menu-list { display: none; }
 .composer:not(.filled) > .composer-target,
 .composer:not(.filled) > .composer-foot { display: none; }
 .composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
-/* Words the user wrote and did not send (feedback 345, 349): the foot says so, and the whole box is marked blue
-   (look.css), so a draft left for later is plain to see on return. */
-.unsent-note { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; font-size: var(--fs-meta); font-weight: 500; color: var(--accent-text); }
-.unsent-note .icon { width: 12px; height: 12px; }
+/* Words the user wrote and did not send (feedback 345, 349, 351): the whole box is blue and its card carries a
+   blue corner (look.css), so a draft left for later is plain to see on return. */
 .draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--accent-bg); }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
