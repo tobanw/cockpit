@@ -248,3 +248,9 @@ summary::-webkit-details-marker { display: none; }
 }
 .handed .acts { margin-top: 10px; }
 .handed > p { margin: 6px 0 0; }
+
+/* A step's command or rule, and the item's images */
+pre.cmd { font: 12.5px/1.5 var(--mono); background: var(--code); padding: 10px 12px; margin: 6px 0 10px; overflow-x: auto; border-radius: var(--r); white-space: pre-wrap; word-break: break-word; }
+a.btn { display: inline-block; text-decoration: none; color: var(--ink); }
+.part.thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.part.thumbs img { display: block; height: 96px; max-width: 100%; border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--hair); }
