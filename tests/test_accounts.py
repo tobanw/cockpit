@@ -102,6 +102,20 @@ def test_without_a_signed_in_work_folder_cockpit_runs_on_personal_alone(
     assert len(warnings) == 1 and "has no sign-in" in warnings[0]
 
 
+def test_an_account_signed_out_since_the_last_listing_lists_no_sessions(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "sam@work.test")
+    fake_agents(monkeypatch, {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]})
+    monkeypatch.setattr(sessions, "CACHE_SECONDS", 0)
+    cache = sessions.SessionCache((personal, work), dict)
+    assert {session.session_id for session in cache.snapshot(wait=True).sessions} == {SESSION_A, SESSION_B}
+    (work.folder / ".credentials.json").unlink()
+    cache.invalidate()
+    assert [session.session_id for session in cache.snapshot(wait=True).sessions] == [SESSION_A]
+
+
 # Each session runs on its own account
 
 

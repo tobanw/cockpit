@@ -430,6 +430,19 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
     assert step["need"].startswith(f"move:{SESSION_A}:work:")
 
 
+def test_a_session_that_asks_on_a_high_item_without_being_listed_gets_a_move_step(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        item_id = store.upsert_item(conn, {"key": "fj-run", "title": "Final Judge run", "priority": "high"}, "sweep")["id"]
+        store.upsert_step(conn, {"item_id": item_id, "need": "decide", "ask": "Which run?", "session_id": SESSION_A}, "fj")
+    finally:
+        conn.close()
+    [step] = [step for step in recommend(world, ROOMY) if step["need"].startswith("move:")]
+    assert step["item_id"] == item_id
+
+
 def test_a_later_poll_leaves_the_open_step_as_it_is(
     world: World, work_signed_in: Account, limit_stopped: None
 ) -> None:
