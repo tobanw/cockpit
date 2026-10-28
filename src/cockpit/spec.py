@@ -311,15 +311,24 @@ def _pull(doc: Doc) -> None:
     # The pull succeeds even when uncommitted work it set aside clashes with what came in: git puts it back with
     # conflict markers, which the edit would then commit and push. Those files go back to the commit, the work
     # stays in git's stash, and the edit stops.
-    ok, clashed = _git(doc.repo, ["diff", "--name-only", "--diff-filter=U"])
+    ok, clashed = _git(doc.repo, ["diff", "-z", "--name-only", "--diff-filter=U"])
     if not ok or clashed:
-        files = clashed.split()
-        if files:
-            _git(doc.repo, ["checkout", "HEAD", "--", *files])
+        files = [name for name in clashed.split("\0") if name] if ok else []
+        left = _restore(doc.repo, files) if files else clashed
         raise store.Conflict(
             f"uncommitted work in {doc.repo} clashed with {doc.branch} on GitHub"
             f" ({', '.join(files) or clashed}); it is kept in git's stash, and nothing was pushed"
+            + (f". The checkout still needs fixing by hand: {left}" if left else "")
         )
+
+
+def _restore(repo: Path, files: list[str]) -> str:
+    """Put each clashed file back as the commit has it, or remove it when the commit deleted it; say what is left."""
+    for name in files:
+        in_head, _ = _git(repo, ["cat-file", "-e", f"HEAD:{name}"])
+        _git(repo, ["checkout", "HEAD", "--", name] if in_head else ["rm", "-q", "-f", "--", name])
+    ok, left = _git(repo, ["diff", "-z", "--name-only", "--diff-filter=U"])
+    return left.replace("\0", ", ").strip(", ") if ok else left
 
 
 def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:

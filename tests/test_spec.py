@@ -145,6 +145,36 @@ def test_uncommitted_work_that_clashes_with_the_pull_stops_the_edit_without_conf
     assert subprocess.run(["git", "--git-dir", remote, "log", "--format=%s", "main"], check=True, capture_output=True, text=True).stdout.split("\n")[0] == "ONE-1 upstream"
 
 
+def test_a_clash_on_a_file_with_a_space_or_deleted_upstream_leaves_the_checkout_usable(world: World, tmp_path: Path) -> None:
+    """Sol's second review of CODE-7: such files once stayed unmerged and blocked every later edit."""
+    (world.spec_repo / "a note.md").write_text("one\n")
+    (world.spec_repo / "old.md").write_text("one\n")
+    git(world.spec_repo, "add", "a note.md", "old.md")
+    git(world.spec_repo, "commit", "-q", "-m", "Two files")
+    git(world.spec_repo, "push", "-q", "origin", "main")
+    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
+    worktree = tmp_path / "worktree"
+    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
+    git(worktree, "config", "user.name", "Test")
+    git(worktree, "config", "user.email", "test@example.test")
+    (worktree / "a note.md").write_text("two\n")
+    git(worktree, "rm", "-q", "old.md")
+    git(worktree, "commit", "-q", "-am", "Upstream")
+    git(worktree, "push", "-q", "origin", "main")
+    (world.spec_repo / "a note.md").write_text("three\n")
+    (world.spec_repo / "old.md").write_text("three\n")
+
+    row = block(world, "spec:ONE-2")
+    edit = {"old": row["text"], "new": row["text"].replace("Could", "Should")}
+    response = world.client.post("/api/spec/part", json=edit, headers=world.user())
+    assert response.status_code == 409 and "fixing by hand" not in response.json()["detail"], response.json()
+    assert git(world.spec_repo, "diff", "--name-only", "--diff-filter=U") == ""
+    assert (world.spec_repo / "a note.md").read_text() == "two\n" and not (world.spec_repo / "old.md").exists()
+    # With the clash cleared, the next edit goes through and is pushed.
+    response = world.client.post("/api/spec/part", json=edit, headers=world.user())
+    assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+
+
 def test_a_spec_edit_waits_for_the_checkout_to_be_on_the_deploy_branch(world: World) -> None:
     git(world.spec_repo, "switch", "-q", "-c", "elsewhere")
     row = block(world, "spec:ONE-2")
