@@ -85,15 +85,15 @@ async function main() {
       const at = `${label} (${scheme})`;
 
       await page.goto(`${info.origin}/pages?id=${report.id}&step=${stepId}`);
-      await page.locator(".pages-step-ask").waitFor();
-      check(`${at}: the step's ask heads the page`, (await page.locator(".pages-step-ask").textContent()) === "Ship the signups report?", "");
       const frame = await frameOf(page, report.id);
-      // Reading comes first: the column shows once the user presses Comment.
+      // Reading comes first: the step's ask and the column show once the user presses Comment.
       await sleep(500);
-      check(`${at}: the page shows without comments at first`, (await page.locator(".pc-column").count()) === 0
-        && (await page.locator("#pages-reply").innerText()) === "", "a column or a reply box shows");
+      check(`${at}: the page shows without comments or the step's ask at first`, (await page.locator(".pc-column").count()) === 0
+        && (await page.locator(".pages-step-ask").count()) === 0 && (await page.locator("#pages-reply").innerText()) === "",
+        "a column, the ask or a reply box shows");
       await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
       await page.locator(".pc-hint").waitFor();
+      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the signups report?", "");
 
       // Words: select, Comment, write, save.
       await frame.evaluate(() => {
