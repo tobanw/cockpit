@@ -4489,7 +4489,8 @@ function keptOut(state) {
   // place (SPEC NEXT-42, store.fill_queue and store._stronger_first).
   const wouldTake = (waiting) => opened.some((step) => (step.early && !waiting.early)
     || (!step.early === !waiting.early && waiting.score - step.score > PLACE_MARGIN));
-  return [...state.ready_next].sort(byRank).find(wouldTake) || null;
+  // Other steps come before early looks, as when places fill (store._ordinary_first).
+  return [...state.ready_next].sort(byRank).sort((a, b) => Boolean(a.early) - Boolean(b.early)).find(wouldTake) || null;
 }
 
 // The user opened, pressed or started answering a step in their queue (NEXT-16): it keeps the place it shows
