@@ -119,6 +119,21 @@ async function main() {
       .every((holder) => holder.hidden || !holder.offsetParent));
     check("a box that writes to a running session shows no start line", hidden, "a start line shows");
 
+    // Picks set back to the defaults name the agent, so Cockpit starts at the defaults rather than the item's picks from Add.
+    await page.evaluate(() => startKeyboardSession());
+    await area.fill("Back to the defaults");
+    await summary.click();
+    await box.locator('select[data-key="msg:new-session:account"]').selectOption({ index: 1 });
+    await box.locator('select[data-key="msg:new-session:account"]').selectOption("");
+    posted.length = 0;
+    await box.locator("button[aria-label='Send']").click();
+    for (let waited = 0; waited < 50 && !posted.some((entry) => entry.path === "/api/messages"); waited += 1) await sleep(100);
+    const reset = posted.find((entry) => entry.path === "/api/messages");
+    const resetTarget = reset && reset.body.target;
+    check("picks set back to the defaults send the agent, so the item's picks from Add stay out",
+      resetTarget && resetTarget.provider === "claude" && resetTarget.account === null && resetTarget.model === null,
+      JSON.stringify(reset && reset.body));
+
     // The Add dialog.
     await page.locator("#add").click();
     const addArea = page.locator('#add-box textarea[data-key="add:new"]');
@@ -200,6 +215,21 @@ async function main() {
       focused: document.activeElement.dataset.key }));
     check("in the tab where the user types in that box, the line shows what Send would start, and focus stays",
       typed.line === "Claude Opus 5.5, high effort" && typed.sends === null && typed.focused === "msg:new-session", JSON.stringify(typed));
+
+    // Another tab's switch to Codex takes the Account list away from under the user's focus; focus stays on the line.
+    await summary.click();
+    await box.locator('select[data-key="msg:new-session:account"]').focus();
+    await sender.evaluate(() => {
+      ui.starts.set("msg:new-session", { provider: "codex", model: null, effort: null, account: null });
+      saveDrafts();
+    });
+    await page.waitForFunction(() => !document.querySelector('#work select[data-key="msg:new-session:account"]')).catch(() => {});
+    const landed = await page.evaluate(() => ({ inLine: !!document.activeElement.closest("#work .start-options"),
+      key: document.activeElement.dataset.key || document.activeElement.className }));
+    check("when another tab's picks take away the focused list, focus moves to the line's first control", landed.inLine,
+      JSON.stringify(landed));
+    await sender.evaluate(() => { ui.starts.delete("msg:new-session"); saveDrafts(); });
+    await page.waitForFunction(() => !ui.starts.has("msg:new-session"));
 
     // An open Add box shows the picks another tab made for it, and Add sends those, also with its summary focused;
     // a copy of a start line (a preview's) does not stop the redraw.

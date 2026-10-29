@@ -3193,9 +3193,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const box = h("div", { class: `composer${area.value.trim() ? " filled drafted" : ""}` });
   const where = () => {
     const picked = select.value;
-    return picked.startsWith("session:")
-      ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: select.selectedOptions[0].dataset.cwd, ...startPicks(key, saved) };
+    if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
+    const picks = startPicks(key, saved);
+    // Picks the user made here name their agent, so Cockpit does not put the item's own picks from Add back in
+    // for the defaults chosen here (store.create_message).
+    const provider = ui.starts.has(key) ? picks.provider || ui.state.default_provider || "claude" : picks.provider;
+    return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
   // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
@@ -9505,7 +9508,8 @@ window.addEventListener("storage", (event) => {
       const focused = holder.contains(document.activeElement) ? document.activeElement : null;
       const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
       holder.draw();
-      if (again) holder.querySelector(again)?.focus();
+      // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one.
+      if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary")).focus();
     }
     if (ui.state) safeRender();
     return;
