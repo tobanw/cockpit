@@ -237,3 +237,8 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
   :is(.codex, .steps) .daily-days { height: 44px; }
   .sort-key { min-height: 32px; }
 }
+
+/* While another period loads, the figures shown fade back; the period and measure buttons stay as they are (UI-48). */
+.spend-layout > :not(.spend-head) { transition: opacity 160ms ease-out; }
+.spend-layout.switching > :not(.spend-head) { opacity: .45; transition-delay: 120ms; }
+@media (prefers-reduced-motion: reduce) { .spend-layout > :not(.spend-head) { transition: none; } }
