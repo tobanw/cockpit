@@ -1417,7 +1417,8 @@ def create_app(
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
                   "model": body.model, "effort": body.effort, "account": body.account}
         message = store.send_keeping_step(conn, step_id, body.text, target, settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
+        # Delivered at once, as Send now: a busy session stops its turn to start on it (SPEC CONTROL-22).
+        background.add_task(deliverer.restart, message["id"])
         return message
 
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])

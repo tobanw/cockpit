@@ -51,6 +51,7 @@ function buildRail() {
   const add = byId("add");
   add.setAttribute("aria-label", "Add");
   add.title = "Add to your work";
+  byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
 
@@ -327,6 +328,7 @@ function sidebarRow(item, mark, sessions) {
       title: item.title, onclick: () => selectItem(item.id) },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
     h("span", { class: "sidebar-title", text: item.title }),
+    Icons.cockpitTag(item.project),
     h("span", { class: "sidebar-age", text: age(mark === "done" ? endedAt(item) : item.updated_at) })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
@@ -346,6 +348,8 @@ function sessionViewButton(session, props, ...children) {
     ...props, type: "button", title: "Open conversation",
     // It opens the view, not iTerm2, so its name says so whatever the caller's label said.
     "aria-label": `Show the conversation of ${sessionLabel(session, session.cwd)}`, "data-opens": session.session_id,
+    // Counted as one control whichever session it opens (SPEC UI-45).
+    "data-use": "session-key",
     onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id, openedFrom(event.currentTarget, session.session_id)); },
   }, ...children);
 }
@@ -530,7 +534,7 @@ function drawSessionLog(first) {
   // A redraw replaces the tool calls; the one the keyboard was on takes the focus back.
   const focused = el.contains(document.activeElement) ? document.activeElement.closest("details[data-call]")?.dataset.call : null;
   const nodes = [];
-  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. iTerm2 above opens it." }));
+  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. The box below still writes to it." }));
   else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
   else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
   else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Send a message to start" }));

@@ -384,13 +384,15 @@ def _restore(repo: Path, files: list[str]) -> str:
 
 def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:
     if after == before:
-        return {"version": version(before), "changed": False, "committed": True, "commit_error": ""}
+        return {"version": version(before), "changed": False, "committed": True, "pushed": False, "commit_error": ""}
     path = doc.repo / doc.file
     temporary = path.with_name(f".{path.name}.cockpit-tmp")
     temporary.write_text(after)
     os.replace(temporary, path)
     error = _commit(doc, message)
-    return {"version": version(after), "changed": True, "committed": error is None, "commit_error": error or ""}
+    # With deploy turned off (no branch) the commit stays in the checkout.
+    return {"version": version(after), "changed": True, "committed": error is None,
+            "pushed": error is None and doc.branch is not None, "commit_error": error or ""}
 
 
 def _commit(doc: Doc, message: str) -> str | None:

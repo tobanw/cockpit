@@ -43,7 +43,7 @@
   // Classes that say how a control looks, not which it is.
   const LOOKS = new Set(["button", "small", "ghost", "icon-only", "phone-only", "active", "on"]);
   // Lists of items and answers: the words there are the item's own, so they do not name the control.
-  const OWN_WORDS = ".row, .side-row, .answers, .prose, .row-body, .task-body, .hist-body";
+  const OWN_WORDS = ".row, .side-row, .sidebar-sessions, .session-log, .answers, .prose, .row-body, .task-body, .hist-body";
   // A menu on an item's row can hold the user's own words (a goal), so its choices are named by place.
   const MENU = ".menu, [role=menu], [role=listbox]";
 
@@ -54,9 +54,11 @@
   }
 
   function nameOf(el) {
+    // A control marked with `data-use` is named by it alone: its words are a session's name or the like.
+    if (el.dataset.use) return { control: `${partName(el)} ${el.dataset.use}` };
     // An icon-only control's name comes before any colon: "Session: writing-dense" is "Session".
     const said = el.classList.contains("icon-only") ? words(el).split(/[:.]/)[0].slice(0, 32) : words(el);
-    const kind = el.dataset.use || [...el.classList].find((name) => !LOOKS.has(name)) || el.tagName.toLowerCase();
+    const kind = [...el.classList].find((name) => !LOOKS.has(name)) || el.tagName.toLowerCase();
     const menu = el.closest(MENU);
     if (menu && el.closest(OWN_WORDS) && el.matches("button")) {
       const choices = [...menu.querySelectorAll("button")];

@@ -515,13 +515,15 @@ def _pull_of(item: dict[str, Any], fields: dict[str, Any]) -> str | None:
 def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     """Whether the merge of the item's PR closes it now: no step but a finish step is open on it, the user handed
     none of those back to an agent (what they asked may go beyond the merge, SPEC CONTROL-15), and the user is not
-    on one of its steps. Otherwise the user finishes it on a finish step, which shows what is still open."""
+    on one of its steps or keeps one (`_kept_by_user`). Otherwise the user finishes it on a finish step, which shows
+    what is still open."""
     open_steps = db.rows(
         conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL", (item["id"],)).fetchall()
     )
     on = running_step(conn)
     return all(
-        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on for step in open_steps
+        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on and not _kept_by_user(conn, step)
+        for step in open_steps
     )
 
 
@@ -1539,6 +1541,23 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
     )
 
 
+def _kept_by_user(conn: sqlite3.Connection, step: dict[str, Any]) -> bool:
+    """Whether the user sent a head start on the step with Send, keep step since it last went to an agent.
+
+    Such a step stays the user's until they hand it off or close it (SPEC CONTROL-22), so an agent's close,
+    withdraw or yield of it is refused rather than held, and the merge of its item's PR leaves the item to the user
+    (`_merge_closes`). Cockpit's own closes go by their own rule: a question step asks a new question in place of
+    the one the user kept it for, and closes as any question step once the session moves on (`questions._kept`).
+    """
+    if step["handoff_message_id"] is not None:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM messages WHERE step_id = ? AND keeps_step = 1"
+        " AND id > COALESCE((SELECT MAX(id) FROM messages WHERE step_id = ? AND hands_off = 1), 0)",
+        (step["id"], step["id"]),
+    ).fetchone() is not None
+
+
 def _waits(conn: sqlite3.Connection, step_id: int) -> bool:
     """An agent's write to this step waits (`_hold`): the user's timer runs on it, or an earlier write to it still
     waits for its release, which a write applied now would overtake."""
@@ -2090,6 +2109,12 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
+        if actor.startswith("agent:") and action in HELD_ACTIONS and step["status"] == "open" and _kept_by_user(conn, step):
+            raise Forbidden(
+                f"{user_name()} keeps step {step_id}: they sent a first answer with Send, keep step and will answer it"
+                " in full later. Leave the step as it is; share what you learn in the item's summary, or put a new"
+                " ask on its own step."
+            )
         if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
@@ -2194,10 +2219,16 @@ def step_action(
         )
     if action == "return":
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
-        # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
+        # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box,
+        # and `unsent_to` where they were going, which the box writes to again: the session, or the checkout and
+        # picks a new session was to start with.
         step["stopped"] = stopped is not None
         own = stopped is not None and stopped["author"] == "user"
         step["unsent"] = (_own_words(stopped["text"]) if carried else stopped["text"]) if own else None
+        step["unsent_to"] = {
+            "session_id": stopped["session_id"], "new_cwd": stopped["new_cwd"], "provider": stopped["provider"],
+            "options": stopped["new_options"],
+        } if own else None
     return step
 
 

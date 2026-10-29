@@ -1164,6 +1164,44 @@ def test_send_keep_step_starts_the_session_and_leaves_the_step_with_the_user(wor
     assert handed.status_code == 200, handed.text
 
 
+def test_send_keep_step_reaches_a_busy_session_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SPEC CONTROL-22: the session starts on the head start at once, as with Send now, not when its turn ends.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
+    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    sent = message(world, response.json()["id"])
+    assert (sent["state"], sent["via"], sent["waits_since"]) == ("sent", "resume", None)
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+
+
+def test_an_agent_cannot_close_a_step_the_user_keeps(world: World) -> None:
+    # SPEC CONTROL-22: the step stays the user's until they hand it off or close it, timer running or not.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A"}, headers=world.user())
+    assert kept.status_code == 200, kept.text
+    for action in ("done", "dismiss", "withdraw", "yield"):
+        refused = agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent())
+        assert refused.status_code == 403, (action, refused.text)
+        assert "keeps step" in refused.json()["detail"]
+    assert world.client.get("/api/state").json()["queue"][0]["id"] == step["id"]
+
+    # Once the user hands the step off, the agent closes it as usual.
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    closed = agent.post(f"/api/steps/{step['id']}/done", json={"note": "A done"}, headers=world.agent())
+    assert closed.status_code == 200, closed.text
+
+
 def test_send_keep_step_guards(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},

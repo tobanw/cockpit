@@ -626,6 +626,8 @@ def _edit_outcome(result: dict[str, Any]) -> str:
         raise CockpitError(
             f"the spec is saved (version {result['version']}) but not committed and pushed: {result['commit_error']}"
         )
+    if not result["pushed"]:
+        return f"saved and committed; no deploy branch is set, so nothing was pushed; version {result['version']}"
     return f"saved, committed and pushed to the deploy branch; version {result['version']}"
 
 
@@ -1074,8 +1076,9 @@ def main(argv: list[str] | None = None) -> int:
         "move", parents=[agent],
         help=(
             f"move a Claude session to another Claude account, only when {user_name()} asked for that move. The"
-            " sweeper never moves one. Cockpit refuses while the session's turn runs. A session the usage limit"
-            " stopped continues on the new account"
+            " sweeper never moves one. A move asked while the session's turn runs waits, exits 0 and says so;"
+            " Cockpit moves the session once its turn is over. A session the usage limit stopped continues on the"
+            " new account"
         ),
     )
     move.add_argument("session_id", metavar="UUID")

@@ -68,6 +68,20 @@ def test_take_back_while_the_notice_shows_stops_the_hand_off_for_certain(
     assert world.runner.calls == []
 
 
+def test_take_back_says_where_the_unsent_words_were_going(world: World) -> None:
+    # The page writes the box to that place again, also after a reload or in another tab (daily Sol review 2026-10-29).
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    target = {"new_cwd": str(world.checkout), "provider": "claude", "model": "claude-sonnet-5-5", "effort": "low"}
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Merge it"} | target, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).json()
+    assert returned["unsent_to"] == {
+        "session_id": None, "new_cwd": str(world.checkout), "provider": "claude",
+        "options": {"model": "claude-sonnet-5-5", "effort": "low", "account": None},
+    }
+
+
 def test_the_message_goes_once_the_notice_is_gone(world: World, tmp_path: Path, monkeypatch) -> None:
     stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
     _, handed = hand_off(world)

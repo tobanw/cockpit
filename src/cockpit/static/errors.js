@@ -441,14 +441,35 @@
   }
 
   function answered(entry, data) {
-    const words = entry.words;
+    // A Take back's box writes where its unsent message was going, also when only page comments went with it.
+    const words = entry.words && { ...entry.words, ...(data.unsent_to ? unsentTarget(data.unsent_to) : {}) };
     const back = [data.unsent, words && words.back && words.text].filter(Boolean).join("\n\n");
-    if (!back || !words) return;
+    if (!words || !(back || data.unsent_to)) return;
     const event = new CustomEvent("cockpit:left-answered", { cancelable: true, detail: { path: entry.path, data, words, back } });
-    if (dispatchEvent(event)) putBack(words, back);
+    if (!dispatchEvent(event)) return;
+    if (!writesElsewhere(words)) {
+      putBack(words, back);
+      return;
+    }
+    // A box that writes to another To since keeps its words, To and picks; the words taken back stay in the
+    // notice, as those of an action not sent do (`notSent`).
+    if (back) {
+      const message = `Taken back from the page you left. Its box now writes to another session, so your words were not put back: ${back}`;
+      dispatchEvent(new CustomEvent("cockpit:not-sent", { detail: { words: null, message, reason: "taken back" } }));
+    }
   }
 
-  // Puts `text` at the top of the box `words` names, in storage, where its page finds it.
+  // Where a message Take back stopped was going (the server's `unsent_to`), as its box's "To" choice and the picks
+  // a new session was to start with.
+  function unsentTarget(to) {
+    return {
+      choice: to.session_id ? `session:${to.session_id}` : `new:${to.new_cwd}`,
+      picks: to.new_cwd ? { provider: to.provider, model: null, effort: null, account: null, ...to.options } : null,
+    };
+  }
+
+  // Puts `text` at the top of the box `words` names, with its "To" choice and picks, in storage, where its page
+  // finds it.
   function putBack(words, text) {
     try {
       const add = (now) => ((now || "").trim() ? `${text.trim()}\n\n${now}` : text);
@@ -466,6 +487,7 @@
           const starts = new Map(JSON.parse(localStorage.getItem(words.starts) || "[]"));
           if (!starts.has(words.key)) localStorage.setItem(words.starts, JSON.stringify([...starts, [words.key, words.picks]]));
         }
+        if (!text) return;
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));
@@ -582,6 +604,7 @@
   window.sendAction = sendAction;
   window.holdLeave = holdLeave;
   window.tellPutBack = tellPutBack;
+  window.unsentTarget = unsentTarget;
   window.TRY_MS = TRY_MS;
   window.answerJson = answerJson;
 })();

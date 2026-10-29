@@ -406,14 +406,32 @@ function restoreChoice(key, choice) {
   saveDrafts();
 }
 
+// The box writes to another "To" than `choice` since: Send there would take words meant for `choice` to that one.
+function writesElsewhere(key, choice) {
+  const since = ui.choices.get(key);
+  return Boolean(choice && since && since !== choice);
+}
+
+// A box's "To" choice and a new session's picks go back, unless the box writes to another To since: then it keeps
+// what it holds, and this returns false, as `putBack` does. Picks the user made since stay.
+function restoreTarget(key, { choice, picks }) {
+  if (writesElsewhere(key, choice)) return false;
+  restoreChoice(key, choice);
+  if (picks && !ui.starts.has(key)) {
+    ui.starts.set(key, picks);
+    saveDrafts();
+    drawStartLines();
+  }
+  return true;
+}
+
 // A refused send's words and "To" choice go back into their box, unless the box writes to another To since,
 // also when the user emptied it again: Send would take the words to that one. Then the box keeps what it holds,
 // the refusal's notice keeps the refused words (`NOT_PUT_BACK`), and this returns false.
 const NOT_PUT_BACK = "The box now writes to another session, so your words stay in this notice; hover to read them.";
 // `picks`: what a new session from the box was to start with (startPicks), or null; picks made since stay.
 function putBack(key, sent, choice, picks) {
-  const since = ui.choices.get(key);
-  if (choice && since && since !== choice) return false;
+  if (writesElsewhere(key, choice)) return false;
   const restoring = picks && !ui.starts.has(key);
   if (restoring) ui.starts.set(key, picks);
   restoreDraft(key, sent);
@@ -975,9 +993,12 @@ function act(step, action, body = {}) {
 // again, and the receipt of the failed send goes. One that had already gone stays with the session.
 function tookBack(step, answer, following) {
   if (!answer) return;
+  const key = `msg:step:${step.id}`;
   const words = [answer.unsent, following].filter(Boolean).join("\n\n");
-  if (words) {
-    const key = `msg:step:${step.id}`;
+  // The message was not sent, so the box writes where it was going, also when only page comments went with it;
+  // a box the user set to another To while Take back was on its way keeps it, and the words stay in the notice.
+  const elsewhere = Boolean(answer.unsent_to) && !restoreTarget(key, unsentTarget(answer.unsent_to));
+  if (words && !elsewhere) {
     // A second tab may still hold the words as its draft.
     if (!(ui.drafts.get(key) || "").includes(words)) restoreDraft(key, words);
     ui.expanded.add(key);
@@ -988,7 +1009,9 @@ function tookBack(step, answer, following) {
     saveSent();
   }
   const back = following ? "; what you added is in the step's reply box" : "";
-  if (answer.unsent) {
+  if (elsewhere) {
+    toast(`Taken back. Your message was not sent.${words ? ` ${NOT_PUT_BACK}` : ""}`, true, null, words && `Your words, not sent: ${words}`);
+  } else if (answer.unsent) {
     toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.");
   } else if (answer.stopped) {
     toast(`Taken back before Cockpit sent its message to the session${back}.`);
@@ -9503,14 +9526,20 @@ window.addEventListener("cockpit:not-sent", (event) => {
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
 
-// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply box.
+// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply
+// box, which writes where the stopped message was going (errors.js reads it from the answer).
 window.addEventListener("cockpit:left-answered", (event) => {
   const { words, back } = event.detail;
   if (words.store !== DRAFTS_KEY) return;
   event.preventDefault();
+  ui.pendingRender = true;
+  if (!restoreTarget(words.key, words)) {
+    if (back) toast(`Taken back from the page you left. ${NOT_PUT_BACK}`, true, null, `Your words, not sent: ${back}`);
+    return;
+  }
+  if (!back) return;
   if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
   ui.expanded.add(words.key);
-  ui.pendingRender = true;
   toast("Taken back from the page you left. Your words are back in the step's reply box.");
 });
 
