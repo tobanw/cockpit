@@ -150,8 +150,6 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
-  // The side chat questions the last state showed still asking, null before the first state (MSG-11).
-  sideAsking: null,
   busy: new Set(),
   // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
   goalsAfter: new Map(),
@@ -677,7 +675,6 @@ async function refresh() {
     if (ui.version === null && state.version) ui.version = state.version;
     forgetSentMarks(state);
     settleUploads(state);
-    noticeSideAnswers(state);
     const fresh = Date.now() - ui.renderedAt < RERENDER_MS;
     if (ui.actionRender && !ui.pending.size && !ui.pendingRender && fresh && drawnPrint(state) === ui.drawnPrint) {
       // The user's change already drew this state before the server confirmed it: a second
@@ -1613,25 +1610,6 @@ function stepVersion(step) {
 }
 
 // Rows that stay drawn after their step left (held now, or kept) keep their mark.
-// A side chat question the last state showed as asking and this one shows answered gets a toast (MSG-11).
-function noticeSideAnswers(state) {
-  const chats = state.side_chats || [];
-  const was = ui.sideAsking;
-  ui.sideAsking = new Set(chats.filter((chat) => chat.state === "asking").map((chat) => chat.id));
-  if (!was) return;
-  const done = chats.filter((chat) => was.has(chat.id) && chat.state !== "asking");
-  if (!done.length) return;
-  if (done.length > 1) {
-    const failed = done.filter((chat) => chat.state === "failed").length;
-    toast(`${done.length} side chat questions came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
-    return;
-  }
-  const item = state.items.find((each) => each.id === done[0].item_id);
-  const where = item ? ` on “${clip(item.title, 60)}”` : "";
-  if (done[0].state === "answered") toast(`The side chat has an answer${where}`);
-  else toast(`The side chat got no answer${where}: ${done[0].error}`, true);
-}
-
 function forgetSentMarks(state) {
   const versions = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, stepVersion(step)]));
   let changed = false;
@@ -1731,87 +1709,6 @@ function sendMessage(key, context, where, label, step, keep) {
 // A refusal whose words did not go back into their box (`putBack`) says so, and its tooltip holds them.
 function keptInNotice(error, back, text) {
   return back ? error : Object.assign(error, { message: `${error.message}. ${NOT_PUT_BACK}`, tip: `${error.tip}\nYour words, not sent: ${text}` });
-}
-
-// Ask while it works (MSG-11): the box empties at once and the question shows in the item's side chat
-// while a copy of the session answers. If the server refuses, the words go back into the box and the
-// toast says why.
-function askSideChat(key, itemId, sessionId, label) {
-  const sent = ui.drafts.get(key) || "";
-  const text = sent.trim();
-  if (!text) return null;
-  const local = {
-    id: `local-${++ui.sendCount}`, item_id: itemId, session_id: sessionId, question: text, answer: null,
-    answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), sent_message_id: null, sent_state: null,
-  };
-  takeDraft(key);
-  return run(`${key}:${local.id}`, async () => {
-    try {
-      const asked = optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
-        () => apiWritten("POST", `/api/items/${itemId}/side-chat`, { session_id: sessionId, text }, { key, text: sent }),
-        () => restoreDraft(key, sent));
-      toast(`Asked ${label}; the answer shows above the box`);
-      // A copy can answer before any state shows its question asking; the next state still toasts the answer.
-      const chat = await asked;
-      const seen = (ui.state.side_chats || []).find((each) => each.id === chat.id);
-      if (ui.sideAsking && !(seen && seen.state !== "asking")) ui.sideAsking.add(chat.id);
-    } catch (error) {
-      throw refused("Not asked", error);
-    }
-  });
-}
-
-// The side chat's question goes on to the session itself as the user's message, which waits for its turn.
-function sendSideChat(chat, label) {
-  return run(`side-send:${chat.id}`, async () => {
-    try {
-      await optimistic((state) => ({
-        ...state, side_chats: (state.side_chats || []).map((other) => other.id === chat.id ? { ...other, sent_message_id: -1, sent_state: "sending" } : other),
-      }), () => api("POST", `/api/side-chats/${chat.id}/send`, {}), null);
-      toast(`Sent to ${label}`);
-    } catch (error) {
-      throw refused(`Not sent to ${label}`, error);
-    }
-  });
-}
-
-// An item's side chat (MSG-11): the user's questions to copies of its session, each with the copy's answer.
-// The last few show; the older ones fold under Earlier. Each question can go on to the session itself.
-const SIDE_CHAT_SHOWN = 3;
-
-function sideChatBlock(item, state) {
-  const chats = (state.side_chats || []).filter((chat) => chat.item_id === item.id);
-  if (!chats.length) return null;
-  const sessions = sessionMap(state);
-  const label = (sessionId) => sessionLabel(sessions.get(sessionId), "") || sessionId.slice(0, 8);
-  const entry = (chat) => {
-    const name = label(chat.session_id);
-    const sent = chat.sent_message_id !== null && chat.sent_state !== "failed";
-    const again = chat.sent_state === "failed";
-    return h("li", { class: `side-entry ${chat.state}`, "data-side-chat": chat.id },
-      h("div", { class: "side-q" },
-        h("span", { class: "side-who", text: "You" }),
-        h("span", { class: "side-text", text: chat.question }),
-        h("span", { class: "side-when", "data-time": chat.asked_at, text: ago(chat.asked_at) }),
-        sent ? h("span", { class: "side-sent" }, icon("check"), "Sent to the session")
-          : typeof chat.id !== "number" ? null
-          : [again && h("span", { class: "side-unsent fail-text", text: "Did not arrive" }), h("button", {
-            class: "button small ghost side-send", type: "button",
-            "aria-label": `${again ? "Send again" : "Send to the session"}: ${clip(chat.question, 80)}`,
-            onclick: () => (again ? retryMessage({ id: chat.sent_message_id }) : sendSideChat(chat, name)),
-          }, icon("send"), again ? "Send again" : "Send to the session")]),
-      chat.state === "asking" ? h("div", { class: "side-a asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is reading…`)
-        : chat.state === "failed" ? h("div", { class: "side-a failed fail-text", text: `No answer: ${chat.error}` })
-        : prose(`side:${chat.id}`, "side-a prose", chat.answer_html));
-  };
-  const older = chats.slice(0, -SIDE_CHAT_SHOWN);
-  const names = [...new Set(chats.map((chat) => label(chat.session_id)))];
-  return h("section", { class: "side-chat", "aria-label": "Side chat", "data-item": item.id },
-    h("p", { class: "side-head" },
-      `Side chat with ${names.join(", ")}`, h("span", { class: "side-note", text: "the session does not see this" })),
-    older.length > 0 && disclosure(`side:${item.id}:earlier`, "side-fold", `Earlier (${older.length})`,
-      h("ol", { class: "side-list" }, older.map(entry))),
-    h("ol", { class: "side-list" }, chats.slice(-SIDE_CHAT_SHOWN).map(entry)));
 }
 
 function handedOff(state, step, handoff) {
@@ -3047,9 +2944,6 @@ function defaultCheckout(project, checkouts) {
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// While an item's Claude session works, the box also has Ask while it works beside Send (MSG-11, feedback
-// 274): it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
-// never hands off the step.
 // Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
 // `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
 function composer(key, { session, context, project, step, handOff, toSession }) {
@@ -3057,13 +2951,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
-  // The working session a copy of which answers Ask while it works, with its name, or null.
-  let side = null;
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
     options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
-    if (context.item_id && (known.provider || "claude") === "claude" && known.alive && known.working_now) side = { id: session.session_id, name };
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
@@ -3118,11 +3009,6 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     class: "button small send-keep", type: "button", "data-key": "Ctrl+Shift+Enter", disabled: !area.value.trim(),
     onclick: sendKeeping,
   }, icon("send"), "Send, keep step");
-  const askButton = side && h("button", {
-    class: "button small side-ask", type: "button", disabled: !area.value.trim(),
-    title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
-    onclick: () => askSideChat(key, context.item_id, side.id, `while ${side.name} works`),
-  }, icon("chat"), "Ask while it works");
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
@@ -3130,7 +3016,6 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     box.classList.toggle("filled", filled);
     box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
-    if (askButton) askButton.disabled = !filled;
     if (keepButton) keepButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
@@ -3144,8 +3029,6 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
-    // Ask while it works goes with the item's own session, so it shows while the box writes to that session.
-    if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
     const gets = fresh
       ? `Cockpit starts ${name()} with your message`
       : `${name()} gets your message as your own prompt once its current turn is over`;
@@ -3165,7 +3048,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? sendKeeping : null }) : area,
-    h("div", { class: "composer-foot" }, askButton, keepButton, sendButton));
+    h("div", { class: "composer-foot" }, keepButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 
@@ -3547,7 +3430,6 @@ function stepBody(step, state, group) {
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     !step.left && full && taskFold(full, step, state),
-    sideChatBlock(item, state),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },
@@ -6904,10 +6786,9 @@ function itemRow(item, state, sessions, line) {
       linkList(key, itemLinks(item, null), ""),
       sessionList(linked, item, null, state),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
-        class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, at the end of the list, keeps it with Unarchive",
+        class: "button close-item", type: "button",
         onclick: (event) => closeItemRow(item, event.currentTarget),
       }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-      sideChatBlock(item, state),
       composer(`msg:item:${item.id}`, {
         session: primary ? {
           session_id: primary[0],
@@ -8822,7 +8703,7 @@ const FIELDS = "input, textarea, select, [contenteditable]";
 // a redraw finds a control again in the same part, by its name, or by its place when its name changed
 // with the press (Answer becomes Close).
 const CONTROLS = "a[href], button, summary, [tabindex='0']";
-const HOMES = ["data-step", "data-item", "data-request", "data-session", "data-side-chat"];
+const HOMES = ["data-step", "data-item", "data-request", "data-session"];
 
 function captureFocus() {
   const editor = window.CockpitEditor?.captureFocus();

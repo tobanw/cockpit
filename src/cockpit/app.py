@@ -46,7 +46,6 @@ from cockpit import (
     permissions,
     rank,
     render,
-    sidechat,
     spec,
     spend,
     store,
@@ -573,11 +572,6 @@ class MessageIn(Body):
     from_session: SessionId | None = None
 
 
-class SideChatIn(Body):
-    session_id: SessionId
-    text: Text
-
-
 class SignInCode(Body):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
 
@@ -810,9 +804,6 @@ def create_app(
         interrupted = delivery.mark_interrupted(setup)
         if interrupted:
             log.error("%d message(s) were left mid-delivery by a restart and are now marked failed", interrupted)
-        lost = sidechat.mark_interrupted(setup)
-        if lost:
-            log.error("%d side chat question(s) lost their answer to a restart and are now marked failed", lost)
         stopped = codex_agent.mark_interrupted(setup)
         if stopped:
             log.error("%d Codex turn(s) were left running by a restart and are now marked failed", stopped)
@@ -1190,7 +1181,6 @@ def create_app(
         ] if "claude" in settings.providers else []
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
-        result["side_chats"] = sidechat.recent(conn, now)
         try:
             result["emergency"] = emergency.summary()
         except Exception:
@@ -1663,30 +1653,6 @@ def create_app(
                 message = store.mark_sender(conn, message["id"], body.from_session)
         background.add_task(deliverer.send, message["id"])
         return message
-
-    # A question about an item's work to a read-only copy of its session, which keeps working (SPEC MSG-11).
-    @app.post("/api/items/{item_id}/side-chat", dependencies=[Depends(user_only)])
-    def side_chat(item_id: int, body: SideChatIn, conn: Conn) -> dict[str, Any]:
-        listed = session_cache.snapshot(wait=True).sessions
-        session = next((entry for entry in listed if entry.session_id == body.session_id), None)
-        if session is None:
-            raise store.NotFound(f"session {body.session_id[:8]} is not on this machine")
-        chat = sidechat.ask(conn, item_id, session, body.text)
-        threading.Thread(
-            target=sidechat.answer,
-            args=(settings.db_path, chat["id"], session, sidechat.ask_copy),
-            name=f"side-chat-{chat['id']}",
-            daemon=True,
-        ).start()
-        return chat
-
-    # The side chat's question goes to the session itself, as a normal message from the user (SPEC MSG-11).
-    @app.post("/api/side-chats/{side_chat_id}/send", dependencies=[Depends(user_only)])
-    def send_side_chat(side_chat_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "wrote a message")
-        chat, message = sidechat.send_on(conn, side_chat_id, "user", settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
-        return {"side_chat": chat, "message": message}
 
     @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
     def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:

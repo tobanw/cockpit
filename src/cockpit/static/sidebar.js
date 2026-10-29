@@ -169,10 +169,9 @@ function itemCard(item, state, handed) {
     linkList(`item:${item.id}`, itemLinks(item, null), ""),
     sessionList(linked, item, null, state),
     h("div", { class: "actions item-actions" }, itemControls(item, state, `${item.id}`), h("button", {
-      class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, in the list, keeps it with Unarchive",
+      class: "button close-item", type: "button",
       onclick: (event) => closeItemRow(item, event.currentTarget),
     }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-    sideChatBlock(item, state),
     composer(`msg:item:${item.id}`, {
       session: primary ? {
         session_id: primary[0],
@@ -518,8 +517,7 @@ function drawSessionLog(first) {
   if (!el) return;
   const session = viewedSession();
   const log = sessionView.log;
-  const chats = (ui.state ? ui.state.side_chats || [] : []).filter((chat) => chat.session_id === session.session_id);
-  const printed = JSON.stringify([log, chats, session.working_now, sessionView.error]);
+  const printed = JSON.stringify([log, session.working_now, sessionView.error]);
   if (!first && printed === sessionView.printed) return;
   const grew = Boolean(sessionView.printed) && printed !== sessionView.printed;
   sessionView.printed = printed;
@@ -549,14 +547,6 @@ function drawSessionLog(first) {
       }
     }
     flush();
-  }
-  for (const chat of chats) {
-    nodes.push(h("div", { class: "log-aside" },
-      h("span", { class: "log-who", text: "Asked aside: a copy of the session answered; the session did not see it" }),
-      h("p", { class: "log-question", text: chat.question }),
-      chat.state === "asking" ? h("p", { class: "note", text: "A copy is reading…" })
-        : chat.state === "failed" ? h("p", { class: "note fail-text", text: `No answer: ${chat.error}` })
-          : h("div", { class: "prose", html: chat.answer_html || "" })));
   }
   if (session.working_now) {
     const last = log && log.parts.at(-1);
