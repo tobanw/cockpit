@@ -296,6 +296,14 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                     f" `cockpit step return {step['id']} --as <your name>`."
                 ),
             ]
+            if message["author"] == "user":
+                # Step 724: 14 of 36 rewrites after the user's questions (22-27 Oct) answered a narrower question,
+                # changed the ask or lost the context, and the reader check saw only the step. Cockpit's own Run
+                # and Allow hand-offs carry no message of the user's to check against.
+                lines.append(
+                    f"Before you put a rewrite, run the reader check with {user_name()}'s message and the step as"
+                    f" {user_name()} saw it (the cockpit skill, \"One reader check\")."
+                )
     elif step["status"] != "open":
         lines += ["", f"The step is {step['status']} now."]
     elif message["hands_off"] or step["handoff_message_id"] is not None:

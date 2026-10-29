@@ -2092,12 +2092,15 @@ def test_hand_off_message_tells_the_agent_how_to_give_it_back(world: World) -> N
     conn = db.connect(world.db_path)
     try:
         text = delivery.compose(conn, store.get_message(conn, message["id"]))
+        automatic = delivery.compose(conn, store.get_message(conn, message["id"]) | {"author": "cockpit"})
     finally:
         conn.close()
+    assert "reader check" not in automatic
     assert text.startswith("Message from Sam via Cockpit:\n\nRebase it")
     assert f"Sam hands you step {step['id']}" in text
     assert f"cockpit step return {step['id']}" in text
     assert f"cockpit step done {step['id']}" in text
+    assert "run the reader check with Sam's message and the step as Sam saw it" in text
 
 
 def test_a_message_that_waited_quotes_the_step_as_user_saw_it(world: World) -> None:
