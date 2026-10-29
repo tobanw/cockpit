@@ -9046,7 +9046,9 @@ function drawnPrint(state) {
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   if (!ui.state) return;
-  for (const waiting of document.querySelectorAll(".start-options[data-waiting]")) waiting.draw();
+  for (const waiting of document.querySelectorAll(".start-options[data-waiting]")) {
+    if (typeof waiting.draw === "function") waiting.draw();
+  }
   const state = drawn(ui.state);
   ui.drawnPrint = drawnPrint(state);
   ui.pendingRender = false;
@@ -9492,19 +9494,18 @@ window.addEventListener("storage", (event) => {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
     return;
   }
-  // A new session's picks go between tabs as drafts do: the stored ones, which every save writes, are the latest,
-  // except for the box the user is in here (its text box or one of its lists), which keeps its own. The start lines
-  // render leaves alone (the Add box's) draw again too, unless the user is in them.
+  // A new session's picks go between tabs: the stored ones, which every save writes, are the latest. Every start
+  // line draws them again, also the one the user is in (render leaves the Add box's alone), so the line always
+  // shows what Send would start; focus stays on the same control.
   if (event.key === STARTS_KEY) {
-    const typing = typingKey();
-    const box = typing && document.activeElement.closest(".start-options")
-      ? typing.replace(/:(provider|model|effort|account)$/, "") : typing;
-    const mine = ui.starts.get(box);
     ui.starts = new Map(readStored(STARTS_KEY, []));
-    if (mine) ui.starts.set(box, mine);
-    else ui.starts.delete(box);
     for (const holder of document.querySelectorAll(".start-options")) {
-      if (!holder.contains(document.activeElement)) holder.draw();
+      // Copies made for previews and closing animations have no draw.
+      if (typeof holder.draw !== "function") continue;
+      const focused = holder.contains(document.activeElement) ? document.activeElement : null;
+      const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+      holder.draw();
+      if (again) holder.querySelector(again)?.focus();
     }
     if (ui.state) safeRender();
     return;

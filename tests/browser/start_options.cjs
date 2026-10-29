@@ -177,11 +177,12 @@ async function main() {
     const kept = await page.evaluate(() => ui.starts.get("msg:new-session"));
     check("another tab's save keeps the picks", kept && kept.model === "claude-haiku-5-5", JSON.stringify(kept));
 
-    // A send in another tab drops the picks in an idle tab and leaves them in a tab where the user is in that box.
+    // A send in another tab drops the picks in an idle tab, and in a tab where the user is in that box its line shows so.
     await page.evaluate(() => startKeyboardSession());
     await area.focus();
     const tab = async () => {
       const opened = await context.newPage();
+      opened.on("pageerror", (error) => errors.push(error.message));
       await opened.goto(`${info.origin}/`);
       await opened.waitForFunction(() => typeof ui !== "undefined" && ui.state);
       return opened;
@@ -193,21 +194,31 @@ async function main() {
     await idle.waitForFunction(() => !ui.starts.has("msg:new-session")).catch(() => {});
     check("another tab's send drops the picks in an idle tab", await idle.evaluate(() => !ui.starts.has("msg:new-session")),
       "still there");
-    const typed = await page.evaluate(() => ui.starts.get("msg:new-session"));
-    check("and leaves them in the tab where the user is in that box", typed && typed.model === "claude-haiku-5-5", JSON.stringify(typed));
+    await page.waitForFunction(() => !ui.starts.has("msg:new-session")).catch(() => {});
+    const typed = await page.evaluate(() => ({
+      line: document.querySelector("#work .start-summary")?.textContent.trim(), sends: startPicks("msg:new-session", null).model,
+      focused: document.activeElement.dataset.key }));
+    check("in the tab where the user types in that box, the line shows what Send would start, and focus stays",
+      typed.line === "Claude Opus 5.5, high effort" && typed.sends === null && typed.focused === "msg:new-session", JSON.stringify(typed));
 
-    // An open Add box shows the picks another tab made for it, and Add sends those.
-    await idle.evaluate(() => { openAddBox(); document.activeElement.blur(); });
+    // An open Add box shows the picks another tab made for it, and Add sends those, also with its summary focused;
+    // a copy of a start line (a preview's) does not stop the redraw.
+    await idle.evaluate(() => {
+      openAddBox();
+      document.querySelector("#add-box .start-summary").focus();
+      document.body.append(document.querySelector("#add-box .start-options").cloneNode(true));
+    });
     await sender.evaluate(() => {
       ui.starts.set("add:new", { provider: null, model: "claude-sonnet-5-5", effort: "low", account: null });
       saveDrafts();
     });
     const shown = idle.locator("#add-box .start-summary");
     await idle.waitForFunction(() => document.querySelector("#add-box .start-summary")?.textContent.includes("Sonnet")).catch(() => {});
-    const sends = await idle.evaluate(() => startPicks("add:new", null).model);
-    check("an open Add box shows another tab's picks, the ones Add sends",
-      (await shown.innerText()).trim() === "Claude Sonnet 5.5, low effort" && sends === "claude-sonnet-5-5",
-      `${await shown.innerText()} / ${sends}`);
+    const sends = await idle.evaluate(() => ({ model: startPicks("add:new", null).model,
+      focused: document.activeElement.classList.contains("start-summary") }));
+    check("an open Add box shows another tab's picks, the ones Add sends, with focus kept",
+      (await shown.innerText()).trim() === "Claude Sonnet 5.5, low effort" && sends.model === "claude-sonnet-5-5" && sends.focused,
+      `${await shown.innerText()} / ${JSON.stringify(sends)}`);
     await sender.evaluate(() => { ui.starts.delete("add:new"); saveDrafts(); });
     await idle.close();
     await sender.close();
