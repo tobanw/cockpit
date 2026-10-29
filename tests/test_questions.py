@@ -657,6 +657,19 @@ def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: W
     assert steps(world)[0][2:4] == ("open", True)
 
 
+def test_a_question_step_the_user_keeps_stays_open_while_its_session_works(world: World) -> None:
+    # SPEC CONTROL-22: Send, keep step starts the session on a head start; the user still answers the question.
+    sync(world)
+    [step] = state(world)["queue"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A", "session_id": SESSION_A},
+                             headers=world.user())
+    assert kept.status_code == 200, kept.text
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert steps(world)[0][1:4] == (NEED_A, "open", False)
+    assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
+
+
 def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs() -> None:
     assert questions.asks_in("Commit abc1234f has A.\n\nWhich one?")
     assert questions.asks_in("Which one do you want?\n\n1. Keep the export\n2. Drop it")

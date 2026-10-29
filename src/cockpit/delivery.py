@@ -306,6 +306,28 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                 )
     elif step["status"] != "open":
         lines += ["", f"The step is {step['status']} now."]
+    elif message["keeps_step"] and (step["handoff_message_id"] is not None or step["withdrawn_at"] is not None):
+        lines += [
+            "",
+            (
+                f"{user_name()} sent this while keeping the step. Since then the step went to another session or was"
+                " withdrawn, so leave it as it is. Start on what the message asks."
+            ),
+        ]
+    elif message["keeps_step"]:
+        # SPEC CONTROL-22: a head start; the user goes on with the step and answers on it later.
+        lines += [
+            "",
+            (
+                f"{user_name()} keeps this step: it stays open in their queue while they go on reading and deciding."
+                " Start on what the message asks now."
+            ),
+            (
+                f"Leave the step as it is: no done, return, withdraw or rewrite of it. {user_name()}'s full answer"
+                " comes later on the same step, usually as a hand-off. Share what you learn meanwhile in the item's"
+                " summary, or put a new ask on its own step."
+            ),
+        ]
     elif message["hands_off"] or step["handoff_message_id"] is not None:
         lines += [
             "",

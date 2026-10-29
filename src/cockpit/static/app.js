@@ -250,6 +250,8 @@ const ui = {
   // unarchive on its way (see `patchItem`).
   patching: new Map(),
   archiving: new Map(),
+  // Per step: its latest Send, keep step on its way, settling either way; a hand-off from the step waits for it.
+  keeping: new Map(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -1624,12 +1626,18 @@ function noticeSideAnswers(state) {
 
 function forgetSentMarks(state) {
   const versions = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, stepVersion(step)]));
-  let forgot = false;
+  let changed = false;
   for (const [id, mark] of ui.sent) {
+    // A receipt still local after a reload, whose send the outbox finished (errors.js), takes the server's message.
+    if (typeof mark.id === "string") {
+      const message = state.messages.find((each) => each.step_id === id && each.author === "user" && each.text === mark.text
+        && Date.parse(each.created_at) >= Date.parse(mark.at) - 60e3);
+      if (message) { mark.id = message.id; changed = true; }
+    }
     if (!versions.has(id) && (ui.held.has(id) || ui.left.has(id))) continue;
-    if (versions.get(id) !== mark.version) { ui.sent.delete(id); forgot = true; }
+    if (versions.get(id) !== mark.version) { ui.sent.delete(id); changed = true; }
   }
-  if (forgot) saveSent();
+  if (changed) saveSent();
 }
 
 // On a closed row: the user wrote from this step (the open step shows the receipt instead).
@@ -1644,7 +1652,8 @@ function sentMark(step) {
 // sending, and the step (when it is from a step) gets a sent mark. If the server
 // refuses, the words go back into the box and the toast says why.
 // `context`: {item_id, step_id} or {}; `where`: {session_id} or {new_cwd}; `label`: the target's name.
-function sendMessage(key, context, where, label, step) {
+// `keep`: Send, keep step (CONTROL-22): the session starts on the message while the step stays open and in its place.
+function sendMessage(key, context, where, label, step, keep) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
@@ -1663,25 +1672,44 @@ function sendMessage(key, context, where, label, step) {
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
   if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
   let back = true;
+  // Sends, keep step from one step go in the order pressed, and a hand-off goes after them.
+  const before = keep ? ui.keeping.get(step.id) : undefined;
+  let settled;
+  if (keep) {
+    const keeping = new Promise((resolve) => { settled = resolve; });
+    ui.keeping.set(step.id, keeping);
+    keeping.then(() => { if (ui.keeping.get(step.id) === keeping) ui.keeping.delete(step.id); });
+  }
   return run(`${key}:${local.id}`, async () => {
     try {
+      const words = { key, text: sent, choice };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, { key, text: sent, choice }),
+        async () => {
+          if (!keep) return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
+          await before;
+          return apiWritten("POST", `/api/steps/${step.id}/send-keep`, { text, ...where }, words);
+        },
         () => {
           back = putBack(key, sent, choice);
           if (wasOpen) ui.expanded.add(key);
+          // Only while the receipt is still this message's: a later send keeps its own.
           if (step) {
+            if (ui.sent.get(step.id) !== mark) return;
             if (earlier) ui.sent.set(step.id, earlier);
             else ui.sent.delete(step.id);
             saveSent();
-          } else if (earlier) ui.sentByKey.set(key, earlier);
+          } else if (ui.sentByKey.get(key) !== mark) return;
+          else if (earlier) ui.sentByKey.set(key, earlier);
           else ui.sentByKey.delete(key);
         });
       mark.id = answer.id;
       mark.state = answer.state;
       if (step) saveSent();
+      if (keep) toast(`Sent to ${label}; the step stays with you`);
     } catch (error) {
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
+    } finally {
+      if (settled) settled();
     }
   }, () => setTimeout(refresh, 2500));
 }
@@ -1818,10 +1846,11 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
   let back = true;
+  const keeping = ui.keeping.get(step.id);
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        async () => (await keeping, words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -3062,9 +3091,15 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
       ? { session_id: picked.slice("session:".length) }
       : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
   };
-  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
+  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
+  // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
+  const sendKeeping = () => sendMessage(key, context, where(), name(), step, true);
   const comments = handOff ? stepPageComments(step, state) : [];
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
+  const keepButton = handOff && h("button", {
+    class: "button small send-keep", type: "button", "data-key": "Ctrl+Shift+Enter", disabled: !area.value.trim(),
+    onclick: sendKeeping,
+  }, icon("send"), "Send, keep step");
   const askButton = side && h("button", {
     class: "button small side-ask", type: "button", disabled: !area.value.trim(),
     title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
@@ -3078,9 +3113,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
     if (askButton) askButton.disabled = !filled;
+    if (keepButton) keepButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    if (event.shiftKey && keepButton) sendKeeping();
+    else send();
   });
   // The hover texts say what Send does, for the target shown.
   const explain = () => {
@@ -3097,14 +3136,18 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
       : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
     sendButton.title = words;
     sendButton.setAttribute("aria-label", "Send");
+    if (keepButton) {
+      keepButton.title = `Send, keep step: ${name()} gets your message now and starts on it; the step stays open and in`
+        + " its place, so you can go on reading and answer it later (Ctrl+Shift+Enter).";
+    }
   };
   select.addEventListener("change", explain);
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
-    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
-    h("div", { class: "composer-foot" }, askButton, sendButton));
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? sendKeeping : null }) : area,
+    h("div", { class: "composer-foot" }, askButton, keepButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 

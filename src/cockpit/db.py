@@ -1124,6 +1124,12 @@ MIGRATIONS: list[str] = [
     );
     CREATE TABLE control_batches (id TEXT PRIMARY KEY, day TEXT NOT NULL);
     """,
+    # Send, keep step (SPEC CONTROL-22, 2026-10-29, item 358): the user's message on a step that gives the session a
+    # head start while the step stays open and in place in the user's queue. Its delivery tells the session to leave
+    # the step to the user.
+    """
+    ALTER TABLE messages ADD COLUMN keeps_step INTEGER NOT NULL DEFAULT 0 CHECK (keeps_step IN (0, 1));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

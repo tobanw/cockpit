@@ -1369,6 +1369,15 @@ def create_app(
         target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
+    # Send, keep step (SPEC CONTROL-22): the session starts on the user's message; the step stays with the user.
+    @app.post("/api/steps/{step_id}/send-keep", dependencies=[Depends(user_only)])
+    def send_keeping_step(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "wrote a message")
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider}
+        message = store.send_keeping_step(conn, step_id, body.text, target, settings.checkouts_dir)
+        background.add_task(deliverer.send, message["id"])
+        return message
+
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
