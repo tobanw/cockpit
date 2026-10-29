@@ -306,7 +306,6 @@
 
 /* Round state dots, a session's among them (UI-25). */
 :root .dot { width: 8px; height: 8px; border-radius: 50%; }
-:root .dot.working { box-shadow: 0 0 0 3px var(--working-bg); }
 :root .dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
 :root .dot:is(.stopped, .unknown) { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 :root :is(.state-dot, .new-dot) { border-radius: 50%; }

@@ -105,7 +105,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
    amber for a moment. */
 .sidebar-list > li.motion-moving { background: var(--bg); border-radius: var(--radius-sm, 6px); }
 .sidebar-list > li.changed::after { background: var(--accent-bg); border-radius: var(--radius-sm, 6px); }
-.sidebar-list > li.changed .sidebar-mark { animation: mark-pulse 900ms var(--ease-out); }
+.sidebar-list > li.changed .sidebar-mark:not(.working) { animation: mark-pulse 900ms var(--ease-out); }
 .sidebar-group > summary.changed .group-count { animation: count-flash 1400ms ease-out; }
 @keyframes mark-pulse { 30% { scale: 1.9; } }
 @keyframes count-flash { 0%, 40% { color: var(--accent-text); font-weight: 600; } }
@@ -148,15 +148,15 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-mark.snoozed { box-shadow: inset 0 0 0 1.5px var(--text-4); }
 .sidebar-mark.handed, .sidebar-mark.agents { background: var(--working); opacity: .55; }
 .sidebar-mark.done { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
-.sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: 0 0 0 3px var(--working-bg); }
-.sidebar-list li.urgent .sidebar-mark { box-shadow: 0 0 0 2px var(--fail); }
+/* A working mark has no ring of any kind, its state's or an urgent row's: it fades slowly down and back (UI-49). */
+.sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: none; animation: lamp-pulse 2.4s ease-in-out infinite; }
+.sidebar-list li.urgent .sidebar-mark:not(.working) { box-shadow: 0 0 0 2px var(--fail); }
 
 /* The emergency session (SESSION-21) stands apart in red, so it is found at once when it is needed. */
 .sidebar-group.emergency > summary, .sidebar-group.emergency > summary:hover { color: var(--fail); }
 .sidebar-group.emergency .side-row { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail); }
 .sidebar-group.emergency .side-row:hover { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail), 0 0 0 1px var(--fail-line); }
 .sidebar-group.emergency .sidebar-mark { background: var(--fail); opacity: 1; }
-.sidebar-group.emergency .sidebar-mark.working { box-shadow: 0 0 0 3px var(--fail-line); }
 .sidebar-list li.emergency-row { position: relative; }
 .sidebar-list li.emergency-row > .side-row { padding-right: 36px; }
 .sidebar-list .emergency-close { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); color: var(--fail); }
@@ -297,7 +297,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar-group > summary::before, .log-calls > summary::before, .log-call > summary::before { transition: none; }
-  .sidebar-list > li.changed .sidebar-mark { animation: none; }
+  .sidebar-list > li.changed .sidebar-mark:not(.working), .sidebar-mark.working { animation: none; }
 }
 
 /* On a phone the rail sits above the card, its list at most a quarter of the screen high. */
