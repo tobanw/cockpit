@@ -311,7 +311,7 @@ async function closeEmergency(session) {
 }
 
 // An item's line: its mark, its title and how long ago it last changed, which keeps the list clean (feedback 355, and
-// the compact list Fela liked on step 758). The shown item also lists its sessions, each opening its conversation.
+// the compact list the user liked on step 758). The shown item also lists its sessions, each opening its conversation.
 function sidebarRow(item, mark, sessions) {
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
