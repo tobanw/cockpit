@@ -3441,7 +3441,7 @@ function stepBody(step, state, group) {
   labelSummary(more, "More", true);
   let snooze;
   if (group === "snoozed") {
-    snooze = h("button", { class: "button", type: "button", title: "Unsnooze: back into your queue now", onclick: () => act(step, "snooze", { until: null }) },
+    snooze = h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) },
       icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
   } else {
     snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
@@ -3491,15 +3491,10 @@ function stepBody(step, state, group) {
         class: "button veil-play", type: "button",
         title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
       }, icon("play"), h("span", { class: "label", text: playWords }))));
-  const doneTip = ending === null ? "Done"
-    : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
-    : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   const finishOpen = ui.expanded.has(finishKey(step));
-  const others = itemOthers(step, state);
   const doneKey = readAsksNext(step) ? null : completes
     ? [h("button", {
       class: "button task-done", type: "button",
-      title: `Task done: this is the last open step of "${item.title}". Closes the task${others > 0 ? ` and its ${plural(others + 1, "open step", "open steps")}` : ""}; you find it under Finished this week, and Undo on the notice brings it back.`,
       "data-key": isNext ? "E" : null,
       onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
     }, icon("done"), h("span", { class: "label", text: "Task done" })),
@@ -3510,10 +3505,10 @@ function stepBody(step, state, group) {
     // Task done above, Archive session here.
     : ends
       ? h("button", {
-        class: archiveFirst ? "button primary archive-key" : "button archive-key", type: "button", title: doneTip,
+        class: archiveFirst ? "button primary archive-key" : "button archive-key", type: "button",
         "data-key": isNext ? "E" : null, onclick: () => act(step, "done"),
       }, icon("archive"), h("span", { class: "label", text: "Archive session" }))
-      : iconButton("check", doneTip, { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
+      : iconButton("check", "Done", { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
@@ -3559,16 +3554,15 @@ function stepBody(step, state, group) {
 }
 
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
-// An answer shows its whole words, over two lines at most; its hover card and its label carry them too. A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
+// An answer shows its whole words, over two lines at most, with no hover: the card moving away and the notice with
+// Undo show what it did (item 350). A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
 // reply and completes the task, as Task done does.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map(({ text, closes }) => h("button", {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
       "aria-label": closes ? `${text} (completes the task)` : text,
-      title: !step.target ? `${text}\nNo session to send it to`
-        : closes ? `${text}\nSends it to ${target} and completes the task: every open step of "${step.item.title}" closes, and you find it under Finished this week. Undo on the notice brings it back.`
-        : `${text}\nSends it to ${target}; the step leaves your queue while the session works on it, and comes back only if it needs you.`,
+      title: step.target ? null : `${text}\nNo session to send it to`,
       onclick: (event) => (closes
         ? finishItem(step, "complete", text, "", null, event.currentTarget)
         : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
