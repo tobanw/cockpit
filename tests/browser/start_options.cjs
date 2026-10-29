@@ -270,18 +270,22 @@ async function main() {
     await addField.fill("");
     await idle.evaluate(() => { ui.starts.delete("add:new"); ui.drafts.delete("add:new"); saveDrafts(); });
 
-    // Picks put back for an agent no longer enabled leave the line empty, and the refused words still come back.
+    // Picks put back for an agent no longer enabled count as the defaults: the line shows them, Add sends them, and
+    // the refused words still come back.
     const disabled = await idle.evaluate(() => {
       delete ui.state.session_options.codex;
       document.querySelector("#add-box .start-summary").focus();
       let thrown = null;
       try {
-        putBack("add:new", "Words for a disabled agent", null, { provider: "codex", model: null, effort: null, account: null });
+        putBack("add:new", "Words for a disabled agent", null, { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null });
       } catch (error) { thrown = error.message; }
-      return { thrown, words: ui.drafts.get("add:new") };
+      return { thrown, words: ui.drafts.get("add:new"), sends: startPicks("add:new", null),
+        line: document.querySelector("#add-box .start-summary")?.textContent.trim() };
     });
-    check("picks for an agent no longer enabled still let the refused words come back",
-      disabled.thrown === null && disabled.words === "Words for a disabled agent", JSON.stringify(disabled));
+    check("picks for an agent no longer enabled count as the defaults, and the refused words still come back",
+      disabled.thrown === null && (disabled.words || "").includes("Words for a disabled agent")
+        && Object.values(disabled.sends).every((value) => value === null) && disabled.line === "Opus 5.5, high effort",
+      JSON.stringify(disabled));
     await idle.evaluate(() => { ui.starts.delete("add:new"); ui.drafts.delete("add:new"); saveDrafts(); });
     await idle.close();
     await sender.close();

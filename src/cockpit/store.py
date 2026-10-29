@@ -3009,7 +3009,15 @@ def create_message(
         kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
         if kept is not None and kept[0] is not None:
             stored = json.loads(kept[0])
-            provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
+            kept_provider, kept_chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
+            try:
+                start_options(kept_provider, kept_chosen)
+            except Invalid as exc:
+                # Picks the setup no longer offers (an agent since turned off) start at the defaults, which is what
+                # the page shows for them (app.js startPicks).
+                log.error("item %s's picks from Add no longer apply (%s); its session starts at the defaults", item_id, exc)
+            else:
+                provider, chosen = kept_provider, kept_chosen
     provider, new_options = start_options(provider, chosen)
     if session_id is None and new_cwd is None:
         if item_id is None:

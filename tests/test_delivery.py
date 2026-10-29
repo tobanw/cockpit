@@ -728,6 +728,23 @@ def test_a_start_that_fails_leaves_the_picks_made_on_add_for_the_next_one(world:
         ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]] * 2
 
 
+def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": None, "effort": None, "account": None}, headers=world.user())
+    item = added.json()
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(
+            {"provider": "codex", "model": "gpt-6.1-terra", "effort": "xhigh", "account": None}), item["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    assert send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high"]]
+
+
 def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
     # SESSION-2 moves sessions at xhigh down to high; one the user asked for at xhigh keeps it (SESSION-22).
     world.short_id_to_uuid = None

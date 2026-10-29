@@ -432,7 +432,7 @@ function drawStartLines() {
     const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
     holder.draw();
     // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
-    // line emptied for an agent no longer enabled has none.
+    // line still waiting for the page's state has none.
     if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
   }
 }
@@ -3092,9 +3092,22 @@ function defaultCheckout(project, checkouts) {
 
 // What a new session from the box under `key` starts with (SPEC SESSION-22): the agent, model, reasoning effort
 // and Claude account the user picked, else `saved` (what an item kept from Add, or null), each null while it is
-// Cockpit's default.
+// Cockpit's default. A pick the page no longer offers (an agent since turned off, a model taken out, an account
+// gone) counts as the default, so the line shows what Send sends and Send is not refused for it.
 function startPicks(key, saved) {
-  return ui.starts.get(key) || saved || { provider: null, model: null, effort: null, account: null };
+  const picks = ui.starts.get(key) || saved || { provider: null, model: null, effort: null, account: null };
+  const offered = ui.state && ui.state.session_options;
+  if (!offered) return picks;
+  if (picks.provider && !offered[picks.provider]) return { provider: null, model: null, effort: null, account: null };
+  const provider = picks.provider || ui.state.default_provider || "claude";
+  const choices = offered[provider];
+  if (!choices) return picks;
+  return {
+    provider: picks.provider,
+    model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
+    effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
+    account: provider === "claude" && (ui.state.session_accounts || []).includes(picks.account) ? picks.account : null,
+  };
 }
 
 // The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
