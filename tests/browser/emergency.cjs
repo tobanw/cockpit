@@ -21,6 +21,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -46,8 +47,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-"));
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-bin-"));
+  const work = workFolder("cockpit-emergency-");
+  const bin = workFolder("cockpit-emergency-bin-");
   fs.writeFileSync(path.join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], {
     stdio: ["ignore", "inherit", "inherit"],
@@ -217,7 +218,6 @@ async function main() {
     if (browser) await browser.close();
     server.kill();
     await sleep(200);
-    fs.rmSync(bin, { recursive: true, force: true });
   }
   const failed = results.filter((result) => !result.ok);
   console.error(`${results.length - failed.length} of ${results.length} checks passed`);
