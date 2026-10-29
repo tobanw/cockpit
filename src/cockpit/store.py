@@ -107,6 +107,7 @@ STEP_DEFAULTS: dict[str, Any] = {
     "answers": [],
     "command": None,
     "permission": None,
+    "early": False,
 }
 # One-click buttons (SPEC NEXT-21, NEXT-18): at most four answers of one short
 # line each (`{text, closes}`; one that closes completes the item, SPEC CONTROL-15), and a command of at most this many characters.
@@ -1844,14 +1845,30 @@ def _unarchived_items(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
     return {item["id"]: item for item in db.rows(conn.execute("SELECT * FROM items WHERE archived = 0").fetchall())}
 
 
+def _ordinary_first(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ready-next steps in the order they take free places: an early look only after every other step (SPEC NEXT-42),
+    so it shows while the user has room that no other step wants."""
+    return sorted(steps, key=lambda step: bool(step["early"]))
+
+
 def fill_queue(conn: sqlite3.Connection, now: datetime) -> None:
-    """Give each free place in the user's queue to the ready-next step with the highest score; call inside the
-    write's transaction."""
+    """Give each free place in the user's queue to the ready-next step with the highest score, early looks last
+    (`_ordinary_first`); call inside the write's transaction. Then each other step still waiting takes the place of
+    a movable early look (`_movable`), weakest first, whatever their scores (SPEC NEXT-42): the user's queue filled
+    up again, so the early look waits until there is room. This runs on every fill, so a take, an Undo or a restored
+    item cannot leave an early look in a place another step waits for."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
-    free = QUEUE_LIMIT - len(ranked["queue"])
+    free = max(0, QUEUE_LIMIT - len(ranked["queue"]))
+    waiting = _ordinary_first(ranked["ready_next"])
     # An ordinary place ends an earlier take, whose time may be a second ahead (`step_action` "take").
-    for step in ranked["ready_next"][: max(0, free)]:
+    for step in waiting[:free]:
         conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), step["id"]))
+    ordinary = [step for step in waiting[free:] if not step["early"]]
+    if ordinary:
+        held = _started_in_place(conn)
+        early = [step for step in ranked["queue"] if step["early"] and _movable(step, held)]
+        early.sort(key=lambda step: step["score"])
+        _swap(conn, list(zip(ordinary, early)), now)
 
 
 def _started_in_place(conn: sqlite3.Connection) -> set[int]:
@@ -1895,20 +1912,34 @@ def _swap_places(conn: sqlite3.Connection, now: datetime) -> None:
 def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
     """A ready-next step whose score passes a queued step's by more than PLACE_MARGIN takes its place, and the
     other step waits as ready next (SPEC RANK-16, RANK-18): a place someone took while scores were lower does not
-    keep a stronger step out. The steps whose timer ran in their place (`_started_in_place`) and the steps the user
-    took or snoozed (also once the snooze woke it) keep their places. The highest waiting step meets the lowest
-    movable step first. Runs when a step is put or returned (`_swap_places`) and when a sweep finishes, not on every
+    keep a stronger step out. Only movable steps (`_movable`) give up their places. The highest waiting step meets
+    the lowest movable step first. Runs when a step is put or returned (`_swap_places`) and when a sweep finishes, not on every
     fill, so the user's Undo (`_give_back_places`) leaves the queue as it was."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     held = _started_in_place(conn)
-    movable = [
-        step for step in ranked["queue"]
-        if step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
-    ]
-    movable.sort(key=lambda step: step["score"])
-    for strong, weak in zip(ranked["ready_next"], movable):
-        if strong["score"] - weak["score"] <= PLACE_MARGIN:
-            break
+    movable = sorted((step for step in ranked["queue"] if _movable(step, held)), key=lambda step: step["score"])
+    pairs = []
+    # An early look takes only an early look's place, never another step's; another step takes an early look's
+    # place whatever the scores, in `fill_queue` (SPEC NEXT-42).
+    for early in (False, True):
+        strong_steps = [step for step in ranked["ready_next"] if bool(step["early"]) is early]
+        weak_steps = [step for step in movable if bool(step["early"]) is early]
+        for strong, weak in zip(strong_steps, weak_steps):
+            if strong["score"] - weak["score"] <= PLACE_MARGIN:
+                break
+            pairs.append((strong, weak))
+    _swap(conn, pairs, now)
+
+
+def _movable(step: dict[str, Any], held: set[int]) -> bool:
+    """A queued step another step may take the place of: not one whose timer ran in its place or the user opened
+    there (`held`, from `_started_in_place`), and not one the user took or snoozed (also once the snooze woke it)."""
+    return step["id"] not in held and not rank.taken(step) and not step["snoozed_until"]
+
+
+def _swap(conn: sqlite3.Connection, pairs: list[tuple[dict[str, Any], dict[str, Any]]], now: datetime) -> None:
+    """Each (strong, weak) pair: the strong step takes the weak step's place, and the weak step waits in ready next."""
+    for strong, weak in pairs:
         conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (weak["id"],))
         conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (_iso(now), strong["id"]))
 
@@ -2091,7 +2122,7 @@ def step_action(
                 raise Conflict(f"{user_name()} opened step {step_id} in its place; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = NULL WHERE id = ?", (step_id,))
             # A swap, so it works while the queue holds more than QUEUE_LIMIT (woken snoozes, reopened steps).
-            ready = _ranked_open(conn, _unarchived_items(conn), now_moment)["ready_next"]
+            ready = _ordinary_first(_ranked_open(conn, _unarchived_items(conn), now_moment)["ready_next"])
             if ready[0]["id"] == step_id:
                 raise Conflict(f"no ready-next step outranks step {step_id}; it keeps its place")
             conn.execute("UPDATE steps SET queued_at = ?, taken_at = NULL WHERE id = ?", (now, ready[0]["id"]))

@@ -143,6 +143,10 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               its output to the step's session. null clears it.
   permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
               Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
+  early       true for an early look: an early result, or a question or request for feedback, that the
+              session asks while it keeps working. It takes a place in ${user}'s queue only when no other
+              step waits for one, and gives that place up when another step does. false makes it an
+              ordinary step.
 Exits 3 when the (item, need) is closed: the put changed nothing. Use a new need.
 A new step takes a place in ${user}'s queue (at most 4) when one is free. Otherwise it
 waits as ready next, and the response's step.queued_at is null. The strongest ready-next
@@ -241,6 +245,10 @@ def _bar_words(step: dict[str, Any]) -> str:
     return f"size {step['size'] or 'unset'}, progress {progress}"
 
 
+def _early_words(step: dict[str, Any]) -> str:
+    return ", early look (takes a place only when no other step waits)" if step["early"] else ""
+
+
 def summary(state: dict[str, Any]) -> str:
     now = datetime.now(UTC)
     counts = state["counts"]
@@ -326,7 +334,7 @@ def summary(state: dict[str, Any]) -> str:
         on_it = f" {user_name().upper()} IS ON IT (changes to it wait until {user_name()} pauses)" if step["user_on_it"] else ""
         lines += [
             f"  {position}. {step['ask']}{on_it}",
-            f"     step {step['id']}, score {step['score']}, {_bar_words(step)}",
+            f"     step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}",
             f"     item {step['item_id']} {step['item']['key']}, need {step['need']}",
         ]
     if not state["queue"]:
@@ -336,7 +344,7 @@ def summary(state: dict[str, Any]) -> str:
         for step in state["ready_next"]:
             lines += [
                 f"  - {step['ask']}",
-                f"    step {step['id']}, score {step['score']}, {_bar_words(step)}",
+                f"    step {step['id']}, score {step['score']}, {_bar_words(step)}{_early_words(step)}",
                 f"    item {step['item_id']} {step['item']['key']}, need {step['need']}",
             ]
     if state["snoozed"]:

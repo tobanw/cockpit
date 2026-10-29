@@ -838,7 +838,10 @@ function applyAction(state, step, action, body) {
     const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
     if (shown.queue.length <= QUEUE_LIMIT) return shown;
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
-    const back = others.filter((other) => !other.started_in_place).at(-1) || others.at(-1);
+    // An early look the user has not worked on waits first: the step the take sends back takes its place
+    // (store.fill_queue, SPEC NEXT-42).
+    const fresh = others.filter((other) => !other.started_in_place);
+    const back = fresh.filter((other) => other.early && !taken(other) && !other.snoozed_until).at(-1) || fresh.at(-1) || others.at(-1);
     return back ? withStep(shown, back, { queued_at: null, started_in_place: false }) : shown;
   }
   return state;
@@ -2932,6 +2935,18 @@ function reasonChips(step) {
   return shownReasons(step).map((reason) => h("span", { class: "chip reason", text: reason }));
 }
 
+// An early look (SPEC NEXT-42): a session's early result or question while its work goes on. It takes a place only
+// while no other step waits for one: a tag on the card, an hourglass after a queue row's title.
+const EARLY_TITLE = "Early look: the session shares this while it keeps working. It shows only while your queue has room no other step needs.";
+
+function earlyChip(step) {
+  return step.early ? h("span", { class: "chip early", title: EARLY_TITLE }, icon("hourglass"), h("span", { class: "chip-words", text: "Early look" })) : null;
+}
+
+function earlyMark(step) {
+  return step.early ? h("span", { class: "quick-mark early-mark", role: "img", "aria-label": "Early look", title: EARLY_TITLE }, icon("hourglass")) : null;
+}
+
 // A quick decision: a bolt before the ask, and after a queue row's title.
 function quickMark(step) {
   if (!step.reasons.some((reason) => /^quick decision$/i.test(reason))) return null;
@@ -3373,6 +3388,7 @@ function stepBody(step, state, group) {
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
   const tags = [
+    earlyChip(step),
     cockpitChip(item.project),
     todoChip(item),
     goalChip(item, state),
@@ -4469,8 +4485,11 @@ const PLACE_MARGIN = 10;
 function keptOut(state) {
   const opened = state.queue.filter((step) => ui.placed.has(step.id) && !taken(step));
   if (!opened.length) return null;
-  const weakest = Math.min(...opened.map((step) => step.score));
-  return [...state.ready_next].sort(byRank).find((step) => step.score - weakest > PLACE_MARGIN) || null;
+  // Another step takes an opened early look's place whatever the scores; an early look takes only an early look's
+  // place (SPEC NEXT-42, store.fill_queue and store._stronger_first).
+  const wouldTake = (waiting) => opened.some((step) => (step.early && !waiting.early)
+    || (!step.early === !waiting.early && waiting.score - step.score > PLACE_MARGIN));
+  return [...state.ready_next].sort(byRank).find(wouldTake) || null;
 }
 
 // The user opened, pressed or started answering a step in their queue (NEXT-16): it keeps the place it shows
@@ -5380,7 +5399,7 @@ function queueRow(step, state, group) {
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
+        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), earlyMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
           images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
         line2.length > 0 && h("div", { class: "row-line2" }, line2), step.left && leftNote(step)),
       h("div", { class: "row-side" },

@@ -1104,6 +1104,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE steps ADD COLUMN permission_allowed_at TEXT;
     """,
+    # An early look: a session's early result or question while its work goes on, shown only while the user's queue
+    # has room no other step wants (SPEC NEXT-42, 2026-10-29, item 349).
+    """
+    ALTER TABLE steps ADD COLUMN early INTEGER NOT NULL DEFAULT 0 CHECK (early IN (0, 1));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

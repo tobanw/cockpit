@@ -322,6 +322,9 @@ class StepPut(Body):
     answers: Annotated[list[Answer], Field(max_length=store.ANSWERS_MAX)] | None = None
     command: StepCommand | None = None
     permission: StepPermission | None = None
+    # An early result or question while the session works on (SPEC NEXT-42): it takes a place only when no other
+    # step waits for one.
+    early: bool | None = None
 
 
 class StepChecked(Body):
