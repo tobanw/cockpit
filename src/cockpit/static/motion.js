@@ -588,10 +588,14 @@
   // - The scroll position holds still what the user was looking at.
   // A redraw that lands while these run carries them on from where they are.
 
-  const KEYED = "[data-step], [data-item], [data-session]";
-  const FRAMES = "main section, details.group, .list, .closed-list";
+  // `data-glide` keys an element that has no step, item or session of its own but moves with them: a heading of the
+  // sidebar's groups.
+  const KEYED = "[data-step], [data-item], [data-session], [data-glide]";
+  // The sidebar's groups are one frame, so a row glides from one group to another.
+  const FRAMES = "main section, details.group, .list, .closed-list, .sidebar-groups";
+  const ACROSS = ".sidebar-groups";
   const FIELDS = "input, textarea, select, [contenteditable]";
-  const LOOSE = ["id", "data-step", "data-item", "data-session", "data-key", "data-tip", "data-time"];
+  const LOOSE = ["id", "data-step", "data-item", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
   const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
   // A pointerdown this recent marks the element it hit as the one acted on.
   const ACTED_MS = 1500;
@@ -665,7 +669,8 @@
     const section = el.closest("section");
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
-      : `session ${el.dataset.session}`;
+      : el.dataset.session !== undefined ? `session ${el.dataset.session}`
+      : `glide ${el.dataset.glide}`;
     const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
     return `${section ? section.id : ""} ${el.tagName}.${kind} ${id}`;
   }
@@ -1182,11 +1187,14 @@
       for (const old of carry) if (old.kind === "enter") started.push(resume(now.el, old));
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
       if (!near) continue;
+      // A row that passes others fades out and in where it lands, except in a frame whose rows glide past each other.
       const passed = Math.abs(placeAfter.get(key) - placeBefore.get(key));
-      if (passed > 1 || Math.abs(dy) > window.innerHeight * 0.75) { swaps.push([was, now]); continue; }
+      if ((passed > 1 && !nowFrame.el.matches(ACROSS)) || Math.abs(dy) > window.innerHeight * 0.75) { swaps.push([was, now]); continue; }
       const sliding = carry.find((old) => old.kind === "move");
       const same = sliding && Math.abs(sliding.data.x - x) < 1 && Math.abs(sliding.data.y - y) < 1;
-      moves.push({ el: now.el, dx, dy, x, y, sliding: same ? sliding : null, acted: Boolean(acted && was.el.contains(acted)) });
+      // A row that lands in another group of the sidebar lights up there, as a change a poll brought does.
+      const crossed = nowFrame.el.matches(ACROSS) && was.el.closest("details")?.className !== now.el.closest("details")?.className;
+      moves.push({ el: now.el, dx, dy, x, y, sliding: same ? sliding : null, acted: Boolean(acted && was.el.contains(acted)), crossed });
     }
     if (moves.length > MOVE_LIMIT) {
       for (const animation of started) animation.cancel();
@@ -1200,6 +1208,7 @@
             { duration: MOVE_MS, easing: EASE_OUT }, { x: move.x, y: move.y });
         holdClass(move.el, "motion-moving", [animation]);
         if (move.acted) holdClass(move.el, "motion-acted", [animation]);
+        if (move.crossed) move.el.classList.add("changed");
         const list = move.el.parentElement;
         if (list && list.matches(".list, .closed-list")) holdClass(list, "motion-frame", [animation]);
         started.push(animation);

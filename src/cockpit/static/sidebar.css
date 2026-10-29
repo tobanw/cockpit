@@ -5,9 +5,13 @@
 
 body[data-layout="sidebar"] .layout {
   max-width: 1680px;
-  grid-template-columns: 288px minmax(0, 1fr) var(--side-width);
+  grid-template-columns: 272px minmax(0, 1fr) var(--side-width);
+  column-gap: 20px;
 }
-body[data-layout="sidebar"] .board { grid-column: 2 / -1; }
+/* The top bar spans the same width as the list, the card and the side column below it. */
+body[data-layout="sidebar"] .top-inner { max-width: 1680px; }
+/* Patterns, Your time and Permissions stay on the classic page; this page leaves them out (feedback on step 758). */
+body[data-layout="sidebar"] .board { display: none; }
 body[data-layout="sidebar"] #overview,
 body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; }
 
@@ -33,6 +37,18 @@ body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; 
 .sidebar-top:hover { background: var(--hover); color: var(--text); }
 .sidebar-top.sel { background: var(--selected); color: var(--text); }
 
+.sidebar-groups { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* Motion in the list (motion.js): a row that changes group glides there over the rows between, on the page's colour;
+   what a poll changed lights up in the accent's tint while its mark pulses once; a group's count that changed turns
+   amber for a moment. */
+.sidebar-list > li.motion-moving { background: var(--bg); border-radius: var(--radius-sm, 6px); }
+.sidebar-list > li.changed::after { background: var(--accent-bg); border-radius: var(--radius-sm, 6px); }
+.sidebar-list > li.changed .sidebar-mark { animation: mark-pulse 900ms var(--ease-out); }
+.sidebar-group > summary.changed .group-count { animation: count-flash 1400ms ease-out; }
+@keyframes mark-pulse { 30% { scale: 1.9; } }
+@keyframes count-flash { 0%, 40% { color: var(--accent-text); font-weight: 600; } }
+
 .sidebar-group > summary {
   display: flex; align-items: baseline; gap: 6px; padding: 2px 10px; list-style: none; cursor: pointer;
   color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; user-select: none;
@@ -50,6 +66,10 @@ body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; 
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
 .sidebar-list .side-row:hover { background: var(--hover); }
+/* The keyboard's highlight in the list is the row's own tint and edge, not an outline around the row and its
+   sessions. */
+.sidebar .keyboard-current { outline: none !important; }
+.sidebar-list li.keyboard-current:not(.sel) > .side-row { background: var(--hover); box-shadow: inset 2px 0 0 0 var(--accent-line); }
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
@@ -80,9 +100,28 @@ body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; 
 .sidebar-sessions .session-row:hover { background: var(--hover); color: var(--text); }
 .sidebar-sessions .session-row.sel { background: var(--selected); color: var(--text); box-shadow: inset 2px 0 0 0 var(--accent); }
 
-/* An item with no step for the user shows its open row from the list of work on the card. */
-.item-card { padding: 20px 24px; }
-.item-card > .row { margin: 0; }
+/* The card sets its parts apart by space rather than lines, with less padding than on the classic page (feedback on
+   step 758). Phones keep their own padding. */
+@media (min-width: 641px) {
+  body[data-layout="sidebar"] .next-card { padding: 22px 28px 16px; }
+  body[data-layout="sidebar"] .next-card > .actions { margin: 16px -28px 0; padding: 12px 28px; }
+}
+body[data-layout="sidebar"] .next-card > .actions { box-shadow: none; }
+body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
+body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
+body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
+body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bottom: 0; }
+
+/* An item with no step for the user, laid out as a step: no "Next up" label, as nothing in it asks the user; its
+   controls end the card in place of a step's keys and stay where they are. */
+.item-card > .step-context::before { content: none; }
+.item-card > .step-context > .context-marks { gap: 6px; }
+.item-card > .item-note { margin: 0 0 12px; }
+.item-card > .item-actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
+.item-card > .item-actions::before { content: none; }
+.item-card > .item-actions .item-controls { flex: 1 1 auto; margin: 0; }
+.item-card > .item-actions > .close-item { margin-left: auto; }
+.item-card > .session-list { margin-top: 8px; }
 .handed-note { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--working-bg); }
 .handed-ask { margin: 0; font-weight: 600; }
 .handed-words { display: flex; flex-direction: column; gap: 2px; margin: 0; }
@@ -151,6 +190,7 @@ body.viewing-session #next { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar-group > summary::before, .log-calls > summary::before, .log-call > summary::before { transition: none; }
+  .sidebar-list > li.changed .sidebar-mark { animation: none; }
 }
 
 /* Under 1400 px the side column moves under the card, so the card keeps its room. */

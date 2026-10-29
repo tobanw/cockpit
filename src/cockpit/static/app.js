@@ -2954,6 +2954,7 @@ function sizeBar(step) {
   const words = `Your part: ${SIZE_WORDS[step.size]}. Your time on it: ${shown}% behind you.${corrected}`;
   const fill = h("span", { class: "size-fill" });
   fill.style.width = `${shown}%`;
+  if (SIDEBAR) return h("span", { class: `size-bar size-${step.size}`, role: "img", "aria-label": words, title: words }, h("span", { class: "size-track" }, fill));
   return h("a", { class: `size-bar size-${step.size}`, href: "#home/time", "aria-label": `${words} How accurate these estimates are`,
     title: `${words}\nPress to see how accurate these estimates are`, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
   h("span", { class: "size-track" }, fill));
@@ -3022,7 +3023,8 @@ function defaultCheckout(project, checkouts) {
 // 274): it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
 // never hands off the step.
 // Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
-function composer(key, { session, context, project, step, handOff }) {
+// `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
+function composer(key, { session, context, project, step, handOff, toSession }) {
   const state = ui.state;
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
@@ -3056,9 +3058,10 @@ function composer(key, { session, context, project, step, handOff }) {
   }
   if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
-  // A step's reply goes to the step's own session, so that box shows no picker (feedback 353); a step without a
-  // session, and every other box, picks where the words go or which checkout a new session starts in.
-  const fixed = Boolean(step && session);
+  // A step's reply goes to the step's own session, so that box shows no picker (feedback 353); so do the item card's
+  // and the session view's boxes on the sidebar page (feedback on step 758). A box without a session, and every other
+  // box, picks where the words go or which checkout a new session starts in.
+  const fixed = Boolean(toSession && session);
   // A choice kept from before (a picked new session) gives way to the step's session, also in what Send records.
   if (fixed && stored && stored !== fallback) ui.choices.set(key, fallback);
   const choice = !fixed && options.some(([value]) => value === stored) ? stored : fallback;
@@ -3512,6 +3515,7 @@ function stepBody(step, state, group) {
       project: item.project,
       step,
       handOff: !step.left,
+      toSession: true,
     }),
   ];
 }
@@ -6252,7 +6256,7 @@ function waitingCard(session, state) {
     }),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
-    open ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state));
+    open ? composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(key, ui.state));
 }
 
 // A restart is under way from the user's press until its message has gone out, and for 20 s after: the
@@ -6492,7 +6496,7 @@ function sessionList(linked, item, step, state) {
         session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) }),
         session && sessionSpend(session),
         session && h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
-      talks && (ui.expanded.has(key) ? composer(key, { session, context: {}, project: null, step: null, handOff: false }) : keyReceipt(key, ui.state)));
+      talks && (ui.expanded.has(key) ? composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(key, ui.state)));
   }));
 }
 
@@ -6861,6 +6865,7 @@ function itemRow(item, state, sessions, line) {
         project: item.project,
         step: null,
         handOff: false,
+        toSession: false,
       })));
 }
 
@@ -6914,7 +6919,7 @@ function renderWork(state) {
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
     fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
-      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false })), keyReceipt(newKey, state), closedSteps(state));
+      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state), closedSteps(state));
     return;
   }
   const sessions = sessionMap(state);
@@ -8121,7 +8126,7 @@ function workHead(state, sort, group, groups) {
         title: `${starting ? "Close the new session's composer" : "Start a new session"}\n${SESSION_MEANING} The terminal icon on a session opens it in iTerm2, in your tmux.`,
         onclick: () => toggle(newKey),
       }, icon(starting ? "x" : "plus"), h("span", { class: "label", text: starting ? "Close" : "New session" }))),
-    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false }) : keyReceipt(newKey, state),
+    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(newKey, state),
   ];
 }
 
@@ -8198,7 +8203,7 @@ function sessionRow(session, state) {
       h("span", { class: "dots" }, stateDot(sessionState(session), sessionDotWords(session))),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })));
   return h("div", { class: `row session-row${open ? " open" : ""}`, "data-session": session.session_id }, head,
-    open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false }))
+    open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }))
       : keyReceipt(key, state));
 }
 
@@ -8842,9 +8847,12 @@ const SECTIONS = [
   ...(SIDEBAR ? [[["sidebar"], renderSidebar]] : []),
   [["work"], renderWork],
   [["goals"], renderGoals],
-  [["patterns"], renderPatterns],
-  [["time"], renderTime],
-  [["permissions"], renderPermissions],
+  // The sidebar page leaves out the panels below the card: Patterns, Your time and Permissions (feedback on step 758).
+  ...(SIDEBAR ? [] : [
+    [["patterns"], renderPatterns],
+    [["time"], renderTime],
+    [["permissions"], renderPermissions],
+  ]),
 ];
 
 function renderSteps(state) {

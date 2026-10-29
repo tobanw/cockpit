@@ -97,11 +97,60 @@ function renderSelected(state, lists) {
     fill("next", h("article", { class: "card next-card item-card", "data-item": itemId }, closedItemRow(closed, state)));
     return;
   }
-  const item = items.get(itemId);
-  ui.expanded.add(`item:${itemId}`);
   const handed = state.with_agents.find((step) => step.item_id === itemId);
-  fill("next", h("article", { class: "card next-card item-card", "data-item": itemId },
-    handed && handedNote(handed, state), itemRow(item, state, sessionMap(state), null)));
+  const item = items.get(itemId);
+  fill("next", h("article", { class: "card next-card item-card", "data-item": itemId, "data-drop-item": item.todo ? itemId : null },
+    itemCard(item, state, handed)));
+}
+
+// An item with no step for the user, laid out as a step on the card: its context line, its title where a step has its
+// ask, where it stands where a step has its why, then its history, links and sessions, its controls, and the message
+// box last, which writes to the item's first session as a step's reply box writes to the step's.
+function itemCard(item, state, handed) {
+  const sessions = sessionMap(state);
+  const linked = itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]);
+  const primary = linked[0];
+  // On an item the user added, the summary is the user's own words and the session's latest status says where it
+  // stands (VIEW-16); on other items the summary says where it stands.
+  const stands = item.agent_summary || (item.summary !== item.title ? item.summary : "");
+  const own = item.agent_summary && item.summary && item.summary !== item.title ? item.summary : "";
+  const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
+  return [
+    h("div", { class: "step-context" },
+      item.project && h("span", { class: "item-title", title: item.key, text: item.project }),
+      // Waiting names go with the tags, which wrap, so the age stays in view on a phone.
+      h("span", { class: "context-tags" }, cockpitChip(item.project), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item),
+        item.stage === "review" ? [] : waitingChips(item)),
+      h("span", { class: "context-marks" }, itemStageChip(item, sessions),
+        h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) }))),
+    h("h1", { class: "ask", title: item.title }, h("span", { class: "ask-text", text: item.title })),
+    ended ? h("p", { class: "why" }, endedLine(ended)) : stands && h("p", { class: "why", text: stands }),
+    handed && handedNote(handed, state),
+    own && h("p", { class: "item-note", text: own }),
+    thumbs(shownImages(item), "small"),
+    historyBlock(item, state, null),
+    linkList(`item:${item.id}`, itemLinks(item, null), ""),
+    sessionList(linked, item, null, state),
+    h("div", { class: "actions item-actions" }, itemControls(item, state, `${item.id}`), h("button", {
+      class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, in the list, keeps it with Unarchive",
+      onclick: (event) => closeItemRow(item, event.currentTarget),
+    }, icon("archive"), h("span", { class: "label", text: "Close" }))),
+    sideChatBlock(item, state),
+    composer(`msg:item:${item.id}`, {
+      session: primary ? {
+        session_id: primary[0],
+        name: primary[1] ? primary[1].name : "",
+        state: primary[1] ? primary[1].state : "unknown",
+        alive: primary[1] ? primary[1].alive : false,
+        working_now: primary[1] ? primary[1].working_now : false,
+      } : null,
+      context: { item_id: item.id },
+      project: item.project,
+      step: null,
+      handOff: false,
+      toSession: true,
+    }),
+  ];
 }
 
 // On an item whose step the user handed to an agent: what they wrote, who has it, and Take back.
@@ -160,9 +209,14 @@ function renderSidebar(state) {
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
       title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
       onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
-  fill("sidebar", head, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) =>
-    disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
-      h("ul", { class: "sidebar-list" }, rows), open)));
+  // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
+  // group, it glides there and the rows and headings between make room.
+  fill("sidebar", head, h("div", { class: "sidebar-groups" }, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
+      h("ul", { class: "sidebar-list" }, rows), open);
+    group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
+    return group;
+  })));
 }
 
 // An item's line: its mark, title and one line of what it asks or where it stands. The shown item also lists its
@@ -174,7 +228,8 @@ function sidebarRow(item, mark, sub, sessions) {
   const working = linked.some((session) => session.working_now);
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
   const line = sub && sub !== item.title ? sub : "";
-  return h("li", { "data-item": item.id, class: `${selected ? "sel" : ""}${raised}` },
+  // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
+  return h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       title: [item.title, line].filter(Boolean).join("\n"), onclick: () => selectItem(item.id) },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
@@ -280,7 +335,7 @@ function drawSessionComposer() {
   const item = viewedItem();
   const made = composer(sessionKey(), {
     session: { session_id: session.session_id, name: session.name || "", state: session.state || "stopped", alive: Boolean(session.alive), working_now: Boolean(session.working_now), provider: session.provider },
-    context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false,
+    context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false, toSession: true,
   });
   const [box, receipt] = Array.isArray(made) ? made : [made, null];
   el.replaceChildren(box, receipt || h("span", { class: "receipt-slot" }));
