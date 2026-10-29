@@ -178,22 +178,23 @@ function renderSidebar(state) {
     return true;
   };
   const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
-    .map((step) => sidebarRow(items.get(step.item_id), mark, linkWords(step.ask || ""), sessions));
+    .map((step) => sidebarRow(items.get(step.item_id), mark, sessions));
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
-  // Every item shows once, in its first group: the queue, Ready next, You handed these, Snoozed, then by who moves
+  // Every item shows once, in its first group: the queue, Ready next, Handed to agents, Snoozed, then by who moves
   // next. Snoozed takes its items before the groups by who moves next, and shows last.
   const mine = [
     ["queue", "Your queue", stepRows(queue, "queue"), true],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
-    ["handed", "You handed these", stepRows(state.with_agents, "handed"), true],
+    // The main page calls these "You handed these"; here the heading says it plainly (feedback 356).
+    ["handed", "Handed to agents", stepRows(state.with_agents, "handed"), true],
   ];
   const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
   const byBall = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
     const rows = state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
-      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, ball, item.agent_summary || item.summary, sessions) }));
+      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, ball, sessions) }));
     if (ball === "done") {
       for (const entry of state.closed_recently.items) {
-        if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ at: endedAt(entry), row: sidebarRow(entry, "done", "Closed as not needed", sessions) });
+        if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ at: endedAt(entry), row: sidebarRow(entry, "done", sessions) });
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
@@ -219,22 +220,20 @@ function renderSidebar(state) {
   })));
 }
 
-// An item's line: its mark, title and one line of what it asks or where it stands. The shown item also lists its
-// sessions, each opening its conversation.
-function sidebarRow(item, mark, sub, sessions) {
+// An item's line: its mark and its title only, which keeps the list clean (feedback 355). The shown item also lists
+// its sessions, each opening its conversation.
+function sidebarRow(item, mark, sessions) {
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
   const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
   const working = linked.some((session) => session.working_now);
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
-  const line = sub && sub !== item.title ? sub : "";
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
   return h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: [item.title, line].filter(Boolean).join("\n"), onclick: () => selectItem(item.id) },
+      title: item.title, onclick: () => selectItem(item.id) },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
-    h("span", { class: "sidebar-title", text: item.title }),
-    line && h("span", { class: "sidebar-sub", text: line })),
+    h("span", { class: "sidebar-title", text: item.title })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
         title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id, item.id) },

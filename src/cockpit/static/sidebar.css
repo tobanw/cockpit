@@ -72,10 +72,6 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
-.sidebar-sub {
-  grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text-3); font-size: var(--fs-meta); line-height: 16px;
-}
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 
 /* The mark before an item says who moves next: a filled amber dot for the user's queue, a ring for ready next and
