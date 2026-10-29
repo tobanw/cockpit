@@ -284,10 +284,10 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]
     for wrong in state["wrong_models"]:
-        now_on = f"It is back on {state['main_model']}" if wrong["back"] else f"`/model {state['main_model']}` moves it back"
+        now_on = f"It is back on {wrong['intended']}" if wrong["back"] else f"`/model {wrong['intended']}` moves it back"
         lines.append(
             f"WARNING: session {wrong['session_id']} ({wrong['name'][:60]}) ran on {wrong['model']} instead of"
-            f" {state['main_model']}. It made {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'} there, the"
+            f" {wrong['intended']}. It made {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'} there, the"
             f" last at {wrong['last']}. {now_on}."
         )
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]

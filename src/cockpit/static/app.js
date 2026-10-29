@@ -100,6 +100,7 @@ const DRAFTS_KEY = "cockpit.drafts";
 const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
+const STARTS_KEY = "cockpit.draft-starts";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
 const REPLACING_KEY = "cockpit.rule-replacing";
 const SENT_KEY = "cockpit.sent";
@@ -145,11 +146,10 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
-  // Per box: what a new session from it starts with (startPicks), and whether its settings row is open; a send
-  // takes the picks with it (startsSent) until the server has the message.
-  starts: new Map(),
+  // Per box: what a new session from it starts with (startPicks), kept with the box's draft, and whether its
+  // settings row is open. A send takes the picks with it, and a refused send puts them back with its words.
+  starts: new Map(readStored(STARTS_KEY, [])),
   startsOpen: new Set(),
-  startsSent: new Map(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -360,6 +360,7 @@ function saveDrafts() {
   // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
   writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
     ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
+  writeStored(STARTS_KEY, [...ui.starts].filter(([key]) => ui.drafts.get(key)));
   // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
   // the words back, and they still change that rule.
   const open = ui.state && new Set([...ui.state.permission_requests, ...(ui.state.moved_past || [])].map((request) => request.id));
@@ -397,12 +398,13 @@ function restoreChoice(key, choice) {
 // also when the user emptied it again: Send would take the words to that one. Then the box keeps what it holds,
 // the refusal's notice keeps the refused words (`NOT_PUT_BACK`), and this returns false.
 const NOT_PUT_BACK = "The box now writes to another session, so your words stay in this notice; hover to read them.";
-function putBack(key, sent, choice) {
+// `picks`: what a new session from the box was to start with (startPicks), or null; picks made since stay.
+function putBack(key, sent, choice, picks) {
   const since = ui.choices.get(key);
   if (choice && since && since !== choice) return false;
+  if (picks && !ui.starts.has(key)) ui.starts.set(key, picks);
   restoreDraft(key, sent);
   restoreChoice(key, choice);
-  if (ui.startsSent.has(key) && !ui.starts.has(key)) ui.starts.set(key, ui.startsSent.get(key));
   return true;
 }
 
@@ -1623,8 +1625,6 @@ function patchItem(item, fields, message) {
 function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
-  if (ui.starts.has(key)) ui.startsSent.set(key, ui.starts.get(key));
-  else ui.startsSent.delete(key);
   ui.starts.delete(key);
   ui.startsOpen.delete(key);
   saveDrafts();
@@ -1700,6 +1700,7 @@ function sendMessage(key, context, where, label, step, keep) {
   // A refusal puts back the mark of the message sent before this one.
   const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
   const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
@@ -1717,7 +1718,7 @@ function sendMessage(key, context, where, label, step, keep) {
   }
   return run(`${key}:${local.id}`, async () => {
     try {
-      const words = { key, text: sent, choice };
+      const words = { key, text: sent, choice, picks };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
         async () => {
           if (!keep) return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
@@ -1725,7 +1726,7 @@ function sendMessage(key, context, where, label, step, keep) {
           return apiWritten("POST", `/api/steps/${step.id}/send-keep`, { text, ...where }, words);
         },
         () => {
-          back = putBack(key, sent, choice);
+          back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
           // Only while the receipt is still this message's: a later send keeps its own. It goes back to the
           // latest earlier send that was not refused too.
@@ -1861,8 +1862,9 @@ function handOffDraft(key, step, where, label) {
   if (!text && !stepPageComments(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => putBack(key, sent, choice));
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice, picks }, () => putBack(key, sent, choice, picks));
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
@@ -3059,20 +3061,21 @@ function defaultCheckout(project, checkouts) {
 }
 
 // What a new session from the box under `key` starts with (SPEC SESSION-22): the agent, model, reasoning effort
-// and Claude account the user picked, each null while it is Cockpit's default.
-function startPicks(key) {
-  return ui.starts.get(key) || { provider: null, model: null, effort: null, account: null };
+// and Claude account the user picked, else `saved` (what an item kept from Add, or null), each null while it is
+// Cockpit's default.
+function startPicks(key, saved) {
+  return ui.starts.get(key) || saved || { provider: null, model: null, effort: null, account: null };
 }
 
 // The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
 // SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
 // pick from. Picking another agent puts the rest back to that agent's defaults.
-function startOptions(key) {
+function startOptions(key, saved) {
   const holder = h("div", { class: "start-options" });
   const draw = () => {
     const state = ui.state;
     const offered = state.session_options || {};
-    const picks = startPicks(key);
+    const picks = startPicks(key, saved);
     const provider = picks.provider || state.default_provider || "claude";
     const choices = offered[provider];
     if (!choices) { holder.replaceChildren(); return; }
@@ -3089,6 +3092,7 @@ function startOptions(key) {
         ? { provider: value, model: null, effort: null, account: null }
         : { ...picks, [field]: value };
       ui.starts.set(key, next);
+      saveDrafts();
       draw();
       const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
       if (again) again.focus();
@@ -3102,7 +3106,11 @@ function startOptions(key) {
       h("button", {
         class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
         title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
-        onclick: () => { if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key); draw(); },
+        onclick: () => {
+          if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key);
+          draw();
+          holder.querySelector(".start-summary").focus();
+        },
       }, h("span", { text: summary }), icon("chevron")),
       open && h("div", { class: "start-picks" },
         agents.length > 1 && pick("provider", "Agent",
@@ -3169,7 +3177,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     options.map(([value, label, name, status, cwd]) => h("option", {
       value, selected: value === choice, "data-name": name, "data-status": status, "data-cwd": cwd,
     }, label)));
-  const starting = startOptions(key);
+  // A to-do's first session starts with what the user picked on Add, shown here until changed (SPEC SESSION-22).
+  const saved = (context.item_id && state.items.find((item) => item.id === context.item_id)?.start_options) || null;
+  const starting = startOptions(key, saved);
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
@@ -3179,7 +3189,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const picked = select.value;
     return picked.startsWith("session:")
       ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: select.selectedOptions[0].dataset.cwd, ...startPicks(key) };
+      : { new_cwd: select.selectedOptions[0].dataset.cwd, ...startPicks(key, saved) };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
   // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
@@ -5331,16 +5341,17 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
-function wrongModelBanner(wrong, mainModel) {
+function wrongModelBanner(wrong) {
+  const intended = wrong.intended;
   const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
   const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
   return h("div", { class: "banner fail action", title: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}` },
     icon("alert"),
     h("span", { class: "banner-text" },
-      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${mainModel}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
+      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
       " ",
       h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${mainModel}.` : `/model ${mainModel} in that session moves it back.` })));
+        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })));
 }
 
 function renderBanner(state) {
@@ -5354,7 +5365,7 @@ function renderBanner(state) {
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
-  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong, state.main_model)));
+  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
@@ -7597,7 +7608,7 @@ function renderAddBox() {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
-      !target && h("div", { class: "add-starts" }, startOptions(ADD_KEY)),
+      !target && h("div", { class: "add-starts" }, startOptions(ADD_KEY, null)),
       h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
         icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
@@ -7639,7 +7650,7 @@ function addItem() {
   const staged = ui.addImages;
   const part = ui.addPart;
   const pinned = ui.addPinned;
-  const start = startPicks(ADD_KEY);
+  const start = startPicks(ADD_KEY, null);
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: clip(text, 2000),
@@ -9421,7 +9432,7 @@ window.addEventListener("cockpit:not-sent", (event) => {
     toast(waitForPickBox(words.text, null, `Not sent from the page you left: ${reason}`, null).message, true, null, tip);
     return;
   }
-  const back = putBack(key, words.text, words.choice);
+  const back = putBack(key, words.text, words.choice, words.picks || null);
   if (back) ui.expanded.add(key);
   toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
 });

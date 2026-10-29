@@ -53,7 +53,7 @@ OUTPUT_READ_BYTES = 8_000_000
 # How long Stop and Close wait for a turn to end after SIGTERM before they send SIGKILL.
 END_WAIT_SECONDS = 3
 
-EMPTY: dict[str, Any] = {"session_id": None, "provider": None, "turns": []}
+EMPTY: dict[str, Any] = {"session_id": None, "provider": None, "thread": None, "turns": []}
 # Codex turns run with the sandbox Cockpit's own Codex sessions have (codex_agent.py).
 CODEX_SANDBOX = "workspace-write"
 
@@ -104,6 +104,10 @@ def _valid(state: Any) -> bool:
     # A session has an agent, and no session none; sessions from before Codex could run here are Claude's.
     state.setdefault("provider", "claude" if state["session_id"] else None)
     if state["provider"] not in (config.SESSION_OPTIONS if state["session_id"] else (None,)):
+        return False
+    # A Codex session's thread, once a later message found it in a turn's output (_codex_thread).
+    state.setdefault("thread", None)
+    if not _text(state["thread"], empty=True) or (state["thread"] is not None and state["provider"] != "codex"):
         return False
     # A session has turns, and turns have a session: Close forgets a session only by its id.
     if (state["session_id"] is None) != (not state["turns"]):
@@ -464,8 +468,12 @@ def _transcript_exists(session_id: str) -> bool:
 
 
 def _codex_thread(state: dict[str, Any]) -> str | None:
-    """The Codex thread the session's turns run in, from the first turn whose output names it; None before one did."""
-    for turn in state["turns"]:
+    """The Codex thread the session's turns run in: the one the state records, else the first a turn's output names;
+    None while no turn started one. An output that cannot be read raises ValueError rather than starting a second
+    thread in the same session."""
+    if state["thread"] is not None:
+        return state["thread"]
+    for number, turn in enumerate(state["turns"], 1):
         try:
             with open(turn["output"], "rb") as file:
                 for line in file:
@@ -475,8 +483,8 @@ def _codex_thread(state: dict[str, Any]) -> str | None:
                         continue
                     if isinstance(event, dict) and event.get("type") == "thread.started" and isinstance(event.get("thread_id"), str):
                         return event["thread_id"]
-        except OSError:
-            continue
+        except OSError as exc:
+            raise ValueError(f"Cockpit cannot read turn {number}'s output to find the Codex thread: {exc}") from exc
     return None
 
 
@@ -509,6 +517,7 @@ def send(text: str, provider: str, account_name: str | None, model: str, effort:
         output = OUTPUT_DIR / f"{session_id}-{number}.jsonl"
         prompt = output.with_suffix(".prompt")
         # From a file rather than a pipe, so a turn that is slow to read its message cannot hold up the call.
+        thread = None
         if account is not None:
             start = ["--resume", session_id] if _transcript_exists(session_id) else ["--session-id", session_id]
             command = [
@@ -530,7 +539,7 @@ def send(text: str, provider: str, account_name: str | None, model: str, effort:
         turn = {"at": _now(), "account": account.name if account else None, "model": model, "effort": effort,
                 "text": text, "unit": unit, "pid": None, "started": None, "output": str(output)}
         before = {**state, "turns": list(state["turns"])}
-        state.update(session_id=session_id, cwd=str(folder), provider=provider)
+        state.update(session_id=session_id, cwd=str(folder), provider=provider, thread=thread)
         state["turns"].append(turn)
         # Recorded before it starts: should Cockpit stop before it records the process, the unit still finds it. A
         # launcher that has not yet made its unit then ends with Cockpit, as systemd stops the service's whole

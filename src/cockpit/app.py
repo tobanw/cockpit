@@ -729,13 +729,14 @@ class TeamIn(Body):
 
 
 class EmergencyIn(Body):
-    # A Codex turn names no account (SPEC SESSION-22).
+    # A Codex turn names no account (SPEC SESSION-22). An emergency page loaded before SESSION-22 sends no provider,
+    # model or effort: its turn runs Claude at the defaults, so a tab left open across a deploy keeps working.
     nullable: ClassVar[frozenset[str]] = frozenset({"account"})
     text: Annotated[str, StringConstraints(min_length=1, max_length=100_000)]
-    provider: OptionName
     account: str | None
-    model: OptionName
-    effort: OptionName
+    provider: OptionName | None = None
+    model: OptionName | None = None
+    effort: OptionName | None = None
 
 
 class EmergencySeen(Body):
@@ -1107,8 +1108,15 @@ def create_app(
 
     @app.post("/api/emergency/send", dependencies=[Depends(user_only)])
     def emergency_send(body: EmergencyIn) -> Response:
+        picks = (body.provider, body.model, body.effort)
+        if picks == (None, None, None):
+            claude = config.SESSION_OPTIONS["claude"]
+            picks = ("claude", claude["models"][0][0], claude["effort"])
+        elif None in picks:
+            return _error(400, "provider, model and effort go together")
+        provider, model, effort = picks
         try:
-            emergency.send(body.text, body.provider, body.account, body.model, body.effort, settings.checkouts_dir)
+            emergency.send(body.text, provider, body.account, model, effort, settings.checkouts_dir)
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
@@ -1210,7 +1218,6 @@ def create_app(
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         names = {session.session_id: session.name for session in sessions if session.name}
-        result["main_model"] = config.MAIN_MODEL
         result["wrong_models"] = [
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
             for row in spend_index.wrong_models(now, store.chosen_models(conn))

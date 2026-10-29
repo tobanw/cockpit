@@ -2993,13 +2993,6 @@ def create_message(
     chosen = {key: target.get(key) for key in START_OPTION_KEYS}
     if (provider is not None or any(chosen.values())) and new_cwd is None:
         raise Invalid("provider, model, effort and account are only set when starting a new session")
-    # A to-do's session starts with what the user picked on Add, unless the start names its own (SPEC SESSION-22).
-    if new_cwd is not None and item_id is not None and provider is None and not any(chosen.values()):
-        kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
-        if kept is not None and kept[0] is not None:
-            stored = json.loads(kept[0])
-            provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
-    provider, new_options = start_options(provider, chosen)
     new_name = None
     step_ask = None
     step_version = None
@@ -3010,6 +3003,16 @@ def create_message(
         item_id = step["item_id"]
         step_ask = step["ask"]
         step_version = conn.execute("SELECT MAX(id) FROM step_versions WHERE step_id = ?", (step_id,)).fetchone()[0]
+    # A to-do's first session starts with what the user picked on Add, unless the start names its own; once a
+    # session starts on the item, later ones start at the defaults (SPEC SESSION-22).
+    if new_cwd is not None and item_id is not None:
+        kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
+        if kept is not None and kept[0] is not None:
+            if provider is None and not any(chosen.values()):
+                stored = json.loads(kept[0])
+                provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
+            conn.execute("UPDATE items SET start_options = NULL WHERE id = ?", (item_id,))
+    provider, new_options = start_options(provider, chosen)
     if session_id is None and new_cwd is None:
         if item_id is None:
             raise Invalid("pick where the message goes: an item, a session, or a new session")

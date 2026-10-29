@@ -523,11 +523,15 @@ def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> No
     index = index_of(tmp_path)
     assert index.wrong_models(NOW, {}) == [{
         "session_id": SESSION, "title": "Scorer fix", "first_prompt": "Fix the scorer", "model": "claude-sonnet-5-5",
-        "first": at(2), "last": at(3), "calls": 2, "back": False,
+        "intended": "claude-opus-5-5", "first": at(2), "last": at(3), "calls": 2, "back": False,
     }]
     transcript(tmp_path, SESSION, [prompt(10, "Go on"), call("msg_7", 11, usage(output=100))])
     index.refresh(NOW)
     assert [(row["calls"], row["back"]) for row in index.wrong_models(NOW, {})] == [(2, True)]
+    # A session the user started on Sonnet (SPEC SESSION-22) is wrong on Opus, and back once it is on Sonnet again.
+    assert [(row["model"], row["intended"], row["calls"], row["back"])
+            for row in index.wrong_models(NOW, {SESSION: "claude-sonnet-5-5"})] == [
+        ("claude-opus-5-5", "claude-sonnet-5-5", 2, False)]
 
 
 def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
@@ -562,9 +566,9 @@ def test_the_page_names_a_session_on_another_model(world: World) -> None:
     transcript(projects, SESSION_A, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=100), model="claude-fable-5-1")])
     world.spend_index.refresh(datetime.now(UTC))
     state = world.client.get("/api/state").json()
-    assert state["main_model"] == config.MAIN_MODEL == "claude-opus-5-5"
-    assert [(row["name"], row["model"], row["back"]) for row in state["wrong_models"]] == [
-        (f"session {SESSION_A[:4]}", "claude-fable-5-1", False),
+    assert config.MAIN_MODEL == "claude-opus-5-5"
+    assert [(row["name"], row["model"], row["intended"], row["back"]) for row in state["wrong_models"]] == [
+        (f"session {SESSION_A[:4]}", "claude-fable-5-1", "claude-opus-5-5", False),
     ]
     # The sweeper reads it in `cockpit get` too.
     assert (f"WARNING: session {SESSION_A} (session {SESSION_A[:4]}) ran on claude-fable-5-1 instead of claude-opus-5-5."

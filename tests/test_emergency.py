@@ -592,3 +592,38 @@ def test_a_session_from_before_agents_and_models_reads_as_claude(world: World, f
     view = world.client.get("/api/emergency", headers=world.user()).json()
     assert view["provider"] == "claude"
     assert (view["turns"][0]["model"], view["turns"][0]["effort"]) == (None, None)
+
+
+def test_a_page_loaded_before_agents_and_models_still_sends_on_claude(world: World, fake_claude: Path) -> None:
+    sent = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work"}, headers=world.user())
+    assert sent.status_code == 200, sent.text
+    [turn] = wait_until_answered(world)["turns"]
+    assert (turn["model"], turn["effort"], turn["account"]) == ("claude-opus-5-5", "high", "work")
+    half = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work", "model": "claude-sonnet-5-5"},
+                             headers=world.user())
+    assert half.status_code == 400 and "go together" in half.json()["detail"]
+
+
+def test_a_codex_session_keeps_its_thread_when_an_output_is_gone(world: World, fake_claude: Path, codex_on: None) -> None:
+    codex = {"account": None, "provider": "codex", "model": "gpt-6-luna", "effort": "medium"}
+    world.client.post("/api/emergency/send", json={"text": "first", **codex}, headers=world.user())
+    wait_until_answered(world)
+    world.client.post("/api/emergency/send", json={"text": "second", **codex}, headers=world.user())
+    wait_until_answered(world)
+    state = json.loads(emergency.STATE_PATH.read_text())
+    assert state["thread"] == "thread-1"
+    # The second message found the thread and the state keeps it, so a first output gone since changes nothing.
+    Path(state["turns"][0]["output"]).unlink()
+    world.client.post("/api/emergency/send", json={"text": "third", **codex}, headers=world.user())
+    wait_until_answered(world)
+    assert "thread-1 -" in Path(f"{fake_claude}.codex-args").read_text()
+
+
+def test_a_codex_thread_that_cannot_be_read_is_not_started_again(world: World, fake_claude: Path, codex_on: None) -> None:
+    codex = {"account": None, "provider": "codex", "model": "gpt-6-luna", "effort": "medium"}
+    world.client.post("/api/emergency/send", json={"text": "first", **codex}, headers=world.user())
+    wait_until_answered(world)
+    Path(json.loads(emergency.STATE_PATH.read_text())["turns"][0]["output"]).chmod(0)
+    refused = world.client.post("/api/emergency/send", json={"text": "second", **codex}, headers=world.user())
+    assert refused.status_code == 400 and "find the Codex thread" in refused.json()["detail"]
+    assert len(json.loads(emergency.STATE_PATH.read_text())["turns"]) == 1

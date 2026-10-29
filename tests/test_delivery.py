@@ -699,6 +699,22 @@ def test_an_added_to_do_s_session_starts_with_the_picks_made_on_add(world: World
     assert args[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
 
 
+def test_the_picks_made_on_add_apply_to_its_first_session_only(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    item = added.json()
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    step = agent.post("/api/steps", json={"item_id": item["id"], "need": "decide", "ask": "Pick one"},
+                      headers=world.agent()).json()["step"]
+    # A start that names only the step still finds the item's picks.
+    send_as_agent(world, {"step_id": step["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second and "medium" not in second
+
+
 def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
     # SESSION-2 moves sessions at xhigh down to high; one the user asked for at xhigh keeps it (SESSION-22).
     world.short_id_to_uuid = None
