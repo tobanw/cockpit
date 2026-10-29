@@ -1,0 +1,389 @@
+"use strict";
+
+// The page with the list of items at its left (VIEW-26), served at /next while the user tries it. Feedback on step
+// 758 (29 Oct): "I would start with adding the sidebar to the current design substituting what is above and below
+// the card, the whole page can become the card ... and then the button that currently tries to link to the original
+// session will instead open the session view". The step card stays as it is; the sidebar replaces the status lights
+// above it and the queue and the list of work below it. A click on an item shows its step on the card, or, for an
+// item with no step for the user, its open row from the list of work. A session's key shows its conversation in
+// place of the card.
+//
+// These functions use app.js's globals (`ui`, `h`, `render`, ...) and run only after app.js has loaded: app.js draws
+// the sidebar as one of its sections, and calls followQueue when the user acts on a step.
+
+const SIDEBAR_SELECTED_KEY = "cockpit.sidebar.item";
+const SESSION_LOG_MS = 4000;
+const SESSION_LOG_IDLE_MS = 15000;
+
+const sidebar = { restored: false };
+
+// The item the user picked in the sidebar, kept for this tab across a reload; null shows the first step in the queue.
+function selectedItem() {
+  if (!sidebar.restored) {
+    sidebar.restored = true;
+    try { ui.selItem = JSON.parse(sessionStorage.getItem(SIDEBAR_SELECTED_KEY)); } catch { ui.selItem = null; }
+  }
+  return ui.selItem ?? null;
+}
+
+function keepSelected(itemId) {
+  ui.selItem = itemId;
+  try { sessionStorage.setItem(SIDEBAR_SELECTED_KEY, JSON.stringify(itemId)); } catch { /* blocked storage: this tab keeps it */ }
+}
+
+function selectItem(itemId) {
+  closeSessionView(false);
+  keepSelected(itemId);
+  // Opening a queued step holds its place, as opening it from search does (NEXT-16).
+  const step = ui.state && ui.state.queue.find((one) => one.item_id === itemId);
+  if (step) holdPlace(step.id);
+  render(false);
+  window.scrollTo({ top: 0 });
+}
+
+// After the user answers, hands off, snoozes or closes the step they picked, the card shows the queue's first step
+// again, as it does without the sidebar.
+function followQueue(step) {
+  if (!SIDEBAR || selectedItem() !== step.item_id) return;
+  keepSelected(null);
+}
+
+// The step of an item on the card: its step in the queue, Ready next or Snoozed, in that order.
+function stepOfItem(itemId, lists) {
+  for (const [group, steps] of [["next", lists.queue], ["ready", lists.ready], ["snoozed", lists.snoozed]]) {
+    const step = steps.find((one) => one.item_id === itemId && !one.left);
+    if (step) return { step, group };
+  }
+  return null;
+}
+
+// The card: the picked item's step, or its open row when it has no step for the user; with nothing picked, the
+// queue's first step, as Next up shows it without the sidebar.
+function renderSelected(state, lists) {
+  let itemId = selectedItem();
+  const items = new Map(state.items.map((item) => [item.id, item]));
+  const found = itemId !== null ? stepOfItem(itemId, lists) : null;
+  if (itemId !== null && !found && !items.has(itemId)) { keepSelected(null); itemId = null; }
+  if (itemId === null) {
+    ui.shownItem = lists.queue[0] ? lists.queue[0].item_id : null;
+    renderNext(lists.queue[0], state);
+    return;
+  }
+  ui.shownItem = itemId;
+  if (found && found.group !== "snoozed") { renderNext(found.step, state); return; }
+  ui.next = null;
+  if (found) {
+    fill("next", h("article", { class: "card next-card", "data-step": found.step.id, "data-parts": true }, stepBody(found.step, state, "snoozed")));
+    return;
+  }
+  const item = items.get(itemId);
+  ui.expanded.add(`item:${itemId}`);
+  const handed = state.with_agents.find((step) => step.item_id === itemId);
+  fill("next", h("article", { class: "card next-card item-card", "data-item": itemId },
+    handed && handedNote(handed, state), itemRow(item, state, sessionMap(state), null)));
+}
+
+// On an item whose step the user handed to an agent: what they wrote, who has it, and Take back.
+function handedNote(step, state) {
+  const handoff = step.handoff;
+  const sessions = sessionMap(state);
+  const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
+  return h("div", { class: "handed-note" },
+    h("p", { class: "handed-ask", html: step.ask_html }),
+    h("p", { class: "handed-words" }, h("span", { class: "handed-label", text: `${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"} to ${to}, ${ago(handoff.created_at)}` }),
+      h("span", { class: "handed-text", text: handoff.text })),
+    iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent",
+      { class: "button small ghost", onclick: () => act(step, "return") }));
+}
+
+// One line per item, grouped by who moves next: the user's steps in queue order, then the steps the user handed to
+// an agent, then the work that waits on someone else, as the list of work groups it. Finished this week starts folded.
+function renderSidebar(state) {
+  const items = new Map(state.items.map((item) => [item.id, item]));
+  const sessions = sessionMap(state);
+  const shown = new Set();
+  const take = (itemId) => {
+    if (shown.has(itemId) || !items.has(itemId)) return false;
+    shown.add(itemId);
+    return true;
+  };
+  const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
+    .map((step) => sidebarRow(items.get(step.item_id), mark, linkWords(step.ask || ""), sessions));
+  const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
+  const groups = [
+    ["queue", "Your queue", stepRows(queue, "queue"), true],
+    ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
+    ["handed", "You handed these", stepRows(state.with_agents, "handed"), true],
+    ...BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => [ball, label.replace(/^Waiting for /, "Waits for "),
+      state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
+        .map((item) => sidebarRow(item, ball, item.agent_summary || item.summary, sessions)), !BALLS_COLLAPSED.has(ball)]),
+    ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false],
+  ];
+  const head = h("div", { class: "sidebar-head" },
+    h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
+      title: "Show the first step in your queue, as Next up does", onclick: () => selectItem(null) },
+    icon("arrow"), h("span", { text: "Next up" })));
+  fill("sidebar", head, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) =>
+    disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
+      h("ul", { class: "sidebar-list" }, rows), open)));
+}
+
+// An item's line: its mark, title and one line of what it asks or where it stands. The shown item also lists its
+// sessions, each opening its conversation.
+function sidebarRow(item, mark, sub, sessions) {
+  const selected = ui.shownItem === item.id;
+  const linked = itemSessions(item).map((id) => sessions.get(id) || { session_id: id });
+  const working = linked.some((session) => session.working_now);
+  const raised = raisedPriority(item) ? ` ${item.priority}` : "";
+  const line = sub && sub !== item.title ? sub : "";
+  return h("li", { "data-item": item.id, class: `${selected ? "sel" : ""}${raised}` },
+    h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
+      title: [item.title, line].filter(Boolean).join("\n"), onclick: () => selectItem(item.id) },
+    h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
+    h("span", { class: "sidebar-title", text: item.title }),
+    line && h("span", { class: "sidebar-sub", text: line })),
+    selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
+      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button",
+        title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id) },
+      stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
+      h("span", { text: sessionLabel(session, "") }))))));
+}
+
+// The session view: the conversation of one session in place of the card, with its own message box. It reads the
+// session's transcript every few seconds while it shows.
+const sessionView = { id: null, log: null, error: "", timer: null, printed: "", open: new Set() };
+
+function sessionViewButton(session, props, ...children) {
+  return h("button", {
+    ...props, type: "button", title: `Show ${sessionLabel(session, session.cwd)}'s conversation here`,
+    onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id); },
+  }, ...children);
+}
+
+function viewedSession() {
+  const sessions = ui.state ? sessionMap(ui.state) : new Map();
+  return sessions.get(sessionView.id) || { session_id: sessionView.id };
+}
+
+function sessionItem(sessionId) {
+  return ui.state ? ui.state.items.find((item) => itemSessions(item).includes(sessionId)) || null : null;
+}
+
+function openSessionView(sessionId) {
+  clearTimeout(sessionView.timer);
+  Object.assign(sessionView, { id: sessionId, log: null, error: "", printed: "", open: new Set() });
+  document.body.classList.add("viewing-session");
+  const item = sessionItem(sessionId);
+  if (item && ui.shownItem !== item.id) keepSelected(item.id);
+  drawSessionView();
+  render(false);
+  window.scrollTo({ top: 0 });
+  loadSessionLog();
+}
+
+function closeSessionView(redraw) {
+  if (!sessionView.id) return;
+  clearTimeout(sessionView.timer);
+  sessionView.id = null;
+  document.body.classList.remove("viewing-session");
+  fill("session-view");
+  if (redraw) render(false);
+}
+
+function drawSessionView() {
+  const session = viewedSession();
+  const item = sessionItem(session.session_id);
+  const iterm = itermAnchor(session, { class: "button small ghost" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" }));
+  fill("session-view", h("article", { class: "card session-card" },
+    h("header", { class: "session-head" },
+      h("button", { class: "button small ghost", type: "button", title: "Back to the step", onclick: () => closeSessionView(true) }, icon("back"),
+        h("span", { class: "label", text: item ? item.title : "Back" })),
+      h("div", { class: "session-name", id: "session-name" }),
+      iterm),
+    h("div", { class: "session-log", id: "session-log", "aria-live": "off" }),
+    h("div", { class: "session-composer", id: "session-composer" })));
+  drawSessionHead();
+  drawSessionLog(true);
+  drawSessionComposer();
+}
+
+const sessionKey = () => `msg:view:${sessionView.id}`;
+
+// The message box under the conversation. It is drawn again only when its words changed outside it, as after Send.
+function drawSessionComposer() {
+  const el = document.getElementById("session-composer");
+  if (!el) return;
+  const session = viewedSession();
+  const item = sessionItem(session.session_id);
+  const made = composer(sessionKey(), {
+    session: { session_id: session.session_id, name: session.name || "", state: session.state || "stopped", alive: Boolean(session.alive), working_now: Boolean(session.working_now), provider: session.provider },
+    context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false,
+  });
+  const [box, receipt] = Array.isArray(made) ? made : [made, null];
+  el.replaceChildren(box, receipt || h("span", { class: "receipt-slot" }));
+}
+
+// The session's name and one line of where it stands: what it does now, what it waits on, and when it last wrote.
+function drawSessionHead() {
+  const el = document.getElementById("session-name");
+  if (!el) return;
+  const session = viewedSession();
+  const state = session.state ? sessionState(session) : "stopped";
+  const last = sessionView.log && sessionView.log.parts.at(-1);
+  const doing = session.waits_on_dialog ? `at a dialog in its terminal: ${session.needs || "it waits for an answer"}`
+    : state === "idle" && (session.busy_with || []).length ? `idle, waits on ${session.busy_with.join(", ")}`
+    : AGENT_DOING[state] || state;
+  const lastWords = last && last.at ? `last activity ${ago(last.at)}` : "";
+  el.replaceChildren(stateDot(state, doing), h("strong", { text: sessionLabel(session, "") }),
+    h("span", { class: "session-meta", title: last && last.at ? new Date(last.at).toLocaleString() : null,
+      text: [capitalize(doing), lastWords, session.account && `${session.account} account`, repoOf(session.cwd || "")].filter(Boolean).join(" · ") }));
+}
+
+async function loadSessionLog() {
+  clearTimeout(sessionView.timer);
+  const id = sessionView.id;
+  if (!id) return;
+  const session = viewedSession();
+  if (session.provider !== "codex") {
+    try {
+      const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
+      if (sessionView.id !== id) return;
+      sessionView.log = log;
+      sessionView.error = "";
+    } catch (error) {
+      if (sessionView.id !== id) return;
+      console.error("a session's conversation did not load", error);
+      sessionView.error = error.message;
+    }
+    drawSessionHead();
+    drawSessionLog(false);
+  }
+  const wait = session.working_now ? SESSION_LOG_MS : SESSION_LOG_IDLE_MS;
+  sessionView.timer = setTimeout(function again() {
+    if (document.hidden) sessionView.timer = setTimeout(again, wait);
+    else loadSessionLog();
+  }, wait);
+}
+
+const atPageEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+
+// The conversation, oldest first: the user's and agents' messages, the session's words, and its tool calls folded
+// into one line per run of calls. A redraw keeps the calls the reader opened open. A reader at the end stays at the
+// end; one reading higher up stays there, and "New activity" takes them down.
+function drawSessionLog(first) {
+  const el = document.getElementById("session-log");
+  if (!el) return;
+  const session = viewedSession();
+  const log = sessionView.log;
+  const chats = (ui.state ? ui.state.side_chats || [] : []).filter((chat) => chat.session_id === session.session_id);
+  const printed = JSON.stringify([log && log.total, log && log.parts.length, log && log.parts.at(-1), chats, session.working_now, sessionView.error]);
+  if (!first && printed === sessionView.printed) return;
+  const grew = Boolean(sessionView.printed) && printed !== sessionView.printed;
+  sessionView.printed = printed;
+  const atEnd = atPageEnd();
+  const nodes = [];
+  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. iTerm2 above opens it." }));
+  else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
+  else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
+  else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Nothing in this session yet." }));
+  else {
+    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Its last ${log.parts.length} messages and tool calls; iTerm2 above has the rest.` }));
+    let calls = [];
+    const flush = () => { if (calls.length) nodes.push(callRun(calls)); calls = []; };
+    for (const part of log.parts) {
+      if (part.kind === "call") { calls.push(part); continue; }
+      flush();
+      if (part.kind === "instruction") {
+        const you = !part.author || part.author === "You" || part.author === "user";
+        nodes.push(h("div", { class: `log-instruction${you ? "" : " other"}` },
+          h("span", { class: "log-who", title: part.at ? new Date(part.at).toLocaleString() : null, text: `${you ? "You" : part.author}${part.at ? `, ${clock(part.at)}` : ""}` }),
+          h("div", { class: "log-text", text: clip(part.text, 4000) })));
+      } else {
+        nodes.push(h("div", { class: "log-says prose", html: part.html || "" }));
+        if (part.at) nodes.push(h("p", { class: "log-time", title: new Date(part.at).toLocaleString(), text: clock(part.at) }));
+      }
+    }
+    flush();
+  }
+  for (const chat of chats) {
+    nodes.push(h("div", { class: "log-aside" },
+      h("span", { class: "log-who", text: "Asked aside: a copy of the session answered; the session did not see it" }),
+      h("p", { class: "log-question", text: chat.question }),
+      chat.state === "asking" ? h("p", { class: "note", text: "A copy is reading…" })
+        : chat.state === "failed" ? h("p", { class: "note fail-text", text: `No answer: ${chat.error}` })
+          : h("div", { class: "prose", html: chat.answer_html || "" })));
+  }
+  if (session.working_now) {
+    const last = log && log.parts.at(-1);
+    const now = last && last.kind === "call" ? `: ${last.tool_name} ${clip(callTitle(last), 80)}`.trimEnd() : "";
+    nodes.push(h("p", { class: "log-working" }, stateDot("working", "Working"), `Working${now}`));
+  }
+  el.replaceChildren(...nodes);
+  if (first || atEnd) { window.scrollTo({ top: document.documentElement.scrollHeight }); showNewActivity(false); }
+  else if (grew) showNewActivity(true);
+}
+
+function showNewActivity(show) {
+  const card = document.querySelector(".session-card");
+  if (!card) return;
+  let button = card.querySelector(".new-activity");
+  if (!show) { if (button) button.remove(); return; }
+  if (button) return;
+  button = h("button", { class: "button small accent new-activity", type: "button", title: "Go to the end of the conversation",
+    onclick: () => { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" }); button.remove(); } }, icon("arrow"), "New activity");
+  card.append(button);
+}
+
+window.addEventListener("scroll", () => { if (sessionView.id && atPageEnd()) showNewActivity(false); }, { passive: true });
+
+// What a tool call did, as a counted noun: "6 reads · 2 edits · 1 command".
+const CALL_KINDS = {
+  Read: ["read", "reads"], Edit: ["edit", "edits"], MultiEdit: ["edit", "edits"], Write: ["edit", "edits"], NotebookEdit: ["edit", "edits"],
+  Bash: ["command", "commands"], Grep: ["search", "searches"], Glob: ["search", "searches"], WebSearch: ["web search", "web searches"],
+  WebFetch: ["page read", "pages read"], Agent: ["subagent", "subagents"], Task: ["subagent", "subagents"],
+};
+
+// A call's line: its title, or the first line of its input (a command run without a description).
+const callTitle = (call) => call.title || (call.text || "").split("\n", 1)[0];
+
+// A tool call's key, so a redraw keeps the reader's open calls open.
+const callKey = (call) => `${call.at || ""}|${call.tool_name}|${call.title || ""}`;
+
+function keptOpen(key, el) {
+  el.open = sessionView.open.has(key);
+  el.addEventListener("toggle", () => { if (el.open) sessionView.open.add(key); else sessionView.open.delete(key); });
+  return el;
+}
+
+// A run of tool calls as one folded line counting what they did, each call inside with its input and result. A
+// failed call shows in the line.
+function callRun(calls) {
+  const counts = new Map();
+  for (const call of calls) {
+    const [one, many] = CALL_KINDS[call.tool_name] || [call.tool_name, call.tool_name];
+    const seen = counts.get(one) || { many, count: 0 };
+    seen.count += 1;
+    counts.set(one, seen);
+  }
+  const words = [...counts].map(([one, { many, count }]) => plural(count, one, many)).join(" · ");
+  const failed = calls.filter((call) => call.error).length;
+  return keptOpen(`run|${callKey(calls[0])}`, h("details", { class: `log-calls${failed ? " failed" : ""}` },
+    h("summary", {}, h("span", { class: "log-calls-names", text: words }),
+      failed > 0 && h("span", { class: "fail-text", text: `${failed} failed` })),
+    calls.map((call) => keptOpen(callKey(call), h("details", { class: `log-call${call.error ? " failed" : ""}` },
+      h("summary", {}, h("span", { class: "log-tool", text: call.tool_name }), h("span", { class: "log-call-title", text: callTitle(call) })),
+      call.text && h("pre", { class: "log-in", text: call.text }),
+      call.result && h("pre", { class: "log-out", text: call.result }))))));
+}
+
+// The session view follows the state: its head, its "Working" line, and the message box once Send took its words.
+document.addEventListener("cockpit:redraw", () => {
+  if (!SIDEBAR || !sessionView.id) return;
+  drawSessionHead();
+  drawSessionLog(false);
+  const area = document.querySelector(`#session-composer textarea[data-key="${CSS.escape(sessionKey())}"]`);
+  const slot = document.querySelector("#session-composer > :last-child");
+  if (!area || area.value !== (ui.drafts.get(sessionKey()) || "")) { drawSessionComposer(); return; }
+  const receipt = keyReceipt(sessionKey(), ui.state);
+  if (slot && slot !== area.closest(".composer")) slot.replaceWith(receipt || h("span", { class: "receipt-slot" }));
+});

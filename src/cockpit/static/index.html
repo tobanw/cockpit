@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/keyboard.css">
   <link rel="stylesheet" href="/static/prompt-editor.css">
   <link rel="stylesheet" href="/static/page-comments.css">
+  <link rel="stylesheet" href="/static/sidebar.css">
   <script src="/static/icons.js"></script>
   <script src="/static/views.js"></script>
   <script src="/static/keyboard.js" defer></script>
@@ -28,6 +29,7 @@
   <script src="/static/presence.js" defer></script>
   <script src="/static/shell.js" defer></script>
   <script src="/static/page-comments.js" defer></script>
+  <script src="/static/sidebar.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -64,10 +66,12 @@
   </header>
   <div id="banner" class="banner-area"></div>
   <main class="layout">
+    <nav id="sidebar" class="sidebar" aria-label="Your items"></nav>
     <div class="primary">
       <section id="overview" aria-label="Open items by who has the next move"></section>
       <section id="blocked" aria-label="Blocked tool calls and sessions at a dialog"></section>
       <section id="next" aria-label="Next up"></section>
+      <section id="session-view" aria-label="Session"></section>
       <section id="queue" aria-label="Queue"></section>
       <section id="work" aria-label="Work and sessions" tabindex="-1"></section>
     </div>

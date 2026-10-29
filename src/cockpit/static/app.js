@@ -5,6 +5,8 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
+// The page with the list of items at its left (VIEW-26), served at /next while the user tries it (sidebar.js).
+const SIDEBAR = document.body.dataset.layout === "sidebar";
 // One try of an image upload may take this long on a slow connection before it is sent again.
 const UPLOAD_TRY_MS = 120e3;
 const RERENDER_MS = 60000;
@@ -862,6 +864,7 @@ function act(step, action, body = {}) {
   // goes once Cockpit answered the press before it; an undo has nothing left to undo when that one did not
   // go through. A second press of the same kind while the first is on its way does nothing.
   const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
+  if (!undoing) followQueue(step);
   const before = ui.inFlight.get(step.id);
   if (before && before.undoing === undoing) return Promise.resolve(false);
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
@@ -1056,6 +1059,7 @@ function unfinished(state, before) {
 function finishItem(step, how, answer, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
   if (ui.busy.has(key)) return Promise.resolve(false);
+  followQueue(step);
   const title = step.item.title;
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
@@ -1809,6 +1813,7 @@ function handOffDraft(key, step, where, label) {
 // `undo` (or null) puts back what else changed, and returns false when the words stay in the refusal's notice
 // (`putBack`).
 function handOffStep(step, text, where, label, fromRect, words, undo) {
+  followQueue(step);
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
@@ -1945,6 +1950,7 @@ function releaseHandOff(handing, mark) {
 // Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
 // with a message of its own; the step leaves for You handed these at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
+  followQueue(step);
   const now = new Date().toISOString();
   const handoff = {
     session_id: step.target.session_id, new_cwd: null, text: handoffText, author: "cockpit",
@@ -2668,7 +2674,7 @@ function stepSession(step, state) {
   const mark = sessionMark(session);
   const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
   if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: card.join("\n") }, mark);
-  opens.title = [...card, `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
+  opens.title = [...card, SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
   return opens;
 }
 
@@ -2678,8 +2684,14 @@ function stepSession(step, state) {
 // shows the session in the user's tmux, in the window it opened for that session before or a new one, and a
 // stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there, and so does a
 // session Cockpit took off `claude agents` (removals.py): a message resumes it. The click's toast says the two
-// confirmations still to come, and its tooltip holds the command.
+// confirmations still to come, and its tooltip holds the command. On the page with the list of items (VIEW-26) the
+// key shows the session's conversation in the page instead; that view keeps the iTerm2 link.
 function itermLink(session, props, ...children) {
+  if (SIDEBAR && session.session_id) return sessionViewButton(session, props, ...children);
+  return itermAnchor(session, props, ...children);
+}
+
+function itermAnchor(session, props, ...children) {
   if (session.provider === "codex" || session.removed_at) return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
@@ -6873,6 +6885,7 @@ function renderPinned(state) {
 // with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
 // the sessions on no item, with nothing left out for showing above.
 function renderWork(state) {
+  if (SIDEBAR) { fill("work"); return; }
   const sessions = sessionMap(state);
   if (ui.find) { renderFoundWork(state, sessions); return; }
   const sort = storedChoice("cockpit:work-sort", WORK_SORTS, "recent");
@@ -8791,6 +8804,7 @@ function restoreFocus(focus) {
 
 // Each entry: the page sections one renderer fills.
 const SECTIONS = [
+  ...(SIDEBAR ? [[["sidebar"], renderSidebar]] : []),
   [["pinned"], renderPinned],
   [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
@@ -8808,6 +8822,7 @@ function renderSteps(state) {
   const snoozed = withLeft(state.snoozed, "snoozed");
   seeWords([...queue, ...ready, ...snoozed], queue.length && !queue[0].left ? queue[0].id : null);
   holdSteps({ queue, ready, snoozed });
+  if (SIDEBAR) { renderSelected(state, { queue, ready, snoozed }); fill("queue"); return; }
   renderNext(queue[0], state);
   renderQueue(queue.slice(1), ready, snoozed, state);
 }

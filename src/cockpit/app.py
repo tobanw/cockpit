@@ -987,15 +987,18 @@ def create_app(
 
     # Page
 
-    @app.get("/")
-    def index() -> HTMLResponse:
+    def cockpit_page(layout: str) -> HTMLResponse:
         # CodeMirror creates its own styles. A fresh style-only nonce permits
         # those without allowing inline scripts or arbitrary inline styles.
         nonce = secrets.token_urlsafe(24)
         page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "index.html").read_text())
-        page = page.replace("__COCKPIT_STYLE_NONCE__", nonce)
+        page = page.replace("__COCKPIT_STYLE_NONCE__", nonce).replace("<body>", f'<body data-layout="{layout}">', 1)
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
+
+    @app.get("/")
+    def index() -> HTMLResponse:
+        return cockpit_page("classic")
 
     # The spec, the list of skills, each skill and the writing examples share one page; its script reads
     # which from the path.
@@ -1018,12 +1021,11 @@ def create_app(
     def pages_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
 
-    # The redesign's preview (SPEC VIEW-25): one sidebar of all open work, the selected item as its step or as one of
-    # its sessions. It acts through the same API as the main page, which stays as it is until the user moves to it.
+    # The Cockpit page with the list of items at its left (SPEC VIEW-26), while the user tries it: the same page and
+    # script as "/", with the sidebar in place of the status lights, the queue and the list of work.
     @app.get("/next")
     def next_page() -> HTMLResponse:
-        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "next.html").read_text())
-        return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
+        return cockpit_page("sidebar")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
