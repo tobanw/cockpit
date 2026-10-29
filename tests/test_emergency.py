@@ -86,6 +86,27 @@ def test_the_next_message_resumes_the_session_on_another_account(world: World, f
     assert Path(f"{fake_claude}.env").read_text().split()[0] == "default"
 
 
+def test_the_main_page_lists_the_session_once_it_has_a_message(world: World, fake_claude: Path) -> None:
+    assert world.client.get("/api/state").json()["emergency"] is None
+    world.client.post("/api/emergency/send", json={"text": "slow", "account": "work"}, headers=world.user())
+    listed = world.client.get("/api/state").json()["emergency"]
+    assert listed["text"] == "slow" and listed["account"] == "work" and listed["running"]
+    world.client.post("/api/emergency/stop", headers=world.user())
+    wait_until_answered(world)
+    assert not world.client.get("/api/state").json()["emergency"]["running"]
+
+
+def test_an_unreadable_session_leaves_the_main_page_working(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> None:
+        raise PermissionError("emergency.json")
+
+    monkeypatch.setattr(emergency, "summary", broken)
+    state = world.client.get("/api/state")
+    assert state.status_code == 200 and state.json()["emergency"] is None
+
+
 def test_a_running_turn_refuses_another_message_until_stopped(world: World, fake_claude: Path) -> None:
     world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal"}, headers=world.user())
     view = world.client.get("/api/emergency", headers=world.user()).json()
@@ -123,11 +144,15 @@ def test_the_session_resumes_from_a_transcript_only_the_work_account_holds(world
     assert f"--resume {session_id}" in Path(f"{fake_claude}.args").read_text()
 
 
-def test_a_damaged_state_file_is_set_aside_and_the_page_keeps_working(world: World, fake_claude: Path) -> None:
-    emergency.STATE_PATH.write_text("{")
+@pytest.mark.parametrize("damaged", ["{", '{"session_id": null, "turns": [{}]}'])
+def test_a_damaged_state_file_is_set_aside_and_the_page_keeps_working(
+    world: World, fake_claude: Path, damaged: str
+) -> None:
+    emergency.STATE_PATH.write_text(damaged)
+    assert world.client.get("/api/state").json()["emergency"] is None
     view = world.client.get("/api/emergency", headers=world.user())
     assert view.status_code == 200 and view.json()["turns"] == []
-    assert [path.read_text() for path in emergency.STATE_PATH.parent.glob("emergency.broken-*.json")] == ["{"]
+    assert [path.read_text() for path in emergency.STATE_PATH.parent.glob("emergency.broken-*.json")] == [damaged]
     sent = world.client.post("/api/emergency/send", json={"text": "help", "account": "personal"}, headers=world.user())
     assert sent.status_code == 200
 

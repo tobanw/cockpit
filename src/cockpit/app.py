@@ -1138,6 +1138,12 @@ def create_app(
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
         result["side_chats"] = sidechat.recent(conn, now)
+        try:
+            result["emergency"] = emergency.summary()
+        except Exception:
+            # The main page keeps working without the emergency session's row.
+            log.exception("emergency session: could not read it for the main page")
+            result["emergency"] = None
         result["version"] = version
         return result
 
@@ -1168,7 +1174,7 @@ def create_app(
     def item_history(item_id: int, conn: Conn) -> dict[str, Any]:
         store.get_item(conn, item_id)
         working = {session.session_id for session in session_cache.get() if session.working_now}
-        return history.item_history(conn, item_id, datetime.now(UTC), working, True)
+        return history.item_history(conn, item_id, datetime.now(UTC), working)
 
     # The user's Add: a to-do that becomes an item for the sweeper to pick up.
     @app.post("/api/items/add", dependencies=[Depends(user_only)])

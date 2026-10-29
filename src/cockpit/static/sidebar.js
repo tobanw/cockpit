@@ -210,14 +210,28 @@ function renderSidebar(state) {
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
       title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
       onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
+  const emergency = ["emergency", "Emergency session", state.emergency ? [emergencyRow(state.emergency)] : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", head, h("div", { class: "sidebar-groups" }, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+  fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
   })));
+}
+
+// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, and a link
+// to its own page, where it goes on working when this page does not. Feedback on step 782 (29 Oct): "I created one
+// but can't clearly see it in the list on the left here".
+function emergencyRow(session) {
+  const sub = session.running ? `Claude is answering, on the ${session.account} account`
+    : `${capitalize(session.account)} account, ${ago(session.at)}`;
+  return h("li", {},
+    // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
+    h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
+      h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
+      h("span", { class: "sidebar-title", text: session.text })));
 }
 
 // An item's line: its mark and its title only, which keeps the list clean (feedback 355). The shown item also lists

@@ -4,6 +4,7 @@
 // - with the main page's script failing to load, the menu still opens and the option still leads there;
 // - the page lists both accounts, sends a message on the one picked, and shows Claude's reply, its call and the
 //   refused call; the account picked stays picked after a reload;
+// - the list at the left of the Cockpit page then shows the session, and its row opens /emergency;
 // - at 1440 px light and 390 px dark there is no sideways scroll, and there are no page errors.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -125,6 +126,34 @@ async function main() {
       await page.isChecked("#accounts input[value='work']"), "personal is picked");
     check("no sideways scroll at 1440 px",
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
+    await context.close();
+
+    // The main page's list at the left, once the session has a message.
+    ({ context, page } = await open({ viewport: { width: 1440, height: 900 } }));
+    await page.goto(`${info.origin}/`);
+    const row = page.locator("#sidebar .sidebar-group.emergency a.side-row[href='/emergency']");
+    await row.waitFor({ timeout: 15000 }).catch(() => {});
+    check("the list at the left shows the emergency session", await row.isVisible(), "no row");
+    // The row shows only its name, as every row in the list does (feedback 355); its account is in its title.
+    const rowText = await row.innerText().catch(() => "");
+    const rowTitle = (await row.getAttribute("title").catch(() => "")) || "";
+    check("its row shows the last message, and its title names its account",
+      rowText.includes("The Cockpit page shows nothing") && rowTitle.includes("Work account"), `${rowText} | ${rowTitle}`);
+    const rowGround = await row.evaluate((node) => getComputedStyle(node).backgroundColor);
+    const head = await page.$eval("#sidebar .sidebar-group.emergency > summary", (node) => getComputedStyle(node).color);
+    const [failColor, failGround] = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      probe.style.color = "var(--fail)";
+      probe.style.backgroundColor = "var(--fail-bg)";
+      const found = [getComputedStyle(probe).color, getComputedStyle(probe).backgroundColor];
+      probe.remove();
+      return found;
+    });
+    check("the emergency group stands out in red", head === failColor && rowGround === failGround, `${head} on ${rowGround}`);
+    if (shots) await page.screenshot({ path: path.join(shots, "sidebar-1440-light.png") });
+    await row.click();
+    await page.waitForURL(`${info.origin}/emergency`);
+    check("the row opens the emergency page", page.url().endsWith("/emergency"), page.url());
     await context.close();
 
     // Dark at 390 px.
