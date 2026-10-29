@@ -403,10 +403,27 @@ const NOT_PUT_BACK = "The box now writes to another session, so your words stay 
 function putBack(key, sent, choice, picks) {
   const since = ui.choices.get(key);
   if (choice && since && since !== choice) return false;
-  if (picks && !ui.starts.has(key)) ui.starts.set(key, picks);
+  if (picks && !ui.starts.has(key)) {
+    ui.starts.set(key, picks);
+    // An open box, such as Add, is not drawn again by render: its line shows the picks Send now uses.
+    drawStartLines();
+  }
   restoreDraft(key, sent);
   restoreChoice(key, choice);
   return true;
+}
+
+// Every start line draws again from ui.starts, its focused control keeping focus.
+function drawStartLines() {
+  for (const holder of document.querySelectorAll(".start-options")) {
+    // Copies made for previews and closing animations have no draw.
+    if (typeof holder.draw !== "function") continue;
+    const focused = holder.contains(document.activeElement) ? document.activeElement : null;
+    const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+    holder.draw();
+    // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one.
+    if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary")).focus();
+  }
 }
 
 function saveSent() {
@@ -9502,15 +9519,7 @@ window.addEventListener("storage", (event) => {
   // shows what Send would start; focus stays on the same control.
   if (event.key === STARTS_KEY) {
     ui.starts = new Map(readStored(STARTS_KEY, []));
-    for (const holder of document.querySelectorAll(".start-options")) {
-      // Copies made for previews and closing animations have no draw.
-      if (typeof holder.draw !== "function") continue;
-      const focused = holder.contains(document.activeElement) ? document.activeElement : null;
-      const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
-      holder.draw();
-      // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one.
-      if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary")).focus();
-    }
+    drawStartLines();
     if (ui.state) safeRender();
     return;
   }

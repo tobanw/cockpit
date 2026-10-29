@@ -250,6 +250,15 @@ async function main() {
       (await shown.innerText()).trim() === "Claude Sonnet 5.5, low effort" && sends.model === "claude-sonnet-5-5" && sends.focused,
       `${await shown.innerText()} / ${JSON.stringify(sends)}`);
     await sender.evaluate(() => { ui.starts.delete("add:new"); saveDrafts(); });
+    await idle.waitForFunction(() => !ui.starts.has("add:new"));
+
+    // A refusal this page receives while Add is open puts the refused picks back, and the open Add box shows them.
+    const restored = await idle.evaluate(() => {
+      putBack("add:new", "Refused words", null, { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null });
+      return document.querySelector("#add-box .start-summary")?.textContent.trim();
+    });
+    check("a refusal received while Add is open shows the picks put back", restored === "Codex GPT-6.1 Terra, xhigh effort", restored);
+    await idle.evaluate(() => { ui.starts.delete("add:new"); saveDrafts(); });
     await idle.close();
     await sender.close();
 
