@@ -45,6 +45,8 @@
   const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
+    // An item can have a line in the sidebar and a row in a search's matches below the card.
+    if (node.closest("#sidebar")) return `sidebar:${node.dataset.item}`;
     for (const attr of ["data-step", "data-item", "data-session", "data-block", "data-page", "id", "href"]) {
       if (node.hasAttribute(attr)) return `${attr}:${node.getAttribute(attr)}`;
     }
@@ -52,7 +54,7 @@
   };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
-      "#next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
+      "#sidebar .sidebar-list > li[data-item], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
     )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
     return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
@@ -563,7 +565,8 @@
     if (replacement && (replacement !== selectedNode || !replacement.classList.contains("keyboard-current"))) {
       // Keep focus on the redrawn row without scrolling to it: the user may have scrolled away since.
       highlight(replacement, false);
-      if (!dialog.open && document.activeElement === document.body) replacement.focus({ preventScroll: true });
+      // After the redraw has put the focus back on the control it was on, if it can (app.js restoreFocus).
+      queueMicrotask(() => { if (!dialog.open && document.activeElement === document.body) replacement.focus({ preventScroll: true }); });
     }
     // Motion can temporarily detach rows between render phases. Keep the logical
     // identity until a replacement appears or the user changes their selection.

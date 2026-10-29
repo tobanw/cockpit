@@ -5,6 +5,8 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
+// The page with the list of items at its left (VIEW-26), served at /next while the user tries it (sidebar.js).
+const SIDEBAR = document.body.dataset.layout === "sidebar";
 // One try of an image upload may take this long on a slow connection before it is sent again.
 const UPLOAD_TRY_MS = 120e3;
 const RERENDER_MS = 60000;
@@ -862,6 +864,7 @@ function act(step, action, body = {}) {
   // goes once Cockpit answered the press before it; an undo has nothing left to undo when that one did not
   // go through. A second press of the same kind while the first is on its way does nothing.
   const undoing = action === "reopen" || action === "return" || (action === "snooze" && body.until === null);
+  if (!undoing) followQueue(step);
   const before = ui.inFlight.get(step.id);
   if (before && before.undoing === undoing) return Promise.resolve(false);
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
@@ -1056,6 +1059,7 @@ function unfinished(state, before) {
 function finishItem(step, how, answer, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
   if (ui.busy.has(key)) return Promise.resolve(false);
+  followQueue(step);
   const title = step.item.title;
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
@@ -1809,6 +1813,7 @@ function handOffDraft(key, step, where, label) {
 // `undo` (or null) puts back what else changed, and returns false when the words stay in the refusal's notice
 // (`putBack`).
 function handOffStep(step, text, where, label, fromRect, words, undo) {
+  followQueue(step);
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
@@ -1945,6 +1950,7 @@ function releaseHandOff(handing, mark) {
 // Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
 // with a message of its own; the step leaves for You handed these at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
+  followQueue(step);
   const now = new Date().toISOString();
   const handoff = {
     session_id: step.target.session_id, new_cwd: null, text: handoffText, author: "cockpit",
@@ -2660,7 +2666,8 @@ const SESSION_MEANING = "A session is one Claude Code or Codex conversation doin
 // (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
 // session no longer on this machine has neither, so the bar leaves the key out.
 function stepSession(step, state) {
-  if (!step.target || !step.target.id) return null;
+  // The page with the list of items shows the conversation in the page, which needs only the session's id.
+  if (!step.target || !(step.target.id || (SIDEBAR && step.target.session_id))) return null;
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
   const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
@@ -2668,7 +2675,7 @@ function stepSession(step, state) {
   const mark = sessionMark(session);
   const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
   if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: card.join("\n") }, mark);
-  opens.title = [...card, `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
+  opens.title = [...card, SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
   return opens;
 }
 
@@ -2678,8 +2685,14 @@ function stepSession(step, state) {
 // shows the session in the user's tmux, in the window it opened for that session before or a new one, and a
 // stopped session resumes. A touch screen has no iTerm2, so the page leaves the link out there, and so does a
 // session Cockpit took off `claude agents` (removals.py): a message resumes it. The click's toast says the two
-// confirmations still to come, and its tooltip holds the command.
+// confirmations still to come, and its tooltip holds the command. On the page with the list of items (VIEW-26) the
+// key shows the session's conversation in the page instead; that view keeps the iTerm2 link.
 function itermLink(session, props, ...children) {
+  if (SIDEBAR && session.session_id) return sessionViewButton(session, props, ...children);
+  return itermAnchor(session, props, ...children);
+}
+
+function itermAnchor(session, props, ...children) {
   if (session.provider === "codex" || session.removed_at) return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
@@ -3365,7 +3378,8 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkedTitle(step) : null);
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
   const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
-  const ask = isNext && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
+  // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
+  const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
@@ -6890,6 +6904,14 @@ function renderPinned(state) {
 // with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
 // the sessions on no item, with nothing left out for showing above.
 function renderWork(state) {
+  // On the page with the list of items, the list lives in the sidebar; below the card stay a search's matches, the
+  // new session's composer and the steps closed in the last day.
+  if (SIDEBAR && !ui.find) {
+    const newKey = "msg:new-session";
+    fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
+      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false })), keyReceipt(newKey, state), closedSteps(state));
+    return;
+  }
   const sessions = sessionMap(state);
   if (ui.find) { renderFoundWork(state, sessions); return; }
   const sort = storedChoice("cockpit:work-sort", WORK_SORTS, "recent");
@@ -8811,6 +8833,8 @@ const SECTIONS = [
   [["pinned"], renderPinned],
   [["blocked"], renderBlocked],
   [["next", "queue"], renderSteps],
+  // After the steps, which set the queue's order and the item the card shows.
+  ...(SIDEBAR ? [[["sidebar"], renderSidebar]] : []),
   [["work"], renderWork],
   [["goals"], renderGoals],
   [["patterns"], renderPatterns],
@@ -8825,6 +8849,7 @@ function renderSteps(state) {
   const snoozed = withLeft(state.snoozed, "snoozed");
   seeWords([...queue, ...ready, ...snoozed], queue.length && !queue[0].left ? queue[0].id : null);
   holdSteps({ queue, ready, snoozed });
+  if (SIDEBAR) { renderSelected(state, { queue, ready, snoozed }); fill("queue"); return; }
   renderNext(queue[0], state);
   renderQueue(queue.slice(1), ready, snoozed, state);
 }
@@ -9417,6 +9442,7 @@ async function openKeyboardItem(itemId) {
 // Work that waits for the user shows as its steps, not as a row (VIEW-18). This shows the item's first step: Next
 // up, or its row in the queue, Ready next or Snoozed, opened. Null when the item has no step there.
 function openItemStep(itemId) {
+  if (SIDEBAR) return showInSidebar(itemId);
   if (!ui.state) return null;
   const state = drawn(ui.state);
   // Opening a step from search or the pinned list holds its place (NEXT-16).
@@ -9444,6 +9470,11 @@ window.openItemStep = openItemStep;
 // item's row in the list of work, or in the session's own row when no open item lists it.
 async function openKeyboardSession(sessionId) {
   if (!ui.state) return;
+  if (SIDEBAR) {
+    openSessionView(sessionId, openedFrom(null, sessionId));
+    focusDraft(document.querySelector("#session-composer textarea"), { preventScroll: true });
+    return;
+  }
   revealSession(sessionId);
   const home = sessionHome(drawn(ui.state), sessionId);
   const key = `msg:side:${sessionId}`;
@@ -9472,6 +9503,13 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
+  // A line in the sidebar: its item's card takes the reply.
+  if (SIDEBAR && row.closest("#sidebar")) {
+    selectItem(Number(row.dataset.item));
+    const card = document.querySelector("#next .next-card");
+    if (card) keyboardReply(card);
+    return;
+  }
   if (row.dataset.item) {
     ui.expanded.add(`item:${row.dataset.item}`);
   } else if (row.dataset.step) {

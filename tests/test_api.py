@@ -2130,11 +2130,13 @@ def test_an_item_read_gives_the_user_s_messages_on_it(world: World) -> None:
     assert [(message["step_id"], message["text"]) for message in item["messages"]] == [(step["id"], "Rebase it")]
 
 
-def test_the_redesign_preview_is_its_own_page_on_the_live_api(world: World) -> None:
-    page = world.client.get("/next")
-    assert page.status_code == 200 and '<script src="/static/next.js?v=' in page.text
-    assert page.headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
-    assert 'style="' not in page.text  # the policy refuses inline styles
+def test_the_page_with_the_list_of_items_is_the_cockpit_page_with_the_sidebar_on(world: World) -> None:
+    # SPEC VIEW-26: /next is "/" with the sidebar's layout flag; "/" keeps the classic layout.
+    sidebar, classic = world.client.get("/next"), world.client.get("/")
+    assert sidebar.status_code == 200 and '<body data-layout="sidebar">' in sidebar.text
+    assert '<body data-layout="classic">' in classic.text
+    assert '<script src="/static/sidebar.js?v=' in sidebar.text and '<script src="/static/app.js?v=' in sidebar.text
+    assert "style-src 'self' 'nonce-" in sidebar.headers["content-security-policy"]
 
 
 def test_a_session_log_shows_its_words_as_html_to_the_user_only(world: World, monkeypatch, tmp_path) -> None:
