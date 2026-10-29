@@ -264,12 +264,14 @@ function renderWriting() {
   fill("banner");
   const good = examples.filter((example) => example.verdict === "good");
   const bad = examples.filter((example) => example.verdict === "bad");
+  if (!examples.length) {
+    fill("doc",
+      h("h1", { text: "Writing examples" }),
+      h("p", { class: "skill-lead", text: "Nothing marked yet. Press Feedback (F), pick a step or a page, and press Good writing or Hard to understand." }));
+    return;
+  }
   fill("doc",
     h("h1", { text: "Writing examples" }),
-    h("p", { class: "skill-lead", text: "Writing you marked, kept with the session that wrote it, so an agent can read how it "
-      + "was made before it writes: good writing to reproduce, and writing that was hard to understand to avoid. To mark "
-      + "more, press Feedback (F) on any page, pick a step, a message or a link to a shared page, and press Good writing "
-      + "or Hard to understand. A step's More menu has both too." }),
     h("h2", { class: "writing-part", text: `Good writing (${good.length})` }),
     good.length
       ? h("ol", { class: "writing-list" }, good.map(writingCard))

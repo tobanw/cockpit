@@ -2657,7 +2657,7 @@ function stepSession(step, state) {
   const mark = sessionMark(session);
   const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
   if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: `${label} · ${doingWords}` }, mark);
-  opens.title = [label, doingWords, "It prepared this step and gets your reply", SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
+  opens.title = `${label} · ${doingWords}`;
   return opens;
 }
 
@@ -3474,9 +3474,9 @@ function stepBody(step, state, group) {
     !step.left && step.permission && permissionBlock(step, target),
     !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
-    // one-press answers lead the action bar, so on Next up the bar that rides the screen's bottom
-    // carries them and never covers them. The step's keys (square, their words in the tooltips), its
-    // session's key last, end the answers' first row.
+    // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
+    // screen's bottom carries them and never covers them. The step's keys (square, their words in the
+    // tooltips), its session's key last, make the row under them.
     !step.left && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
       h("div", { class: "step-tail" },
@@ -3503,8 +3503,7 @@ function stepBody(step, state, group) {
 }
 
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
-// An answer longer than its key (240 px at most) ends in an ellipsis; its hover card and its label carry
-// the whole answer. A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
+// An answer shows its whole words, over two lines at most; its hover card and its label carry them too. A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
 // reply and completes the task, as Task done does.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
@@ -6490,7 +6489,7 @@ function sessionList(linked, item, step, state) {
 function taskFold(item, step, state) {
   const sessions = sessionMap(state);
   const key = `task:${step.id}`;
-  return h("div", { class: "details task-details" }, disclosure(key, "detail", "The task: where it stands, priority, pin, sessions",
+  return h("div", { class: "details task-details" }, disclosure(key, "detail", "Task details",
     h("div", { class: "task-body" },
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
@@ -7418,7 +7417,7 @@ function renderAddBox() {
         h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
         h("h2", { id: "add-title", text: "Add to your work" }),
         iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
-      h("p", { class: "add-kind" }, "It shows in Sessions, the list of work, and a session starts on it now. Only a note for the next sweep? ",
+      h("p", { class: "add-kind" }, "A session starts on it now. ",
         h("button", { class: "link-button", type: "button", onclick: addAsFeedback },
           "Leave feedback instead")),
       recent && h("div", { class: "add-recent" },
@@ -9447,7 +9446,7 @@ function openItemStep(itemId) {
 }
 window.openItemStep = openItemStep;
 
-// A session's own composer (VIEW-3), where sessionHome puts it: under The task on its item's step card, in its
+// A session's own composer (VIEW-3), where sessionHome puts it: under Task details on its item's step card, in its
 // item's row in the list of work, or in the session's own row when no open item lists it.
 async function openKeyboardSession(sessionId) {
   if (!ui.state) return;

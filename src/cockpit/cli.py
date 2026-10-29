@@ -496,7 +496,7 @@ def control_uses_text(report: dict[str, Any]) -> str:
         f"{'press':>6} {'hover':>6} {'days':>5}  page  control  [last label]",
     ]
     for c in report["controls"]:
-        lines.append(f"{c['press']:>6} {c['hover']:>6} {c['seen']:>5}  {c['page']}  {c['control']}  [{c['sample']}]")
+        lines.append(f"{c['press']:>6} {c['hover']:>6} {c['seen']:>5}  {c['page']}  {c['control']}")
     return "\n".join(lines)
 
 

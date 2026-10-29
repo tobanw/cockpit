@@ -632,7 +632,6 @@ class ControlUse(Body):
     control: Line
     kind: Literal["press", "hover", "seen"]
     count: int = Field(ge=1, le=10000)
-    sample: Line
 
 
 class ControlUsesIn(Body):

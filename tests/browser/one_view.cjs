@@ -183,7 +183,7 @@ async function main() {
       check(`${width} px: opening an item from elsewhere opens its row under Matters most`, opened.open, JSON.stringify(opened));
 
       // An item that waits for the user opens as its step: Next up's card, or its row in the queue or Ready next,
-      // opened, with The task folded into the card.
+      // opened, with Task details folded into the card.
       const mine = await page.evaluate(() => {
         const step = [...ui.state.queue, ...ui.state.ready_next].find((one) => !ui.next || one.item_id !== ui.next.item_id);
         return step && { item: step.item_id, step: step.id };

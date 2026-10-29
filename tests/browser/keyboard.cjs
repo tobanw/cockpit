@@ -173,7 +173,7 @@ let page;
   await press(`${mod}+k`);
   await search.fill("session 1111");
   await press("Enter");
-  // Alpha waits on the user, so its session's own composer is under The task on Alpha's step on Next up (VIEW-3),
+  // Alpha waits on the user, so its session's own composer is under Task details on Alpha's step on Next up (VIEW-3),
   // and the step's reply stays the step's.
   await page.waitForFunction(() => document.activeElement?.matches('#next .task-details textarea[data-key^="msg:side:"]'));
   await page.evaluate(() => document.activeElement?.blur());

@@ -25,7 +25,7 @@ A hover text belongs on:
 
 Write it as:
 
-- one line, at most about 60 characters; a second line only for a key shortcut or one fact the first line cannot hold;
+- one line, at most about 60 characters, plus the key that presses it when there is one;
 - the name or result, never a repeat of the visible label, never how Cockpit works inside;
 - plain words: no "the sweep", "queue place", "session's turn" unless the label itself uses them.
 

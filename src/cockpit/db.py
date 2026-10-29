@@ -1111,7 +1111,7 @@ MIGRATIONS: list[str] = [
     """,
     # Which of the page's controls the user presses, and which hover texts they stop on (SPEC UI-45, 2026-10-29):
     # one row per day, page, control and kind ('press', 'hover', or 'seen' once a day the control was on the page),
-    # so rarely used controls can move out of the way and unused ones go. `sample` is the last label seen on it.
+    # so rarely used controls can move out of the way and unused ones go.
     """
     CREATE TABLE control_uses (
         day TEXT NOT NULL,
@@ -1119,7 +1119,6 @@ MIGRATIONS: list[str] = [
         control TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('press', 'hover', 'seen')),
         count INTEGER NOT NULL,
-        sample TEXT NOT NULL,
         PRIMARY KEY (day, page, control, kind)
     );
     """,

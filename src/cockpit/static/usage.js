@@ -885,13 +885,11 @@ function renderCodex(data) {
       : h("p", { class: "note", text: "Choose a longer period to find Codex use" }));
 }
 
+// One line: the period the figures cover and when they were read; how they are counted is under the figures.
 function lede(data) {
   const updated = `Updated ${clock(data.ready_at)}.`;
-  if (ui.shownPeriod === "week") {
-    return `Claude Code's and Codex's calls since ${moment(data.since)}, when the earlier of the Claude accounts' current weeks began, `
-      + `read from their session files on the devbox. ${updated}`;
-  }
-  return `Claude Code's and Codex's calls in the last ${PERIOD_WORDS[ui.shownPeriod]}, since ${moment(data.since)}, read from their session files on the devbox. ${updated}`;
+  if (ui.shownPeriod === "week") return `This week, since ${moment(data.since)}. ${updated}`;
+  return `The last ${PERIOD_WORDS[ui.shownPeriod]}, since ${moment(data.since)}. ${updated}`;
 }
 
 function render() {
@@ -917,7 +915,8 @@ function render() {
   renderTop(data);
   renderCodex(data);
   fill("spend-method",
-    `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
+    `Claude Code's and Codex's calls, read from their session files on the devbox; this week begins when the earlier of the Claude accounts' current weeks began. `
+    + `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
     + `The share of a week is estimated from them: on 12 Oct 2026 a whole account-week used $2,372 of list-price use for 99 %, `
     + `and six shorter spans gave $2,278 to $2,540 per 100 %, so 100 % counts as ${dollars(data.week_list_usd)}. `
     + `400 % is a month of one account, the plan's $200. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `

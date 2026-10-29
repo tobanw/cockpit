@@ -169,10 +169,6 @@
 .step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
 .step-keys > .button.finish-more .icon { width: 12px; height: 12px; transition: rotate .16s ease; }
 .step-keys > .button.finish-more.open .icon { rotate: 180deg; }
-/* The answers leave room for the keys beside them: Task done is about two and a half keys wide, and its
-   chevron one more. */
-.actions:has(.step-keys > .task-done) { --tail-keys: 6; }
-.actions:has(.step-keys > .task-done):has(.session-key) { --tail-keys: 7; }
 
 /* The finish panel: the chevron beside Task done opens it under the keys, and nothing happens until an option is
    picked. Each option says in its second line where the task goes and how to get it back. */

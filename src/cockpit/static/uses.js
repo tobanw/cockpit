@@ -2,10 +2,11 @@
 
 // Which controls the user presses, and which hover texts they stop on (SPEC UI-45), so a control used rarely
 // can move out of the way and one never used can go. A control is named by the part of the page it sits in and
-// what it says: `work/row chip "To-do"`. Words that differ per item (an answer, a title) are left out of the
-// name, so every step's answer button counts as one control; the last words seen go along as its sample.
-// Once a day, each control the page shows counts as seen, so the report can name those never pressed.
-// Counts go to Cockpit in batches every 15 s and when the page is hidden.
+// what it says: `work/row chip "To-do"`. Words that differ per item (an answer, a title, a session's name) are
+// left out of the name and never sent, so every step's answer button counts as one control. A key pressed
+// outside a text field counts as `key "a"`. Once a day, each control the page shows counts as seen, so the
+// report can name those never pressed. Counts go to Cockpit in batches every 15 s and when the page is
+// hidden; a batch Cockpit did not take goes back into the counts.
 
 (() => {
   const CONTROLS = "button, a[href], summary, select, input[type=checkbox], input[type=radio], [role=button], [data-tip], [data-tip-card]";
@@ -13,6 +14,8 @@
   // The parts of the page a control is named by, nearest first.
   const PARTS = ".card, .row, .side-row, .tip, dialog, section[id], aside[id], header, nav, [id]";
   const SEND_MS = 15e3;
+  // A keepalive request may carry at most 64 KiB.
+  const BATCH_BYTES = 48e3;
   const SEEN_MS = 60e3;
   // A hover text shown this long was read, not passed over on the way elsewhere.
   const READ_MS = 700;
@@ -41,28 +44,43 @@
   const LOOKS = new Set(["button", "small", "ghost", "icon-only", "phone-only", "active", "on"]);
   // Lists of items and answers: the words there are the item's own, so they do not name the control.
   const OWN_WORDS = ".row, .side-row, .answers, .prose, .row-body, .task-body, .hist-body";
+  // A menu's choices are Cockpit's own words, also in a menu on an item's row.
+  const MENUS = ".menu, .menu-list, [role=menu], [role=listbox]";
 
   function named(el, said) {
-    if (el.classList.contains("icon-only")) return true;
-    if (!el.matches(PRESSABLE) || el.closest(OWN_WORDS)) return false;
+    if (!el.matches(PRESSABLE) || (el.closest(OWN_WORDS) && !el.closest(MENUS))) return false;
     if (el.matches("a") && !el.closest("header, nav")) return false;
     return said.split(" ").length <= 3 && said.length <= 32;
   }
 
   function nameOf(el) {
-    const said = words(el);
+    // An icon-only control's name comes before any colon: "Session: writing-dense" is "Session".
+    const said = el.classList.contains("icon-only") ? words(el).split(/[:.]/)[0].slice(0, 32) : words(el);
     const kind = el.dataset.use || [...el.classList].find((name) => !LOOKS.has(name)) || el.tagName.toLowerCase();
-    const label = named(el, said) ? ` "${said.replace(/\d+/g, "#")}"` : "";
-    return { control: `${partName(el)} ${kind}${label}`, sample: said.slice(0, 80) };
+    if (!el.classList.contains("icon-only") && !named(el, said)) return { control: `${partName(el)} ${kind}` };
+    // A count in a label ("3 comments") varies; a choice's number ("7 days") is the choice.
+    const label = el.hasAttribute("aria-pressed") ? said : said.replace(/\d+/g, "#");
+    return { control: `${partName(el)} ${kind} "${label}"` };
+  }
+
+  function add(control, kind, n) {
+    const key = `${kind}\n${control}`;
+    const entry = counts.get(key) || { control, kind, count: 0 };
+    entry.count += n;
+    counts.set(key, entry);
+  }
+
+  function markSeen(control) {
+    if (seenToday.has(control)) return;
+    seenToday.add(control);
+    add(control, "seen", 1);
   }
 
   function count(el, kind) {
-    const { control, sample } = nameOf(el);
-    const key = `${kind}\n${control}`;
-    const entry = counts.get(key) || { control, kind, count: 0, sample };
-    entry.count += 1;
-    entry.sample = sample;
-    counts.set(key, entry);
+    const { control } = nameOf(el);
+    add(control, kind, 1);
+    // A menu choice pressed between two scans was on the page too.
+    markSeen(control);
   }
 
   function noteSeen() {
@@ -70,31 +88,47 @@
     if (day !== seenDay) { seenDay = day; seenToday.clear(); }
     for (const el of document.querySelectorAll(CONTROLS)) {
       if (!el.getClientRects().length) continue;
-      const { control } = nameOf(el);
-      if (seenToday.has(control)) continue;
-      seenToday.add(control);
-      count(el, "seen");
+      markSeen(nameOf(el).control);
     }
   }
 
   function send() {
     if (!counts.size) return;
-    const uses = [...counts.values()].slice(0, 500);
+    const uses = [];
+    let bytes = 0;
+    for (const use of counts.values()) {
+      bytes += JSON.stringify(use).length + 1;
+      if (uses.length >= 500 || bytes > BATCH_BYTES) break;
+      uses.push(use);
+    }
     for (const use of uses) counts.delete(`${use.kind}\n${use.control}`);
+    const putBack = () => { for (const use of uses) add(use.control, use.kind, use.count); };
     fetch("/api/control-uses", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ page, uses }),
       keepalive: true,
     }).then((answer) => {
+      // A refused batch would be refused again; a failed request is tried again with the next batch.
       if (!answer.ok) throw new Error(`control uses: Cockpit answered ${answer.status}`);
-    }).catch((error) => { if (window.logError) window.logError(error, "control uses"); });
+    }, (error) => { putBack(); throw error; }).catch((error) => { if (window.logError) window.logError(error, "control uses"); });
   }
 
   const picking = () => document.body.classList.contains("picking");
 
+  // A key that presses a control (Enter on a focused one, a shortcut calling .click()) sends an untrusted click.
+  let keyAt = -Infinity;
+  const editing = (el) => el instanceof Element && el.closest("input, textarea, select, [contenteditable]");
+  document.addEventListener("keydown", (event) => {
+    if (!event.isTrusted) return;
+    keyAt = performance.now();
+    if (event.ctrlKey || event.metaKey || event.altKey || editing(event.target) || picking()) return;
+    if (event.key.length === 1 && event.key !== " ") add(`key "${event.key.toLowerCase()}"`, "press", 1);
+  }, true);
+
   document.addEventListener("click", (event) => {
-    if (!event.isTrusted || picking() || !(event.target instanceof Element)) return;
+    const byKey = performance.now() - keyAt < 300;
+    if (!(event.isTrusted || byKey) || picking() || !(event.target instanceof Element)) return;
     const el = event.target.closest(PRESSABLE);
     if (el) count(el, "press");
   }, true);
@@ -108,6 +142,11 @@
     shown = null;
   });
 
+  // Menus and dialogs come and go between the minute's scans, so a change to the page scans it soon after.
+  let scanSoon = null;
+  new MutationObserver(() => {
+    if (!scanSoon) scanSoon = setTimeout(() => { scanSoon = null; noteSeen(); }, 2e3);
+  }).observe(document.body, { childList: true, subtree: true });
   setInterval(noteSeen, SEEN_MS);
   setTimeout(noteSeen, 5e3);
   setInterval(send, SEND_MS);

@@ -53,8 +53,10 @@
 }
 .pages-preview-head { display: flex; align-items: center; gap: 12px; }
 .pages-back .icon { transform: scaleX(-1); }
-.pages-preview-words { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.pages-preview-head h2 { margin: 0; flex-shrink: 0; max-width: 60%; font: 650 15px/1.3 var(--sans); letter-spacing: -.008em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title takes the head's width between the keys and wraps to two lines at most; the line about the page
+   stands under it. */
+.pages-preview-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pages-preview-head h2 { margin: 0; font: 650 15px/1.3 var(--sans); letter-spacing: -.008em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .pages-preview-head .note { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-preview-buttons { display: flex; gap: 6px; flex-shrink: 0; }
 .pages-frame { flex: 1; width: 100%; border: 0; border-radius: var(--radius); background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
@@ -99,8 +101,8 @@
   .pages-reader .pages-frame { height: 80vh; }
   .pc-column { overflow: visible; }
   .pages-preview-head { flex-wrap: wrap; }
-  .pages-preview-words { flex-basis: 100%; order: 3; flex-direction: column; gap: 0; }
-  .pages-preview-head h2, .pages-preview-head .note { max-width: none; white-space: normal; }
+  .pages-preview-words { flex-basis: 100%; order: 3; gap: 0; }
+  .pages-preview-head .note { white-space: normal; }
   .pages-head h1 { font-size: 24px; }
   .pages-row { min-height: 44px; padding: 8px 6px; }
 }

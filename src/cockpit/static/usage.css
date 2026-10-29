@@ -174,7 +174,9 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .top-table .text-col { min-width: 12ch; max-width: 24ch; text-align: left; white-space: normal; }
 .top-table .text-col.none { color: var(--text-3); font-style: italic; }
 
-.spend-method { margin: 24px 0 0; max-width: 72ch; color: var(--text-3); font-size: var(--fs-meta); }
+/* How the figures are counted, folded under them. */
+.spend-method-fold { margin-top: 0; }
+.spend-method { margin: 4px 0 8px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
 .codex-kinds { margin-bottom: 8px; }
 

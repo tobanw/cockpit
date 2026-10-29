@@ -68,14 +68,22 @@
 /* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
 
-/* gcloud: its gauge or sign, and its name beside it from 1280 px while no step timer runs. A running
-   timer takes that room: with it, an alert and the sessions' count, the name would cut the last count
-   at 1440 px. The name's box is a fixed 40 px. */
+/* gcloud: its gauge or sign, and its name beside it from 1280 px. The name's box is a fixed 40 px. */
 :root .gcloud-chip { border-radius: var(--radius-sm); }
 @media (min-width: 1280px) {
-  :root #timer:empty + #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
-  :root #timer:empty + #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
+  :root #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
+  :root #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
 }
+
+/* The header's timer has a slot of one width, as wide as its widest chip (Paused with Play). Running, paused
+   or held, the chip fills the slot with its key at the end, so starting or pausing a timer moves nothing
+   beside it. On a one-line header the slot is kept while no timer runs too; on two lines it shows only
+   with a timer. Its readouts take tabular figures. */
+:root #timer { --timer-slot: 124px; min-width: var(--timer-slot); }
+@media (min-width: 1001px) { :root #timer { display: inline-flex; } :root #timer + #usage { margin-left: 0; } }
+:root #timer > .timer-chip { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
+:root #timer > .timer-chip > .timer-button { margin-left: auto; }
+@media (max-width: 640px) { :root #timer { --timer-slot: 64px; } }
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }
