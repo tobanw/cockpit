@@ -384,9 +384,9 @@ function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
-  // A box on show that render leaves alone, such as an open Add box, gets the words too, or typing there would
-  // write over them.
-  const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+  // An open Add box, which render leaves alone, gets the words too, or typing there would write over them. A composer
+  // draws them from ui.drafts; an input event there would also record its To before restoreChoice puts the sent one back.
+  const area = key === ADD_KEY ? document.querySelector(`#add-box textarea[data-key="${ADD_KEY}"]`) : null;
   if (area && area.value.trim() === now) {
     const top = now ? `${sent.trim()}\n\n` : sent;
     if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
