@@ -112,7 +112,8 @@ def test_unauthenticated_page_redirects_and_api_401(anonymous: TestClient) -> No
 
 def test_every_page_has_the_look_and_its_marks() -> None:
     # A page without these shows the bare base rules, or blank marks (UI-29, UI-34).
-    pages = sorted(STATIC_DIR.glob("*.html"))
+    # The emergency page keeps a look of its own, so it still works when these shared files break (SESSION-21).
+    pages = sorted(page for page in STATIC_DIR.glob("*.html") if page.name != "emergency.html")
     assert pages
     for page in pages:
         text = page.read_text()

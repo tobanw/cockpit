@@ -36,6 +36,7 @@ from cockpit import (
     config,
     db,
     delivery,
+    emergency,
     gcloud,
     history,
     logins,
@@ -695,6 +696,11 @@ class TeamIn(Body):
     team: str
 
 
+class EmergencyIn(Body):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=100_000)]
+    account: str
+
+
 class PageIn(Body):
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
@@ -1020,6 +1026,39 @@ def create_app(
     @app.get("/pages")
     def pages_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
+
+    # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
+    # while the rest of the page is broken.
+    @app.get("/emergency")
+    def emergency_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "emergency.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/emergency", dependencies=[Depends(user_only)])
+    def emergency_view() -> dict[str, Any]:
+        return emergency.view()
+
+    @app.post("/api/emergency/send", dependencies=[Depends(user_only)])
+    def emergency_send(body: EmergencyIn) -> Response:
+        try:
+            emergency.send(body.text, body.account, settings.checkouts_dir)
+        except LookupError as exc:
+            return _error(400, str(exc))
+        except emergency.Busy as exc:
+            return _error(409, str(exc))
+        return JSONResponse(emergency.view())
+
+    @app.post("/api/emergency/stop", dependencies=[Depends(user_only)])
+    def emergency_stop() -> dict[str, Any]:
+        emergency.stop()
+        return emergency.view()
+
+    @app.post("/api/emergency/start-over", dependencies=[Depends(user_only)])
+    def emergency_start_over() -> Response:
+        try:
+            emergency.start_over()
+        except emergency.Busy as exc:
+            return _error(409, str(exc))
+        return JSONResponse(emergency.view())
 
     # The Cockpit page with the list of items at its left (SPEC VIEW-26), while the user tries it: the same page and
     # script as "/", with the sidebar in place of the status lights, the queue and the list of work.

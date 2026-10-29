@@ -46,7 +46,7 @@ LIFETIME_HOURS = 6
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
-from cockpit import auth, codex, config, db, delivery, resets, sessions, sidechat, spend
+from cockpit import auth, codex, config, db, delivery, emergency, resets, sessions, sidechat, spend
 from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
@@ -133,6 +133,9 @@ def main(work: Path) -> None:
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
     codex_index = codex.CodexIndex(config.CODEX_HOMES)
     sessions.PROJECTS_DIR = work / "projects"
+    # The emergency page's session and turns stay in the work folder; a check puts its own `claude` on PATH.
+    emergency.STATE_PATH = work / "emergency.json"
+    emergency.OUTPUT_DIR = work / "emergency"
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
