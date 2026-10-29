@@ -13,7 +13,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, github, history, patterns, rank, timesheet
+from cockpit import accounts, config, db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
@@ -2959,7 +2959,7 @@ def still_offered(provider: str | None, chosen: dict[str, str | None]) -> tuple[
     allowed = {
         "model": [name for name, _ in offered["models"]],
         "effort": offered["efforts"],
-        "account": [each.name for each in config.ACCOUNTS] if runs == "claude" else [],
+        "account": [each.name for each in accounts.in_use(config.ACCOUNTS, [])] if runs == "claude" else [],
     }
     kept = {key: value if value is None or value in allowed[key] else None for key, value in chosen.items()}
     return provider, kept, [f"{key} {chosen[key]}" for key in START_OPTION_KEYS if chosen[key] != kept[key]]

@@ -749,6 +749,15 @@ def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(w
         ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high"]]
 
 
+def test_an_account_since_signed_out_starts_on_the_picked_one_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    # The work account's folder holds no sign-in, so the page offers only personal, and so does the start.
+    item_id = kept_from_add(world, {"provider": None, "model": None, "effort": "low", "account": "work"})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert world.runner.accounts == ["personal"]
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
+
+
 def test_a_model_since_taken_out_starts_at_the_default_and_keeps_the_other_picks_made_on_add(world: World) -> None:
     item_id = kept_from_add(world, {"provider": None, "model": "claude-gone-4", "effort": "low", "account": None})
     assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
