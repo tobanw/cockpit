@@ -3,6 +3,9 @@ in the user's queue only while no other step waits for one, and gives the place 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
+from cockpit import db, store, sweeper
 from tests.conftest import World
 from tests.test_api import agent_client, put_item, put_step, queue_ids, run_sql
 
@@ -105,3 +108,23 @@ def test_restoring_an_item_leaves_no_early_look_in_a_place_another_step_waits_fo
     assert world.client.patch(f"/api/items/{item['id']}", json={"archived": False}, headers=world.user()).status_code == 200
     queue, ready = queue_ids(world)
     assert early["id"] in ready and steps[4]["id"] in queue
+
+
+def test_a_queue_of_only_early_looks_still_asks_the_sweeper_for_work(world: World) -> None:
+    put_item(world)
+    early = put_step(world, need="early:numbers", ask="First numbers are in", score=90, early=True)["step"]
+    world.client.get("/api/state")  # the user looks at the page
+    conn = db.connect(world.db_path)
+    try:
+        message_id = sweeper.fill_once(conn, world.checkout, lambda session_id: False)
+        assert message_id is not None
+        assert "their queue is empty, or holds only early looks" in store.get_message(conn, message_id)["text"]
+    finally:
+        conn.close()
+    put_step(world, need="ordinary", ask="Ordinary step", score=10)
+    conn = db.connect(world.db_path)
+    try:
+        assert not sweeper.fill_due(conn, datetime.now(UTC))  # a step waits for the user
+    finally:
+        conn.close()
+    assert early["id"] in queue_ids(world)[0]

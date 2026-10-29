@@ -595,10 +595,13 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
     """Whether to send a quick sweep for work: the user is looking at an empty queue, and no sweep started and
     nothing was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). An empty queue means nothing waits as ready next
-    either, since a ready-next step takes a free place at once."""
+    either, since a ready-next step takes a free place at once. Early looks count as empty places: they show only
+    while the user has room no other step wants (SPEC NEXT-42)."""
     if not user_present(conn, now):
         return False
-    if paused(conn) is not None or busy(conn, now) is not None or store.queue_top(conn, now, 1):
+    if paused(conn) is not None or busy(conn, now) is not None:
+        return False
+    if any(not step["early"] for step in store.queue_top(conn, now, store.QUEUE_LIMIT)):
         return False
     return not launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
 
@@ -610,7 +613,8 @@ def fill_text(full_due: bool) -> str:
     else:
         kind = 'a quick sweep (section "Fill")'
     return (
-        f"Cockpit fill: nothing waits for {name}: their queue is empty, and {name} has Cockpit open. Read"
+        f"Cockpit fill: nothing waits for {name}: their queue is empty, or holds only early looks, and {name} has"
+        f" Cockpit open. Read"
         f" {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
         f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready."
     )
