@@ -360,7 +360,8 @@ function saveDrafts() {
   // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
   writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
     ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
-  writeStored(STARTS_KEY, [...ui.starts].filter(([key]) => ui.drafts.get(key)));
+  // A new session's picks, also for a box with no words yet; sending its words drops them (takeDraft).
+  writeStored(STARTS_KEY, [...ui.starts]);
   // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
   // the words back, and they still change that rule.
   const open = ui.state && new Set([...ui.state.permission_requests, ...(ui.state.moved_past || [])].map((request) => request.id));
@@ -7665,12 +7666,12 @@ function addItem() {
     open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
+  ui.starts.delete(ADD_KEY);
+  ui.startsOpen.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
   ui.addPinned = false;
-  ui.starts.delete(ADD_KEY);
-  ui.startsOpen.delete(ADD_KEY);
   if (staged.length) ui.uploading.set(local.id, staged);
   closeAddBox();
   // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
@@ -9491,11 +9492,20 @@ window.addEventListener("storage", (event) => {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
     return;
   }
-  // A new session's picks go with their draft between tabs: the stored ones, which every save writes for the boxes
-  // with a draft, are the latest. Picks here for a box with no draft are not stored, so they stay.
+  // A new session's picks go between tabs as drafts do: the stored ones, which every save writes, are the latest,
+  // except for the box the user is in here (its text box or one of its lists), which keeps its own. The start lines
+  // render leaves alone (the Add box's) draw again too, unless the user is in them.
   if (event.key === STARTS_KEY) {
-    const unstored = [...ui.starts].filter(([key]) => !ui.drafts.get(key));
-    ui.starts = new Map([...unstored, ...readStored(STARTS_KEY, [])]);
+    const typing = typingKey();
+    const box = typing && document.activeElement.closest(".start-options")
+      ? typing.replace(/:(provider|model|effort|account)$/, "") : typing;
+    const mine = ui.starts.get(box);
+    ui.starts = new Map(readStored(STARTS_KEY, []));
+    if (mine) ui.starts.set(box, mine);
+    else ui.starts.delete(box);
+    for (const holder of document.querySelectorAll(".start-options")) {
+      if (!holder.contains(document.activeElement)) holder.draw();
+    }
     if (ui.state) safeRender();
     return;
   }

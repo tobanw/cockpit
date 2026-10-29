@@ -177,6 +177,41 @@ async function main() {
     const kept = await page.evaluate(() => ui.starts.get("msg:new-session"));
     check("another tab's save keeps the picks", kept && kept.model === "claude-haiku-5-5", JSON.stringify(kept));
 
+    // A send in another tab drops the picks in an idle tab and leaves them in a tab where the user is in that box.
+    await page.evaluate(() => startKeyboardSession());
+    await area.focus();
+    const tab = async () => {
+      const opened = await context.newPage();
+      await opened.goto(`${info.origin}/`);
+      await opened.waitForFunction(() => typeof ui !== "undefined" && ui.state);
+      return opened;
+    };
+    const idle = await tab();
+    await idle.waitForFunction(() => ui.starts.get("msg:new-session")?.model === "claude-haiku-5-5");
+    const sender = await tab();
+    await sender.evaluate(() => takeDraft("msg:new-session"));
+    await idle.waitForFunction(() => !ui.starts.has("msg:new-session")).catch(() => {});
+    check("another tab's send drops the picks in an idle tab", await idle.evaluate(() => !ui.starts.has("msg:new-session")),
+      "still there");
+    const typed = await page.evaluate(() => ui.starts.get("msg:new-session"));
+    check("and leaves them in the tab where the user is in that box", typed && typed.model === "claude-haiku-5-5", JSON.stringify(typed));
+
+    // An open Add box shows the picks another tab made for it, and Add sends those.
+    await idle.evaluate(() => { openAddBox(); document.activeElement.blur(); });
+    await sender.evaluate(() => {
+      ui.starts.set("add:new", { provider: null, model: "claude-sonnet-5-5", effort: "low", account: null });
+      saveDrafts();
+    });
+    const shown = idle.locator("#add-box .start-summary");
+    await idle.waitForFunction(() => document.querySelector("#add-box .start-summary")?.textContent.includes("Sonnet")).catch(() => {});
+    const sends = await idle.evaluate(() => startPicks("add:new", null).model);
+    check("an open Add box shows another tab's picks, the ones Add sends",
+      (await shown.innerText()).trim() === "Claude Sonnet 5.5, low effort" && sends === "claude-sonnet-5-5",
+      `${await shown.innerText()} / ${sends}`);
+    await sender.evaluate(() => { ui.starts.delete("add:new"); saveDrafts(); });
+    await idle.close();
+    await sender.close();
+
     // A send a closed page left, refused on another page, puts its picks back with its words.
     await page.evaluate(() => {
       const key = "msg:new-session";

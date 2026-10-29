@@ -759,7 +759,7 @@ class Deliverer:
                             {"message_id": each["id"], "via": sent.via},
                         )
                         if each["item_id"] is not None:
-                            _after_send(conn, each, sent.session_id if sent.via == "new" else None)
+                            _after_send(conn, each, sent.via == "new", sent.session_id if sent.via == "new" else None)
         finally:
             conn.close()
 
@@ -785,7 +785,7 @@ class Deliverer:
                             with db.transaction(conn):
                                 conn.execute("UPDATE messages SET session_id = ? WHERE id = ?", (exc.session_id, message["id"]))
                                 if message["item_id"] is not None:
-                                    _after_send(conn, message, exc.session_id)
+                                    _after_send(conn, message, True, exc.session_id)
                         finally:
                             conn.close()
                     raise DeliveryError(str(exc)) from exc
@@ -1058,16 +1058,17 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
     return lines
 
 
-def _after_send(conn, message: dict, new_session_id: str | None) -> None:
-    """The user writing about an item means they worked on it; a new session joins the item first in line, and the
-    item's picks from Add are used up (SPEC SESSION-22)."""
+def _after_send(conn, message: dict, started: bool, new_session_id: str | None) -> None:
+    """The user writing about an item means they worked on it. A message that `started` a new session uses up the
+    item's picks from Add (SPEC SESSION-22), also when its UUID was not found; the session joins the item first in
+    line once its UUID is known (`new_session_id`)."""
     item = db.row(conn.execute("SELECT sessions FROM items WHERE id = ?", (message["item_id"],)).fetchone())
     if item is None:
         return
     now = db.now_iso()
     if message["author"] == "user":
         conn.execute("UPDATE items SET touched_at = ? WHERE id = ?", (now, message["item_id"]))
-    if new_session_id:
+    if started:
         conn.execute("UPDATE items SET start_options = NULL WHERE id = ?", (message["item_id"],))
     if new_session_id and new_session_id not in item["sessions"]:
         conn.execute(

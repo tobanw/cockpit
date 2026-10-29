@@ -1016,6 +1016,20 @@ def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, 
     )
 
 
+def test_a_started_session_whose_uuid_is_not_found_still_uses_up_the_picks_made_on_add(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    world.deliverer.short_id_to_uuid = lambda account, short_id: None
+    item = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user()).json()
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second
+
+
 def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch) -> None:
     monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
     lookups: list[str] = []
