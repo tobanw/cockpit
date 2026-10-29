@@ -521,13 +521,13 @@ def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> No
     # Two days ago is past the day the page shows it for.
     transcript(tmp_path, old, [prompt(-2880, "Fix the ranker"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
     index = index_of(tmp_path)
-    assert index.wrong_models(NOW) == [{
+    assert index.wrong_models(NOW, {}) == [{
         "session_id": SESSION, "title": "Scorer fix", "first_prompt": "Fix the scorer", "model": "claude-sonnet-5-5",
         "first": at(2), "last": at(3), "calls": 2, "back": False,
     }]
     transcript(tmp_path, SESSION, [prompt(10, "Go on"), call("msg_7", 11, usage(output=100))])
     index.refresh(NOW)
-    assert [(row["calls"], row["back"]) for row in index.wrong_models(NOW)] == [(2, True)]
+    assert [(row["calls"], row["back"]) for row in index.wrong_models(NOW, {})] == [(2, True)]
 
 
 def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
@@ -551,7 +551,7 @@ def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
         prompt(2, "Now fix it", entrypoint="cli"),
         call("msg_5", 3, usage(output=100), model="claude-sonnet-5-5"),
     ])
-    rows = index_of(tmp_path).wrong_models(NOW)
+    rows = index_of(tmp_path).wrong_models(NOW, {})
     assert sorted((row["session_id"], row["model"], row["calls"]) for row in rows) == [
         (SESSION, "claude-sonnet-5-5", 1), (COPY, "claude-sonnet-5-5", 1), (started_by_script, "claude-sonnet-5-5", 1),
     ]

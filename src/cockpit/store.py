@@ -778,7 +778,9 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool) -> dict[str, Any]:
+def add_item(
+    conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None]
+) -> dict[str, Any]:
     """The user adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
     The user's text is the summary, which stays as the user wrote it (it is in
@@ -789,6 +791,9 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     that names the page. A `pinned` to-do starts in the Pinned
     list (SPEC CONTROL-13). "Urgent", "high priority" or "low priority" in the
     text sets the item's priority, as the user's own edit would (SPEC RANK-17).
+    `start` holds the provider, model, effort and account the user picked for
+    its session (SPEC SESSION-22), each None for the default; the session
+    started for it gets them (create_message).
     The key is `todo-<id>`, a form agents' keys cannot take. Returns the item as
     `state.items` shows it.
     """
@@ -807,6 +812,8 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     if part is not None:
         quote = " ".join(part["quote"].split())
         attached = f"\n\nAttached part of the page ({part['target']})" + (f': "{quote}"' if quote else ", which shows no text")
+    provider, options = start_options(start["provider"], {key: start[key] for key in START_OPTION_KEYS})
+    kept = {"provider": provider, **(options or dict.fromkeys(START_OPTION_KEYS))}
     now = db.now_iso()
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
@@ -815,6 +822,8 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
             (item_id, f"todo-{item_id}", title, text + attached, json.dumps(["summary"]), now if pinned else None, now, now),
         )
+        if any(kept.values()):
+            conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(kept), item_id))
         if priority is not None:
             conn.execute(
                 "UPDATE items SET priority = ?, user_fields = ? WHERE id = ?",
@@ -1241,7 +1250,7 @@ def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: 
             f'Comments on the page "{_one_line(page["title"])}"\n\n'
             f"{user_name()} chose to open these page comments as a separate item.\n\n{_comment_lines(conn, comments)}"
         )
-        item = add_item(conn, body, None, False)
+        item = add_item(conn, body, None, False, {"provider": None, **dict.fromkeys(START_OPTION_KEYS)})
         conn.execute(
             f"UPDATE page_comments SET state = 'added', item_id = ?, updated_at = ?"
             f" WHERE id IN ({','.join('?' * len(comments))})",
@@ -2937,6 +2946,32 @@ def checkouts(checkouts_dir: Path) -> list[str]:
     )
 
 
+START_OPTION_KEYS = ("model", "effort", "account")
+
+
+def start_options(provider: str | None, chosen: dict[str, str | None]) -> tuple[str | None, dict[str, str | None] | None]:
+    """The provider and the model, effort and account the user picked for a new session (SPEC SESSION-22), checked
+    against what config.SESSION_OPTIONS offers for that provider: None for a choice left to the default, and for
+    the options when every one is. A Codex session runs on the one Codex login Cockpit's app server uses."""
+    if provider is not None and provider not in config.setup().providers:
+        raise Invalid(f"provider {provider} is not enabled")
+    if not any(chosen.values()):
+        return provider, None
+    runs = provider or config.setup().default_provider
+    offered = config.SESSION_OPTIONS[runs]
+    model, effort, account = (chosen[key] for key in START_OPTION_KEYS)
+    if model is not None and model not in [name for name, _ in offered["models"]]:
+        raise Invalid(f"{runs} offers no model {model}")
+    if effort is not None and effort not in offered["efforts"]:
+        raise Invalid(f"{runs} offers no effort {effort}")
+    if account is not None:
+        if runs != "claude":
+            raise Invalid("only a Claude session picks its account")
+        if account not in [each.name for each in config.ACCOUNTS]:
+            raise Invalid(f"no Claude account {account}")
+    return provider, {"model": model, "effort": effort, "account": account}
+
+
 def create_message(
     conn: sqlite3.Connection,
     author: str,
@@ -2955,10 +2990,16 @@ def create_message(
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
     provider = target.get("provider")
-    if provider is not None and new_cwd is None:
-        raise Invalid("provider is only set when starting a new session")
-    if provider is not None and provider not in config.setup().providers:
-        raise Invalid(f"provider {provider} is not enabled")
+    chosen = {key: target.get(key) for key in START_OPTION_KEYS}
+    if (provider is not None or any(chosen.values())) and new_cwd is None:
+        raise Invalid("provider, model, effort and account are only set when starting a new session")
+    # A to-do's session starts with what the user picked on Add, unless the start names its own (SPEC SESSION-22).
+    if new_cwd is not None and item_id is not None and provider is None and not any(chosen.values()):
+        kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
+        if kept is not None and kept[0] is not None:
+            stored = json.loads(kept[0])
+            provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
+    provider, new_options = start_options(provider, chosen)
     new_name = None
     step_ask = None
     step_version = None
@@ -2986,15 +3027,33 @@ def create_message(
         get_item(conn, item_id)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"
-        " state, created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+        " state, created_at, as_prompt, provider, new_options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
         (
             author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text, db.now_iso(),
-            author == "user", provider,
+            author == "user", provider, json.dumps(new_options) if new_options is not None else None,
         ),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)
     return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+
+
+def chosen_models(conn: sqlite3.Connection) -> dict[str, str]:
+    """The model the user picked for each session started on another than config.MAIN_MODEL (SPEC SESSION-22), by
+    session id: the wrong-model warning counts it as the session's intended model (SESSION-20)."""
+    return dict(conn.execute(
+        "SELECT session_id, json_extract(new_options, '$.model') FROM messages WHERE via = 'new'"
+        " AND session_id IS NOT NULL AND json_extract(new_options, '$.model') IS NOT NULL"
+    ).fetchall())
+
+
+def chosen_effort(conn: sqlite3.Connection, session_id: str) -> str | None:
+    """The effort the user picked when `session_id` started (SPEC SESSION-22), or None for the default."""
+    found = conn.execute(
+        "SELECT json_extract(new_options, '$.effort') FROM messages WHERE via = 'new' AND session_id = ?"
+        " AND json_extract(new_options, '$.effort') IS NOT NULL ORDER BY id LIMIT 1", (session_id,)
+    ).fetchone()
+    return found[0] if found else None
 
 
 def mark_sender(conn: sqlite3.Connection, message_id: int, session_id: str) -> dict[str, Any]:

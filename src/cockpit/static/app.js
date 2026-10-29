@@ -145,6 +145,11 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
+  // Per box: what a new session from it starts with (startPicks), and whether its settings row is open; a send
+  // takes the picks with it (startsSent) until the server has the message.
+  starts: new Map(),
+  startsOpen: new Set(),
+  startsSent: new Map(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -397,6 +402,7 @@ function putBack(key, sent, choice) {
   if (choice && since && since !== choice) return false;
   restoreDraft(key, sent);
   restoreChoice(key, choice);
+  if (ui.startsSent.has(key) && !ui.starts.has(key)) ui.starts.set(key, ui.startsSent.get(key));
   return true;
 }
 
@@ -1617,6 +1623,10 @@ function patchItem(item, fields, message) {
 function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
+  if (ui.starts.has(key)) ui.startsSent.set(key, ui.starts.get(key));
+  else ui.startsSent.delete(key);
+  ui.starts.delete(key);
+  ui.startsOpen.delete(key);
   saveDrafts();
   const el = document.activeElement;
   if (el && el.dataset && el.dataset.key === key) { el.blur(); ui.focusLost = true; }
@@ -3048,6 +3058,64 @@ function defaultCheckout(project, checkouts) {
   return checkouts.find((checkout) => project && checkout.split("/").pop() === project) || checkouts[0];
 }
 
+// What a new session from the box under `key` starts with (SPEC SESSION-22): the agent, model, reasoning effort
+// and Claude account the user picked, each null while it is Cockpit's default.
+function startPicks(key) {
+  return ui.starts.get(key) || { provider: null, model: null, effort: null, account: null };
+}
+
+// The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
+// SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
+// pick from. Picking another agent puts the rest back to that agent's defaults.
+function startOptions(key) {
+  const holder = h("div", { class: "start-options" });
+  const draw = () => {
+    const state = ui.state;
+    const offered = state.session_options || {};
+    const picks = startPicks(key);
+    const provider = picks.provider || state.default_provider || "claude";
+    const choices = offered[provider];
+    if (!choices) { holder.replaceChildren(); return; }
+    const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
+    const effort = picks.effort || choices.effort;
+    const accounts = provider === "claude" ? state.session_accounts || [] : [];
+    const agents = Object.keys(offered);
+    const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
+    const summary = [agents.length > 1 ? `${agentName(provider)} ${model.label}` : model.label, `${effort} effort`,
+      picks.account ? `${picks.account} account` : null].filter(Boolean).join(", ");
+    const open = ui.startsOpen.has(key);
+    const set = (field, value) => {
+      const next = field === "provider"
+        ? { provider: value, model: null, effort: null, account: null }
+        : { ...picks, [field]: value };
+      ui.starts.set(key, next);
+      draw();
+      const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
+      if (again) again.focus();
+    };
+    const pick = (field, label, values, current) => h("label", { class: "start-pick" },
+      h("span", { text: label }),
+      h("select", { "data-key": `${key}:${field}`, onchange: (event) => set(field, event.target.value || null) },
+        values.map(([value, words]) => h("option", { value, selected: value === current }, words))));
+    const mark = (isDefault) => (isDefault ? " (default)" : "");
+    holder.replaceChildren(
+      h("button", {
+        class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
+        title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
+        onclick: () => { if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key); draw(); },
+      }, h("span", { text: summary }), icon("chevron")),
+      open && h("div", { class: "start-picks" },
+        agents.length > 1 && pick("provider", "Agent",
+          agents.map((name) => [name, agentName(name) + mark(name === (state.default_provider || "claude"))]), provider),
+        pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
+        pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
+        accounts.length > 1 && pick("account", "Account",
+          [["", "Most room (automatic)"], ...accounts.map((name) => [name, name])], picks.account || "")));
+  };
+  draw();
+  return holder;
+}
+
 // The composer: one text box, the target shown and changeable (a step with a session has none: it goes to that
 // session, feedback 353). Option values
 // name the target itself ("session:<id>", "new:<checkout>"), and typing binds
@@ -3083,18 +3151,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const name = sessionLabel(known, "");
     options.push([stored, name, name, `where you started this draft${known ? `; ${sessionStatus(known)}` : ""}`]);
   }
+  // A new session's agent, model, effort and account are picked beside the target (startOptions).
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    const providers = state.providers || ["claude"];
-    for (const provider of providers) {
-      const isDefault = provider === (state.default_provider || "claude");
-      const value = isDefault ? `new:${checkout}` : `new:${provider}:${checkout}`;
-      const label = provider === "codex" ? "Codex" : "Claude";
-      // With both providers on, the default (setup.toml's default_provider) says so.
-      const mark = isDefault && providers.length > 1 ? " (default)" : "";
-      options.push([value, `New ${label} session: ${repo}${mark}`, `a new ${label} session in ${repo}`,
-        `Cockpit starts it in ${checkout}`, provider, checkout]);
-    }
+    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`, checkout]);
   }
   if (!options.length) return h("p", { class: "note", text: "Add a checkout to start a session" });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
@@ -3106,10 +3166,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   if (fixed && stored && stored !== fallback) ui.choices.set(key, fallback);
   const choice = !fixed && options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => { ui.choices.set(key, select.value); saveDrafts(); } },
-    options.map(([value, label, name, status, provider, cwd]) => h("option", {
-      value, selected: value === choice, "data-name": name, "data-status": status,
-      "data-provider": provider, "data-cwd": cwd,
+    options.map(([value, label, name, status, cwd]) => h("option", {
+      value, selected: value === choice, "data-name": name, "data-status": status, "data-cwd": cwd,
     }, label)));
+  const starting = startOptions(key);
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
@@ -3119,7 +3179,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const picked = select.value;
     return picked.startsWith("session:")
       ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
+      : { new_cwd: select.selectedOptions[0].dataset.cwd, ...startPicks(key) };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
   // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
@@ -3156,6 +3216,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
+    starting.hidden = !fresh;
     // Ask while it works goes with the item's own session, so it shows while the box writes to that session.
     if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
     const gets = fresh
@@ -3175,7 +3236,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
-    ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
+    ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? sendKeeping : null }) : area,
     h("div", { class: "composer-foot" }, askButton, keepButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
@@ -7536,12 +7597,13 @@ function renderAddBox() {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
+      !target && h("div", { class: "add-starts" }, startOptions(ADD_KEY)),
       h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
         icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || lightboxOpen()) return;
-    const keys = [...panel.querySelectorAll("button, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
+    const keys = [...panel.querySelectorAll("button, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
     const edge = event.shiftKey ? keys[0] : keys[keys.length - 1];
     if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? keys[keys.length - 1] : keys[0]).focus(); }
   });
@@ -7577,6 +7639,7 @@ function addItem() {
   const staged = ui.addImages;
   const part = ui.addPart;
   const pinned = ui.addPinned;
+  const start = startPicks(ADD_KEY);
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: clip(text, 2000),
@@ -7590,6 +7653,8 @@ function addItem() {
   ui.addImages = [];
   ui.addPart = null;
   ui.addPinned = false;
+  ui.starts.delete(ADD_KEY);
+  ui.startsOpen.delete(ADD_KEY);
   if (staged.length) ui.uploading.set(local.id, staged);
   closeAddBox();
   // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
@@ -7601,13 +7666,14 @@ function addItem() {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }, { key: ADD_KEY, text: sent }),
+        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, ...start }, { key: ADD_KEY, text: sent }),
         () => {
           ui.uploading.delete(local.id);
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
           ui.addPinned = ui.addPinned || pinned;
+          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
           ui.adding = true;
           renderAddBox();
         });

@@ -1,0 +1,187 @@
+// The settings a new session starts with (SPEC SESSION-22, to-do 365). With Claude and Codex both on, checks:
+// - the New session box shows the settings the session starts with in one line, Claude Opus 5.5 at high effort;
+// - pressing it opens Agent, Model, Effort and Account, each marking its default;
+// - picking Codex resets the model and effort to Codex's own defaults and drops the account;
+// - the message Send makes names the agent, model and effort picked, and the line folds away with the draft;
+// - a message to a running session shows no such line;
+// - the Add dialog offers the same settings, and the item Add makes carries them;
+// - at 1440 px light and 390 px dark the open settings fit with no sideways scroll, and there are no page errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says
+// what it needs) with Codex turned on, and drives a headless Chromium. Prints one line per check and exits 1 when
+// one failed. Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/start_options.cjs [screenshot folder]
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const shots = process.argv[2] || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-start-options-"));
+  fs.writeFileSync(path.join(work, "providers.json"), JSON.stringify(["claude", "codex"]));
+  const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
+    { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const errors = [];
+    const open = async (options) => {
+      const context = await browser.newContext(options);
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(5000);
+      page.on("pageerror", (error) => errors.push(error.message));
+      const posted = [];
+      page.on("response", (response) => {
+        const request = response.request();
+        if (request.method() === "POST" && /\/api\/(messages|items\/add)$/.test(new URL(request.url()).pathname)) {
+          posted.push({ path: new URL(request.url()).pathname, body: request.postDataJSON(), status: response.status() });
+        }
+      });
+      await page.goto(`${info.origin}/`);
+      await page.waitForFunction(() => typeof ui !== "undefined" && ui.state);
+      return { context, page, posted };
+    };
+    const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+    let { context, page, posted } = await open({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+    await page.evaluate(() => startKeyboardSession());
+    const area = page.locator('#work textarea[data-key="msg:new-session"]');
+    await area.fill("Look into the slow page");
+    const box = page.locator("#work .composer:has(textarea[data-key='msg:new-session'])");
+    const summary = box.locator(".start-summary");
+    await summary.waitFor();
+    check("the New session box names what it starts with", (await summary.innerText()).trim() === "Claude Opus 5.5, high effort",
+      await summary.innerText());
+    await summary.click();
+    const labels = await box.locator(".start-pick > span").allInnerTexts();
+    check("pressed, it offers Agent, Model, Effort and Account", JSON.stringify(labels) === '["Agent","Model","Effort","Account"]',
+      JSON.stringify(labels));
+    const marked = await box.locator(".start-pick select").evaluateAll((selects) =>
+      selects.map((select) => select.selectedOptions[0].textContent));
+    check("each starts on its default", JSON.stringify(marked) === '["Claude (default)","Opus 5.5 (default)","high (default)","Most room (automatic)"]',
+      JSON.stringify(marked));
+    if (shots) await page.screenshot({ path: path.join(shots, "new-session-claude-1440-light.png") });
+
+    await box.locator('select[data-key="msg:new-session:provider"]').selectOption("codex");
+    const codex = await box.locator(".start-pick select").evaluateAll((selects) =>
+      selects.map((select) => `${select.dataset.key.split(":").pop()}=${select.value}`));
+    check("picking Codex resets the model and effort and drops the account",
+      JSON.stringify(codex) === '["provider=codex","model=gpt-6.1-sol","effort=high"]', JSON.stringify(codex));
+    check("focus stays on the agent choice", await page.evaluate(() => document.activeElement.dataset.key === "msg:new-session:provider"),
+      "focus moved");
+    await box.locator('select[data-key="msg:new-session:model"]').selectOption("gpt-6.1-terra");
+    await box.locator('select[data-key="msg:new-session:effort"]').selectOption("xhigh");
+    check("the line follows the picks", (await summary.innerText()).trim() === "Codex GPT-6.1 Terra, xhigh effort", await summary.innerText());
+    check("no sideways scroll at 1440 px", (await wide(page)) <= 0, `${await wide(page)} px`);
+    if (shots) await page.screenshot({ path: path.join(shots, "new-session-codex-1440-light.png") });
+
+    await box.locator("button[aria-label='Send']").click();
+    await page.waitForFunction(() => !document.querySelector('#work textarea[data-key="msg:new-session"]')?.value, null, { timeout: 5000 })
+      .catch(() => {});
+    for (let waited = 0; waited < 50 && !posted.some((entry) => entry.path === "/api/messages"); waited += 1) await sleep(100);
+    const sent = posted.find((entry) => entry.path === "/api/messages");
+    check("Cockpit takes the message", sent && sent.status === 200, JSON.stringify(sent && sent.status));
+    const target = sent && sent.body.target;
+    check("Send names the agent, model and effort picked",
+      target && target.new_cwd && target.provider === "codex" && target.model === "gpt-6.1-terra" && target.effort === "xhigh"
+        && target.account === null, JSON.stringify(sent && sent.body));
+    check("the picks are cleared once sent", await page.evaluate(() => !ui.starts.has("msg:new-session") && !ui.startsOpen.has("msg:new-session")),
+      "still set");
+
+    // A running session's box has no start line.
+    await page.evaluate(() => {
+      const running = (ui.state.sessions || []).find((session) => session.alive);
+      if (running) { ui.expanded.add(`msg:session:${running.session_id}`); render(false); }
+    });
+    const hidden = await page.evaluate(() => [...document.querySelectorAll(".composer .start-options")]
+      .filter((holder) => !holder.closest(".composer").querySelector('textarea[data-key="msg:new-session"]'))
+      .every((holder) => holder.hidden || !holder.offsetParent));
+    check("a box that writes to a running session shows no start line", hidden, "a start line shows");
+
+    // The Add dialog.
+    await page.locator("#add").click();
+    const addArea = page.locator('#add-box textarea[data-key="add:new"]');
+    await addArea.waitFor();
+    const addSummary = page.locator("#add-box .start-summary");
+    check("Add offers the start line too", (await addSummary.innerText()).trim() === "Claude Opus 5.5, high effort", await addSummary.innerText());
+    await addSummary.click();
+    await page.locator('#add-box select[data-key="add:new:model"]').selectOption("claude-sonnet-5-5");
+    await page.locator('#add-box select[data-key="add:new:effort"]').selectOption("low");
+    await page.locator('#add-box select[data-key="add:new:account"]').selectOption({ index: 1 });
+    const account = await page.locator('#add-box select[data-key="add:new:account"]').inputValue();
+    if (shots) await page.screenshot({ path: path.join(shots, "add-1440-light.png") });
+    await addArea.fill("Start options browser check");
+    await addArea.press("Enter");
+    await page.locator("#add-box").waitFor({ state: "hidden" });
+    for (let waited = 0; waited < 50 && !posted.some((entry) => entry.path === "/api/items/add"); waited += 1) await sleep(100);
+    const added = posted.find((entry) => entry.path === "/api/items/add");
+    check("the item Add makes carries the picks",
+      added && added.status === 200 && added.body.model === "claude-sonnet-5-5" && added.body.effort === "low" && added.body.account === account
+        && added.body.provider === null, JSON.stringify(added && added.body));
+    await context.close();
+
+    // A phone in the dark.
+    ({ context, page, posted } = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark" }));
+    await page.evaluate(() => startKeyboardSession());
+    await page.locator('#work textarea[data-key="msg:new-session"]').fill("Phone check");
+    await page.locator("#work .start-summary").click();
+    await sleep(200);
+    const fits = await page.evaluate(() => [...document.querySelectorAll("#work .start-pick select")]
+      .every((select) => select.getBoundingClientRect().right <= window.innerWidth));
+    check("at 390 px the open settings fit", fits && (await wide(page)) <= 0, `${await wide(page)} px`);
+    const font = await page.$eval("#work .start-pick select", (select) => getComputedStyle(select).fontSize);
+    check("at 390 px the lists use 16 px text, so the phone does not zoom", font === "16px", font);
+    await page.locator("#work .start-picks").scrollIntoViewIfNeeded();
+    if (shots) await page.screenshot({ path: path.join(shots, "new-session-390-dark.png"), fullPage: false });
+    await context.close();
+
+    check("no page errors", errors.length === 0, errors.join(" | "));
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failed = results.filter((result) => !result.ok).length;
+  console.error(failed ? `${failed} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failed ? 1 : 0;
+}
+
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

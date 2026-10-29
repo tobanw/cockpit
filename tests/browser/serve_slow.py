@@ -14,6 +14,8 @@ When the check wrote <work>/sessions.json before the start (a list of sessions a
 are listed after the two fakes, so a check of the Sessions list sees as many as the live page.
 The page shows the account problems in <work>/account-problems.json when the check wrote it before the start
 ([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
+Claude is the only agent offered, or the ones in <work>/providers.json when the check wrote it before the start
+(["claude", "codex"]; Claude stays the default).
 Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
 (fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
@@ -106,8 +108,13 @@ def main(work: Path) -> None:
     problems_file = work / "account-problems.json"
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
+    providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
     shutil.rmtree(work, ignore_errors=True)
     (work / "checkouts").mkdir(parents=True)
+    # The app's settings and config.setup() both say which agents are on.
+    setup_copy = work / "setup.toml"
+    setup_copy.write_text(config.SETUP_PATH.read_text() + f"providers = {json.dumps(list(providers))}\n")
+    config.SETUP_PATH = setup_copy
     live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
     copy = sqlite3.connect(work / "cockpit.db")
     live.backup(copy)
@@ -165,6 +172,7 @@ def main(work: Path) -> None:
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
+        providers=providers,
     )
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:

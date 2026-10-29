@@ -71,6 +71,7 @@ from cockpit.store import (
     Conflict,
     Invalid,
     NotFound,
+    chosen_effort,
     close_refusal,
     create_message,
     defused,
@@ -770,8 +771,13 @@ class Deliverer:
             if (message.get("provider") or self.default_provider) == "codex":
                 if self.codex is None:
                     raise DeliveryError("Codex is not enabled in setup.toml")
+                options = message["new_options"] or {}
+                offered = config.SESSION_OPTIONS["codex"]
                 try:
-                    sid = self.codex.start(Path(message["new_cwd"]), message["new_name"], text)
+                    sid = self.codex.start(
+                        Path(message["new_cwd"]), message["new_name"], text,
+                        options.get("model") or offered["models"][0][0], options.get("effort") or offered["effort"],
+                    )
                 except CodexError as exc:
                     if exc.session_id is not None:
                         conn = db.connect(self.db_path)
@@ -784,7 +790,7 @@ class Deliverer:
                             conn.close()
                     raise DeliveryError(str(exc)) from exc
                 return Sent("new", sid, "started a Codex thread")
-            return self._start_new(Path(message["new_cwd"]), message["new_name"], text)
+            return self._start_new(Path(message["new_cwd"]), message["new_name"], text, message["new_options"] or {})
         conn = db.connect(self.db_path)
         try:
             is_codex = conn.execute("SELECT 1 FROM codex_threads WHERE session_id = ?", (message["session_id"],)).fetchone()
@@ -854,7 +860,7 @@ class Deliverer:
                 raise Waiting(f"a subagent of session {session.id} runs in the background")
             else:
                 raise Waiting(f"session {session.id} is in the middle of a turn")
-        if session.pid is not None and session.effort == RETIRED_EFFORT and session.turn_over:
+        if session.pid is not None and self._retired_effort(session) and session.turn_over:
             # Its turn is over and nothing runs in it, so the stop cuts nothing off; the message then goes over the
             # socket as it would have.
             session = self._lower_effort(self._stop(session))
@@ -877,7 +883,7 @@ class Deliverer:
             conn.close()
         if not session.cwd or not Path(session.cwd).is_dir():
             raise DeliveryError(f"The session's directory {session.cwd!r} no longer exists, so it cannot be resumed")
-        if session.effort == RETIRED_EFFORT:
+        if self._retired_effort(session):
             session = self._stop(self._lower_effort(session))
             lowered = LOWERED
         account = config.account(session.account)
@@ -892,6 +898,17 @@ class Deliverer:
                 f"Claude accepted the resume, but the session's process did not show within {RESUME_SETTLE_SECONDS} s"
             )
         return Sent("resume", session.session_id, resumed + lowered)
+
+    def _retired_effort(self, session: Session) -> bool:
+        """Whether the session runs at RETIRED_EFFORT without the user having picked it when it started (SPEC
+        SESSION-22): a picked effort stays."""
+        if session.effort != RETIRED_EFFORT:
+            return False
+        conn = db.connect(self.db_path)
+        try:
+            return chosen_effort(conn, session.session_id) != RETIRED_EFFORT
+        finally:
+            conn.close()
 
     def _lower_effort(self, session: Session) -> Session:
         """Resume the stopped session with the command `/effort NEW_SESSION_EFFORT` and return it running at that
@@ -975,19 +992,29 @@ class Deliverer:
             time.sleep(RESUME_POLL_SECONDS)
         return False
 
-    def _start_new(self, cwd: Path, name: str, text: str) -> Sent:
-        """Start a background session on the account the picker names; the session stays on it. Its UUID is
-        looked up in that account's list."""
-        account, why = self.pick()
-        args = ["claude", "--bg", "--model", NEW_SESSION_MODEL, "--effort", NEW_SESSION_EFFORT, "--name", name, text]
+    def _start_new(self, cwd: Path, name: str, text: str, options: dict[str, str | None]) -> Sent:
+        """Start a background session with the model, effort and account the user picked (`options`, SPEC
+        SESSION-22), each left out for the default: NEW_SESSION_MODEL, NEW_SESSION_EFFORT and the account the picker
+        names. The session stays on that account. Its UUID is looked up in that account's list."""
+        if options.get("account"):
+            account = config.account(options["account"])
+            if not accounts.signed_in(account) or accounts.signed_out(account, datetime.now(UTC)):
+                raise DeliveryError(f"the {account.name} Claude account you picked is signed out; sign it in or pick another")
+            why = "you picked it"
+        else:
+            account, why = self.pick()
+        model = options.get("model") or NEW_SESSION_MODEL
+        effort = options.get("effort") or NEW_SESSION_EFFORT
+        args = ["claude", "--bg", "--model", model, "--effort", effort, "--name", name, text]
         self.trust(account, cwd)
         output = _run_claude(self.run, account, args, cwd, "claude --bg")
         match = _BACKGROUNDED.search(output)
         if match is None:
             raise uncertain(f"claude --bg exited 0 but named no session: {output.strip()[-300:]}")
         short_id = match.group(1)
-        log.info("started session %s on the %s account: %s", short_id, account.name, why)
-        started = f"started background session {short_id} in {cwd} on the {account.name} account ({why})"
+        log.info("started session %s on the %s account (%s, %s effort): %s", short_id, account.name, model, effort, why)
+        started = (f"started background session {short_id} in {cwd} on the {account.name} account ({why}),"
+                   f" {model} at {effort} effort")
         problem = f"it is not in the {account.name} account's `claude agents`"
         deadline = time.monotonic() + NEW_SESSION_LOOKUP_SECONDS
         while True:

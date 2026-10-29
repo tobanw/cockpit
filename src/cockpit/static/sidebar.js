@@ -267,14 +267,17 @@ function renderSidebar(state) {
 // its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
 // created one but can't clearly see it in the list on the left here", then "there seem to be no way to close it".
 function emergencyRow(session) {
-  const sub = session.running ? `Claude is answering, on the ${session.account} account`
-    : `${capitalize(session.account)} account, ${ago(session.at)}`;
+  // A Codex session runs on no Claude account (SESSION-22).
+  const agent = session.provider === "codex" ? "Codex" : "Claude";
+  const on = session.account ? `${session.account} account` : agent;
+  const sub = session.running ? `${agent} is answering${session.account ? `, on the ${on}` : ""}`
+    : `${capitalize(on)}, ${ago(session.at)}`;
   return h("li", { class: "emergency-row" },
     // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
     h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
       h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
       h("span", { class: "sidebar-title", text: session.text })),
-    iconButton("x", "Close the emergency session\nClaude forgets the conversation; its transcript stays on the devbox",
+    iconButton("x", `Close the emergency session\n${agent} forgets the conversation; its transcript stays on the devbox`,
       { class: "button small ghost emergency-close", onclick: () => closeEmergency(session) }));
 }
 
@@ -291,7 +294,7 @@ function emergencyRows(session) {
 // Only an answer under way asks first, as closing ends it. The list's idea of that can be behind, so Cockpit
 // refuses to end an answer the user did not agree to (409), and the close asks then.
 async function closeEmergency(session) {
-  const ask = () => window.confirm("Claude is still answering in the emergency session. Stop it and close the session?");
+  const ask = () => window.confirm(`${session.provider === "codex" ? "Codex" : "Claude"} is still answering in the emergency session. Stop it and close the session?`);
   const seen = { session_id: session.session_id, count: session.count };
   if (session.running && !ask()) return;
   try {

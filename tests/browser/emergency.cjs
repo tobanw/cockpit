@@ -105,6 +105,12 @@ async function main() {
     const names = await page.$$eval("#accounts input", (inputs) => inputs.map((input) => input.value));
     check("both accounts are offered", JSON.stringify(names) === '["personal","work"]', JSON.stringify(names));
     await page.check("#accounts input[value='work']");
+    check("with Codex off, no agent choice shows", await page.isHidden("#agents"), "the agent choice shows");
+    const models = await page.$$eval("#model option", (options) => options.map((option) => option.textContent));
+    check("the Claude models are offered, Opus first as the default",
+      models[0] === "Opus 5.5 (default)" && models.includes("Sonnet 5.5"), JSON.stringify(models));
+    await page.selectOption("#model", "claude-sonnet-5-5");
+    await page.selectOption("#effort", "low");
     await page.fill("#text", "The Cockpit page shows nothing");
     await page.click("#send");
     await page.waitForSelector(".working", { timeout: 5000 });
@@ -118,14 +124,19 @@ async function main() {
     const red = await page.$eval(".refused", (node) => getComputedStyle(node).color);
     check("refused is red", /rgb\((1[5-9]\d|2\d\d), \d{1,2}, \d{1,2}\)/.test(red), red);
     check("the turn names the account", (await page.innerText(".who")).includes("work account"), await page.innerText(".who"));
+    check("the turn names the model and effort picked",
+      (await page.innerText(".who")).includes("claude-sonnet-5-5 at low effort"), await page.innerText(".who"));
     check("the message box emptied", (await page.inputValue("#text")) === "", await page.inputValue("#text"));
     await page.waitForSelector("#send:not([disabled])");
-    check("the session is named", (await page.innerText("#where")).startsWith("Session "), await page.innerText("#where"));
+    check("the session is named", (await page.innerText("#where")).startsWith("Claude session "),await page.innerText("#where"));
     if (shots) await page.screenshot({ path: path.join(shots, "emergency-1440-light.png"), fullPage: true });
     await page.reload();
     await page.waitForSelector("#accounts input");
     check("the picked account stays picked after a reload",
       await page.isChecked("#accounts input[value='work']"), "personal is picked");
+    check("the picked model and effort stay picked after a reload",
+      await page.inputValue("#model") === "claude-sonnet-5-5" && await page.inputValue("#effort") === "low",
+      `${await page.inputValue("#model")} ${await page.inputValue("#effort")}`);
     check("no sideways scroll at 1440 px",
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
     await context.close();

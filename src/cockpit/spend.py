@@ -632,10 +632,11 @@ class SpendIndex:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 
-    def wrong_models(self, now: datetime) -> list[dict[str, Any]]:
-        """Each session whose own conversation answered on a model other than config.MAIN_MODEL in the last
+    def wrong_models(self, now: datetime, chosen: dict[str, str]) -> list[dict[str, Any]]:
+        """Each session whose own conversation answered on a model other than its intended one in the last
         WRONG_MODEL_HOURS, one row per model, the latest first (SPEC SESSION-20), with `back`: whether the session's
-        latest own call was on config.MAIN_MODEL again. Subagents and the turns of `claude -p` runs name their own
+        latest own call was on its intended model again. The intended model is config.MAIN_MODEL, or the one the user
+        picked when the session started (`chosen`, by session id, SPEC SESSION-22). Subagents and the turns of `claude -p` runs name their own
         model, so their calls are left out. A session resumed in another folder repeats its replies there; each
         reply counts once."""
         since = (now - timedelta(hours=WRONG_MODEL_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
@@ -648,11 +649,14 @@ class SpendIndex:
                         into = per_model.setdefault(model, WrongModel(first=wrong.first, last=wrong.last))
                         into.first, into.last = min(into.first, wrong.first), max(into.last, wrong.last)
                         into.ids |= wrong.ids
-                recent = {model: wrong for model, wrong in per_model.items() if wrong.last >= since}
+                intended = chosen.get(session_id, config.MAIN_MODEL)
+                recent = {
+                    model: wrong for model, wrong in per_model.items() if wrong.last >= since and model != intended
+                }
                 if not recent:
                     continue
                 own = transcripts[0]
-                back = max(transcript.latest for transcript in transcripts)[1] == config.MAIN_MODEL
+                back = max(transcript.latest for transcript in transcripts)[1] == intended
                 rows.extend(
                     {"session_id": session_id, "title": own.title, "first_prompt": own.first_prompt, "model": model,
                      "first": wrong.first, "last": wrong.last, "calls": len(wrong.ids), "back": back}

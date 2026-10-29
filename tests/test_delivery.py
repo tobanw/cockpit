@@ -665,6 +665,51 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert linked["touched_at"]
 
 
+def test_a_new_session_starts_on_the_model_and_effort_the_user_picked(world: World) -> None:
+    sent = send(world, {"new_cwd": str(world.checkout), "model": "claude-sonnet-5-5", "effort": "low"})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-sonnet-5-5", "--effort", "low"]
+    assert sent["detail"].endswith("claude-sonnet-5-5 at low effort")
+
+
+def test_picks_for_a_new_session_are_checked(world: World) -> None:
+    for target, problem in (
+        ({"new_cwd": str(world.checkout), "model": "gpt-6.1-sol"}, "claude offers no model gpt-6.1-sol"),
+        ({"new_cwd": str(world.checkout), "effort": "huge"}, "claude offers no effort huge"),
+        ({"new_cwd": str(world.checkout), "account": "nobody"}, "no Claude account nobody"),
+        ({"new_cwd": str(world.checkout), "provider": "codex"}, "provider codex is not enabled"),
+        ({"session_id": SESSION_A, "model": "claude-sonnet-5-5"}, "new session"),
+    ):
+        refused = world.client.post("/api/messages", json={"text": "hi", "target": target}, headers=world.user())
+        assert refused.status_code == 400 and problem in refused.json()["detail"], (target, refused.text)
+    assert world.runner.calls == []
+
+
+def test_an_added_to_do_s_session_starts_with_the_picks_made_on_add(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    assert added.status_code == 200, added.text
+    item = added.json()
+    # The sweeper's start names no picks, so the item's own apply.
+    sent = send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+
+
+def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SESSION-2 moves sessions at xhigh down to high; one the user asked for at xhigh keeps it (SESSION-22).
+    world.short_id_to_uuid = None
+    started = send(world, {"new_cwd": str(world.checkout), "effort": "xhigh"})
+    assert started["session_id"] == SESSION_B
+    world.runner.calls.clear()
+    effort_claude(world, replace(make_session(SESSION_B, pid=None, cwd=str(tmp_path)), effort="xhigh"), monkeypatch)
+    send(world, {"session_id": SESSION_B})
+    assert [args[-1] for args, _ in world.runner.calls] == ["Message from Sam via Cockpit:\n\nGo with A"]
+
+
 def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None, "pinned": False},
                               headers=world.user()).json()
@@ -936,8 +981,8 @@ def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, 
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)."
-        " Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort. Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
         " is not linked to the item."
     )
 
@@ -959,7 +1004,8 @@ def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch
     assert lookups == ["abcd1234"] * 4
     assert sent["state"] == "sent" and sent["session_id"] == SESSION_B
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort"
     )
     assert world.client.get("/api/state").json()["warnings"] == []
 
