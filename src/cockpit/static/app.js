@@ -836,14 +836,12 @@ function applyAction(state, step, action, body) {
 // its last paused one. As on the server, a take leads the last one even in the same second. A snoozed step keeps
 // its snooze and holds the place for when it wakes.
 function takePlace(state, step, startedInPlace) {
-  const last = Math.max(0, ...STEP_LISTS.flatMap((name) => state[name]).filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
+  const last = Math.max(0, ...STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.taken_at).map((other) => Date.parse(other.taken_at) + 1000));
   const now = isoUtc(new Date(Math.max(Date.now(), last)));
   const placed = { ...step, queued_at: now, taken_at: now, started_in_place: startedInPlace };
-  if (placed.snoozed_until && Date.parse(placed.snoozed_until) > Date.now()) {
-    const shown = withoutStep(state, step.id);
-    return recount({ ...shown, snoozed: [...shown.snoozed, placed] });
-  }
-  let shown = withStep(state, placed, {});
+  const sleeping = placed.snoozed_until && Date.parse(placed.snoozed_until) > Date.now();
+  const without = withoutStep(state, step.id);
+  let shown = sleeping ? recount({ ...without, snoozed: [...without.snoozed, placed] }) : withStep(state, placed, {});
   while (shown.queue.length > QUEUE_LIMIT) {
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
     // An early look the user has not worked on waits first: the step the take sends back takes its place
