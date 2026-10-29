@@ -101,7 +101,8 @@ const STAGE_LABELS = {
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
-const GOALS_FOLDED_KEY = "cockpit.goalsFolded";
+// In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
+const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
@@ -154,7 +155,7 @@ const ui = {
   busy: new Set(),
   // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
   goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, false) === true,
+  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
   // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
   goalsPress: false,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
@@ -826,27 +827,44 @@ function applyAction(state, step, action, body) {
     const shown = current.item ? withStep(state, current, { status: "open" }) : state;
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
-  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, started_in_place: false });
+  if (action === "return") {
+    // A return replayed on a state where Cockpit already took the step back leaves it where Cockpit put it.
+    if (!state.with_agents.some((other) => other.id === step.id)) return state;
+    // The user's Take back puts the step at the top of their queue, as a take (store.step_action). The hand-off
+    // stopped its timer, so its new place has no time in it.
+    return takePlace(state, { ...current, handoff: null, handoff_message_id: null, timer: null }, false);
+  }
   if (action === "take") {
     // A pending take replayed on a state that already has it (a taken step in the queue) leaves it as the server says.
     if (taken(current) && state.queue.some((other) => other.id === step.id)) return state;
-    // A place now, first; over four places, the last step the user has not worked on in its place waits in Ready
-    // next, else the last paused one the user has (store._take_place). As on the server, a take leads the last
-    // one even in the same second.
-    const last = Math.max(0, ...state.queue.filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
-    const now = isoUtc(new Date(Math.max(Date.now(), last)));
     // The take gives the step a new place, so only a timer that runs now has run in it (`_started_in_place`);
     // a step that waits in Ready next has none.
-    const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
-    if (shown.queue.length <= QUEUE_LIMIT) return shown;
+    return takePlace(state, current, timerRuns(current));
+  }
+  return state;
+}
+
+// The state with the step at the top of the user's queue, as store._take_place puts it. A place now, first; while
+// the queue is over four places, its last step the user has not worked on in its place waits in Ready next, else
+// its last paused one. As on the server, a take leads the last one even in the same second. A snoozed step keeps
+// its snooze and holds the place for when it wakes.
+function takePlace(state, step, startedInPlace) {
+  const last = Math.max(0, ...STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.taken_at).map((other) => Date.parse(other.taken_at) + 1000));
+  const now = isoUtc(new Date(Math.max(Date.now(), last)));
+  const placed = { ...step, queued_at: now, taken_at: now, started_in_place: startedInPlace };
+  const sleeping = placed.snoozed_until && Date.parse(placed.snoozed_until) > Date.now();
+  const without = withoutStep(state, step.id);
+  let shown = sleeping ? recount({ ...without, snoozed: [...without.snoozed, placed] }) : withStep(state, placed, {});
+  while (shown.queue.length > QUEUE_LIMIT) {
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
     // An early look the user has not worked on waits first: the step the take sends back takes its place
     // (store.fill_queue, SPEC NEXT-42).
     const fresh = others.filter((other) => !other.started_in_place);
     const back = fresh.filter((other) => other.early && !taken(other) && !other.snoozed_until).at(-1) || fresh.at(-1) || others.at(-1);
-    return back ? withStep(shown, back, { queued_at: null, started_in_place: false }) : shown;
+    if (!back) break;
+    shown = withStep(shown, back, { queued_at: null, started_in_place: false });
   }
-  return state;
+  return shown;
 }
 
 // What the actions that take a step off the page say afterwards, and the action that undoes each.
@@ -1884,7 +1902,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
   const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
+    { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
   offerFollowUp(shown, handing, mark, label, step.id);
   flyToAgents(step, fromRect);
@@ -4561,6 +4579,13 @@ function takeStep(step) {
   scrollToId("next");
 }
 
+// Take back leads the queue as a take does (CONTROL-3, MSG-8): no step the user read holds a place above it.
+function takeBack(step) {
+  ui.placed.clear();
+  ui.order = [];
+  act(step, "return");
+}
+
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
@@ -4713,6 +4738,8 @@ function renderCounts(state) {
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
 const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
 function fitHeader() {
+  // The page with the rail has no top bar (sidebar.js).
+  if (SIDEBAR) return;
   const inner = document.querySelector(".top-inner");
   const counts = document.getElementById("counts");
   inner.classList.remove(...TIGHT_STEPS);
@@ -5615,7 +5642,7 @@ function handedList(state) {
       (waiting || kept) && interruptButton(handoff),
       items.has(step.item_id) && iconButton("arrow", "Open task",
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
-      iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
+      iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent", { class: "button small ghost", onclick: () => takeBack(step) }));
   });
   return h("div", { class: "with-agents" },
     h("p", { class: "handed-head", title: "Steps you gave an agent with your answer or message. The agent works on each, closes it"
@@ -6429,8 +6456,9 @@ function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
-  // Refusals the sessions got past without the user fold under one line at the end (PERM-18).
-  const past = state.moved_past || [];
+  // Refusals the sessions got past without the user fold under one line at the end (PERM-18). The page with the rail
+  // leaves them to the classic page: nothing in them waits on the user (feedback on step 758).
+  const past = SIDEBAR ? [] : state.moved_past || [];
   if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
@@ -6957,12 +6985,12 @@ function renderPinned(state) {
 // with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
 // the sessions on no item, with nothing left out for showing above.
 function renderWork(state) {
-  // On the page with the list of items, the list lives in the sidebar; below the card stay a search's matches, the
-  // new session's composer and the steps closed in the last day.
+  // On the page with the list of items, the list lives in the sidebar; below the card stay only a search's matches
+  // and the new session's composer. The steps closed in the last day stay on the classic page (feedback on step 758).
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
     fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
-      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state), closedSteps(state));
+      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state));
     return;
   }
   const sessions = sessionMap(state);
@@ -7712,7 +7740,8 @@ function renderGoals(state) {
         })));
   });
   // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css).
+  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
+  // heading row folds it.
   const folded = ui.goalsFolded;
   const head = sectionHead("Priorities",
     folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
@@ -7720,8 +7749,10 @@ function renderGoals(state) {
       class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
       onclick: () => foldGoals(!ui.goalsFolded),
     }));
-  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback at the top right (F).";
-  head.firstChild.addEventListener("click", () => foldGoals(!ui.goalsFolded));
+  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
+  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
+    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
+  });
   head.addEventListener("pointerdown", holdGoals);
   document.getElementById("goals").classList.toggle("folded", folded);
   if (folded) { fill("goals", head); return; }
@@ -9522,7 +9553,7 @@ window.openItemStep = openItemStep;
 async function openKeyboardSession(sessionId) {
   if (!ui.state) return;
   if (SIDEBAR) {
-    openSessionView(sessionId, openedFrom(null, sessionId));
+    await openSessionView(sessionId, openedFrom(null, sessionId));
     focusDraft(document.querySelector("#session-composer textarea"), { preventScroll: true });
     return;
   }

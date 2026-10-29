@@ -17,6 +17,43 @@ const SESSION_LOG_IDLE_MS = 15000;
 
 const sidebar = { restored: false };
 
+// One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
+// 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand
+// menu and the pages as icons, Search, Priorities, Pinned, the list of items, and a foot with both accounts' use,
+// the timer, the light, Feedback and Add. The parts move here whole, so every script that fills or reads them by
+// id keeps working; keyboard.js has put Search into the top bar before this runs.
+const PAGE_ICONS = { "/": "step", "/classic#sessions": "terminal", "/briefing": "log", "/pages": "chart", "/usage": "meter", "/spec": "doc", "/skills": "bolt" };
+function buildRail() {
+  const byId = (id) => document.getElementById(id);
+  const div = (cls, ...parts) => {
+    const el = document.createElement("div");
+    el.className = cls;
+    el.append(...parts.filter(Boolean));
+    return el;
+  };
+  const tabs = document.querySelector(".page-tabs");
+  for (const link of tabs.querySelectorAll("a")) {
+    const name = link.textContent;
+    link.setAttribute("aria-label", name);
+    link.title = name;
+    link.replaceChildren(Icons.icon(PAGE_ICONS[link.getAttribute("href")] || "doc"));
+  }
+  const keys = document.querySelector(".top-right");
+  const rail = document.createElement("aside");
+  rail.className = "rail";
+  rail.setAttribute("aria-label", "Pages, priorities and your items");
+  rail.append(
+    div("rail-top", document.querySelector(".brand-menu"), tabs),
+    div("rail-search", document.querySelector(".command-trigger")),
+    byId("goals"), byId("pinned"), byId("sidebar"),
+    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), byId("timer"), ...[...keys.children].filter((el) => el.id !== "live"))));
+  document.querySelector("main.layout").prepend(rail);
+  const add = byId("add");
+  add.setAttribute("aria-label", "Add");
+  add.title = "Add to your work";
+}
+if (document.body.dataset.layout === "sidebar") buildRail();
+
 // The item the user picked in the sidebar, kept for this tab across a reload; null shows the first step in the queue.
 function selectedItem() {
   if (!sidebar.restored) {
@@ -162,12 +199,17 @@ function handedNote(step, state) {
     h("p", { class: "handed-ask", html: step.ask_html }),
     h("p", { class: "handed-words" }, h("span", { class: "handed-label", text: `${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"} to ${to}, ${ago(handoff.created_at)}` }),
       h("span", { class: "handed-text", text: handoff.text })),
-    iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent",
-      { class: "button small ghost", onclick: () => act(step, "return") }));
+    iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent",
+      { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
+// With agents and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
+// step 758).
+const RAIL_FOLDED = new Set(["agents", "done"]);
+
 // One line per item, grouped by who moves next: the user's steps in queue order, then the steps the user handed to
-// an agent, then the work that waits on someone else, as the list of work groups it. Finished this week starts folded.
+// an agent, then the work that waits on someone else, as the list of work groups it. Some groups start folded
+// (RAIL_FOLDED).
 function renderSidebar(state) {
   const items = new Map(state.items.map((item) => [item.id, item]));
   const sessions = sessionMap(state);
@@ -198,7 +240,7 @@ function renderSidebar(state) {
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
-    return [ball, label.replace(/^Waiting for /, "Waits for "), rows.map((entry) => entry.row), !BALLS_COLLAPSED.has(ball)];
+    return [ball, label.replace(/^Waiting for /, "Waits for "), rows.map((entry) => entry.row), !RAIL_FOLDED.has(ball)];
   });
   const groups = [...mine, ...byBall, snoozed];
   const starting = ui.expanded.has("msg:new-session");
@@ -268,8 +310,8 @@ async function closeEmergency(session) {
   }
 }
 
-// An item's line: its mark and its title only, which keeps the list clean (feedback 355). The shown item also lists
-// its sessions, each opening its conversation.
+// An item's line: its mark, its title and how long ago it last changed, which keeps the list clean (feedback 355, and
+// the compact list the user liked on step 758). The shown item also lists its sessions, each opening its conversation.
 function sidebarRow(item, mark, sessions) {
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
@@ -281,7 +323,8 @@ function sidebarRow(item, mark, sessions) {
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       title: item.title, onclick: () => selectItem(item.id) },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
-    h("span", { class: "sidebar-title", text: item.title })),
+    h("span", { class: "sidebar-title", text: item.title }),
+    h("span", { class: "sidebar-age", text: age(mark === "done" ? endedAt(item) : item.updated_at) })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
         title: "Open conversation", onclick: () => openSessionView(session.session_id, item.id) },
@@ -329,15 +372,41 @@ function viewedItem() {
   return ui.state ? ui.state.items.find((item) => item.id === sessionView.item) || null : null;
 }
 
+// Opening a session slides its view in from the right as the card moves off to the left, and Back slides the card
+// back in (feedback on step 758: "6 is a nice design but I think it should just have a nice animation and
+// transition into the new one"). sidebar.css draws the slide; with reduced motion the two cross-fade, and a browser
+// without view transitions changes at once. The browser runs `change` a moment later, after it has pictured the old
+// page; the promise resolves once it has run. A second slide started meanwhile replaces the first.
+let sliding = null;
+
+function slideView(direction, change) {
+  if (!document.startViewTransition) {
+    change();
+    return Promise.resolve();
+  }
+  const root = document.documentElement;
+  root.dataset.slide = direction;
+  const transition = document.startViewTransition(change);
+  sliding = transition;
+  transition.finished.finally(() => {
+    if (sliding !== transition) return;
+    sliding = null;
+    delete root.dataset.slide;
+  });
+  return transition.updateCallbackDone;
+}
+
 function openSessionView(sessionId, itemId) {
-  clearTimeout(sessionView.timer);
-  Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
-  document.body.classList.add("viewing-session");
-  if (itemId !== null && ui.shownItem !== itemId) keepSelected(itemId);
-  drawSessionView();
-  render(false);
-  window.scrollTo({ top: 0 });
-  loadSessionLog();
+  return slideView("in", () => {
+    clearTimeout(sessionView.timer);
+    Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
+    document.body.classList.add("viewing-session");
+    if (itemId !== null && ui.shownItem !== itemId) keepSelected(itemId);
+    drawSessionView();
+    render(false);
+    window.scrollTo({ top: 0 });
+    loadSessionLog();
+  });
 }
 
 // Back gives the focus to the key the user opened the view from: the session's key on the card, or the session's
@@ -361,7 +430,7 @@ function drawSessionView() {
   const iterm = itermAnchor(session, { class: "button small ghost" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" }));
   fill("session-view", h("article", { class: "card session-card" },
     h("header", { class: "session-head" },
-      h("button", { class: "button small ghost", type: "button", onclick: () => closeSessionView(true) }, icon("back"),
+      h("button", { class: "button small ghost", type: "button", onclick: () => slideView("back", () => closeSessionView(true)) }, icon("back"),
         h("span", { class: "label", text: item ? item.title : "Back" })),
       h("div", { class: "session-name", id: "session-name" }),
       iterm),
