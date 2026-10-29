@@ -343,9 +343,11 @@ def test_accounts_with_equal_room_keep_the_picker_s_order(tmp_path: Path, monkey
     listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {})["accounts"]
     assert [entry["folder"] for entry in listed] == ["personal", "work"]
     # The account the user prefers for now goes first, and says until when.
-    preference = usage.Preference("work", datetime(2026, 10, 5, 9, 0, tzinfo=UTC))
+    preference = usage.Preference("work", datetime(2026, 10, 5, 9, 0, tzinfo=UTC), 30)
     listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], preference, {})["accounts"]
-    assert [(entry["folder"], entry["preferred_until"]) for entry in listed] == [("work", "2026-10-05T09:00:00Z"), ("personal", None)]
+    assert [(entry["folder"], entry["preferred_until"], entry["preferred_minutes"]) for entry in listed] == [
+        ("work", "2026-10-05T09:00:00Z", 30), ("personal", None, None),
+    ]
 
 
 def test_the_sessions_running_on_an_account_lower_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

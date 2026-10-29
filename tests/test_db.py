@@ -784,3 +784,21 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
     # It trims what a put's str.strip() trims.
     trimmed = re.search(r"trim\(project, char\(([\d,\s]+)\)\)", db.MIGRATIONS[version]).group(1)
     assert {chr(int(code)) for code in trimmed.split(",")} == {chr(code) for code in range(0x110000) if chr(code).isspace()}
+
+
+def test_the_migration_gives_a_saved_account_choice_the_shortest_length_that_covers_its_time_left(tmp_path: Path) -> None:
+    # The usage card marks the length chosen (SPEC SESSION-17); a choice saved before it was kept gets one.
+    version = next(n for n, script in enumerate(db.MIGRATIONS) if "'account_preference'" in script)
+    conn = database_at(tmp_path / "old.db", version)
+    until = datetime.now(UTC).timestamp() + 90 * 60
+    conn.execute(
+        "INSERT INTO kv (key, value) VALUES ('account_preference', ?)",
+        (json.dumps({"account": "personal", "until": datetime.fromtimestamp(until, UTC).isoformat()}),),
+    )
+    conn.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert db.kv_get(conn, "account_preference")["minutes"] == 120
+    finally:
+        conn.close()

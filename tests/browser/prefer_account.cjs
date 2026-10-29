@@ -3,8 +3,9 @@
 // and the hover card in the header says the same; "Back to the usual order" clears it. Nothing is wider than the
 // window, and the header's usage card has no line explaining the bars (feedback 297).
 // The header's hover card makes the same choice (feedback 323): the card stays open while the pointer moves from the
-// usage bars onto it, "30 min" for personal there makes personal the choice, its "Back to the usual order" clears it,
-// and the card closes once the pointer leaves it.
+// usage bars onto it, "30 min" for personal there makes personal the choice and shows pressed in another colour,
+// "2 h" changes it, pressing the chosen "2 h" again undoes it (todo 346), and the card closes once the pointer
+// leaves it.
 // In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
 // for work, can be pressed (CODEX-73).
 //
@@ -62,7 +63,9 @@ async function main() {
       await page.getByRole("group", { name: "Prefer work for" }).getByRole("button", { name: "2 h" }).click();
       await page.waitForFunction(() => /your choice/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
       check(`${width} px: after 2 h for work, work is the choice until a time`,
-        /^New sessions start on work, your choice until \d\d:\d\d \(in (1 h 59 min|2 h)\)\.$/.test(await status()), await status());
+        /^New sessions start on work, your choice until \d\d:\d\d \(in (1 h 59 min|2 h)\)\. Press its length again to undo, or another to change it\.$/.test(await status()), await status());
+      const pressed = await page.locator(".prefer .prefer-chosen[aria-pressed=true]").evaluateAll((buttons) => buttons.map((button) => button.closest(".prefer-account").textContent));
+      check(`${width} px: work's 2 h shows pressed`, pressed.length === 1 && /^Prefer work for.*2 h/.test(pressed[0]), JSON.stringify(pressed));
       await page.locator(".prefer").screenshot({ path: path.join(work, `prefer-${width}.png`) });
       check(`${width} px: nothing wider than the window`,
         await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, "overflow");
@@ -114,10 +117,26 @@ async function chooseInCard(page, check, work) {
     /You chose personal for new sessions until \d\d:\d\d/.test(await cardText()), await cardText());
   const starts = await page.locator(".tip.tip-card .uc-account.starts .uc-folder").textContent().catch(() => "");
   check("the card marks personal as where new sessions start", starts === "personal", starts);
+  // The length chosen shows pressed in another colour (todo 346); another length changes it, and pressing the
+  // chosen one again undoes the choice.
+  const chosen = () => page.evaluate(() => [...document.querySelectorAll(".tip.tip-card .uc-chosen")].map((button) => ({
+    label: button.getAttribute("aria-label"), pressed: button.getAttribute("aria-pressed"),
+    fill: getComputedStyle(button).backgroundColor,
+    other: getComputedStyle(button.parentElement.querySelector("button:not(.uc-chosen)")).backgroundColor,
+  })));
+  let marked = await chosen();
+  check("the card shows personal's 30 min pressed, in another colour than the other lengths",
+    marked.length === 1 && /personal for 30 min/.test(marked[0].label) && marked[0].pressed === "true" && marked[0].fill !== marked[0].other,
+    JSON.stringify(marked));
   await card.screenshot({ path: path.join(work, "prefer-card.png") });
-  await card.getByRole("button", { name: "Back to the usual order" }).click();
+  await card.getByRole("button", { name: "Start new sessions on personal for 2 h" }).click();
+  await page.waitForFunction(() => /personal for 2 h/.test(document.querySelector(".tip.tip-card .uc-chosen")?.getAttribute("aria-label") || ""), null, { timeout: 30e3 }).catch(() => {});
+  marked = await chosen();
+  check("2 h for personal on the card changes the choice to 2 h", marked.length === 1 && /personal for 2 h/.test(marked[0].label), JSON.stringify(marked));
+  await card.locator(".uc-chosen").click();
   await page.waitForFunction(() => /Choose where new sessions start for a while/.test(document.querySelector(".tip.tip-card")?.textContent || ""), null, { timeout: 30e3 }).catch(() => {});
-  check("the card's Back to the usual order clears the choice", /Choose where new sessions start for a while/.test(await cardText()), await cardText());
+  check("pressing the chosen length again undoes the choice",
+    /Choose where new sessions start for a while/.test(await cardText()) && (await chosen()).length === 0, await cardText());
   await page.mouse.move(4, 880, { steps: 4 });
   await page.waitForTimeout(800);
   check("the card closes once the pointer leaves it", !(await card.isVisible()), "still open");

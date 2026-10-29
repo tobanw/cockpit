@@ -324,7 +324,7 @@ function preferenceRow(accounts) {
   const chosen = folders.find((account) => account.preferred_until);
   const until = (account) => `${clock(account.preferred_until)} (in ${countdown(account.preferred_until)})`;
   const status = !starting ? "No new session can start: every Claude account is signed out. Sign one in again."
-    : starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}.`
+    : starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}. Press its length again to undo, or another to change it.`
     : chosen ? `New sessions start on ${starting.folder} while ${chosen.folder}, your choice until ${until(chosen)}, ${chosen.signed_out ? "is signed out" : "is at its usage limit"}.`
     : `New sessions start on ${starting.folder}, by the usual order.`;
   return h("div", { class: "prefer" },
@@ -332,10 +332,17 @@ function preferenceRow(accounts) {
     folders.map((account) => h("span", { class: "prefer-account" },
       h("span", { class: "prefer-label", text: `Prefer ${account.folder} for` }),
       h("span", { class: "seg", role: "group", "aria-label": `Prefer ${account.folder} for` },
-        PREFER_FOR.map(([minutes, words]) => h("button", {
-          type: "button", text: words, title: `New sessions start on ${account.folder} for the next ${words}, unless it is at its usage limit`,
-          onclick: () => prefer(account.folder, minutes),
-        }))))),
+        // The length chosen shows pressed with a cross: pressing it again undoes the choice, another replaces it.
+        PREFER_FOR.map(([minutes, words]) => account.preferred_minutes === minutes
+          ? h("button", {
+            type: "button", class: "prefer-chosen", "aria-pressed": "true",
+            title: `Undo: new sessions start by the usual order again`, onclick: () => prefer(null, 0),
+          }, words, h("span", { class: "prefer-undo", "aria-hidden": "true", text: "×" }))
+          : h("button", {
+            type: "button", text: words, "aria-pressed": "false",
+            title: `New sessions start on ${account.folder} for the next ${words}, unless it is at its usage limit`,
+            onclick: () => prefer(account.folder, minutes),
+          }))))),
     chosen && h("button", { type: "button", class: "link-button", text: "Back to the usual order", onclick: () => prefer(null, 0) }));
 }
 

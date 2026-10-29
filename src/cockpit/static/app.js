@@ -4796,7 +4796,8 @@ function usageCard(lines, starting) {
 }
 
 // The user's choice to send new sessions to one account for a while ahead of the usual order (SESSION-17), as on
-// the Usage page: one row of lengths per signed-in account, and the way back while a choice holds.
+// the Usage page: one row of lengths per signed-in account, and the way back while a choice holds. The length
+// chosen shows filled with a cross: pressing it again undoes the choice, and another length replaces it.
 const PREFER_FOR = [[30, "30 min"], [120, "2 h"], [1440, "1 day"]];
 
 function usageChoice(lines) {
@@ -4804,15 +4805,21 @@ function usageChoice(lines) {
   if (folders.length < 2) return null;
   const chosen = lines.find((account) => account.preferred_until);
   return h("div", { class: "uc-choice" },
-    h("span", { class: "uc-dim", text: chosen ? `You chose ${chosen.folder} for new sessions until ${clock(chosen.preferred_until)}` : "Choose where new sessions start for a while" }),
+    h("span", { class: "uc-dim", text: chosen ? `You chose ${chosen.folder} for new sessions until ${clock(chosen.preferred_until)}. Press its length again to undo, or another to change it.` : "Choose where new sessions start for a while" }),
     folders.map((account) => h("span", { class: "uc-prefer" },
       h("span", { class: "uc-prefer-name", text: account.folder }),
       h("span", { class: "uc-prefer-for", role: "group", "aria-label": `Start new sessions on ${account.folder} for` },
-        PREFER_FOR.map(([minutes, words]) => h("button", {
-          type: "button", text: words,
-          "aria-label": `Start new sessions on ${account.folder} for ${words}`,
-          onclick: () => preferAccount(account.folder, minutes, words),
-        }))))),
+        PREFER_FOR.map(([minutes, words]) => account.preferred_minutes === minutes
+          ? h("button", {
+            type: "button", class: "uc-chosen", "aria-pressed": "true", "data-focus": `prefer-${account.folder}-${minutes}`,
+            "aria-label": `Undo: start new sessions by the usual order, not on ${account.folder} for ${words}`,
+            onclick: () => preferAccount(null, 0, ""),
+          }, words, h("span", { class: "uc-undo", "aria-hidden": "true", text: "×" }))
+          : h("button", {
+            type: "button", text: words, "aria-pressed": "false", "data-focus": `prefer-${account.folder}-${minutes}`,
+            "aria-label": `Start new sessions on ${account.folder} for ${words}`,
+            onclick: () => preferAccount(account.folder, minutes, words),
+          }))))),
     chosen && h("button", {
       type: "button", class: "uc-usual", text: "Back to the usual order", "aria-label": "Back to the usual order",
       onclick: () => preferAccount(null, 0, ""),

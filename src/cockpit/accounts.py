@@ -259,7 +259,7 @@ def preference(conn: sqlite3.Connection, now: datetime) -> usage.Preference | No
     if saved is None:
         return None
     until = datetime.fromisoformat(saved["until"])
-    return usage.Preference(saved["account"], until) if until > now else None
+    return usage.Preference(saved["account"], until, saved["minutes"]) if until > now else None
 
 
 def prefer(conn: sqlite3.Connection, accounts: tuple[Account, ...], name: str | None, minutes: int, now: datetime) -> None:
@@ -273,7 +273,7 @@ def prefer(conn: sqlite3.Connection, accounts: tuple[Account, ...], name: str | 
     if minutes not in PREFER_MINUTES:
         raise ValueError(f"an account is preferred for {', '.join(map(str, PREFER_MINUTES))} minutes, not {minutes}")
     until = now + timedelta(minutes=minutes)
-    db.kv_set(conn, PREFERENCE_KEY, {"account": name, "until": until.isoformat()})
+    db.kv_set(conn, PREFERENCE_KEY, {"account": name, "until": until.isoformat(), "minutes": minutes})
     log.info("new work prefers the %s account until %s", name, until.isoformat())
 
 

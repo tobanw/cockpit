@@ -182,11 +182,12 @@ def _plan(account: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Preference:
-    """The user's choice on the page that new work goes to the account folder named `account` until `until`
-    (accounts.prefer)."""
+    """The user's choice on the page that new work goes to the account folder named `account` until `until`, which
+    was `minutes` (one of accounts.PREFER_MINUTES) after the choice (accounts.prefer)."""
 
     account: str
     until: datetime
+    minutes: int
 
 
 @dataclass(frozen=True)
@@ -303,11 +304,11 @@ def pick_key(room: Room, preferred: bool) -> tuple[int, int, float]:
     return (1, 0, -pick_score(room))
 
 
-def _preferred_until(folder: Account | None, preference: Preference | None) -> float | None:
-    """When the user's preference for `folder` ends (Unix seconds), None when it has none."""
+def _preferred(folder: Account | None, preference: Preference | None) -> Preference | None:
+    """The user's preference when it is for `folder`, else None."""
     if folder is None or preference is None or folder.name != preference.account:
         return None
-    return preference.until.timestamp()
+    return preference
 
 
 def _folder_fields(email: str, folder: Account | None, now: datetime) -> dict[str, Any]:
@@ -343,7 +344,8 @@ def read(
     (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
     order new work picks them (pick_key), then the others, reported most recently first. The account the user
-    prefers for now (`preference`) carries when that ends as `preferred_until`. `running` counts the sessions on
+    prefers for now (`preference`) carries when that ends as `preferred_until` and the length chosen as
+    `preferred_minutes`. `running` counts the sessions on
     each folder by name (sessions.running); each folder's count is its `running`."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
@@ -369,12 +371,13 @@ def read(
             folder = folders.get(email)
             on_it = running.get(folder.name, 0) if folder else 0
             room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
-            preferred_until = _preferred_until(folder, preference)
-            keys[email] = pick_key(room_now, preferred_until is not None)
+            preferred = _preferred(folder, preference)
+            keys[email] = pick_key(room_now, preferred is not None)
             listed.append({
                 "email": email,
                 **_folder_fields(email, folder, now),
-                "preferred_until": preferred_until and _iso(preferred_until),
+                "preferred_until": preferred and _iso(preferred.until.timestamp()),
+                "preferred_minutes": preferred and preferred.minutes,
                 "pick_score": round(pick_score(room_now), 4),
                 "running": on_it,
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
@@ -395,12 +398,13 @@ def read(
             continue
         on_it = running.get(folder.name, 0)
         room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
-        preferred_until = _preferred_until(folder, preference)
-        keys[email] = pick_key(room_now, preferred_until is not None)
+        preferred = _preferred(folder, preference)
+        keys[email] = pick_key(room_now, preferred is not None)
         listed.append({
             "email": email,
             **_folder_fields(email, folder, now),
-            "preferred_until": preferred_until and _iso(preferred_until),
+            "preferred_until": preferred and _iso(preferred.until.timestamp()),
+            "preferred_minutes": preferred and preferred.minutes,
             "pick_score": round(pick_score(room_now), 4),
             "running": on_it,
             "at_limit_until": None,

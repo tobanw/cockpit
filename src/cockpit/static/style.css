@@ -529,6 +529,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-choice button:hover:not(:disabled) { background: color-mix(in oklab, currentColor 22%, transparent); }
 .uc-choice button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .uc-choice button:disabled { opacity: .5; cursor: default; }
+/* The length chosen: filled in the card's text colour, with a cross that says pressing it undoes the choice. */
+.uc-choice button.uc-chosen { display: inline-flex; align-items: center; gap: 6px; padding-right: 8px; background: var(--toast-text); box-shadow: none; color: var(--toast-bg); font-weight: 600; }
+.uc-choice button.uc-chosen:hover { background: color-mix(in oklab, var(--toast-text) 82%, var(--toast-bg)); }
+.uc-choice button.uc-chosen:focus-visible { outline-color: var(--toast-text); outline-offset: 2px; }
+.uc-undo { font-size: 14px; line-height: 1; opacity: .7; }
+.uc-chosen:hover .uc-undo { opacity: 1; }
 .uc-choice .uc-usual { justify-self: start; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark

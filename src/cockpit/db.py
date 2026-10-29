@@ -1090,6 +1090,15 @@ MIGRATIONS: list[str] = [
         5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)))
         IN ('cockpit', 'desk');
     """,
+    # The account the user prefers for new work keeps the length they chose, which the usage card marks (SPEC
+    # SESSION-17, 2026-10-29). A choice saved before gets the shortest length that still covers its time left.
+    """
+    UPDATE kv SET value = json_set(value, '$.minutes',
+        CASE WHEN (julianday(json_extract(value, '$.until')) - julianday('now')) * 1440 <= 30 THEN 30
+             WHEN (julianday(json_extract(value, '$.until')) - julianday('now')) * 1440 <= 120 THEN 120
+             ELSE 1440 END)
+    WHERE key = 'account_preference' AND json_type(value) = 'object' AND json_extract(value, '$.minutes') IS NULL;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

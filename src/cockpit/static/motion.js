@@ -124,10 +124,13 @@
     if (card) tip.removeAttribute("aria-hidden");
     else tip.setAttribute("aria-hidden", "true");
     if (card) {
-      // Focus on one of its controls moves to the new control of the same name, or to the card's element.
-      const focused = tip.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+      // Focus on one of its controls moves to the new control with the same `data-focus` (a control whose name
+      // changes as it is pressed carries one), else of the same name, or to the card's element.
+      const at = tip.contains(document.activeElement) ? document.activeElement : null;
+      const same = at?.dataset.focus ? `[data-focus="${CSS.escape(at.dataset.focus)}"]`
+        : at?.hasAttribute("aria-label") ? `[aria-label="${CSS.escape(at.getAttribute("aria-label"))}"]` : null;
       tip.replaceChildren(el.tipCard());
-      if (focused !== null) (tip.querySelector(`[aria-label="${CSS.escape(focused)}"]`) ?? el).focus();
+      if (at) ((same && tip.querySelector(same)) ?? el).focus();
       return true;
     }
     const parts = [];

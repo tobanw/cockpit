@@ -483,7 +483,7 @@ def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     db.migrate(conn)
     accounts.prefer(conn, claude_accounts, "personal", 120, NOW)
     preference = accounts.preference(conn, NOW)
-    assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2))
+    assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2), 120)
     assert accounts.pick([personal, work], found, NOW, preference, {}) == (
         personal, "you chose it for new sessions until 2026-10-19 11:00 UTC",
     )
