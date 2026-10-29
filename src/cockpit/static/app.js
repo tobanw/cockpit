@@ -3388,11 +3388,15 @@ function stepBody(step, state, group) {
     [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
     [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
-    [[icon("star"), "Mark as good writing"], null, () => markWriting(
-      { verdict: "good", kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null)],
-    [[icon("unclear"), "Mark as hard to understand"], null, () => markWriting(
-      { verdict: "bad", kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null)],
   ], "more");
+  // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
+  // own after the step's keys, which wraps to the next row where the two do not fit beside them.
+  const markStep = (verdict) => markWriting(
+    { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null);
+  const writingMarks = [
+    iconButton("star", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
+    iconButton("unclear", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
+  ];
   labelSummary(more, "More", true);
   let snooze;
   if (group === "snoozed") {
@@ -3495,7 +3499,8 @@ function stepBody(step, state, group) {
           doneKey,
           snooze,
           more,
-          stepSession(step, state)))),
+          stepSession(step, state)),
+        h("span", { class: "step-keys writing-keys" }, writingMarks))),
     !step.left && finishOpen && !closeOpen && finishPanel(step, ending, ends, replyKey),
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),

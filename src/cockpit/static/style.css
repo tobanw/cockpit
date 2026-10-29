@@ -1671,7 +1671,12 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
    and the keys' toolbar. On screens 1001 px and wider the answers share one row and shrink to fit
    beside the keys; on narrower ones they wrap. Without answers the keys start the row. Every key in the
    bar is one height: 36 px, 40 px on a phone. */
-.actions { --bar-key: 36px; --tail-keys: 4; }
+.actions { --bar-key: 36px; --tail-keys: 4; --writing-room: 0px; }
+/* Good writing and Hard to understand (FEEDBACK-8) are a second toolbar of two keys after the step's, 8 px apart;
+   the answers leave room for it too (with 10 px more, as Task done is a little wider than the keys it counts as),
+   and where the row is too narrow for both it wraps under them. */
+.actions:has(.writing-keys) { --writing-room: calc(2 * var(--bar-key) + 17px); }
+.writing-keys { margin-right: 0; }
 .actions:has(.session-key) { --tail-keys: 5; }
 /* Archive session, the close key on a session's last open step, shows its words (SESSION-4): it is about four
    keys wide, so the answers leave room for seven, eight with the session key. */
@@ -1712,7 +1717,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   /* The answers take the row up to the keys' width from its end, and wrap inside that; the tail takes
      the rest of the row. */
   .actions:has(> .answers) { flex-wrap: nowrap; align-items: flex-start; }
-  .actions > .answers { flex-shrink: 0; max-width: calc(100% - var(--tail-keys) * (var(--bar-key) - 1px) - 9px); }
+  .actions > .answers { flex-shrink: 0; max-width: calc(100% - var(--tail-keys) * (var(--bar-key) - 1px) - 9px - var(--writing-room)); }
   .answers + .step-tail { flex: 1 1 0; min-width: min-content; row-gap: 4px; }
 }
 @media (min-width: 1001px) {
@@ -1723,6 +1728,12 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
   .actions > .answers { flex-wrap: nowrap; }
   .actions > .answers > .button { max-width: none; }
   .actions > .answers:not(:has(> :nth-child(4))) > .button { min-width: calc-size(max-content, min(size, 94px)); }
+  /* The writing keys' room is taken only while three answers keep their 94 px each (290 px with the gaps);
+     past that the answers keep the room they had without it, and the writing keys wrap under the step's keys. */
+  .actions > .answers {
+    max-width: max(calc(100% - var(--tail-keys) * (var(--bar-key) - 1px) - 9px - var(--writing-room)),
+      min(calc(100% - var(--tail-keys) * (var(--bar-key) - 1px) - 9px), 290px));
+  }
 }
 
 /* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and

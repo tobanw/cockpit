@@ -1,0 +1,231 @@
+// Good writing and Hard to understand are two icons on a step card, one press each (SPEC FEEDBACK-8, feedback on step 766).
+// Checks, at 320, 390 and 1280 px in the light and the dark theme:
+// - Next up's card shows both icons in its row of keys, visible and not clipped, with their words as tooltips;
+// - the More menu no longer lists them;
+// - every key of the card's action row stays inside the card, with short answers and with three long ones;
+// - a press on each keeps the step as an example with that verdict, and the toast names it;
+// - the page does not scroll sideways, and has no page errors.
+// Saves a screenshot of the top of the page per width and theme in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/writing_marks.cjs
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// The harness's agent token and second fake session (tests/conftest.py).
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const TOKEN = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "writing-marks-test" };
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "writing-marks-"));
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin };
+    const agent = (method, url, body) => call(info.origin, { ...TOKEN, "content-type": "application/json" }, method, url, JSON.stringify(body));
+    const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
+      body === undefined ? undefined : JSON.stringify(body));
+
+    // The copied database's open steps are snoozed, so this run's step is Next up.
+    const copied = await user("GET", "/api/state");
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const run = Date.now();
+    const key = `note:writing-marks-${run}`;
+    await agent("PUT", "/api/items", { key, title: "Rate this step's writing", project: "cockpit", priority: "urgent" });
+    const answer = await agent("POST", "/api/steps", {
+      item_key: key, need: `marks-${run}`, ask: "Is this step easy to read?", score: 100, session_id: SESSION_B,
+      body: "Say yes or no.", answers: ["Yes", "No"],
+    });
+    const stepId = answer.step.id;
+    // A second item whose step has three long answers, the case that crowds the row most beside Task done.
+    const longKey = `note:writing-marks-long-${run}`;
+    await agent("PUT", "/api/items", { key: longKey, title: "Rate long answers", project: "cockpit", priority: "high" });
+    const longAnswer = await agent("POST", "/api/steps", {
+      item_key: longKey, need: `marks-long-${run}`, ask: "Which version reads better?", score: 90, session_id: SESSION_B,
+      body: "Pick one.", answers: ["The first version, with the table", "The second version, with the list", "Neither; write it again"],
+    });
+    const longStep = longAnswer.step.id;
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    for (const [width, height, scheme] of [[320, 740, "light"], [390, 844, "light"], [390, 844, "dark"], [641, 900, "light"], [1001, 900, "light"], [1280, 900, "light"], [1280, 900, "dark"]]) {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+      const at = `${width} px, ${scheme}`;
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(60e3);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(`${info.origin}/`);
+      const card = page.locator(`#next [data-step="${stepId}"]`).first();
+      // The first drawing can take a while on a busy devbox.
+      await card.waitFor({ timeout: 30e3 });
+      await page.screenshot({ path: path.join(work, `writing-marks-${width}-${scheme}.png`), timeout: 60e3 });
+
+      const good = card.locator('.step-keys button[aria-label="Good writing"]');
+      const bad = card.locator('.step-keys button[aria-label="Hard to understand"]');
+      check(`${at}: the card shows Good writing as an icon`, await shows(good), await describe(good));
+      check(`${at}: the card shows Hard to understand as an icon`, await shows(bad), await describe(bad));
+      // motion.js moves a title into data-tip, which the page's own tooltip shows.
+      const tip = async (button) => (await button.getAttribute("data-tip")) || (await button.getAttribute("title")) || "";
+      check(`${at}: their tooltips say what a press keeps`,
+        (await tip(good)).includes("good writing") && (await tip(bad)).includes("writing to avoid"), `${await tip(good)} / ${await tip(bad)}`);
+
+      const more = card.locator("details.more").first();
+      await more.locator("summary").click();
+      const menuText = await more.innerText();
+      check(`${at}: the More menu no longer lists them`, !/good writing|hard to understand/i.test(menuText), menuText);
+      await more.locator("summary").click();
+
+      const before = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId);
+      await good.click();
+      await page.getByText("Saved as good writing").first().waitFor();
+      await bad.click();
+      await page.getByText("Saved as hard to understand").first().waitFor();
+      const after = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId);
+      const added = after.filter((example) => !before.some((old) => old.id === example.id)).map((example) => example.verdict).sort();
+      check(`${at}: a press on each keeps the step once as good and once as hard to understand`,
+        JSON.stringify(added) === JSON.stringify(["bad", "good"]), JSON.stringify(added));
+
+      check(`${at}: every key of Next up's action row stays inside the card`, ...await inside(card));
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check(`${at}: the page does not scroll sideways`, sideways <= 0, `${sideways} px`);
+      check(`${at}: no page errors`, errors.length === 0, errors.join("; "));
+      await context.close();
+    }
+    // The step with three long answers as Next up: the short one is snoozed.
+    await user("POST", `/api/steps/${stepId}/snooze`, { until: "2099-01-01T08:00:00Z" });
+    for (const [width, height] of [[320, 740], [390, 844], [641, 900], [1001, 900], [1280, 900]]) {
+      const context = await browser.newContext({ viewport: { width, height } });
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(60e3);
+      await page.goto(`${info.origin}/`);
+      const card = page.locator(`#next [data-step="${longStep}"]`).first();
+      await card.locator(".writing-keys").waitFor({ timeout: 60e3 });
+      await page.screenshot({ path: path.join(work, `writing-marks-long-${width}.png`), timeout: 60e3 });
+      check(`${width} px: with three long answers every key stays inside the card`, ...await inside(card));
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check(`${width} px: with three long answers the page does not scroll sideways`, sideways <= 0, `${sideways} px`);
+      await context.close();
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failed = results.filter((result) => !result.ok).length;
+  console.error(`${results.length - failed} passed, ${failed} failed; screenshots in ${work}`);
+  if (failed) process.exitCode = 1;
+}
+
+// Visible, and inside every ancestor that clips, within 15 s: the card's entrance can clip it for a moment.
+async function shows(target) {
+  for (const end = Date.now() + 15e3; Date.now() < end; await sleep(200)) {
+    if (await showsNow(target)) return true;
+  }
+  return false;
+}
+
+async function showsNow(target) {
+  if (await target.count() !== 1) return false;
+  return target.evaluate((el) => {
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const own = el.getBoundingClientRect();
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = at.getBoundingClientRect();
+      if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) return false;
+    }
+    return true;
+  });
+}
+
+// [ok, detail]: every key in the card's action row lies inside the card, left to right.
+async function inside(card) {
+  const outside = await card.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const keys = [...el.querySelectorAll(".actions .button, .actions summary")]
+      .filter((key) => key.checkVisibility())
+      .map((key) => ({ name: key.getAttribute("aria-label") || key.textContent.trim(), r: key.getBoundingClientRect() }));
+    const out = keys
+      .filter(({ r }) => r.left < box.left - 0.5 || r.right > box.right + 0.5)
+      .map(({ name, r }) => `${name} at ${Math.round(r.left)}–${Math.round(r.right)} in ${Math.round(box.left)}–${Math.round(box.right)}`);
+    // Joined keys share a 1 px frame, so an overlap counts from 2 px.
+    const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5;
+    for (let i = 0; i < keys.length; i++) {
+      for (let j = i + 1; j < keys.length; j++) {
+        if (over(keys[i].r, keys[j].r)) out.push(`${keys[i].name} overlaps ${keys[j].name}`);
+      }
+    }
+    return out;
+  });
+  return [outside.length === 0, outside.join("; ")];
+}
+
+async function describe(target) {
+  if (await target.count() === 0) return "no button";
+  return target.first().evaluate((el) => {
+    const own = el.getBoundingClientRect();
+    let clip = null;
+    for (let at = el.parentElement; at && !clip; at = at.parentElement) {
+      const style = getComputedStyle(at);
+      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+      const box = at.getBoundingClientRect();
+      if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) {
+        clip = { cls: at.className, box };
+      }
+    }
+    return JSON.stringify({ box: own, seen: el.checkVisibility(), clip });
+  });
+}
+
+async function call(origin, headers, method, url, body) {
+  const response = await fetch(`${origin}${url}`, { method, headers, body });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// The harness's cookie file, once it is written and the server answers.
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
