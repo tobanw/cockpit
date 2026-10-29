@@ -148,6 +148,15 @@ async function main() {
     check("the picked model and effort stay picked after a reload",
       await page.inputValue("#model") === "claude-sonnet-5-5" && await page.inputValue("#effort") === "low",
       `${await page.inputValue("#model")} ${await page.inputValue("#effort")}`);
+    // A model Cockpit stops offering leaves the list, and the pick goes back to the default.
+    const removed = await page.evaluate(() => {
+      const view = JSON.parse(JSON.stringify(lastView));
+      view.options.claude.models = view.options.claude.models.filter((model) => model.name !== "claude-sonnet-5-5");
+      render(view);
+      return { listed: [...document.querySelectorAll("#model option")].map((option) => option.value), picked: document.getElementById("model").value };
+    });
+    check("a model no longer offered leaves the list and the pick goes back to the default",
+      !removed.listed.includes("claude-sonnet-5-5") && removed.picked === "claude-opus-5-5", JSON.stringify(removed));
     check("no sideways scroll at 1440 px",
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
     await context.close();

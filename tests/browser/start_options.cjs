@@ -270,6 +270,27 @@ async function main() {
     await addField.fill("");
     await idle.evaluate(() => { ui.starts.delete("add:new"); ui.drafts.delete("add:new"); saveDrafts(); });
 
+    // An open Add box follows a change in what the setup offers: with Codex turned off, its Codex picks show as the
+    // defaults Send now uses, and focus stays on the line.
+    const followed = await idle.evaluate(() => {
+      ui.starts.set("add:new", { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null });
+      drawStartLines();
+      const before = document.querySelector("#add-box .start-summary").textContent.trim();
+      document.querySelector("#add-box .start-summary").focus();
+      const codex = ui.state.session_options.codex;
+      delete ui.state.session_options.codex;
+      render(false);
+      const after = document.querySelector("#add-box .start-summary").textContent.trim();
+      const focused = document.activeElement.classList.contains("start-summary");
+      ui.state.session_options.codex = codex;
+      render(false);
+      ui.starts.delete("add:new");
+      return { before, after, focused };
+    });
+    check("an open Add box redraws when the setup stops offering its picks, with focus kept",
+      followed.before === "Codex GPT-6.1 Terra, xhigh effort" && followed.after === "Opus 5.5, high effort" && followed.focused,
+      JSON.stringify(followed));
+
     // Picks put back for an agent no longer enabled count as the defaults: the line shows them, Add sends them, and
     // the refused words still come back.
     const disabled = await idle.evaluate(() => {

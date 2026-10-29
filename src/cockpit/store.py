@@ -2949,6 +2949,22 @@ def checkouts(checkouts_dir: Path) -> list[str]:
 START_OPTION_KEYS = ("model", "effort", "account")
 
 
+def still_offered(provider: str | None, chosen: dict[str, str | None]) -> tuple[str | None, dict[str, str | None], list[str]]:
+    """Picks kept from earlier (an item's from Add) with each one the setup no longer offers left to the default, as
+    the page's startPicks does: all of them for an agent since turned off. Also returns the picks it dropped."""
+    if provider is not None and provider not in config.setup().providers:
+        return None, {key: None for key in START_OPTION_KEYS}, [f"agent {provider}"]
+    runs = provider or config.setup().default_provider
+    offered = config.SESSION_OPTIONS[runs]
+    allowed = {
+        "model": [name for name, _ in offered["models"]],
+        "effort": offered["efforts"],
+        "account": [each.name for each in config.ACCOUNTS] if runs == "claude" else [],
+    }
+    kept = {key: value if value is None or value in allowed[key] else None for key, value in chosen.items()}
+    return provider, kept, [f"{key} {chosen[key]}" for key in START_OPTION_KEYS if chosen[key] != kept[key]]
+
+
 def start_options(provider: str | None, chosen: dict[str, str | None]) -> tuple[str | None, dict[str, str | None] | None]:
     """The provider and the model, effort and account the user picked for a new session (SPEC SESSION-22), checked
     against what config.SESSION_OPTIONS offers for that provider: None for a choice left to the default, and for
@@ -3009,15 +3025,9 @@ def create_message(
         kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
         if kept is not None and kept[0] is not None:
             stored = json.loads(kept[0])
-            kept_provider, kept_chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
-            try:
-                start_options(kept_provider, kept_chosen)
-            except Invalid as exc:
-                # Picks the setup no longer offers (an agent since turned off) start at the defaults, which is what
-                # the page shows for them (app.js startPicks).
-                log.error("item %s's picks from Add no longer apply (%s); its session starts at the defaults", item_id, exc)
-            else:
-                provider, chosen = kept_provider, kept_chosen
+            provider, chosen, dropped = still_offered(stored["provider"], {key: stored[key] for key in START_OPTION_KEYS})
+            if dropped:
+                log.error("item %s's picks from Add no longer offered start at the defaults: %s", item_id, ", ".join(dropped))
     provider, new_options = start_options(provider, chosen)
     if session_id is None and new_cwd is None:
         if item_id is None:

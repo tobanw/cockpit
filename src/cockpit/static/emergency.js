@@ -86,9 +86,12 @@ function renderPicks(view) {
   const agent = view.options[pickedAgent(view)] ? pickedAgent(view) : Object.keys(view.options)[0];
   const offered = view.options[agent];
   const fill = (select, values, key, fallback) => {
-    // Filled once per agent, so a read every few seconds leaves an open list and the user's pick alone.
-    if (select.dataset.agent === agent && select.options.length) return;
-    const choice = [remembered(`${key}-${agent}`)].find((value) => value && values.some(([each]) => each === value)) || fallback;
+    // Filled again only when the agent or what it offers changes, so a read every few seconds leaves an open list and
+    // the user's pick alone; a pick no longer offered goes back to the default.
+    const offers = JSON.stringify(values);
+    if (select.dataset.agent === agent && select.dataset.offers === offers) return;
+    const kept = select.dataset.agent === agent ? select.value : null;
+    const choice = [kept, remembered(`${key}-${agent}`)].find((value) => value && values.some(([each]) => each === value)) || fallback;
     select.replaceChildren(...values.map(([value, words]) => {
       const option = element("option", null, words);
       option.value = value;
@@ -96,6 +99,7 @@ function renderPicks(view) {
       return option;
     }));
     select.dataset.agent = agent;
+    select.dataset.offers = offers;
   };
   fill(modelBox, offered.models.map((model, at) => [model.name, `${model.label}${at === 0 ? " (default)" : ""}`]), MODEL_KEY, offered.models[0].name);
   fill(effortBox, offered.efforts.map((effort) => [effort, `${effort}${effort === offered.effort ? " (default)" : ""}`]), EFFORT_KEY, offered.effort);

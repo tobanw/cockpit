@@ -423,18 +423,26 @@ function putBack(key, sent, choice, picks) {
   return true;
 }
 
-// Every start line draws again from ui.starts, its focused control keeping focus.
+// Every start line draws again from ui.starts. Copies made for previews and closing animations have no draw.
 function drawStartLines() {
   for (const holder of document.querySelectorAll(".start-options")) {
-    // Copies made for previews and closing animations have no draw.
-    if (typeof holder.draw !== "function") continue;
-    const focused = holder.contains(document.activeElement) ? document.activeElement : null;
-    const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
-    holder.draw();
-    // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
-    // line still waiting for the page's state has none.
-    if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+    if (typeof holder.draw === "function") drawStartLine(holder);
   }
+}
+
+// One start line draws again, its focused control keeping focus.
+function drawStartLine(holder) {
+  const focused = holder.contains(document.activeElement) ? document.activeElement : null;
+  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+  holder.draw();
+  // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
+  // line still waiting for the page's state has none.
+  if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+}
+
+// What the page offers a new session, as drawn: a start line drawn with other choices draws again (render).
+function startOffers(state) {
+  return JSON.stringify([state.session_options, state.session_accounts, state.default_provider]);
 }
 
 function saveSent() {
@@ -3118,7 +3126,7 @@ function startOptions(key, saved) {
   const draw = () => {
     const state = ui.state;
     // The Add box opens before the page has its state; render draws the line once it does.
-    holder.toggleAttribute("data-waiting", !state);
+    holder.dataset.offers = state ? startOffers(state) : "";
     if (!state) { holder.replaceChildren(); return; }
     const offered = state.session_options || {};
     const picks = startPicks(key, saved);
@@ -3236,10 +3244,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const picked = select.value;
     if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
     const picks = startPicks(key, saved);
-    // Picks the user made here name their agent, so Cockpit does not put the item's own picks from Add back in
-    // for the defaults chosen here (store.create_message).
-    const provider = ui.starts.has(key) ? picks.provider || ui.state.default_provider || "claude" : picks.provider;
-    return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider };
+    // The start names its agent and the picks the line shows, also the item's own from Add, so Cockpit starts
+    // exactly those and does not fill in the item's picks itself (store.create_message).
+    return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider: picks.provider || ui.state.default_provider || "claude" };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
   // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
@@ -9090,8 +9097,11 @@ function drawnPrint(state) {
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   if (!ui.state) return;
-  for (const waiting of document.querySelectorAll(".start-options[data-waiting]")) {
-    if (typeof waiting.draw === "function") waiting.draw();
+  // A start line render leaves in place (the open Add box's) draws again once the choices it was drawn with change,
+  // also the first time the state arrives, so it shows what Send sends.
+  const offers = startOffers(ui.state);
+  for (const holder of document.querySelectorAll(".start-options")) {
+    if (typeof holder.draw === "function" && holder.dataset.offers !== offers) drawStartLine(holder);
   }
   const state = drawn(ui.state);
   ui.drawnPrint = drawnPrint(state);

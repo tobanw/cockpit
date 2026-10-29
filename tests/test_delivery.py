@@ -728,21 +728,32 @@ def test_a_start_that_fails_leaves_the_picks_made_on_add_for_the_next_one(world:
         ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]] * 2
 
 
-def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(world: World) -> None:
-    added = world.client.post("/api/items/add", json={
+def kept_from_add(world: World, picks: dict) -> int:
+    """An item added with the defaults, whose kept picks from Add are then `picks`, as if the setup changed since."""
+    item = world.client.post("/api/items/add", json={
         "text": "Look into the slow page", "part": None, "pinned": False,
-        "provider": None, "model": None, "effort": None, "account": None}, headers=world.user())
-    item = added.json()
+        "provider": None, "model": None, "effort": None, "account": None}, headers=world.user()).json()
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(
-            {"provider": "codex", "model": "gpt-6.1-terra", "effort": "xhigh", "account": None}), item["id"]))
+        conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(picks), item["id"]))
         conn.commit()
     finally:
         conn.close()
-    assert send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})["state"] == "sent"
+    return item["id"]
+
+
+def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": "codex", "model": "gpt-6.1-terra", "effort": "xhigh", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
     assert [args[:6] for args, _ in world.runner.calls] == [
         ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high"]]
+
+
+def test_a_model_since_taken_out_starts_at_the_default_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": None, "model": "claude-gone-4", "effort": "low", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
 
 
 def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
