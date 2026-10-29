@@ -110,6 +110,7 @@ function h(tag, props, ...children) {
 }
 
 function fill(id, ...nodes) {
+  Loading.settle(document.getElementById(id));
   document.getElementById(id).replaceChildren(...nodes.flat(Infinity).filter(Boolean));
 }
 
@@ -971,8 +972,8 @@ for (const link of document.querySelectorAll(".page-tabs a, .brand-menu a")) {
   if (link.getAttribute("href") === DOC.tab) link.setAttribute("aria-current", "page");
   else link.removeAttribute("aria-current");
 }
-// The note stands in the page until its file arrives; a failed load takes it away, and the banner says why.
-const LOADING = h("p", { class: "note", text: `Loading ${DOC.name}…` });
+// Ghosts stand in the page until its file arrives; a failed load takes them away, and the banner says why (UI-48).
+const LOADING = Loading.ghost("tall w-50|gap|w-90|w-80|w-90|w-60|gap|gap|tall w-30|w-90|w-70|w-80|w-90|w-50", `Loading ${DOC.name}`, "ghost-doc");
 fill("doc", LOADING);
 document.getElementById("spec-more").hidden = Boolean(DOC.list || DOC.writing);
 document.querySelector("main").classList.toggle("skill-index", Boolean(DOC.list || DOC.writing));

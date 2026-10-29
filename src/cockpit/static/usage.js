@@ -74,7 +74,10 @@ const MEASURES = {
 // The measure the user picked last, shared with the Sessions list on the Cockpit page (app.js).
 const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
-  period: periodFromUrl(), measure: measureChosen(), data: null, loads: 0,
+  // `shownPeriod` is the period `data` covers, while another period's data loads.
+  period: periodFromUrl(), shownPeriod: null, measure: measureChosen(), data: null, loads: 0,
+  // Whether the load line runs for a period switch; the latest load ends it.
+  lineOn: false,
   sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
   all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
 };
@@ -123,6 +126,7 @@ function measureChosen() {
 }
 
 function fill(id, ...children) {
+  Loading.settle(document.getElementById(id));
   document.getElementById(id).replaceChildren(...children.flat().filter(Boolean));
 }
 
@@ -916,11 +920,27 @@ async function load() {
   clearTimeout(timer);
   const mine = ++ui.loads;
   let wait = POLL_MS;
+  // Another period's figures fade back while this one's load, with the load line running (UI-48).
+  const layout = document.querySelector(".spend-layout");
+  const switching = ui.data !== null && ui.period !== ui.shownPeriod;
+  layout.classList.toggle("switching", switching);
+  if (switching && !ui.lineOn) {
+    ui.lineOn = true;
+    Loading.start();
+  }
+  // The latest load ends the line, also when it is not a switch itself (the user picked the shown period again).
+  const done = () => {
+    layout.classList.remove("switching");
+    if (ui.lineOn) Loading.stop();
+    ui.lineOn = false;
+  };
   try {
     const data = await api(`/api/spend?period=${ui.period}`);
     if (mine !== ui.loads) return;
+    done();
     if (data.ready_at) {
       ui.data = data;
+      ui.shownPeriod = ui.period;
       render();
     } else {
       fill("spend-lede", "Reading the session transcripts. Cockpit does this once after it starts, in about half a minute.");
@@ -929,6 +949,8 @@ async function load() {
   } catch (error) {
     if (mine !== ui.loads) return;
     logError("loading usage", error);
+    done();
+    Loading.failed(layout);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Usage did not load: ${error.message}` }));
   }
   timer = setTimeout(load, wait);

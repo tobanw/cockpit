@@ -17,8 +17,10 @@
   <link rel="stylesheet" href="/static/look.css">
   <link rel="stylesheet" href="/static/keyboard.css">
   <link rel="stylesheet" href="/static/prompt-editor.css">
+  <link rel="stylesheet" href="/static/loading.css">
   <script src="/static/icons.js"></script>
   <script src="/static/views.js"></script>
+  <script src="/static/loading.js" defer></script>
   <script src="/static/keyboard.js" defer></script>
   <script src="/static/prompt-editor.js" defer></script>
   <script src="/static/prefs.js" defer></script>
@@ -65,7 +67,7 @@
     <div class="primary">
       <section id="overview" aria-label="Open items by who has the next move"></section>
       <section id="blocked" aria-label="Blocked tool calls and sessions at a dialog"></section>
-      <section id="next" aria-label="Next up"></section>
+      <section id="next" aria-label="Next up"><div class="ghost-box ghost-card" data-ghost role="status" aria-label="Loading your next step"><span class="ghost-bar small w-40"></span><span class="ghost-gap"></span><span class="ghost-bar tall w-90"></span><span class="ghost-bar tall w-60"></span><span class="ghost-gap"></span><span class="ghost-bar w-80"></span><span class="ghost-bar w-70"></span><span class="ghost-gap"></span><span class="ghost-row"><span class="ghost-bar ghost-pill"></span><span class="ghost-bar ghost-pill"></span><span class="ghost-bar ghost-pill"></span></span><span class="ghost-gap"></span><span class="ghost-bar tall"></span><p class="note ghost-note"></p></div></section>
       <section id="queue" aria-label="Queue"></section>
       <section id="work" aria-label="Work by who moves next"></section>
     </div>

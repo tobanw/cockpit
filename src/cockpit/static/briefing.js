@@ -165,6 +165,7 @@ async function load() {
   const status = wanted ? null : launchNote(listing.launch);
   if (!shownId) {
     const hour = `${String(listing.hour).padStart(2, "0")}:00`;
+    Loading.settle(article);
     article.replaceChildren(h("h1", { text: "Morning briefing" }), status || h("p", { class: "note",
       text: listing.team
         ? `No briefing yet. Cockpit asks for the first one at ${hour} in the setup's timezone.`
@@ -176,6 +177,7 @@ async function load() {
   const shown = await api("GET", `/api/briefings/${shownId}`);
   document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
+  Loading.settle(article);
   article.replaceChildren(
     ...[status].filter(Boolean),
     h("header", { class: "briefing-head" },
@@ -202,6 +204,7 @@ async function loadWaiting() {
 function refresh() {
   load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
     logError("loading the briefing", error);
+    Loading.failed(document.getElementById("briefing"));
     showError(`Cockpit could not load the briefing: ${error.message}`);
   });
 }
