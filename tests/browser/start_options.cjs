@@ -258,6 +258,16 @@ async function main() {
       return document.querySelector("#add-box .start-summary")?.textContent.trim();
     });
     check("a refusal received while Add is open shows the picks put back", restored === "Codex GPT-6.1 Terra, xhigh effort", restored);
+    // Its words show in the open box too, and typing there keeps them.
+    const addField = idle.locator('#add-box textarea[data-key="add:new"]');
+    const shownWords = await addField.inputValue();
+    await idle.evaluate(() => window.CockpitEditor ? window.CockpitEditor.end(document.querySelector('#add-box textarea[data-key="add:new"]'))
+      : document.querySelector('#add-box textarea[data-key="add:new"]').focus());
+    await idle.keyboard.type(" more");
+    const typedDraft = await idle.evaluate(() => ui.drafts.get("add:new"));
+    check("a refusal received while Add is open shows its words there, and typing keeps them",
+      shownWords.includes("Refused words") && typedDraft.includes("Refused words"), JSON.stringify({ shownWords, typedDraft }));
+    await addField.fill("");
     await idle.evaluate(() => { ui.starts.delete("add:new"); ui.drafts.delete("add:new"); saveDrafts(); });
 
     // Picks put back for an agent no longer enabled leave the line empty, and the refused words still come back.

@@ -384,6 +384,17 @@ function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
+  // A box on show that render leaves alone, such as an open Add box, gets the words too, or typing there would
+  // write over them.
+  const area = document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`);
+  if (area && area.value.trim() === now) {
+    const top = now ? `${sent.trim()}\n\n` : sent;
+    if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
+    else {
+      area.value = top + area.value;
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
   tellPutBack(key, sent, ui.drafts.get(key));
 }
 

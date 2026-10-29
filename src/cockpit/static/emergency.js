@@ -246,6 +246,11 @@ async function act(method, path, body, doing) {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = textBox.value.trim();
+  // The agent, model and effort come from the session's first read; the text waits in the box until then.
+  if (!lastView) {
+    say("Cockpit has not answered yet, so the agent and model are not known; send again once the session shows.", true);
+    return;
+  }
   const provider = renderPicks(lastView);
   const account = provider === "claude" ? accountsBox.querySelector("input:checked")?.value : null;
   if (!text || (provider === "claude" && !account)) return;

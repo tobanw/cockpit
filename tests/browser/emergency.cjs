@@ -98,9 +98,20 @@ async function main() {
     await context.close();
     errors.length = 0;  // the aborted script's own load error
 
-    // The page itself, light at 1440 px.
+    // The page itself, light at 1440 px. Send before Cockpit's first answer keeps the words and says why.
     ({ context, page } = await open({ viewport: { width: 1440, height: 900 }, colorScheme: "light" }));
+    const held = [];
+    await page.route("**/api/emergency", (route) => { held.push(route); });
     await page.goto(`${info.origin}/emergency`);
+    await page.fill("#text", "Too early");
+    await page.press("#text", "Control+Enter");
+    const early = { kept: await page.inputValue("#text"), said: await page.innerText("#status").catch(() => "") };
+    check("Send before the first read keeps the words and says why", early.kept === "Too early" && /not answered yet/.test(early.said),
+      JSON.stringify(early));
+    await page.unroute("**/api/emergency");
+    for (const route of held) await route.continue().catch(() => {});
+    await page.fill("#text", "");
+    await page.reload();
     await page.waitForSelector("#accounts input");
     const names = await page.$$eval("#accounts input", (inputs) => inputs.map((input) => input.value));
     check("both accounts are offered", JSON.stringify(names) === '["personal","work"]', JSON.stringify(names));
