@@ -2673,7 +2673,7 @@ function stepSession(step, state) {
   const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
   const card = [label, capitalize(doing || (session.alive ? "live" : "stopped")), "It prepared this step and gets your reply"];
   const mark = sessionMark(session);
-  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. ${SIDEBAR ? "Show its conversation" : "Open it in iTerm2"}` }, mark);
+  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
   if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: card.join("\n") }, mark);
   opens.title = [...card, SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
   return opens;
@@ -9454,8 +9454,7 @@ window.openItemStep = openItemStep;
 async function openKeyboardSession(sessionId) {
   if (!ui.state) return;
   if (SIDEBAR) {
-    const home = sessionHome(drawn(ui.state), sessionId);
-    openSessionView(sessionId, home ? home.item.id : null);
+    openSessionView(sessionId, openedFrom(null, sessionId));
     focusDraft(document.querySelector("#session-composer textarea"), { preventScroll: true });
     return;
   }

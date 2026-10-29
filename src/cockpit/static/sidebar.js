@@ -181,7 +181,7 @@ function sidebarRow(item, mark, sub, sessions) {
     h("span", { class: "sidebar-title", text: item.title }),
     line && h("span", { class: "sidebar-sub", text: line })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
-      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-session": session.session_id,
+      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
         title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id, item.id) },
       stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
       h("span", { text: sessionLabel(session, "") }))))));
@@ -196,15 +196,17 @@ const sessionView = { id: null, item: null, turn: 0, log: null, error: "", timer
 function sessionViewButton(session, props, ...children) {
   return h("button", {
     ...props, type: "button", title: `Show ${sessionLabel(session, session.cwd)}'s conversation here`,
+    // It opens the view, not iTerm2, so its name says so whatever the caller's label said.
+    "aria-label": `Show the conversation of ${sessionLabel(session, session.cwd)}`, "data-opens": session.session_id,
     onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id, openedFrom(event.currentTarget, session.session_id)); },
   }, ...children);
 }
 
-// The item a session's key belongs to: the step card or row it sits in, else the item the card shows when it lists
-// the session, else the first item that lists it.
+// The item a session's key belongs to: the step card or row it sits in (with no `button`, as from the keyboard,
+// none), else the item the card shows when it lists the session, else the first item that lists it.
 function openedFrom(button, sessionId) {
   if (!ui.state) return null;
-  const host = button.closest("[data-item], [data-step]");
+  const host = button ? button.closest("[data-item], [data-step]") : null;
   const stepId = host && !host.dataset.item ? Number(host.dataset.step) : null;
   const step = stepId !== null ? [ui.next, ...ui.state.queue, ...ui.state.ready_next, ...ui.state.snoozed, ...ui.state.with_agents].find((one) => one && one.id === stepId) : null;
   if (host && host.dataset.item) return Number(host.dataset.item);
@@ -247,7 +249,7 @@ function closeSessionView(redraw) {
   fill("session-view");
   if (!redraw) return;
   render(false);
-  const opener = document.querySelector("#next .session-key") || document.querySelector(`#sidebar .session-row[data-session="${CSS.escape(id)}"]`);
+  const opener = document.querySelector(`#next [data-opens="${CSS.escape(id)}"]`) || document.querySelector(`#sidebar [data-opens="${CSS.escape(id)}"]`);
   opener?.focus({ preventScroll: true });
 }
 
@@ -329,12 +331,12 @@ async function loadSessionLog() {
 }
 
 // The end of the conversation is the session card's bottom, where its message box sits; the panels below the card
-// are not part of it.
+// are not part of it. A reader is at the end while that bottom shows on screen, not once they scrolled past it.
 function cardBottom() {
   const card = document.querySelector(".session-card");
   return card ? card.getBoundingClientRect().bottom : 0;
 }
-const atCardEnd = () => cardBottom() <= window.innerHeight + 120;
+const atCardEnd = () => cardBottom() > 0 && cardBottom() <= window.innerHeight + 120;
 const toCardEnd = (behavior) => window.scrollTo({ top: Math.max(0, window.scrollY + cardBottom() - window.innerHeight), behavior });
 
 // The conversation, oldest first: the user's and agents' messages, the session's words, and its tool calls folded
