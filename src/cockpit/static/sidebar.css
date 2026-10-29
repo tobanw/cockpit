@@ -71,6 +71,13 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: 0 0 0 3px var(--working-bg); }
 .sidebar-list li.urgent .sidebar-mark { box-shadow: 0 0 0 2px var(--fail); }
 
+/* The emergency session (SESSION-21) stands apart in red, so it is found at once when it is needed. */
+.sidebar-group.emergency > summary, .sidebar-group.emergency > summary:hover { color: var(--fail); }
+.sidebar-group.emergency .side-row { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail); }
+.sidebar-group.emergency .side-row:hover { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail), 0 0 0 1px var(--fail-line); }
+.sidebar-group.emergency .sidebar-mark { background: var(--fail); opacity: 1; }
+.sidebar-group.emergency .sidebar-mark.working { box-shadow: 0 0 0 3px var(--fail-line); }
+
 .sidebar-sessions { list-style: none; margin: 2px 0 4px 28px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .sidebar-sessions .session-row {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 8px;

@@ -137,6 +137,17 @@ async function main() {
     const rowText = await row.innerText().catch(() => "");
     check("its row shows the last message and its account",
       rowText.includes("The Cockpit page shows nothing") && rowText.includes("Work account"), rowText);
+    const rowGround = await row.evaluate((node) => getComputedStyle(node).backgroundColor);
+    const head = await page.$eval("#sidebar .sidebar-group.emergency > summary", (node) => getComputedStyle(node).color);
+    const [failColor, failGround] = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      probe.style.color = "var(--fail)";
+      probe.style.backgroundColor = "var(--fail-bg)";
+      const found = [getComputedStyle(probe).color, getComputedStyle(probe).backgroundColor];
+      probe.remove();
+      return found;
+    });
+    check("the emergency group stands out in red", head === failColor && rowGround === failGround, `${head} on ${rowGround}`);
     if (shots) await page.screenshot({ path: path.join(shots, "sidebar-1440-light.png") });
     await row.click();
     await page.waitForURL(`${info.origin}/emergency`);
