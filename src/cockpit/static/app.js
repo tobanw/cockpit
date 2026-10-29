@@ -400,7 +400,8 @@ function putBack(key, sent, choice) {
 }
 
 function saveSent() {
-  writeStored(SENT_KEY, [...ui.sent]);
+  // A receipt's link to the send before it lives only in this page.
+  writeStored(SENT_KEY, [...ui.sent].map(([id, { earlier, refused, ...mark }]) => [id, mark]));
 }
 
 // DOM
@@ -1630,8 +1631,9 @@ function forgetSentMarks(state) {
   for (const [id, mark] of ui.sent) {
     // A receipt still local after a reload, whose send the outbox finished (errors.js), takes the server's message.
     if (typeof mark.id === "string") {
-      const message = state.messages.find((each) => each.step_id === id && each.author === "user" && each.text === mark.text
-        && Date.parse(each.created_at) >= Date.parse(mark.at) - 60e3);
+      // The newest such message: the same words sent twice name the later send.
+      const message = state.messages.filter((each) => each.step_id === id && each.author === "user" && each.text === mark.text
+        && Date.parse(each.created_at) >= Date.parse(mark.at) - 60e3).sort((a, b) => b.id - a.id)[0];
       if (message) { mark.id = message.id; changed = true; }
     }
     if (!versions.has(id) && (ui.held.has(id) || ui.left.has(id))) continue;
@@ -1669,11 +1671,12 @@ function sendMessage(key, context, where, label, step, keep) {
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
-  const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id };
+  const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id, earlier };
   if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
   let back = true;
   // Sends, keep step from one step go in the order pressed, and a hand-off goes after them.
   const before = keep ? ui.keeping.get(step.id) : undefined;
+  if (before) holdLeave(before);
   let settled;
   if (keep) {
     const keeping = new Promise((resolve) => { settled = resolve; });
@@ -1692,14 +1695,18 @@ function sendMessage(key, context, where, label, step, keep) {
         () => {
           back = putBack(key, sent, choice);
           if (wasOpen) ui.expanded.add(key);
-          // Only while the receipt is still this message's: a later send keeps its own.
+          // Only while the receipt is still this message's: a later send keeps its own. It goes back to the
+          // latest earlier send that was not refused too.
+          mark.refused = true;
+          let previous = earlier;
+          while (previous?.refused) previous = previous.earlier;
           if (step) {
             if (ui.sent.get(step.id) !== mark) return;
-            if (earlier) ui.sent.set(step.id, earlier);
+            if (previous) ui.sent.set(step.id, previous);
             else ui.sent.delete(step.id);
             saveSent();
           } else if (ui.sentByKey.get(key) !== mark) return;
-          else if (earlier) ui.sentByKey.set(key, earlier);
+          else if (previous) ui.sentByKey.set(key, previous);
           else ui.sentByKey.delete(key);
         });
       mark.id = answer.id;
@@ -1847,6 +1854,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const sent = new Promise((resolve) => { answered = resolve; });
   let back = true;
   const keeping = ui.keeping.get(step.id);
+  if (keeping) holdLeave(keeping);
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),

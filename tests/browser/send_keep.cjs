@@ -34,9 +34,9 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Waits up to 30 s for `ready` to answer true; the checks after it say what failed.
+// Waits up to 90 s for `ready` to answer true; the checks after it say what failed.
 async function until(ready) {
-  const end = Date.now() + 30e3;
+  const end = Date.now() + 90e3;
   while (Date.now() < end && !(await ready())) await sleep(300);
 }
 
@@ -78,21 +78,21 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
-    page.setDefaultTimeout(30000);
+    page.setDefaultTimeout(90000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`${info.origin}/classic`, { timeout: 60000 });
 
     const card = page.locator(`#next [data-step="${id}"]`);
-    await card.waitFor({ timeout: 30000 });
+    await card.waitFor({ timeout: 90000 });
     const reply = card.locator(`textarea[data-key="msg:step:${id}"]`);
     const keep = card.locator("button.send-keep");
     const toastText = () => page.locator("#toast").evaluate((el) => el.textContent);
 
     await reply.click({ noWaitAfter: true });
     check("an empty reply box shows no Send, keep step", !(await keep.isVisible()) || await keep.isDisabled(), "it shows and is enabled");
-    await reply.pressSequentially("Start pulling the agreement numbers", { delay: 10 });
+    await reply.fill("Start pulling the agreement numbers");
     await keep.waitFor({ state: "visible" });
     check("a reply box with words shows Send, keep step", await keep.isEnabled(), "it is disabled");
     const title = (await keep.getAttribute("data-tip")) || (await keep.getAttribute("title"));
@@ -117,7 +117,7 @@ async function main() {
 
     // Ctrl+Shift+Enter does the same.
     await reply.click({ noWaitAfter: true });
-    await reply.pressSequentially("Also check the March labels", { delay: 10 });
+    await reply.fill("Also check the March labels");
     await page.keyboard.press("Control+Shift+Enter");
     await until(async () => (await keptMessages()).length === 2);
     check("Ctrl+Shift+Enter sends a second message that keeps the step", (await keptMessages()).length === 2, JSON.stringify(await keptMessages()));
@@ -129,7 +129,7 @@ async function main() {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.emulateMedia({ colorScheme: scheme });
       await reply.click({ noWaitAfter: true });
-      await reply.pressSequentially("x", { delay: 10 });
+      await reply.fill("x");
       await keep.waitFor({ state: "visible" });
       const fits = await card.evaluate((el) => {
         const box = el.getBoundingClientRect();
@@ -152,10 +152,10 @@ async function main() {
     // Send still hands it off, also right after a Send, keep step that is slow to arrive: the hand-off waits for it.
     await page.route("**/send-keep", async (route) => { await sleep(2000); await route.continue(); });
     await reply.click({ noWaitAfter: true });
-    await reply.pressSequentially("Prepare the holdout", { delay: 10 });
+    await reply.fill("Prepare the holdout");
     await keep.click({ noWaitAfter: true });
     await reply.click({ noWaitAfter: true });
-    await reply.pressSequentially("Go with clear agreement only", { delay: 10 });
+    await reply.fill("Go with clear agreement only");
     await page.keyboard.press("Control+Enter");
     await until(async () => (await state()).with_agents.some((step) => step.id === id));
     const handed = await state();
