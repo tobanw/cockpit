@@ -5,6 +5,8 @@
 // - the page lists both accounts, sends a message on the one picked, and shows Claude's reply, its call and the
 //   refused call; the account picked stays picked after a reload;
 // - the list at the left of the Cockpit page then shows the session, and its row opens /emergency;
+// - the × on that row closes the session and takes it out of the list, and so does Close on the page; when Cockpit
+//   answers that Claude is still answering after all, the × asks before it ends that answer;
 // - at 1440 px light and 390 px dark there is no sideways scroll, and there are no page errors.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -165,6 +167,49 @@ async function main() {
     const ground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     check("the dark look has a dark ground", ground === "rgb(20, 18, 16)", ground);
     if (shots) await page.screenshot({ path: path.join(shots, "emergency-390-dark.png"), fullPage: true });
+    await context.close();
+
+    // Close: the × on the list's row, then the page's own Close.
+    ({ context, page } = await open({ viewport: { width: 1440, height: 900 } }));
+    let asked = 0;
+    page.on("dialog", (dialog) => { asked += 1; dialog.accept(); });
+    // Cockpit refuses the first close as if an answer had started since the list last read the session.
+    const closes = [];
+    await page.route("**/api/emergency/close", (route) => {
+      closes.push(route.request().postDataJSON());
+      if (closes.length > 1) return route.continue();
+      return route.fulfill({ status: 409, contentType: "application/json",
+        body: JSON.stringify({ detail: "Claude is still answering in the emergency session" }) });
+    });
+    await page.goto(`${info.origin}/`);
+    const closeKey = page.locator("#sidebar .emergency-row .emergency-close");
+    await closeKey.waitFor({ timeout: 15000 }).catch(() => {});
+    check("the row in the list has a close key", await closeKey.isVisible(), "no close key");
+    await closeKey.click();
+    const gone = await page.locator("#sidebar .sidebar-group.emergency").waitFor({ state: "detached", timeout: 15000 })
+      .then(() => true, () => false);
+    check("closing takes the emergency session out of the list", gone, "the group is still there");
+    check("an answer the list did not know of is ended only after asking",
+      asked === 1 && closes.length === 2 && closes[0].end_answer === false && closes[1].end_answer === true,
+      `asked ${asked} times; sent ${JSON.stringify(closes)}`);
+    await page.unroute("**/api/emergency/close");
+    // The browser logs the refusal it was handed as a failed load; that one is expected.
+    const refusal = errors.findIndex((text) => text.includes("status of 409"));
+    if (refusal >= 0) errors.splice(refusal, 1);
+    await page.goto(`${info.origin}/emergency`);
+    await page.waitForSelector("#accounts input");
+    check("the closed session is gone from its page too",
+      (await page.innerText("#where")).startsWith("No session is open"), await page.innerText("#where"));
+    check("Close waits for a session to close", await page.isDisabled("#close"), "Close is enabled");
+    await page.fill("#text", "Second try");
+    await page.click("#send");
+    await page.waitForSelector(".says", { timeout: 15000 });
+    await page.waitForSelector("#close:not([disabled])");
+    await page.click("#close");
+    await page.waitForFunction(() => document.getElementById("where").textContent.startsWith("No session is open"), null, { timeout: 15000 })
+      .catch(() => {});
+    check("the page's Close closes the session", (await page.innerText("#where")).startsWith("No session is open")
+      && (await page.locator(".turn").count()) === 0, await page.innerText("#where"));
     await context.close();
 
     check("no page errors", errors.length === 0, errors.join(" | "));

@@ -5,6 +5,9 @@
 const ACCOUNT_KEY = "cockpit-emergency-account";
 const FAST_MS = 2000;
 const SLOW_MS = 15000;
+// How long a read and an action wait for Cockpit: Stop and Close wait up to 3 s for a turn to end.
+const READ_WAIT_MS = 20000;
+const ACT_WAIT_MS = 30000;
 
 const turnsBox = document.getElementById("turns");
 const accountsBox = document.getElementById("accounts");
@@ -12,15 +15,19 @@ const form = document.getElementById("compose");
 const textBox = document.getElementById("text");
 const sendButton = document.getElementById("send");
 const stopButton = document.getElementById("stop");
-const startOverButton = document.getElementById("start-over");
+const closeButton = document.getElementById("close");
 const statusLine = document.getElementById("status");
 const where = document.getElementById("where");
 
 let timer = null;
 let shown = "";
-// Each read and action takes the next number; an answer that arrives after a later one began is dropped, so an
-// old read cannot redraw over what a message just sent shows.
-let latest = 0;
+// The session and its turn count as last drawn: Stop and Close name them, so they act on what the user saw.
+let seen = { session_id: null, count: 0 };
+// Reads and actions are counted. A read is drawn only when it is the latest and no action overlapped it, so a read
+// that Cockpit answered before an action took effect cannot redraw over what the action's own answer shows.
+let reads = 0;
+let actions = 0;
+let acting = 0;
 
 function remembered() {
   try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; }
@@ -96,22 +103,29 @@ function render(view) {
   const running = view.turns.some((turn) => turn.running);
   where.textContent = view.session_id
     ? `Session ${view.session_id}, working in ${view.cwd}.`
-    : "The next message starts a new session.";
+    : "No session is open. Your next message starts a new one.";
   renderAccounts(view);
   renderTurns(view);
+  seen = { session_id: view.session_id, count: view.count };
   sendButton.disabled = running;
   stopButton.hidden = !running;
-  startOverButton.disabled = running || !view.session_id;
+  closeButton.disabled = !view.session_id;
   return running;
 }
 
-async function call(method, path, body) {
-  const response = await fetch(path, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    credentials: "same-origin",
-  });
+async function call(method, path, body, waitMs) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(waitMs),
+    });
+  } catch (error) {
+    throw new Error(error.name === "TimeoutError" ? `no answer within ${waitMs / 1000} seconds` : error.message);
+  }
   if (response.status === 401) {
     window.location.href = "/";
     throw new Error("Sign in again");
@@ -123,34 +137,46 @@ async function call(method, path, body) {
 
 async function refresh() {
   clearTimeout(timer);
-  let running = false;
-  const ticket = ++latest;
+  const ticket = ++reads;
+  const quiet = acting === 0;
+  const actionsBefore = actions;
+  let wait = FAST_MS;
   try {
-    const view = await call("GET", "/api/emergency");
-    if (ticket !== latest) return;
-    running = render(view);
-    if (statusLine.className === "problem" && statusLine.dataset.from === "read") say("");
+    const view = await call("GET", "/api/emergency", null, READ_WAIT_MS);
+    if (ticket === reads && quiet && acting === 0 && actions === actionsBefore) {
+      wait = render(view) ? FAST_MS : SLOW_MS;
+      if (statusLine.className === "problem" && statusLine.dataset.from === "read") say("");
+    }
   } catch (error) {
-    if (ticket !== latest) return;
-    say(`Cockpit did not answer: ${error.message}. Trying again.`, true);
-    statusLine.dataset.from = "read";
+    if (ticket === reads && acting === 0) {
+      say(`Cockpit did not answer: ${error.message}. Trying again.`, true);
+      statusLine.dataset.from = "read";
+      wait = SLOW_MS;
+    }
+  } finally {
+    // The latest read always sets the next one, whatever happened to it, so reading never stops.
+    if (ticket === reads) {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, wait);
+    }
   }
-  timer = setTimeout(refresh, running ? FAST_MS : SLOW_MS);
 }
 
 async function act(method, path, body, doing) {
   say(doing);
   statusLine.dataset.from = "act";
-  const ticket = ++latest;
+  const ticket = ++actions;
+  acting += 1;
   try {
-    const view = await call(method, path, body);
-    if (ticket === latest) render(view);
+    const view = await call(method, path, body, ACT_WAIT_MS);
+    if (ticket === actions) render(view);
     say("");
     return true;
   } catch (error) {
     say(error.message, true);
     return false;
   } finally {
+    acting -= 1;
     clearTimeout(timer);
     timer = setTimeout(refresh, FAST_MS);
   }
@@ -175,11 +201,12 @@ textBox.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
 });
 
-stopButton.addEventListener("click", () => act("POST", "/api/emergency/stop", null, "Stopping…"));
+stopButton.addEventListener("click", () => act("POST", "/api/emergency/stop", seen, "Stopping…"));
 
-startOverButton.addEventListener("click", () => {
-  if (window.confirm("Start a new session? Claude forgets this conversation; its transcript stays on the devbox.")) {
-    act("POST", "/api/emergency/start-over", null, "Starting over…");
+closeButton.addEventListener("click", () => {
+  const answering = !stopButton.hidden ? " Claude stops answering," : "";
+  if (window.confirm(`Close this session?${answering} Claude forgets the conversation and it leaves Cockpit's list; its transcript stays on the devbox. Your next message starts a new session.`)) {
+    act("POST", "/api/emergency/close", { ...seen, end_answer: true }, "Closing…");
   }
 });
 

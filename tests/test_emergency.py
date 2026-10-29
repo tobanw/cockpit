@@ -3,7 +3,11 @@ from Claude's stream of events, and the page and its calls served without the da
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -13,12 +17,20 @@ from cockpit import config, emergency
 from tests.conftest import World
 
 # Stands in for `claude -p`: records its arguments, account and prompt, then answers in stream-json. A prompt
-# holding "slow" keeps it running until stopped.
+# holding "slow" keeps it running until stopped; "stubborn" also ignores SIGTERM; "leaves" starts a process that
+# ignores SIGTERM and outlives it; "escapes" does that in a process group of its own; "lingers" runs on after its
+# final result.
 FAKE = """#!/bin/sh
 prompt=$(cat)
 printf '%s\\n' "$*" > "$EMERGENCY_LOG.args"
 printf '%s\\n' "${CLAUDE_CONFIG_DIR:-default}" "$COCKPIT_EMERGENCY" > "$EMERGENCY_LOG.env"
-case "$prompt" in *slow*) sleep 60;; esac
+case "$prompt" in
+  *slow*) sleep 60;;
+  *stubborn*) trap '' TERM; sleep 60;;
+  *leaves*) sh -c "trap '' TERM; sleep 60" & echo $! > "$EMERGENCY_LOG.child"; sleep 60;;
+  *escapes*) setsid sh -c "trap '' TERM; sleep 60" & echo $! > "$EMERGENCY_LOG.child"; sleep 60;;
+  *lingers*) echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; sleep 60;;
+esac
 echo '{"type":"system","subtype":"init"}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"systemctl --user status cockpit"}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"auto mode blocked this"}]}}'
@@ -37,8 +49,27 @@ def fake_claude(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("EMERGENCY_LOG", str(tmp_path / "fake"))
     monkeypatch.setattr(emergency, "STATE_PATH", tmp_path / "emergency.json")
     monkeypatch.setattr(emergency, "OUTPUT_DIR", tmp_path / "emergency")
-    monkeypatch.setattr(emergency, "SCOPE", [])
+    monkeypatch.setattr(emergency, "SCOPED", False)
+    monkeypatch.setattr(emergency, "END_WAIT_SECONDS", 0.5)
     return tmp_path / "fake"
+
+
+def seen(world: World) -> dict:
+    """The session and turn count as the emergency page last read them, as Stop and Close send them."""
+    view = world.client.get("/api/emergency", headers=world.user()).json()
+    return {"session_id": view["session_id"], "count": view["count"]}
+
+
+def stop(world: World):
+    return world.client.post("/api/emergency/stop", json=seen(world), headers=world.user())
+
+
+def close(world: World):
+    return world.client.post("/api/emergency/close", json={**seen(world), "end_answer": True}, headers=world.user())
+
+
+def alive(pid: int) -> bool:
+    return emergency._started(pid) is not None
 
 
 def wait_until_answered(world: World) -> dict:
@@ -91,7 +122,7 @@ def test_the_main_page_lists_the_session_once_it_has_a_message(world: World, fak
     world.client.post("/api/emergency/send", json={"text": "slow", "account": "work"}, headers=world.user())
     listed = world.client.get("/api/state").json()["emergency"]
     assert listed["text"] == "slow" and listed["account"] == "work" and listed["running"]
-    world.client.post("/api/emergency/stop", headers=world.user())
+    stop(world)
     wait_until_answered(world)
     assert not world.client.get("/api/state").json()["emergency"]["running"]
 
@@ -113,19 +144,180 @@ def test_a_running_turn_refuses_another_message_until_stopped(world: World, fake
     assert view["turns"][0]["running"]
     busy = world.client.post("/api/emergency/send", json={"text": "again", "account": "personal"}, headers=world.user())
     assert busy.status_code == 409
-    assert world.client.post("/api/emergency/start-over", headers=world.user()).status_code == 409
-    world.client.post("/api/emergency/stop", headers=world.user())
+    stop(world)
     view = wait_until_answered(world)
     assert view["turns"][0]["events"] == [{"kind": "error", "text": "The turn ended before Claude finished."}]
-    restarted = world.client.post("/api/emergency/start-over", headers=world.user()).json()
-    assert restarted["session_id"] is None and restarted["turns"] == []
+
+
+# "stubborn" ignores SIGTERM, so Close falls back to SIGKILL; "leaves" ends on SIGTERM but leaves a process behind.
+@pytest.mark.parametrize("prompt", ["slow", "stubborn", "leaves"])
+def test_close_ends_every_process_of_a_running_answer_and_forgets_the_session(
+    world: World, fake_claude: Path, prompt: str
+) -> None:
+    world.client.post("/api/emergency/send", json={"text": prompt, "account": "personal"}, headers=world.user())
+    turn = dict(emergency._read_state()["turns"][0])
+    assert emergency._alive(turn)
+    child = Path(f"{fake_claude}.child")
+    if prompt == "leaves":
+        for _ in range(100):
+            if child.exists() and child.read_text().strip():
+                break
+            time.sleep(0.05)
+    output = Path(turn["output"])
+    closed = close(world)
+    assert closed.status_code == 200
+    assert closed.json()["session_id"] is None and closed.json()["turns"] == []
+    assert not emergency._alive(turn)
+    if prompt == "leaves":
+        pid = int(child.read_text())
+        for _ in range(40):
+            if not alive(pid):
+                break
+            time.sleep(0.05)
+        assert not alive(pid)
+    assert not output.exists() and not output.with_suffix(".prompt").exists()
+    assert world.client.get("/api/state").json()["emergency"] is None
+    sent = world.client.post("/api/emergency/send", json={"text": "hello", "account": "work"}, headers=world.user())
+    assert sent.status_code == 200 and sent.json()["session_id"] not in (None, closed.json()["session_id"])
+
+
+def _systemd_user() -> bool:
+    try:
+        return subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, check=False).returncode in (0, 1)
+    except FileNotFoundError:
+        return False
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not _systemd_user(), reason="needs a systemd user manager")
+def test_in_a_systemd_unit_close_and_a_damaged_state_file_end_every_process_of_the_turn(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(emergency, "SCOPED", True)
+    # The units are named after the test's own state file, so the damaged file below never ends a real turn.
+    child = Path(f"{fake_claude}.child")
+
+    def started(prompt: str) -> int:
+        child.unlink(missing_ok=True)
+        sent = world.client.post("/api/emergency/send", json={"text": prompt, "account": "personal"}, headers=world.user())
+        assert sent.status_code == 200
+        for _ in range(100):
+            if child.exists() and child.read_text().strip():
+                return int(child.read_text())
+            time.sleep(0.05)
+        raise AssertionError("the turn never started its process")
+
+    def ended(pid: int) -> bool:
+        for _ in range(60):
+            if not alive(pid):
+                return True
+            time.sleep(0.05)
+        return False
+
+    pid = started("escapes")
+    assert emergency._read_state()["turns"][0]["unit"].startswith(emergency._unit_prefix())
+    assert close(world).status_code == 200
+    assert ended(pid)
+    pid = started("escapes")
+    emergency.STATE_PATH.write_text("{")
+    assert world.client.get("/api/emergency", headers=world.user()).json()["turns"] == []
+    assert ended(pid)
+    assert emergency._active_units() == []
+
+
+def test_stop_ends_a_turn_that_ignores_sigterm(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "stubborn", "account": "personal"}, headers=world.user())
+    turn = dict(emergency._read_state()["turns"][0])
+    assert stop(world).status_code == 200
+    assert not emergency._alive(turn)
+    assert not world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
+
+
+def test_a_turn_runs_while_its_process_does_whatever_its_output_says(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "lingers", "account": "personal"}, headers=world.user())
+    time.sleep(0.3)
+    assert world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
+    busy = world.client.post("/api/emergency/send", json={"text": "again", "account": "personal"}, headers=world.user())
+    assert busy.status_code == 409
+    stop(world)
+    assert not world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
+
+
+def test_stop_and_close_from_an_old_page_leave_a_newer_session_alone(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    old = seen(world)
+    assert close(world).status_code == 200
+    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal"}, headers=world.user())
+    for path, body in (("stop", old), ("close", {**old, "end_answer": True})):
+        refused = world.client.post(f"/api/emergency/{path}", json=body, headers=world.user())
+        assert refused.status_code == 412 and "changed" in refused.json()["detail"]
+    assert world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
+    # A page that saw the session before its last message cannot stop or close it either.
+    earlier = {**seen(world), "count": 0, "end_answer": True}
+    assert world.client.post("/api/emergency/close", json=earlier, headers=world.user()).status_code == 412
+    close(world)
+
+
+def test_close_ends_an_answer_only_when_the_user_agreed(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal"}, headers=world.user())
+    refused = world.client.post("/api/emergency/close", json={**seen(world), "end_answer": False}, headers=world.user())
+    assert refused.status_code == 409
+    assert world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
+    assert close(world).status_code == 200
+
+
+def test_a_first_turn_that_cannot_start_leaves_no_session(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise OSError("no such program")
+
+    monkeypatch.setattr(emergency.subprocess, "Popen", broken)
+    failed = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work"}, headers=world.user())
+    assert failed.status_code == 500
+    assert emergency._load() == {"session_id": None, "turns": []}
+
+
+def test_ending_a_turn_whose_unit_is_not_there_yet_ends_its_launcher(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A launcher that has not made its unit: systemd knows no such unit, so only the group signal reaches it.
+    monkeypatch.setattr(emergency, "SCOPED", True)
+    process = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    threading.Thread(target=process.wait, daemon=True).start()
+    turn = {"unit": f"{emergency._unit_prefix()}never-made", "pid": process.pid, "started": emergency._started(process.pid)}
+    if not _systemd_user():
+        monkeypatch.setattr(emergency, "_unit_runs", lambda unit: False)
+        monkeypatch.setattr(emergency, "_systemctl", lambda *args: subprocess.CompletedProcess(args, 5, "", "not loaded"))
+    emergency._end(turn)
+    assert not alive(process.pid)
+
+
+def test_recovery_ends_units_that_are_still_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    prefix = emergency._unit_prefix()
+    listing = (
+        f"{prefix}a-1.scope loaded active running x\n{prefix}b-1.scope loaded deactivating stop-sigterm x\n"
+        f"{prefix}c-1.scope loaded inactive dead x\n{prefix}d-1.scope loaded failed failed x\n"
+    )
+    monkeypatch.setattr(emergency, "SCOPED", True)
+    monkeypatch.setattr(emergency, "_systemctl", lambda *args: subprocess.CompletedProcess(args, 0, listing, ""))
+    assert emergency._active_units() == [f"{prefix}a-1", f"{prefix}b-1"]
+
+
+def test_closing_a_session_that_is_already_closed_does_nothing(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    old = seen(world)
+    assert close(world).status_code == 200
+    again = world.client.post("/api/emergency/close", json={**old, "end_answer": True}, headers=world.user())
+    assert again.status_code == 200 and again.json()["session_id"] is None
 
 
 def test_a_turn_that_ends_early_says_so_after_what_claude_said(world: World, fake_claude: Path) -> None:
     world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal"}, headers=world.user())
     output = Path(emergency._read_state()["turns"][0]["output"])
     output.write_text('{"type":"assistant","message":{"content":[{"type":"text","text":"Restarting Cockpit."}]}}\n')
-    world.client.post("/api/emergency/stop", headers=world.user())
+    stop(world)
     view = wait_until_answered(world)
     assert view["turns"][0]["events"] == [
         {"kind": "says", "text": "Restarting Cockpit."},
@@ -144,7 +336,23 @@ def test_the_session_resumes_from_a_transcript_only_the_work_account_holds(world
     assert f"--resume {session_id}" in Path(f"{fake_claude}.args").read_text()
 
 
-@pytest.mark.parametrize("damaged", ["{", '{"session_id": null, "turns": [{}]}'])
+TURN = {"at": "2026-10-29T00:00:00Z", "account": "work", "text": "hi", "pid": None, "started": None, "output": "/x"}
+
+
+@pytest.mark.parametrize("damaged", [
+    "{",
+    '{"session_id": null, "turns": [{}]}',
+    # pid 0 would signal Cockpit's own process group.
+    json.dumps({"session_id": None, "turns": [{**TURN, "pid": 0}]}),
+    json.dumps({"session_id": None, "turns": [{**TURN, "account": None}]}),
+    '{"turns": []}',
+    json.dumps({"session_id": None, "turns": [TURN]}),
+    json.dumps({"session_id": "s", "turns": [{**TURN, "account": ""}]}),
+    json.dumps({"session_id": "s", "turns": [{key: value for key, value in TURN.items() if key != "pid"}]}),
+    json.dumps({"session_id": "s", "turns": [{key: value for key, value in TURN.items() if key != "started"}]}),
+    # A lone surrogate, which cannot go out as UTF-8.
+    json.dumps({"session_id": "s", "turns": [{**TURN, "text": "\ud800"}]}),
+])
 def test_a_damaged_state_file_is_set_aside_and_the_page_keeps_working(
     world: World, fake_claude: Path, damaged: str
 ) -> None:
@@ -155,6 +363,108 @@ def test_a_damaged_state_file_is_set_aside_and_the_page_keeps_working(
     assert [path.read_text() for path in emergency.STATE_PATH.parent.glob("emergency.broken-*.json")] == [damaged]
     sent = world.client.post("/api/emergency/send", json={"text": "help", "account": "personal"}, headers=world.user())
     assert sent.status_code == 200
+
+
+def test_output_with_line_separators_and_lone_surrogates_reads_as_written(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    output = Path(emergency._read_state()["turns"][0]["output"])
+    output.write_text(
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"one\u2028two \\ud800"}]}}\n'
+        '{"type":"result","subtype":"success","is_error":false,"result":"done"}\n'
+    )
+    view = world.client.get("/api/emergency", headers=world.user())
+    assert view.status_code == 200
+    assert view.json()["turns"][0]["events"] == [{"kind": "says", "text": "one\u2028two ?"}]
+
+
+def test_a_long_output_is_read_from_its_end(world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(emergency, "OUTPUT_READ_BYTES", 200)
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    output = Path(emergency._read_state()["turns"][0]["output"])
+    output.write_text("x" * 5000 + '\n{"type":"result","subtype":"success","is_error":false,"result":"done"}\n')
+    [turn] = world.client.get("/api/emergency", headers=world.user()).json()["turns"]
+    assert turn["events"] == [
+        {"kind": "output", "text": "The start of this turn's output is left out: it is too long to show."}
+    ]
+
+
+def test_an_output_cockpit_cannot_read_shows_why(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    output = Path(emergency._read_state()["turns"][0]["output"])
+    output.unlink()
+    output.mkdir()
+    view = world.client.get("/api/emergency", headers=world.user())
+    assert view.status_code == 200
+    assert view.json()["turns"][0]["events"][0]["text"].startswith("Cockpit could not read this turn's output")
+    assert close(world).status_code == 200
+
+
+def test_an_output_folder_cockpit_cannot_open_shows_why(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal"}, headers=world.user())
+    wait_until_answered(world)
+    emergency._parsed.clear()
+    emergency.OUTPUT_DIR.chmod(0)
+    try:
+        view = world.client.get("/api/emergency", headers=world.user())
+    finally:
+        emergency.OUTPUT_DIR.chmod(0o755)
+    assert view.status_code == 200
+    assert view.json()["turns"][0]["events"][0]["text"].startswith("Cockpit could not read this turn's output")
+
+
+def test_only_the_shown_turns_stay_read(world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(emergency, "SHOWN_TURNS", 1)
+    for text in ("first", "second"):
+        world.client.post("/api/emergency/send", json={"text": text, "account": "personal"}, headers=world.user())
+        wait_until_answered(world)
+    assert list(emergency._parsed) == [emergency._read_state()["turns"][-1]["output"]]
+
+
+def test_a_turn_stays_recorded_while_systemd_does_not_answer(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(emergency, "SCOPED", True)
+    emergency.STATE_PATH.write_text(json.dumps({"session_id": "s", "turns": [{**TURN, "unit": "u", "pid": 99999999}]}))
+
+    def unreachable(*args: str) -> None:
+        raise emergency.Unreachable("systemctl show did not answer")
+
+    monkeypatch.setattr(emergency, "_systemctl", unreachable)
+    seen_now = {"session_id": "s", "count": 1, "end_answer": True}
+    for answer in (
+        world.client.get("/api/emergency", headers=world.user()),
+        world.client.post("/api/emergency/close", json=seen_now, headers=world.user()),
+        world.client.post("/api/emergency/send", json={"text": "hi", "account": "work"}, headers=world.user()),
+    ):
+        assert answer.status_code == 503 and "systemd" in answer.json()["detail"]
+    assert "u" not in emergency._ended_units
+    assert emergency._read_state()["session_id"] == "s"
+    # The main page asks systemd nothing.
+    assert world.client.get("/api/state").json()["emergency"]["running"] is False
+
+
+def test_a_damaged_state_file_stays_while_its_turns_cannot_be_ended(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreachable() -> list[str]:
+        raise emergency.Unreachable("systemctl list-units did not answer")
+
+    monkeypatch.setattr(emergency, "_active_units", unreachable)
+    emergency.STATE_PATH.write_text("{")
+    assert world.client.get("/api/emergency", headers=world.user()).status_code == 503
+    assert emergency.STATE_PATH.read_text() == "{"
+
+
+def test_a_message_that_is_not_valid_text_is_refused(world: World, fake_claude: Path) -> None:
+    refused = world.client.post(
+        "/api/emergency/send", content='{"text": "\\ud800", "account": "work"}',
+        headers={**world.user(), "content-type": "application/json"},
+    )
+    assert refused.status_code in (400, 422)
+    assert world.client.get("/api/emergency", headers=world.user()).json()["session_id"] is None
 
 
 def test_an_unknown_account_is_refused(world: World, fake_claude: Path) -> None:

@@ -704,6 +704,18 @@ class EmergencyIn(Body):
     account: str
 
 
+class EmergencySeen(Body):
+    """The emergency session as the page that asks last read it: Stop and Close act only on that one."""
+    nullable: ClassVar[frozenset[str]] = frozenset({"session_id"})
+    session_id: str | None
+    count: Annotated[int, Field(ge=0)]
+
+
+class EmergencyClose(EmergencySeen):
+    # Whether the user agreed to end an answer that is still running.
+    end_answer: bool
+
+
 class PageIn(Body):
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
@@ -1047,32 +1059,57 @@ def create_app(
     def emergency_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "emergency.html", headers={"Cache-Control": "no-cache"})
 
+    def emergency_unreachable(exc: Exception) -> Response:
+        # The turn stays recorded, so the page can try again.
+        log.error("emergency session: %s", exc)
+        return _error(503, f"Cockpit could not reach systemd for the emergency session: {exc}. Try again.")
+
     @app.get("/api/emergency", dependencies=[Depends(user_only)])
-    def emergency_view() -> dict[str, Any]:
-        return emergency.view()
+    def emergency_view() -> Response:
+        try:
+            return JSONResponse(emergency.view())
+        except emergency.Unreachable as exc:
+            return emergency_unreachable(exc)
 
     @app.post("/api/emergency/send", dependencies=[Depends(user_only)])
     def emergency_send(body: EmergencyIn) -> Response:
         try:
             emergency.send(body.text, body.account, settings.checkouts_dir)
-        except LookupError as exc:
+            return JSONResponse(emergency.view())
+        except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
         except emergency.Busy as exc:
             return _error(409, str(exc))
-        return JSONResponse(emergency.view())
+        except emergency.Unreachable as exc:
+            return emergency_unreachable(exc)
+        except OSError as exc:
+            log.exception("emergency session: could not start a turn")
+            return _error(500, f"Cockpit could not start the turn: {exc}")
 
     @app.post("/api/emergency/stop", dependencies=[Depends(user_only)])
-    def emergency_stop() -> dict[str, Any]:
-        emergency.stop()
-        return emergency.view()
-
-    @app.post("/api/emergency/start-over", dependencies=[Depends(user_only)])
-    def emergency_start_over() -> Response:
+    def emergency_stop(body: EmergencySeen) -> Response:
         try:
-            emergency.start_over()
+            emergency.stop(body.session_id, body.count)
+            return JSONResponse(emergency.view())
+        except emergency.Changed as exc:
+            return _error(412, str(exc))
+        except emergency.Unreachable as exc:
+            return emergency_unreachable(exc)
+
+    @app.post("/api/emergency/close", dependencies=[Depends(user_only)])
+    def emergency_close(body: EmergencyClose) -> Response:
+        try:
+            emergency.close(body.session_id, body.count, body.end_answer)
+            return JSONResponse(emergency.view())
+        except emergency.Changed as exc:
+            return _error(412, str(exc))
         except emergency.Busy as exc:
             return _error(409, str(exc))
-        return JSONResponse(emergency.view())
+        except emergency.Unreachable as exc:
+            return emergency_unreachable(exc)
+        except OSError as exc:
+            log.exception("emergency session: could not close it")
+            return _error(500, f"Cockpit could not close the session: {exc}")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

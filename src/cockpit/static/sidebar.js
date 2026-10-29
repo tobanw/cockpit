@@ -210,7 +210,7 @@ function renderSidebar(state) {
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
       title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
       onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
-  const emergency = ["emergency", "Emergency session", state.emergency ? [emergencyRow(state.emergency)] : [], true];
+  const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
   fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
@@ -221,17 +221,51 @@ function renderSidebar(state) {
   })));
 }
 
-// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, and a link
-// to its own page, where it goes on working when this page does not. Feedback on step 782 (29 Oct): "I created one
-// but can't clearly see it in the list on the left here".
+// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
+// its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
+// created one but can't clearly see it in the list on the left here", then "there seem to be no way to close it".
 function emergencyRow(session) {
   const sub = session.running ? `Claude is answering, on the ${session.account} account`
     : `${capitalize(session.account)} account, ${ago(session.at)}`;
-  return h("li", {},
+  return h("li", { class: "emergency-row" },
     // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
     h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
       h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
-      h("span", { class: "sidebar-title", text: session.text })));
+      h("span", { class: "sidebar-title", text: session.text })),
+    iconButton("x", "Close the emergency session\nClaude forgets the conversation; its transcript stays on the devbox",
+      { class: "button small ghost emergency-close", onclick: () => closeEmergency(session) }));
+}
+
+// A row that cannot be drawn leaves the rest of the list working: the emergency page is still in the top-left menu.
+function emergencyRows(session) {
+  try {
+    return [emergencyRow(session)];
+  } catch (error) {
+    console.error("emergency session: could not draw its row", error);
+    return [];
+  }
+}
+
+// Only an answer under way asks first, as closing ends it. The list's idea of that can be behind, so Cockpit
+// refuses to end an answer the user did not agree to (409), and the close asks then.
+async function closeEmergency(session) {
+  const ask = () => window.confirm("Claude is still answering in the emergency session. Stop it and close the session?");
+  const seen = { session_id: session.session_id, count: session.count };
+  if (session.running && !ask()) return;
+  try {
+    try {
+      await api("POST", "/api/emergency/close", { ...seen, end_answer: session.running });
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      if (!ask()) return;
+      await api("POST", "/api/emergency/close", { ...seen, end_answer: true });
+    }
+    toast("Closed the emergency session");
+  } catch (error) {
+    toast(`Could not close the emergency session: ${error.message}`, true);
+  } finally {
+    refresh();
+  }
 }
 
 // An item's line: its mark and its title only, which keeps the list clean (feedback 355). The shown item also lists

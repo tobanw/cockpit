@@ -6,8 +6,11 @@ database nor the session list: its state is one JSON file (STATE_PATH) holding t
 Each message the user sends is one `claude -p` turn on the account the user picked for it, `--session-id` for the
 first and `--resume` after, so the conversation goes on across turns and accounts (both share the transcripts),
 and no process waits between them for Cockpit to stop or archive. The turn runs in a systemd scope of its own,
-which outlives a Cockpit restart, reads the user's message from a file and writes Claude's stream of events to
-another file the page reads. A turn runs until Claude ends it or the user presses Stop.
+named after the session and the turn, which outlives a Cockpit restart and holds every process the turn starts. The
+state file names that unit before the turn starts, so Stop and Close can always find the turn and end all of it,
+SIGTERM and then SIGKILL. The turn reads the user's message from a file and writes Claude's stream of events to
+another file the page reads. A turn runs until its processes end, through Claude finishing, Stop, or Close, which
+also forgets the session.
 
 The user cannot answer a permission dialog from this page, so COCKPIT_EMERGENCY makes the PermissionRequest hook
 leave every dialog to the turn at once, instead of waiting for an answer on the main page (cli.permission_ask);
@@ -16,6 +19,7 @@ in a `claude -p` turn a call that would ask is refused, and the page shows that 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -23,6 +27,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,44 +39,110 @@ log = logging.getLogger(__name__)
 
 STATE_PATH = config.DATA_DIR / "emergency.json"
 OUTPUT_DIR = config.DATA_DIR / "emergency"
-SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+# Each turn runs in a systemd scope of its own on Linux; elsewhere, and in tests, as a process group of its own.
+SCOPED = sys.platform == "linux"
 # The page shows this many of the latest turns.
 SHOWN_TURNS = 30
 # A call's input as the page shows it, and the end of a failed turn's output.
 CALL_CHARS = 300
 OUTPUT_TAIL_CHARS = 2000
+# The page reads at most the last this many bytes of a turn's output.
+OUTPUT_READ_BYTES = 8_000_000
+# How long Stop and Close wait for a turn to end after SIGTERM before they send SIGKILL.
+END_WAIT_SECONDS = 3
 
-# What each turn in the state file holds.
-TURN_KEYS = {"at", "account", "text", "pid", "started", "output"}
+EMPTY: dict[str, Any] = {"session_id": None, "turns": []}
 
-# Held by every read of the state file as well as every write, since a read moves a damaged file aside.
+# Held by every read of the state file that may move a damaged one aside, and by every write. The main page's
+# summary reads without it and changes nothing, so it never waits on Stop or Close.
 _lock = threading.Lock()
+# Units known to have ended, so a finished turn costs no `systemctl` call on later reads.
+_ended_units: set[str] = set()
+# Each output file's events as last read, by path, with the size and change time they were read at.
+_parsed: dict[str, tuple[tuple[int, int], list[dict[str, Any]], bool]] = {}
 
 
 class Busy(Exception):
     """A turn is still running."""
 
 
+class Changed(Exception):
+    """The session is no longer the one the user saw."""
+
+
+class Unreachable(Exception):
+    """systemd did not say whether a turn runs, or did not end it."""
+
+
 def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _read_state() -> dict[str, Any]:
-    """The session and its turns. A file that cannot be read as one is moved aside for a look later, and the page
-    starts a new session rather than stop working."""
+def _text(value: Any, *, empty: bool) -> bool:
+    """Whether `value` is text that goes out as UTF-8 (a lone surrogate from a JSON escape does not), or None where
+    `empty` allows it."""
+    if value is None:
+        return empty
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _valid(state: Any) -> bool:
+    if not isinstance(state, dict) or not isinstance(state.get("turns"), list) or "session_id" not in state:
+        return False
+    if not (_text(state["session_id"], empty=True) and _text(state.get("cwd"), empty=True)):
+        return False
+    # A session has turns, and turns have a session: Close forgets a session only by its id.
+    if (state["session_id"] is None) != (not state["turns"]):
+        return False
+    for turn in state["turns"]:
+        if not isinstance(turn, dict):
+            return False
+        if not all(_text(turn.get(key), empty=False) and turn[key] for key in ("at", "account", "text", "output")):
+            return False
+        # Turns written before turns had units name none, and run as a process group.
+        turn.setdefault("unit", None)
+        if "pid" not in turn or "started" not in turn:
+            return False
+        if not (_text(turn["unit"], empty=True) and _text(turn["started"], empty=True)):
+            return False
+        # Above 1: os.killpg(0) and (1) would signal Cockpit's own process group and init's.
+        pid = turn.get("pid")
+        if pid is not None and (type(pid) is not int or pid <= 1):
+            return False
+    return True
+
+
+def _load() -> dict[str, Any] | None:
+    """The session and its turns; None when the file cannot be read as them."""
     try:
         state = json.loads(STATE_PATH.read_text())
     except FileNotFoundError:
-        return {"session_id": None, "turns": []}
+        return dict(EMPTY, turns=[])
     except ValueError:
-        state = None
-    turns = state.get("turns") if isinstance(state, dict) else None
-    if isinstance(turns, list) and all(isinstance(turn, dict) and TURN_KEYS <= turn.keys() for turn in turns):
+        return None
+    return state if _valid(state) else None
+
+
+def _read_state() -> dict[str, Any]:
+    """The session and its turns. A file that cannot be read as them is moved aside for a look later, and the page
+    starts a new session rather than stop working. Its turns could no longer be watched or stopped from the page,
+    so any that still run end first; should that fail, the file stays, and the next read tries again."""
+    state = _load()
+    if state is not None:
         return state
-    aside = STATE_PATH.with_name(f"emergency.broken-{datetime.now(UTC):%Y%m%dT%H%M%S}.json")
+    for unit in _active_units():
+        log.error("emergency session: ending %s, a turn of the session that could not be read", unit)
+        _end({"unit": unit, "pid": None, "started": None})
+    aside = STATE_PATH.with_name(f"emergency.broken-{datetime.now(UTC):%Y%m%dT%H%M%S%f}.json")
     STATE_PATH.replace(aside)
     log.error("emergency session: %s could not be read; moved it to %s and started a new session", STATE_PATH, aside)
-    return {"session_id": None, "turns": []}
+    return dict(EMPTY, turns=[])
 
 
 def _write_state(state: dict[str, Any]) -> None:
@@ -100,26 +171,131 @@ def _started(pid: int) -> str | None:
         return None if found.returncode or not start or state.startswith("Z") else start.strip()
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
-    except (FileNotFoundError, IndexError):
+    # ProcessLookupError: the process ended between opening the file and reading it.
+    except (FileNotFoundError, ProcessLookupError, IndexError):
         return None
     # The fields after the command's name start at the third: state, then the start time as the 22nd.
     return None if fields[0] == "Z" else fields[19]
 
 
+def _leader_alive(turn: dict[str, Any]) -> bool:
+    return turn["pid"] is not None and turn["started"] is not None and _started(turn["pid"]) == turn["started"]
+
+
+def _unit_prefix() -> str:
+    """The start of this Cockpit's turn units: named after its state file too, so a second Cockpit on the machine (a
+    preview, a test) never takes another's units for its own."""
+    return f"cockpit-emergency-{hashlib.sha256(str(STATE_PATH).encode()).hexdigest()[:8]}-"
+
+
+def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, check=False, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Unreachable(f"systemctl {args[0]} did not answer: {exc}") from exc
+
+
+def _active_units() -> list[str]:
+    """This Cockpit's turn units that have not ended, including those still stopping."""
+    if not SCOPED:
+        return []
+    found = _systemctl("list-units", "--type=scope", "--all", "--plain", "--no-legend", f"{_unit_prefix()}*")
+    if found.returncode:
+        raise Unreachable(f"systemctl list-units failed: {found.stderr.strip()}")
+    # Columns: unit, load state, active state, sub-state, description.
+    rows = [line.split() for line in found.stdout.splitlines() if line.strip()]
+    return [row[0].removesuffix(".scope") for row in rows if len(row) > 2 and row[2] not in ("inactive", "failed")]
+
+
+def _unit_runs(unit: str) -> bool:
+    found = _systemctl("show", "--property=ActiveState", "--value", f"{unit}.scope")
+    state = found.stdout.strip()
+    # A unit systemd does not know (never started, or collected after it ended) shows as inactive.
+    if found.returncode == 0 and state in ("inactive", "failed"):
+        return False
+    if found.returncode == 0 and state in ("active", "activating", "deactivating", "reloading"):
+        return True
+    raise Unreachable(f"systemd did not say whether {unit} runs: {state or found.stderr.strip()}")
+
+
 def _alive(turn: dict[str, Any]) -> bool:
-    return turn["started"] is not None and _started(turn["pid"]) == turn["started"]
+    """Whether any process of the turn still runs: any in its unit, or else its first process. Raises Unreachable
+    when systemd does not say, rather than take the turn for ended."""
+    unit = turn["unit"]
+    if unit is None or unit in _ended_units:
+        return unit is None and _leader_alive(turn)
+    if _leader_alive(turn) or _unit_runs(unit):
+        return True
+    # Only once the turn has started: before, its unit is not there yet either.
+    if turn["pid"] is not None:
+        _ended_units.add(unit)
+    return False
+
+
+def _signal(turn: dict[str, Any], number: signal.Signals) -> None:
+    """Signal the turn's process group, while its first process lives (a launcher that has not made its unit yet
+    included), and every process in its unit."""
+    if turn["pid"] is not None and (turn["unit"] is None or _leader_alive(turn)):
+        try:
+            os.killpg(turn["pid"], number)
+        except ProcessLookupError:
+            pass  # it ended meanwhile
+    if turn["unit"] is not None:
+        sent = _systemctl("kill", f"--signal={number.name}", f"{turn['unit']}.scope")
+        # A unit that ended meanwhile, or never started, cannot be signalled; one that still runs must be. The
+        # first process is not asked about here: the group signal above reached it, and it may take a moment to end.
+        if sent.returncode and _unit_runs(turn["unit"]):
+            raise Unreachable(f"systemd did not send {number.name} to {turn['unit']}: {sent.stderr.strip()}")
+
+
+def _end(turn: dict[str, Any]) -> None:
+    """End every process of the turn: SIGTERM, then SIGKILL to whatever still runs after END_WAIT_SECONDS. A turn
+    without a unit gets SIGKILL in any case, for processes its first one left behind in its group. Raises
+    Unreachable when the turn still runs after all, so the caller does not forget it."""
+    _signal(turn, signal.SIGTERM)
+    deadline = time.monotonic() + END_WAIT_SECONDS
+    while _alive(turn) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if turn["unit"] is None or _alive(turn):
+        _signal(turn, signal.SIGKILL)
+    deadline = time.monotonic() + END_WAIT_SECONDS
+    while _alive(turn):
+        if time.monotonic() > deadline:
+            raise Unreachable(f"the turn of {turn.get('at')} still runs after SIGKILL")
+        time.sleep(0.1)
 
 
 def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
     """What the turn's output shows the user, in order, and whether it holds Claude's final result."""
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        stat = path.stat()
     except FileNotFoundError:
         return [], False
+    except OSError as exc:
+        return [{"kind": "error", "text": f"Cockpit could not read this turn's output: {exc}"}], False
+    key = (stat.st_size, stat.st_mtime_ns)
+    cached = _parsed.get(str(path))
+    if cached is not None and cached[0] == key:
+        return list(cached[1]), cached[2]
+    cut = stat.st_size > OUTPUT_READ_BYTES
+    try:
+        with path.open("rb") as file:
+            if cut:
+                file.seek(-OUTPUT_READ_BYTES, os.SEEK_END)
+            data = file.read()
+    except OSError as exc:
+        return [{"kind": "error", "text": f"Cockpit could not read this turn's output: {exc}"}], False
+    # On newlines only: a JSON string may hold U+2028 and other characters str.splitlines() also splits on.
+    lines = data.decode(errors="replace").split("\n")
     shown: list[dict[str, Any]] = []
+    if cut:
+        lines = lines[1:]
+        shown.append({"kind": "output", "text": "The start of this turn's output is left out: it is too long to show."})
     other: list[str] = []
     finished = False
     for line in lines:
+        if not line.strip():
+            continue
         try:
             event = json.loads(line)
         except ValueError:
@@ -134,7 +310,7 @@ def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "text" and str(block.get("text", "")).strip():
-                    shown.append({"kind": "says", "text": block["text"]})
+                    shown.append({"kind": "says", "text": str(block["text"])})
                 elif block.get("type") == "tool_use":
                     shown.append({"kind": "call", "text": f"{block.get('name')}: {_call_words(block.get('input'))}"})
         elif event.get("type") == "user":
@@ -147,7 +323,10 @@ def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
                 shown.append({"kind": "error", "text": str(event.get("result") or event.get("subtype"))})
     if other and not finished:
         shown.append({"kind": "output", "text": "\n".join(other)[-OUTPUT_TAIL_CHARS:]})
-    return shown, finished
+    # A lone surrogate from a JSON escape cannot go out as UTF-8: it shows as a replacement mark.
+    shown = [{**event, "text": event["text"].encode(errors="replace").decode()} for event in shown]
+    _parsed[str(path)] = (key, shown, finished)
+    return list(shown), finished
 
 
 def _call_words(tool_input: Any) -> str:
@@ -164,44 +343,63 @@ def _result_words(content: Any) -> str:
     return str(content)[:CALL_CHARS]
 
 
+def _signed_in(account: config.Account, now: datetime) -> bool:
+    return accounts.signed_in(account) and not accounts.signed_out(account, now)
+
+
 def view() -> dict[str, Any]:
-    """The accounts to pick from, the session, and its latest turns as the page shows them."""
+    """The accounts to pick from, the session, how many turns it has, and its latest turns as the page shows them.
+    Only the last turn can be running: a turn starts only once the one before has ended."""
     with _lock:
         state = _read_state()
+        last = _running(state)
     turns = []
-    for turn in state["turns"][-SHOWN_TURNS:]:
+    shown = state["turns"][-SHOWN_TURNS:]
+    # Only the turns shown stay read, so a long session does not grow Cockpit's memory.
+    for path in set(_parsed) - {turn["output"] for turn in shown}:
+        _parsed.pop(path, None)
+    for turn in shown:
         events, finished = _events(Path(turn["output"]))
-        running = not finished and _alive(turn)
+        running = turn is last
         if not finished and not running:
             events.append({"kind": "error", "text": "The turn ended before Claude finished."})
         turns.append({
             "at": turn["at"], "account": turn["account"], "text": turn["text"], "running": running, "events": events,
         })
+    now = datetime.now(UTC)
     return {
         "session_id": state["session_id"],
+        "count": len(state["turns"]),
         "cwd": state.get("cwd"),
-        "accounts": [{"name": each.name, "signed_in": accounts.signed_in(each)} for each in config.ACCOUNTS],
+        "accounts": [{"name": each.name, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS],
         "turns": turns,
     }
 
 
 def summary() -> dict[str, Any] | None:
     """The session as the main page's list shows it: the user's last message, when and on which account it went,
-    and whether Claude is still answering it; None before the first message."""
-    with _lock:
-        state = _read_state()
-    if not state["turns"]:
+    whether Claude is still answering it, and the session and turn count that Close names; None before the first
+    message. A file that cannot be read shows as None here and is moved aside by the emergency page's next read.
+    Whether Claude answers is its first process's: this read asks systemd nothing, so a slow systemd cannot hold up
+    the main page."""
+    state = _load()
+    if state is None or not state["turns"]:
         return None
     last = state["turns"][-1]
-    return {"text": last["text"], "at": last["at"], "account": last["account"], "running": _running(state) is not None}
+    return {
+        "text": last["text"], "at": last["at"], "account": last["account"], "running": _leader_alive(last),
+        "session_id": state["session_id"], "count": len(state["turns"]),
+    }
 
 
 def _running(state: dict[str, Any]) -> dict[str, Any] | None:
-    if not state["turns"]:
-        return None
-    last = state["turns"][-1]
-    # The process first: an ended turn's output, however long, is not read again on every poll.
-    return last if _alive(last) and not _events(Path(last["output"]))[1] else None
+    """The last turn while any process of it runs, whatever its output says."""
+    return state["turns"][-1] if state["turns"] and _alive(state["turns"][-1]) else None
+
+
+def _expect(state: dict[str, Any], session_id: str | None, count: int) -> None:
+    if state["session_id"] != session_id or len(state["turns"]) != count:
+        raise Changed("The emergency session changed since this page last read it. Look at it again first.")
 
 
 def _transcript_exists(session_id: str) -> bool:
@@ -213,6 +411,8 @@ def _transcript_exists(session_id: str) -> bool:
 def send(text: str, account_name: str, cwd: Path) -> None:
     """Start a turn with the user's `text` on `account_name`, in the session's folder (`cwd` for a new session)."""
     account = config.account(account_name)
+    if not _text(text, empty=False):
+        raise ValueError("The message holds characters that are not valid text")
     with _lock:
         state = _read_state()
         if _running(state):
@@ -220,52 +420,87 @@ def send(text: str, account_name: str, cwd: Path) -> None:
         session_id = state["session_id"] or str(uuid.uuid4())
         folder = Path(state.get("cwd") or cwd)
         start = ["--resume", session_id] if _transcript_exists(session_id) else ["--session-id", session_id]
+        number = len(state["turns"]) + 1
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        output = OUTPUT_DIR / f"{session_id}-{len(state['turns']) + 1}.jsonl"
+        output = OUTPUT_DIR / f"{session_id}-{number}.jsonl"
         prompt = output.with_suffix(".prompt")
         # From a file rather than a pipe, so a turn that is slow to read its message cannot hold up the call.
         prompt.write_text(text)
+        unit = f"{_unit_prefix()}{session_id}-{number}" if SCOPED else None
+        turn = {"at": _now(), "account": account.name, "text": text, "unit": unit, "pid": None, "started": None,
+                "output": str(output)}
+        before = {**state, "turns": list(state["turns"])}
+        state.update(session_id=session_id, cwd=str(folder))
+        state["turns"].append(turn)
+        # Recorded before it starts: should Cockpit stop before it records the process, the unit still finds it. A
+        # launcher that has not yet made its unit then ends with Cockpit, as systemd stops the service's whole
+        # control group (KillMode=control-group).
+        _write_state(state)
+        scope = ["systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={unit}", "--"] if unit else []
         args = [
-            *(SCOPE if sys.platform == "linux" else []),
-            *accounts.claude_env(account), "COCKPIT_EMERGENCY=1",
+            *scope, *accounts.claude_env(account), "COCKPIT_EMERGENCY=1",
             "claude", "-p", *start, "--model", config.MAIN_MODEL, "--append-system-prompt", _system_prompt(),
             "--output-format", "stream-json", "--verbose",
         ]
-        with prompt.open() as message, output.open("w") as out:
-            process = subprocess.Popen(
-                args, cwd=folder, stdin=message, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-            )
-        threading.Thread(target=process.wait, daemon=True).start()
-        state.update(session_id=session_id, cwd=str(folder))
-        state["turns"].append(
-            {"at": _now(), "account": account.name, "text": text, "pid": process.pid, "started": _started(process.pid),
-             "output": str(output)}
-        )
+        try:
+            with prompt.open() as message, output.open("w") as out:
+                process = subprocess.Popen(
+                    args, cwd=folder, stdin=message, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                )
+        except OSError:
+            _write_state(before)
+            raise
+        turn.update(pid=process.pid, started=_started(process.pid))
         try:
             _write_state(state)
         except OSError:
-            # A turn the page cannot see could be neither watched nor stopped from it.
-            os.killpg(process.pid, signal.SIGTERM)
+            # Without its process recorded, a launcher that has not made its unit yet could not be found later.
+            _end(turn)
             raise
-        log.info("emergency session %s: turn %d started on %s", session_id, len(state["turns"]), account.name)
+        # Reaps the process once it ends, so it does not stay a zombie; the turn is recorded either way.
+        try:
+            threading.Thread(target=process.wait, daemon=True).start()
+        except RuntimeError:
+            log.exception("emergency session: could not watch the turn's process; it shows as running until it ends")
+        log.info("emergency session %s: turn %d started on %s", session_id, number, account.name)
 
 
-def stop() -> bool:
-    """End the running turn; False when none runs."""
+def stop(session_id: str | None, count: int) -> bool:
+    """End the running turn of the session the user saw (`session_id`, `count` turns); False when none runs."""
     with _lock:
-        running = _running(_read_state())
+        state = _read_state()
+        _expect(state, session_id, count)
+        running = _running(state)
         if running is None:
             return False
-        os.killpg(running["pid"], signal.SIGTERM)
+        _end(running)
         log.info("emergency session: stopped the turn of %s", running["at"])
         return True
 
 
-def start_over() -> None:
-    """Forget the session, so the next message starts a new one; its transcript stays on disk."""
+def close(session_id: str | None, count: int, end_answer: bool) -> None:
+    """Close the session the user saw (`session_id`, `count` turns): end Claude's answer if one runs and the user
+    agreed to that (`end_answer`; Busy otherwise), then forget the session and its output files, so the main page's
+    list drops it and the next message starts a new one. Claude's transcripts stay. Closing a session that is
+    already closed does nothing."""
     with _lock:
         state = _read_state()
-        if _running(state):
-            raise Busy("Claude is still answering; stop it before starting over")
-        _write_state({"session_id": None, "turns": []})
-        log.info("emergency session: started over after %s", state["session_id"])
+        if state["session_id"] is None:
+            return  # _valid: no session, no turns
+        _expect(state, session_id, count)
+        running = _running(state)
+        if running is not None and not end_answer:
+            raise Busy("Claude is still answering in the emergency session")
+        if running is not None:
+            # Ended before the session is forgotten, so no turn runs on that nobody can see or stop.
+            _end(running)
+        _write_state(dict(EMPTY, turns=[]))
+        for turn in state["turns"]:
+            _parsed.pop(turn["output"], None)
+        log.info("emergency session: closed %s", state["session_id"])
+        for leftover in OUTPUT_DIR.glob(f"{state['session_id']}-*"):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                # The session is closed all the same; the file only takes room.
+                log.exception("emergency session: could not remove %s", leftover)
