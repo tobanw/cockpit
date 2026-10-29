@@ -535,10 +535,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-choice button.uc-chosen:focus-visible { outline-color: var(--toast-text); outline-offset: 2px; }
 .uc-undo { font-size: 14px; line-height: 1; opacity: .7; }
 .uc-chosen:hover .uc-undo { opacity: 1; }
-/* How much of the chosen length has passed: a strip along the button's bottom that fills from the left. */
+/* How much of the chosen length has passed: a thin bar inside the button's bottom edge that fills from the left. */
 .uc-choice button.uc-chosen { position: relative; }
-.uc-passed { position: absolute; inset: auto 0 0 0; height: 3px; overflow: hidden; border-radius: 0 0 var(--radius-sm) var(--radius-sm); background: color-mix(in oklab, var(--toast-bg) 25%, transparent); }
-.uc-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--toast-bg); opacity: .75; }
+.uc-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--toast-bg) 28%, transparent); }
+.uc-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--toast-bg); }
 .uc-choice .uc-usual { justify-self: start; }
 /* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
    from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
