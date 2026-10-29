@@ -232,6 +232,8 @@ tmux preserves terminals across SSH disconnections. A VM stop or reboot ends the
 
 Start from your own fork or build your own implementation, as described above. For a fork, follow [Running your own copy](../README.md#running-your-own-copy) for the Cockpit virtual environment, private setup file, Google OAuth client, permission hooks, skills and HTTPS reverse proxy. Set `checkouts` to your own checkout directory and use your own email and origin. Review the fork's personal wording and skills for your workflow.
 
+Keep the checkout Cockpit deploys from (`spec_repo`) on the deploy branch with nothing uncommitted. Build Cockpit changes in a worktree of their own, such as `<checkout>/.claude/worktrees/<name>`, merge them to the deploy branch, and only then pull them into that checkout. A spec edit refuses to run while the deploy checkout has uncommitted changes (SPEC CODE-8).
+
 Run the Cockpit server as a systemd user service. Enable lingering so user services can run while you are logged out:
 
 ```bash

@@ -61,11 +61,14 @@ class Doc:
     subject: str
     # The branch an edit pulls first and pushes its commit to. None: commit only.
     branch: str | None
+    # The checkout holds only its branch (the deploy checkout, SPEC CODE-8): an edit refuses uncommitted changes
+    # there instead of setting them aside in git's stash.
+    clean: bool
 
 
 def spec_doc(repo: Path, branch: str) -> Doc:
     """The spec, synced on `branch`, the one Cockpit deploys; "" (deploy turned off) commits only."""
-    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", branch or None)
+    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", branch or None, True)
 
 
 def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
@@ -73,7 +76,7 @@ def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
     file = f"{folder}/{name}/SKILL.md"
     if not SKILL_NAME.fullmatch(name) or not (repo / file).is_file():
         raise store.NotFound(f"no skill named {name} in {repo / folder}")
-    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch)
+    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch, False)
 
 
 def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
@@ -299,12 +302,16 @@ def _sync(doc: Doc) -> None:
     if not ok:
         raise store.Conflict(f"could not read the branch of {doc.repo}: {branch}")
     if branch != doc.branch:
-        raise store.Conflict(f"{doc.repo} is on {branch}, not {doc.branch}; switch it back to edit {doc.name}")
+        raise store.Conflict(f"{doc.repo} is on {_shown(branch)}, not {doc.branch}; switch it back to edit {doc.name}")
     _pull(doc)
 
 
 def _pull(doc: Doc) -> None:
-    ok, error = _git(doc.repo, ["pull", "-q", "--rebase", "--autostash", "origin", str(doc.branch)])
+    if doc.clean:
+        _require_clean(doc)
+    # Explicit both ways, so a rebase.autoStash setting cannot set aside work that arrived after the check.
+    autostash = "--no-autostash" if doc.clean else "--autostash"
+    ok, error = _git(doc.repo, ["pull", "-q", "--rebase", autostash, "origin", str(doc.branch)])
     if not ok:
         _git(doc.repo, ["rebase", "--abort"])  # leave the checkout usable; the error is what counts
         raise store.Conflict(f"could not bring {doc.repo} up to date with {doc.branch}: {error}")
@@ -317,8 +324,34 @@ def _pull(doc: Doc) -> None:
         left = _restore(doc.repo, files) if files else clashed
         raise store.Conflict(
             f"uncommitted work in {doc.repo} clashed with {doc.branch} on GitHub"
-            f" ({', '.join(files) or clashed}); it is kept in git's stash, and nothing was pushed"
-            + (f". The checkout still needs fixing by hand: {left}" if left else "")
+            f" ({_shown(', '.join(files) or clashed)}); it is kept in git's stash, and nothing was pushed"
+            + (f". The checkout still needs fixing by hand: {_shown(left)}" if left else "")
+        )
+
+
+def _require_clean(doc: Doc) -> None:
+    """Work in progress belongs in a worktree of its own: a pull here would set it aside, and a restart would run it.
+
+    Untracked files are left out: a pull leaves them alone, and old nested worktrees sit there as such.
+    """
+    # Staged and unstaged changes both count, also a file staged and then put back; a submodule counts when its
+    # commit or tracked files changed, whatever diff.ignoreSubmodules says.
+    ok, status = _git(doc.repo, [
+        "status", "-z", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=untracked",
+    ])
+    if not ok:
+        raise store.Conflict(f"could not read the state of {doc.repo}: {status}")
+    files, entries = [], iter(status.split("\0"))
+    for entry in entries:
+        if entry:
+            files.append(entry[3:])
+            if {"R", "C"} & set(entry[:2]):
+                next(entries, None)  # a rename's or copy's old name follows as an entry of its own
+    if files:
+        raise store.Conflict(
+            f"{doc.repo} has uncommitted changes ({_shown(', '.join(files))}), so {doc.name} cannot be brought up to date"
+            f" with {doc.branch} there. That checkout holds only {doc.branch}: move the work into a worktree of its"
+            f" own (git worktree add), commit it and merge it to {doc.branch}"
         )
 
 
@@ -346,7 +379,7 @@ def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:
 def _commit(doc: Doc, message: str) -> str | None:
     """Commit the file alone, and push the commit to the doc's branch; returns what failed, or None.
 
-    Uncommitted changes an agent left in that file go into the same commit.
+    In a skills checkout, uncommitted changes an agent left in that file go into the same commit.
     """
     ok, error = _git(doc.repo, ["commit", "-q", "-m", message, "--", doc.file])
     if ok and doc.branch is not None:
@@ -356,6 +389,9 @@ def _commit(doc: Doc, message: str) -> str | None:
             ok, error = False, str(exc)
         else:
             ok, error = _git(doc.repo, ["push", "-q", "origin", f"HEAD:{doc.branch}"])
+        if not ok:
+            _, sha = _git(doc.repo, ["rev-parse", "--short", "HEAD"])
+            error = f"{doc.name} was committed in {doc.repo} as {sha} but not pushed to {doc.branch}: {error}"
     if ok:
         return None
     log.error("%s was saved but not committed and published: %s", doc.name, error)
@@ -363,13 +399,24 @@ def _commit(doc: Doc, message: str) -> str | None:
 
 
 def _git(repo: Path, args: list[str]) -> tuple[bool, str]:
-    """Runs git in `repo`: (True, its output) or (False, what went wrong)."""
+    """Runs git in `repo`: (True, its output) or (False, what went wrong).
+
+    Output is decoded as file names are, so a name that is not UTF-8, or holds a carriage return, goes back to git
+    unchanged; `_shown` makes such a name safe for a message.
+    """
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, check=False
+            ["git", "-C", str(repo), *args], capture_output=True, timeout=GIT_TIMEOUT_SECONDS, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
+    stdout = os.fsdecode(result.stdout)
     if result.returncode == 0:
-        return True, result.stdout.rstrip()  # a file name in -z output may start with a space
-    return False, (result.stderr or result.stdout).strip()[-500:] or f"git exited {result.returncode}"
+        return True, stdout.rstrip()  # a file name in -z output may start with a space
+    output = result.stderr.decode(errors="replace") or stdout
+    return False, _shown(output.strip()[-500:]) or f"git exited {result.returncode}"
+
+
+def _shown(text: str) -> str:
+    """`text` with each byte git gave that is not UTF-8 as a replacement character, fit for a JSON reply."""
+    return text.encode(errors="surrogateescape").decode(errors="replace")

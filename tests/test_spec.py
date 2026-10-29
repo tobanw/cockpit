@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -123,60 +124,46 @@ def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: 
     assert (world.spec_repo / "code.py").is_file()
 
 
-def test_uncommitted_work_that_clashes_with_the_pull_stops_the_edit_without_conflict_markers(world: World, tmp_path: Path) -> None:
-    """Sol's review of CODE-7: the pull succeeds while putting back clashing work with conflict markers."""
-    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
-    worktree = tmp_path / "worktree"
-    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
-    git(worktree, "config", "user.name", "Test")
-    git(worktree, "config", "user.email", "test@example.test")
-    spec_file = worktree / "docs" / "SPEC.md"
-    spec_file.write_text(SPEC_TEXT.replace("The tool does one thing.", "The tool does two things."))
-    git(worktree, "commit", "-q", "-am", "ONE-1 upstream")
-    git(worktree, "push", "-q", "origin", "main")
-    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT.replace("The tool does one thing.", "The tool does three things."))
-
-    row = block(world, "spec:ONE-2")
-    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
-    assert response.status_code == 409 and "kept in git's stash" in response.json()["detail"], response.json()
-    assert "<<<<<<<" not in spec_text(world) and "two things" in spec_text(world)
-    assert "three things" in git(world.spec_repo, "stash", "show", "-p")
-    assert git(world.spec_repo, "diff", "--name-only", "--diff-filter=U") == ""
-    assert subprocess.run(["git", "--git-dir", remote, "log", "--format=%s", "main"], check=True, capture_output=True, text=True).stdout.split("\n")[0] == "ONE-1 upstream"
-
-
-def test_a_clash_on_an_oddly_named_file_or_one_deleted_upstream_leaves_the_checkout_usable(world: World, tmp_path: Path) -> None:
-    """Sol's second and third reviews of CODE-7: such files once stayed unmerged, or took a neighbour along."""
-    # A leading space and brackets: once trimmed, and read as a pattern that also matched " a 1.md".
-    note = " a [1].md"
-    for name in (note, " a 1.md", "old.md"):
-        (world.spec_repo / name).write_text("one\n")
-    git(world.spec_repo, "add", "--", note, " a 1.md", "old.md")
+def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_it_there(world: World) -> None:
+    """CODE-8: on 29 Oct a spec edit's pull set another session's uncommitted migration aside in git's stash."""
+    # Sol's reviews of CODE-8: a name that is not UTF-8, and a rename only the work tree knows of.
+    odd = os.fsdecode(b"caf\xff.md")
+    (world.spec_repo / odd).write_text("one\n")
+    (world.spec_repo / "Rold.py").write_text("print('a file long enough to be seen as renamed')\n")
+    git(world.spec_repo, "add", "--", odd, "Rold.py")
     git(world.spec_repo, "commit", "-q", "-m", "Two files")
     git(world.spec_repo, "push", "-q", "origin", "main")
-    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
-    worktree = tmp_path / "worktree"
-    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
-    git(worktree, "config", "user.name", "Test")
-    git(worktree, "config", "user.email", "test@example.test")
-    (worktree / note).write_text("two\n")
-    git(worktree, "rm", "-q", "old.md")
-    git(worktree, "commit", "-q", "-am", "Upstream")
-    git(worktree, "push", "-q", "origin", "main")
-    (world.spec_repo / note).write_text("three\n")
-    (world.spec_repo / " a 1.md").write_text("mine\n")
-    (world.spec_repo / "old.md").write_text("three\n")
+    (world.spec_repo / odd).write_text("two\n")
+    os.rename(world.spec_repo / "Rold.py", world.spec_repo / "anew.py")
+    git(world.spec_repo, "add", "-N", "anew.py")
+    # Sol's review of CODE-8: git's own setting must not bring the stash back.
+    git(world.spec_repo, "config", "rebase.autoStash", "true")
+    (world.spec_repo / "code.py").write_text("print('half done')\n")
+    git(world.spec_repo, "add", "code.py")
+    # A change staged and then put back in the file still counts (Sol's review of CODE-8).
+    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT + "\nA note.\n")
+    git(world.spec_repo, "add", "docs/SPEC.md")
+    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
+    # Untracked files block nothing: a pull leaves them alone, and old nested worktrees sit there as such.
+    (world.spec_repo / "tmp").mkdir()
+    (world.spec_repo / "tmp" / "leftover.txt").write_text("x\n")
+    head = git(world.spec_repo, "rev-parse", "HEAD")
 
     row = block(world, "spec:ONE-2")
     edit = {"old": row["text"], "new": row["text"].replace("Could", "Should")}
     response = world.client.post("/api/spec/part", json=edit, headers=world.user())
-    assert response.status_code == 409 and "fixing by hand" not in response.json()["detail"], response.json()
-    assert git(world.spec_repo, "diff", "--name-only", "--diff-filter=U") == ""
-    assert (world.spec_repo / note).read_text() == "two\n" and not (world.spec_repo / "old.md").exists()
-    assert (world.spec_repo / " a 1.md").read_text() == "mine\n"
-    # With the clash cleared, the next edit goes through and is pushed.
+    detail = response.json()["detail"]
+    assert response.status_code == 409 and "uncommitted changes (anew.py, caf�.md, code.py, docs/SPEC.md)" in detail, detail
+    assert "worktree of its own" in detail and "leftover" not in detail
+    assert git(world.spec_repo, "stash", "list") == "" and git(world.spec_repo, "rev-parse", "HEAD") == head
+    assert (world.spec_repo / "code.py").is_file() and spec_text(world) == SPEC_TEXT
+    assert "A note." in git(world.spec_repo, "diff", "--cached")
+
+    # Once the work is gone, the edit goes through and is pushed; the untracked folder stays.
+    git(world.spec_repo, "reset", "-q", "--hard")
     response = world.client.post("/api/spec/part", json=edit, headers=world.user())
     assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+    assert (world.spec_repo / "tmp" / "leftover.txt").is_file()
 
 
 def test_a_spec_edit_waits_for_the_checkout_to_be_on_the_deploy_branch(world: World) -> None:
