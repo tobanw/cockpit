@@ -25,7 +25,7 @@ const ADD_LIMIT = 24 * 3600;
 const ADDS_WAIT_MS = 30000;
 // A message's delivery state, as its mark's tooltip.
 const MESSAGE_STATES = {
-  queued: "Queued: it goes out when the session can take it",
+  queued: "Queued",
   sending: "Sending",
   waiting: "Waits for the session's turn to end, or for a subagent it runs, at most 15 minutes; then Cockpit stops the session and resumes it with your message as your own prompt",
   sent: "Delivered",
@@ -83,15 +83,10 @@ const BALLS = [
 ];
 // Finished this week is history, so it starts collapsed until the user opens it.
 const BALLS_COLLAPSED = new Set(["done"]);
-// What each group below the queue holds, in one line under its heading (VIEW-18, feedback 266). Work that waits for
-// the user has no group there: it shows as its steps in the queue (feedback 275).
+// What a group below the queue holds, in one line under its heading (VIEW-18, feedback 266), where its name alone
+// does not say it. Work that waits for the user has no group there: it shows as its steps in the queue (feedback 275).
 const BALL_CAPTIONS = {
-  people: "A teammate moves next: a review, an answer or a merge.",
-  bots: "A review bot moves next.",
-  merge: "Waits for a release or a merge to its next stage.",
-  agents: "Agents are working on these, and nothing waits on you.",
   nobody: "No one is moving these; the sweep picks them up.",
-  done: "Ended in the last week: done, or closed as not needed. Each row says how it ended and who ended it.",
 };
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
@@ -432,11 +427,6 @@ const { icon } = Icons;
 // A button that shows only an icon: its words are the tooltip and what a screen reader says.
 function iconButton(name, words, props) {
   return h("button", { ...props, class: `${props.class} icon-only`, type: "button", title: words, "aria-label": words.split("\n")[0] }, icon(name));
-}
-
-// A 6 px dot that carries a state by colour; its words are the tooltip.
-function dot(cls, words) {
-  return h("span", { class: `state-dot ${cls}`, role: "img", title: words, "aria-label": words });
 }
 
 function fill(id, ...nodes) {
@@ -928,8 +918,7 @@ function tookBack(step, answer, following) {
   }
   const back = following ? "; what you added is in the step's reply box" : "";
   if (answer.unsent) {
-    toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.",
-      false, null, `Your words: ${clip(words, 300)}`);
+    toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.");
   } else if (answer.stopped) {
     toast(`Taken back before Cockpit sent its message to the session${back}.`);
   } else {
@@ -1153,7 +1142,7 @@ function closeBox(step) {
   const area = draftArea(key, "Why close it? The session and the sweep read this.", 2, "");
   const send = () => {
     const reason = (ui.drafts.get(key) || "").trim();
-    if (!reason) { area.focus(); toast("Say why first", true, null, "Closing an item needs a reason the session can read."); return; }
+    if (!reason) { area.focus(); toast("Say why first", true); return; }
     takeDraft(key);
     ui.expanded.delete(key);
     finishItem(step, "close", null, reason, { key, text: reason }, closeKey).then((done) => {
@@ -1206,10 +1195,10 @@ function finishPanel(step, ending, ends, replyKey) {
     h("p", { class: "finish-head" }, h("span", { text: "How does " }), h("b", { text: step.item.title }), h("span", { text: " end?" })),
     h("div", { class: "finish-options" },
       option("finish-drop", "archive", "Not needed: close it",
-        "Asks why, then archives it. Finished this week lists it, with your reason and Unarchive.",
+        "Close it with a reason",
         () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
       option("finish-later", "reply", "Not done yet",
-        "Write what is left in the reply box. The task stays open, and its session picks it up.",
+        "Tell the session what remains",
         () => { toggle(key); document.querySelector(`[data-key="${replyKey}"]`)?.focus(); })),
     h("div", { class: "finish-foot" },
       h("span", { class: "finish-note", text: [session, "Nothing is deleted."].filter(Boolean).join(" ") }),
@@ -1629,7 +1618,7 @@ function noticeSideAnswers(state) {
   }
   const item = state.items.find((each) => each.id === done[0].item_id);
   const where = item ? ` on “${clip(item.title, 60)}”` : "";
-  if (done[0].state === "answered") toast(`The side chat has an answer${where}`, false, null, clip(done[0].answer || "", 300));
+  if (done[0].state === "answered") toast(`The side chat has an answer${where}`);
   else toast(`The side chat got no answer${where}: ${done[0].error}`, true);
 }
 
@@ -1756,29 +1745,27 @@ function sideChatBlock(item, state) {
   const entry = (chat) => {
     const name = label(chat.session_id);
     const sent = chat.sent_message_id !== null && chat.sent_state !== "failed";
-    const sendWords = MESSAGE_STATES[chat.sent_state] || chat.sent_state || "sent";
     const again = chat.sent_state === "failed";
     return h("li", { class: `side-entry ${chat.state}`, "data-side-chat": chat.id },
       h("div", { class: "side-q" },
         h("span", { class: "side-who", text: "You" }),
         h("span", { class: "side-text", text: chat.question }),
-        h("span", { class: "side-when", "data-time": chat.asked_at, title: `Asked a copy of ${name}`, text: ago(chat.asked_at) }),
-        sent ? h("span", { class: "side-sent", title: `Sent to ${name}: ${sendWords}` }, icon("check"), "Sent to the session")
+        h("span", { class: "side-when", "data-time": chat.asked_at, text: ago(chat.asked_at) }),
+        sent ? h("span", { class: "side-sent" }, icon("check"), "Sent to the session")
           : typeof chat.id !== "number" ? null
           : [again && h("span", { class: "side-unsent fail-text", text: "Did not arrive" }), h("button", {
             class: "button small ghost side-send", type: "button",
             "aria-label": `${again ? "Send again" : "Send to the session"}: ${clip(chat.question, 80)}`,
-            title: `Send this question to ${name} itself, as your message; it reads it once its current turn is over.`,
             onclick: () => (again ? retryMessage({ id: chat.sent_message_id }) : sendSideChat(chat, name)),
           }, icon("send"), again ? "Send again" : "Send to the session")]),
-      chat.state === "asking" ? h("div", { class: "side-a asking" }, dot("sending", "Answering"), `A copy of ${name} is reading…`)
+      chat.state === "asking" ? h("div", { class: "side-a asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is reading…`)
         : chat.state === "failed" ? h("div", { class: "side-a failed fail-text", text: `No answer: ${chat.error}` })
         : prose(`side:${chat.id}`, "side-a prose", chat.answer_html));
   };
   const older = chats.slice(0, -SIDE_CHAT_SHOWN);
   const names = [...new Set(chats.map((chat) => label(chat.session_id)))];
   return h("section", { class: "side-chat", "aria-label": "Side chat", "data-item": item.id },
-    h("p", { class: "side-head", title: "Each question goes to a fresh read-only copy of the session as it stands then. The session keeps working and never sees the side chat." },
+    h("p", { class: "side-head" },
       `Side chat with ${names.join(", ")}`, h("span", { class: "side-note", text: "the session does not see this" })),
     older.length > 0 && disclosure(`side:${item.id}:earlier`, "side-fold", `Earlier (${older.length})`,
       h("ol", { class: "side-list" }, older.map(entry))),
@@ -1870,7 +1857,7 @@ function offerFollowUp(shown, handing, mark, label, stepId) {
   }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
-  el.insertBefore(h("button", { type: "button", class: "toast-more", title: `Write more for ${label}, sent after your message`,
+  el.insertBefore(h("button", { type: "button", class: "toast-more",
     onclick: () => openFollowUp(shown, handing, mark, label, stepId) }, "Add more"), el.querySelector(".toast-time"));
 }
 
@@ -1919,7 +1906,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
 // The follow-up goes once the server named the first message; the notice says where it went and starts its
 // time again, so Take back still stops both while it shows.
 function sendFollowUp(shown, handing, mark, label, stepId, text) {
-  retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, `You added: ${clip(text, 300)}`);
+  retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, "");
   offerFollowUp(shown, handing, mark, label, stepId);
   // It waits in the page behind its hand-off, so leaving asks first until it went.
   holdLeave(run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
@@ -1927,7 +1914,7 @@ function sendFollowUp(shown, handing, mark, label, stepId, text) {
     try {
       const added = await api("POST", `/api/messages/${mark.id}/follow-up`, { text });
       if (added.joined) { mark.text = `${mark.text}\n\n${text}`; saveSent(); }
-      else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, `You added: ${clip(text, 300)}`);
+      else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, "");
     } catch (error) {
       throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
     }
@@ -1990,7 +1977,7 @@ function allowPermission(step, label, pressed) {
     setTimeout(refresh, 2500);
     if (ui.permissions && ui.permissions !== "loading") loadPermissions();
   });
-  toast(`Rule added; ${label} goes ahead`, false, null, `${RULE_LISTS[list].name}: ${rule}`);
+  toast(`Rule added; ${label} goes ahead`);
   return allowing;
 }
 
@@ -2147,7 +2134,7 @@ function renderPickBar() {
     icon("pick"),
     h("span", { text: words }),
     purpose === "feedback" && h("button", {
-      class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
+      class: "button small ghost whole-page", type: "button", title: "Whole page",
       onclick: () => choosePick(document.body, document.body),
     }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
     h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
@@ -2220,13 +2207,13 @@ function narrowerPart(pick) {
 }
 
 // Wider and Narrower are icons with their words on hover (style.css shows the words on touch screens).
-function widerNarrower(part, wider, narrower, small) {
+function widerNarrower(part, small) {
   const size = small ? "button small ghost" : "button ghost";
   return [
-    h("button", { class: size, type: "button", title: `Wider\n${wider}`, disabled: !widerPart(part),
+    h("button", { class: size, type: "button", title: "Wider", disabled: !widerPart(part),
       onclick: () => (small ? stepAddPart(widerPart(ui.addPart)) : stepPick(widerPart(ui.pick))) },
     icon("wider"), h("span", { class: "label", text: "Wider" })),
-    h("button", { class: size, type: "button", title: `Narrower\n${narrower}`, disabled: !narrowerPart(part),
+    h("button", { class: size, type: "button", title: "Narrower", disabled: !narrowerPart(part),
       onclick: () => (small ? stepAddPart(narrowerPart(ui.addPart)) : stepPick(narrowerPart(ui.pick))) },
     icon("narrower"), h("span", { class: "label", text: "Narrower" })),
   ];
@@ -2373,24 +2360,22 @@ function renderPick() {
   // On the whole page the head says so and nothing is wider; Narrower stays while it leads back toward
   // a part picked inside.
   const whole = pick.el === document.body;
-  const steps = widerNarrower(pick, "Comment on the part around this one; last, the whole page.",
-    "Comment on the part inside this one, back toward the one you picked.", false);
+  const steps = widerNarrower(pick, false);
   box.replaceChildren(...[
     h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
       h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
     h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
-    pickPreview(pick, whole),
+    pickPreview(pick),
     area,
     h("div", { class: "actions" },
-      h("button", { class: "button", type: "button", title: `Send the feedback${keyHint(" (Ctrl+Enter)")}`, onclick: sendPick }, icon("send"), "Send"),
+      h("button", { class: "button", type: "button", onclick: sendPick }, icon("send"), "Send"),
       whole ? narrowerPart(pick) && steps[1] : steps,
-      h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: () => startPicking("feedback") },
+      h("button", { class: "button ghost", type: "button", title: "Pick again", onclick: () => startPicking("feedback") },
         icon("pick"), h("span", { class: "label", text: "Pick again" })),
-      iconButton("x", "Close; the draft stays", { class: "button ghost close", onclick: closePick })),
+      iconButton("x", "Close", { class: "button ghost close", onclick: closePick })),
     !whole && h("div", { class: "pick-writing" },
       h("span", { class: "meta", text: "Keep as an example of" }),
-      h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("good"),
-        title: "Good writing\nKeep this as an example of good writing, with who wrote it; your words above say why." },
+      h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("good") },
       icon("writing-good"), "Good writing"),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("bad"),
         title: "Hard to understand\nKeep this as an example of writing to avoid, with who wrote it; your words above say what made it hard." },
@@ -2401,7 +2386,7 @@ function renderPick() {
 
 // The picked part as the user sees it, scaled into the box where it fits (pick.js), with its words under a
 // copy too small to read; else its words.
-function pickPreview(pick, whole) {
+function pickPreview(pick) {
   const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
   if (copy) {
     // Set through the style object: the page's content policy drops style attributes.
@@ -2410,8 +2395,7 @@ function pickPreview(pick, whole) {
     if (!copy.classList.contains("small") || !pick.quote) return preview;
     return h("div", { class: "pick-shown" }, preview, h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }));
   }
-  if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
-  return !whole && h("p", { class: "hint", text: "This part has no text." });
+  return pick.quote ? h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }) : null;
 }
 
 // Update shows "starting…" at once; the redraw after the request takes it off again.
@@ -2466,9 +2450,7 @@ function updateFinished(state) {
     toast("The sweep finished", false, null, (state.last_sweep && state.last_sweep.summary) || "");
     return;
   }
-  const notes = state.queue.filter((step) => launch.step_ids.includes(step.id) && step.check_note)
-    .map((step) => `${plainText(step.ask_html)}: ${step.check_note}`);
-  toast(`Your top ${plural(launch.step_ids.length, "step is", "steps are")} checked against live state`, false, null, notes.join("\n"));
+  toast(`Your top ${plural(launch.step_ids.length, "step is", "steps are")} checked against live state`);
 }
 
 // How long something under way has run: "under a minute", "4 min", "2 h".
@@ -2661,9 +2643,6 @@ function sessionMark(session) {
   return h("span", { class: `dot session-mark ${state}`, "aria-hidden": "true" });
 }
 
-// What a session is, for the tooltips that name one (SESSION-6).
-const SESSION_MEANING = "A session is one Claude Code or Codex conversation doing a piece of your work; it runs where Cockpit runs.";
-
 // The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
 // Its hover card names it, says what it is doing and that it prepared the step and gets your reply
 // (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
@@ -2674,11 +2653,11 @@ function stepSession(step, state) {
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
   const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
-  const card = [label, capitalize(doing || (session.alive ? "live" : "stopped")), "It prepared this step and gets your reply"];
+  const doingWords = capitalize(doing || (session.alive ? "live" : "stopped"));
   const mark = sessionMark(session);
   const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
-  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: card.join("\n") }, mark);
-  opens.title = [...card, SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
+  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: `${label} · ${doingWords}` }, mark);
+  opens.title = [label, doingWords, "It prepared this step and gets your reply", SIDEBAR ? "Shows its conversation here" : `Opens it in iTerm2, in your tmux${session.alive ? "" : "; the stopped session resumes"}`].join("\n");
   return opens;
 }
 
@@ -2699,11 +2678,10 @@ function itermAnchor(session, props, ...children) {
   if (session.provider === "codex" || session.removed_at) return null;
   if (TOUCH.matches || !session.id) return null;
   const command = ui.state.attach.replaceAll("{session}", session.id);
-  const resumes = session.alive ? "" : "; the stopped session resumes";
   return h("a", {
     ...props, href: `iterm2:/command?c=${encodeURIComponent(command)}`,
-    title: `Open ${sessionLabel(session, session.cwd)} in iTerm2: it shows in your tmux, in its own window${resumes}`,
-    onclick: () => toast("Opening iTerm2: allow it in Chrome, then confirm the command in iTerm2", false, null, command),
+    title: "Open in iTerm2",
+    onclick: () => toast("Opening iTerm2: allow it in Chrome, then confirm the command in iTerm2"),
   }, ...children);
 }
 
@@ -2718,7 +2696,7 @@ function isNew(step) {
 
 function stageChip(stage) {
   const words = STAGE_LABELS[stage] || stage;
-  return stage ? h("span", { class: `chip stage stage-${stage}`, title: `Stage: ${words}`, text: words }) : null;
+  return stage ? h("span", { class: `chip stage stage-${stage}`, text: words }) : null;
 }
 
 // Whom an item waits on, in words: a person or bot by name, an agent by its session's name.
@@ -2732,7 +2710,7 @@ function waitingWho(entry, sessions) {
 // The tooltip lists everyone it waits on.
 function reviewChip(item, sessions) {
   const names = item.waiting_on.map((entry) => waitingWho(entry, sessions));
-  const tip = ["Stage: in review", names.length ? `Waiting on: ${names.join(", ")}` : "No one named: the next sweep fills this in"];
+  const tip = names.length ? `Waiting on ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}` : "No one named: the next sweep fills this in";
   const first = item.waiting_on[0];
   let text;
   let cls = "chip stage stage-review";
@@ -2742,7 +2720,7 @@ function reviewChip(item, sessions) {
   else if (first.kind === "agent") text = "agent review";
   else text = `review · ${first.who}`;
   if (names.length > 1 && text !== "your review") text += ` +${names.length - 1}`;
-  return h("span", { class: cls, title: tip.join("\n"), text });
+  return h("span", { class: cls, title: tip, text });
 }
 
 // The stage chip of an item: a review names its review, the other stages their stage.
@@ -2765,7 +2743,7 @@ function goalChip(item, state) {
 
 // A plain to-do (CONTROL-16): the user's own task, with no PR, ticket or thread behind it.
 function todoChip(item) {
-  return item.todo ? h("span", { class: "chip todo", title: "To-do: your own task, with no PR, ticket or thread behind it" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
+  return item.todo ? h("span", { class: "chip todo" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
 }
 
 // Cockpit's own work carries the Cockpit tag (SPEC UI-43), drawn by icons.js for every page.
@@ -2790,16 +2768,11 @@ function stalledChip(item) {
 // Whom an item outside review waits on besides agents (the session dots show those): a clock and the name.
 function waitingChips(item) {
   return item.waiting_on.filter((entry) => entry.kind !== "agent").map((entry) =>
-    h("span", { class: "chip waiting", title: `Waiting on ${entry.who}` }, icon("clock"), entry.who));
+    h("span", { class: "chip waiting" }, icon("clock"), entry.who));
 }
 
 function clip(text, length) {
   return text.length > length ? `${text.slice(0, length - 1)}…` : text;
-}
-
-// A keyboard hint for a placeholder or label; touch screens have no keyboard to hint at.
-function keyHint(text) {
-  return TOUCH.matches ? "" : text;
 }
 
 // The parts of a line with a "·" between each two.
@@ -2822,13 +2795,6 @@ function stateDot(state, title) {
 function sessionState(session) {
   if (session.state !== "working" || session.working_now) return session.state;
   return session.tempo === "blocked" ? "blocked" : "idle";
-}
-
-// A session's dot words in the session list: its state, and for a live session what keeps its turn from being
-// over (busy_with), the same words a move refused for it names (SESSION-18).
-function sessionDotWords(session) {
-  const busy = (session.busy_with || []).length ? `: ${session.busy_with.join(", ")}` : "";
-  return `${sessionState(session)}${session.alive ? ", live" : ""}${busy}`;
 }
 
 // A link's source, as the icon before its words.
@@ -2890,7 +2856,7 @@ function linkList(key, links, html) {
   const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
   const shown = links.filter((link) => link.page || !inText(link));
   if (!shown.length) return null;
-  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer", title: link.url },
+  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer" },
     icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
   const rest = shown.slice(LINKS_TOP);
   const more = rest.length > 0 && h("details", { class: "menu links-more" },
@@ -2988,7 +2954,7 @@ function openEstimates() {
 
 // New since the user last looked: a small amber dot.
 function newDot(step) {
-  return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New since you last looked" }) : null;
+  return isNew(step) ? h("span", { class: "new-dot", role: "img", "aria-label": "New", title: "New" }) : null;
 }
 
 function rankTitle(step) {
@@ -3071,7 +3037,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
         `Cockpit starts it in ${checkout}`, provider, checkout]);
     }
   }
-  if (!options.length) return h("p", { class: "note", text: "No session to write to and no checkout to start one in." });
+  if (!options.length) return h("p", { class: "note", text: "Add a checkout to start a session" });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
   // A step's reply goes to the step's own session, so that box shows no picker (feedback 353); so do the item card's
   // and the session view's boxes on the sidebar page (feedback on step 758). A box without a session, and every other
@@ -3152,7 +3118,7 @@ function pendingComments(step, comments) {
       h("a", { href: pageForStep(comment.page_id, step, true), target: "_blank", rel: "noopener", text: comment.page_title }),
       h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
       h("span", { class: "page-comment-text", text: comment.text }),
-      iconButton("x", "Delete this comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
+      iconButton("x", "Delete comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
 }
 
 function deletePageComment(comment) {
@@ -3170,7 +3136,7 @@ function deletePageComment(comment) {
 // a red dot when it did not arrive. `detail`: the server's delivery note, for the tooltip.
 function deliveryMark(delivery, detail) {
   const words = MESSAGE_STATES[delivery] || delivery;
-  const title = [words, detail].filter(Boolean).join("\n");
+  const title = delivery === "sent" ? words : [words, detail].filter(Boolean).join("\n");
   if (delivery === "sent") return h("span", { class: "delivered", role: "img", "aria-label": words, title }, icon("check"));
   return h("span", { class: `state-dot ${delivery}`, role: "img", "aria-label": words, title });
 }
@@ -3226,7 +3192,7 @@ function receipt(mark, state) {
   // list no longer holds went out earlier.
   const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
   const action = !message ? null
-    : delivery === "failed" ? iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) })
+    : delivery === "failed" ? iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) })
     : delivery === "waiting" ? iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })
     : null;
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
@@ -3302,8 +3268,8 @@ function feedbackBox(key, body, placeholder) {
   return h("div", { class: "feedback-box composer filled" },
     area,
     h("div", { class: "composer-foot" },
-      iconButton("x", "Cancel; the draft stays", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
-      iconButton("send", "Send: a sweep reads it within minutes", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
+      iconButton("x", "Cancel", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
+      iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
 }
 
 // Step card, used for Next up and for an expanded queue row.
@@ -3356,7 +3322,7 @@ function draftBox(key, step) {
   const folded = long && !ui.open.has(openKey);
   const words = text.split(/\s+/).filter(Boolean).length;
   return h("div", { class: `draft${folded ? " folded" : ""}`, role: "group", "aria-label": "Draft" },
-    iconButton("copy", "Copy the draft", {
+    iconButton("copy", "Copy draft", {
       class: "button small ghost draft-copy",
       onclick: (event) => copy(text, event.currentTarget, step.draft_html),
     }),
@@ -3398,7 +3364,7 @@ function stepBody(step, state, group) {
   const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
   const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
-  const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask", title: plainText(step.ask_html) }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
+  const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
@@ -3413,7 +3379,7 @@ function stepBody(step, state, group) {
   const markStep = (verdict) => markWriting(
     { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null);
   const writingMarks = [
-    iconButton("writing-good", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
+    iconButton("writing-good", "Good writing", { class: "button", onclick: () => markStep("good") }),
     iconButton("writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
   ];
   labelSummary(more, "More", true);
@@ -3424,7 +3390,7 @@ function stepBody(step, state, group) {
   } else {
     snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
       snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
-    labelSummary(snooze, isNext ? "Snooze (the key: 1 hour)" : "Snooze", true);
+    labelSummary(snooze, isNext ? "Snooze\nZ: 1 hour" : "Snooze", true);
     if (isNext) snooze.querySelector("summary").dataset.key = "Z";
   }
   const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
@@ -3463,13 +3429,13 @@ function stepBody(step, state, group) {
   const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: play },
     h("div", { class: "veiled-content", inert: true }, content),
     h("div", { class: "veil-keys" },
-      step.timer && h("span", { class: "veil-clock paused-time", title: "Paused: the clock stands still until you continue this step" },
+      step.timer && h("span", { class: "veil-clock paused-time", title: "Paused" },
         icon("pause"), h("span", { text: timerClock(timerSeconds(spent)) })),
       h("button", {
         class: "button veil-play", type: "button",
         title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
       }, icon("play"), h("span", { class: "label", text: playWords }))));
-  const doneTip = ending === null ? "Done: close this step and go to the next one."
+  const doneTip = ending === null ? "Done"
     : ends ? `Archive: close this step and archive ${ending.label}, as this is its last open step${ending.finished ? " and the session says its work is done" : "; the session has not said its work is done"}.\nCockpit tells the session and stops it after that turn, and it leaves the main view here and in claude agents. Nothing is deleted: the sweep checks the archive, and a message brings the session back when work is left.`
     : `Done: close this step and go to the next one.\n${ending.label} keeps running for its ${plural(ending.others, "other open step", "other open steps")}.`;
   const finishOpen = ui.expanded.has(finishKey(step));
@@ -3481,7 +3447,7 @@ function stepBody(step, state, group) {
       "data-key": isNext ? "E" : null,
       onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
     }, icon("done"), h("span", { class: "label", text: "Task done" })),
-    iconButton("chevron", "Other endings: not needed, or not done yet", {
+    iconButton("chevron", "Other endings", {
       class: `button finish-more${finishOpen ? " open" : ""}`, "aria-expanded": finishOpen ? "true" : "false", onclick: () => openFinish(step),
     })]
     // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
@@ -3495,7 +3461,7 @@ function stepBody(step, state, group) {
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
-      h("span", { class: "item-title", title: [item.title, item.project && `Project: ${item.project}`].filter(Boolean).join("\n"), text: item.title }),
+      h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
@@ -3563,7 +3529,7 @@ function commandBlock(step, target) {
     explained && prose(`run:${step.id}`, "prose step-run-explain", explained),
     h("div", { class: "step-run-head" },
       h("span", { text: `Runs as you in ${cwd}` }),
-      iconButton("copy", "Copy the command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget, null) })),
+      iconButton("copy", "Copy command", { class: "button small ghost", onclick: (event) => copy(command, event.currentTarget, null) })),
     h("pre", { class: "step-run-text" }, shellCall(command)),
     h("button", {
       class: "button primary", type: "button", disabled: !step.target,
@@ -3612,7 +3578,7 @@ function permissionBlock(step, target) {
     h(list === "allow" ? "pre" : "p", { class: "step-run-text", text: rule }),
     h("button", {
       class: "button primary", type: "button", disabled: !step.target,
-      title: step.target ? `Allow: Cockpit adds this ${RULE_LISTS[list].name}, hands the step to ${target} and tells it to go ahead.` : "No session to tell",
+      title: step.target ? null : "No session to tell",
       onclick: (event) => allowPermission(step, target, event.currentTarget),
     }, icon("check"), h("span", { class: "label", text: "Allow" })));
 }
@@ -3690,7 +3656,6 @@ function prose(key, cls, html) {
     fitFigure(frame);
   });
   el.querySelectorAll("img.figure-image").forEach((image) => {
-    image.title = "Click for full size";
     image.addEventListener("click", (event) => { event.stopPropagation(); openLightbox(image.getAttribute("src")); });
   });
   el.querySelectorAll("details").forEach((fold, index) => {
@@ -3786,7 +3751,7 @@ function labelledBody(key, html) {
 function labelSummary(menuEl, words, iconOnly) {
   const summary = menuEl.querySelector("summary");
   summary.title = words;
-  summary.setAttribute("aria-label", words.split(" (")[0]);
+  summary.setAttribute("aria-label", words.split("\n")[0]);
   if (iconOnly) summary.classList.add("icon-only");
 }
 
@@ -3838,7 +3803,6 @@ function hasDraft(stepId) {
 function draftMark(step, isNext) {
   return h("span", {
     class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
-    title: "You started writing on this step and have not sent it yet; your words wait in its box.",
   }, icon("reply"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
@@ -4015,7 +3979,7 @@ function renderTimer(state) {
     document.body.classList.remove("timing");
     fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
-      hold.stepId !== null && iconButton("play", "Back to the step\nIts timer runs again; your feedback keeps its own time until you send it.",
+      hold.stepId !== null && iconButton("play", "Resume step",
         { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
     return;
   }
@@ -4024,11 +3988,11 @@ function renderTimer(state) {
   if (!timer) {
     const paused = pausedStep(state);
     const item = paused && stepItem(paused, state);
-    fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}\nThe clock stands still until you continue the step.` },
+    fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}` },
       icon("pause"),
       h("span", { class: "timer-word", text: "Paused" }),
       addedBadge(item.id),
-      iconButton("play", "Continue this step\nIts timer runs again.", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
+      iconButton("play", "Resume step", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
     return;
   }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
@@ -4036,10 +4000,10 @@ function renderTimer(state) {
     title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
     waiting && h("button", {
       class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
-      title: `No input on Cockpit since ${clock(timer.away_since)}: remove the time since then, or keep it.`,
+      title: "Review time counted while away",
     }, icon("alert")),
     addedBadge(timer.item_id),
-    iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
+    iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
 // The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
@@ -4054,16 +4018,16 @@ function stepTimer(step, item) {
       title: "Waiting while you write feedback\nPress to run this step's timer again; your feedback keeps its own time until you send it." },
     icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
   }
-  const correct = (clockEl, words) => item ? h("button", { class: "time-edit", type: "button", title: `${words}\nPress to correct it.`,
+  const correct = (clockEl, title) => item ? h("button", { class: "time-edit", type: "button", title,
     onclick: () => openCorrect(item.id, item.title, spent) }, clockEl) : clockEl;
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it."),
-      iconButton("pause", "Pause the timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."),
+      iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
   return spent.seconds > 0 ? h("span", { class: "step-timer" },
-    correct(h("span", { text: timerTotal(timerSeconds(spent)) }), "Your time on this item so far")) : null;
+    correct(h("span", { text: timerTotal(timerSeconds(spent)) }), "Edit tracked time")) : null;
 }
 
 // An item's time on its All work row, ticking while one of its steps' timers runs; it opens the time's
@@ -4073,7 +4037,7 @@ function timeChip(item) {
   if (!spent) return null;
   return h("button", {
     class: `time-chip${spent.started_at ? " running" : ""}`, type: "button",
-    title: `${spent.started_at ? "Your time on this item; its timer runs" : "Your time on this item"}\nPress to correct it.`,
+    title: "Edit tracked time",
     onclick: (event) => { event.stopPropagation(); openCorrect(item.id, item.title, spent); },
   }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
@@ -4142,12 +4106,12 @@ function openAway(timer) {
       h("span", { class: "time-readout", "data-timer-start": timer.away_since, "data-timer-seconds": 0,
         text: timerClock(timerSeconds({ seconds: 0, started_at: timer.away_since })) }),
       h("span", { class: "time-well-label", text: `since your last input on Cockpit, at ${clock(timer.away_since)}` })),
-    h("p", { class: "time-note", text: `Remove keeps ${durationWords(timer.seconds + before / 1000)} on the item and pauses the timer.` }),
+    h("p", { class: "time-note", text: `Remove keeps ${durationWords(timer.seconds + before / 1000)} and pauses the timer` }),
     h("div", { class: "time-actions" },
       h("button", { class: "button primary", type: "button", onclick: () => answerAway(timer, "remove") },
         "Remove", totalSince(timer.away_since)),
       h("button", { class: "button", type: "button", onclick: () => answerAway(timer, "keep") }, "No, keep it"),
-      h("button", { class: "button ghost", type: "button", title: "Type the item's time yourself",
+      h("button", { class: "button ghost", type: "button",
         onclick: () => openCorrect(timer.item_id, timer.item_title, timer) }, icon("pencil"), "Set time")),
   ]);
 }
@@ -4363,7 +4327,7 @@ function addedBadge(itemId) {
   if (age >= ADDED_SHOWS_MS) return null;
   const badge = h("button", {
     class: "time-added", type: "button",
-    title: `Added while you were away\nPress to undo adding ${addedWords(added.seconds)}.`,
+    title: `Undo ${addedWords(added.seconds)} added while away`,
     onclick: () => askUndoAdded(added),
   }, `+${addedWords(added.seconds)}`);
   // Set through the style object: the page's Content Security Policy drops a style attribute, and without the
@@ -4376,7 +4340,7 @@ function askUndoAdded(added) {
   showTimeDialog("undo", [
     h("h2", { id: "time-dialog-title", text: `Undo adding ${addedWords(added.seconds)}?` }),
     h("p", { class: "time-item", text: added.title }),
-    h("p", { class: "time-note", text: "The timer counted this while you were away from Cockpit." }),
+    h("p", { class: "time-note", text: "Counted while you were away" }),
     h("div", { class: "time-actions" },
       h("button", { class: "button primary", type: "button", onclick: () => { timeDialog().close(); undoAdded(added); } },
         `Undo ${addedWords(added.seconds)}`),
@@ -4577,7 +4541,7 @@ function updatedMark(step, isNext) {
   if (step.left || !ui.seenText.has(step.id) || ui.seenText.get(step.id) === stepWords(step)) return null;
   return h("span", {
     class: "updated-mark", role: "img", "aria-label": "Updated", "data-time": step.prepared_at,
-    title: `Updated at ${clock(step.prepared_at)} by ${actorWords(step.prepared_by)} while it was on your page; the parts that changed were tinted.\nPress the step to clear this mark.`,
+    title: `Updated by ${actorWords(step.prepared_by)} at ${clock(step.prepared_at)}`,
   }, icon("pencil"), isNext && h("span", { class: "label", text: "Updated" }));
 }
 
@@ -4676,9 +4640,9 @@ function renderCounts(state) {
     chips.push(h("span", {
       class: "count fail",
       title: [
-        denied && `${plural(denied, "tool call", "tool calls")} auto mode blocked${failed ? ", under Blocked" : ""}`,
-        failed && `${plural(failed, "message", "messages")} did not arrive, in Sessions under Your latest message: retry or clear ${failed === 1 ? "it" : "them"} there`,
-      ].filter(Boolean).join("\n"),
+        denied && plural(denied, "blocked call", "blocked calls"),
+        failed && plural(failed, "failed message", "failed messages"),
+      ].filter(Boolean).join(" · "),
       onclick: failed ? openFailures : () => scrollToId("blocked"),
     }, icon("alert"), h("b", { text: denied + failed })));
   }
@@ -4829,7 +4793,7 @@ function usageCardAccount(account, starts) {
   lines.push(...bankedLines(account.resets));
   // The picker counts what they use yet against its week (SESSION-17).
   if (account.running) lines.push(h("span", { class: "uc-dim", text: account.running === 1 ? "1 session running on it" : `${account.running} sessions running on it` }));
-  if (!account.captured_at) lines.push(h("span", { class: "uc-dim", text: "Its numbers come in once a session runs on it" }));
+  if (!account.captured_at) lines.push(h("span", { class: "uc-dim", text: "Usage not reported yet" }));
   else if (usageStale(account)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(account.captured_at)}` }));
   return h("div", { class: starts ? "uc-account starts" : "uc-account" },
     h("div", { class: "uc-who" },
@@ -5046,8 +5010,7 @@ function gcloudBox() {
 function claudeSignInBanner(entry) {
   if (ui.claude.account === entry.account && ui.claude.url) return claudeSignInBox(entry.account);
   const key = `claude:${entry.account}`;
-  const when = entry.ends_at ? `${dayWords(new Date(entry.ends_at))} at ${clock(entry.ends_at)}` : "";
-  return h("div", { class: `banner action${entry.signed_out ? " fail" : ""}`, title: when ? `${entry.signed_out ? "Signed out" : "Sign-in ends"} ${when}` : "" },
+  return h("div", { class: `banner action${entry.signed_out ? " fail" : ""}` },
     entry.signed_out ? icon("alert") : null,
     h("span", { class: "banner-text", text: entry.text }),
     h("button", {
@@ -5193,7 +5156,6 @@ function renderSweep(state) {
   if (sweep.time) summary.dataset.time = sweep.time;
   const entry = sweepMenu.querySelector(".menu-list button");
   entry.disabled = blocked;
-  entry.title = "Collect, prepare and rank everything";
   if (sweep.failed) entry.querySelector(".when").classList.add("fail-text");
   fill("sweep-status", sweepMenu);
 
@@ -5218,7 +5180,7 @@ function renderSweep(state) {
   button.disabled = blocked;
   button.classList.toggle("busy", blocked);
   document.getElementById("update-sub").className = `update-sub ${dotKind}`;
-  button.title = `Update\n${sub}`;
+  button.title = sub;
   updateFinished(state);
 }
 
@@ -5290,7 +5252,7 @@ function teamAsk() {
     h("span", { class: "team-ask-actions" },
       h("button", {
         class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
-        title: "No briefing for now; the Briefing page can name people later", onclick: () => saving(""),
+        onclick: () => saving(""),
       }, "Skip"),
       save));
 }
@@ -5313,7 +5275,6 @@ function pausedBanner(pause) {
       h("span", { class: "banner-more", text: "Writing a message here starts them again." })),
     h("button", {
       class: "button small", type: "button", disabled: ui.busy.has("resume"),
-      title: "Start sweeps again: the sweeper looks at what changed while you were away",
       onclick: resumeSweeps,
     }, "Restart sweeps"));
 }
@@ -5350,7 +5311,7 @@ function emptyNotice(state) {
     h("span", { class: "empty-check", "aria-hidden": "true" }, icon("check")),
     h("strong", { text: "Nothing waiting for you" }),
     parts.length > 0 && h("span", { class: "empty-more", text: parts.join(" ") }),
-    older && iconButton("retry", `Update: look for new asks now\n${sweepInfo(state).line}`, { class: "button small ghost", onclick: update }));
+    older && iconButton("retry", "Update", { class: "button small ghost", onclick: update }));
 }
 
 function renderNext(step, state) {
@@ -5491,7 +5452,7 @@ function closedItemRow(entry, state) {
         h("div", { class: "row-line1" }, h("span", { class: "row-title", text: entry.title })),
         h("div", { class: "row-line2" }, cockpitChip(entry.project), endedLine(endedHow(entry, state)))),
       h("div", { class: "row-side" },
-        entry.action === "archived" && iconButton("back", "Unarchive: back into your work", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
+        entry.action === "archived" && iconButton("back", "Unarchive", { class: "button small ghost reopen", onclick: () => patchItem(entry, { archived: false }, null) }),
         h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
 }
 
@@ -5509,16 +5470,14 @@ function closedSteps(state) {
     cockpitChip(step.item_project),
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
-    iconButton("back", "Reopen: back into your queue", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
+    iconButton("back", "Reopen", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
   const onceRows = once.map((request) => h("li", {},
-    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once: Cockpit removes its temporary rules at the time shown" }, icon("shield")),
+    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once" }, icon("shield")),
     h("span", { class: "row-title", title: request.summary, text: request.summary }),
     h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
   const shown = ui.showAllClosed ? stepRows : stepRows.slice(0, CLOSED_TOP);
-  const byYou = steps.filter((one) => one.closed_by === "user").length;
-  const tip = `Steps closed in the last day: ${byYou} by you, ${steps.length - byYou} by agents or Cockpit, newest first; Reopen brings one back into your queue`;
   const name = once.length ? "Steps closed and calls allowed once, last day" : "Steps closed in the last day";
-  return disclosure("closed-steps", "more closed-steps", groupSummary(name, steps.length + once.length, tip),
+  return disclosure("closed-steps", "more closed-steps", groupSummary(name, steps.length + once.length, null),
     h("ul", { class: "closed-list" }, onceRows, shown,
       stepRows.length > CLOSED_TOP && h("li", { class: "more-row" },
         h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllClosed = !ui.showAllClosed; render(false); } },
@@ -5527,8 +5486,8 @@ function closedSteps(state) {
 
 // Finished this week (SPEC VIEW-20): the tasks that ended in the last week, done or closed as not needed, in one
 // list, newest first, each saying how it ended; then the steps closed in the last day, folded. `done`: the done
-// items it shows as rows; `above`, how many more show as a step above.
-function finishedGroup(done, above, state, sessions) {
+// items it shows as rows.
+function finishedGroup(done, state, sessions) {
   const closed = state.closed_recently.items.filter((entry) => entry.action === "archived");
   const rows = [
     ...done.map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
@@ -5536,9 +5495,8 @@ function finishedGroup(done, above, state, sessions) {
   ].sort((a, b) => b.at.localeCompare(a.at)).map((entry) => entry.row);
   const steps = closedSteps(state);
   if (!rows.length && !steps) return null;
-  const words = above ? `${BALL_CAPTIONS.done} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS.done;
   return disclosure("ball:done", "group done", ["Finished this week", h("span", { class: "group-count", text: rows.length })],
-    [h("p", { class: "note group-caption", text: words }), rows.length > 0 && h("div", { class: "list" }, rows), steps], false);
+    [rows.length > 0 && h("div", { class: "list" }, rows), steps], false);
 }
 
 // What a session holding a handed-off step is doing now, by its dot's state (`sessionState`).
@@ -5590,9 +5548,9 @@ function handedList(state) {
       lateMark(wait),
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: ago(handoff.created_at) }),
-      message && iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
+      message && iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
-      items.has(step.item_id) && iconButton("arrow", `Open its item: ${step.item.title}`,
+      items.has(step.item_id) && iconButton("arrow", "Open task",
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
   });
@@ -5621,7 +5579,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
   const snoozed = snoozedSteps.length
-    ? disclosure("snoozed", "group snoozed", groupSummary("Snoozed", snoozedSteps.length, "Each comes back at its time"),
+    ? disclosure("snoozed", "group snoozed", groupSummary("Snoozed", snoozedSteps.length, null),
         h("div", { class: "list" }, snoozedSteps.map((step) => queueRow(step, state, "snoozed"))), false)
     : null;
   fill("queue", list, ready, snoozed);
@@ -5779,12 +5737,11 @@ function allowWithRule(request) {
     note.putBack();
   }, note.words || { key, text: sent });
   if (replaces) answering.then((answered) => { if (answered) { ui.replacing.delete(key); saveDrafts(); } });
-  const tip = `${RULE_LISTS[list].name}: ${rule}`;
   if (existing) {
-    const told = toast("Retry sent", false, null, `${tip}\nThe rule was in place already`);
+    const told = toast("Retry sent");
     answering.then((answered) => {
       const late = withdrawnLine(answered);
-      if (late) retoast(told, late, tip);
+      if (late) retoast(told, late, "");
     });
     return;
   }
@@ -5793,17 +5750,17 @@ function allowWithRule(request) {
   const shown = toast(done, false, {
     label: "Undo",
     run: () => answering.then((answered) => { if (answered) undo(); }),
-  }, `${replaces ? `Was: ${replaces}\n` : ""}${tip}${request.kind === "denied" ? "\nThe session is told to retry" : ""}`);
+  }, [replaces && `Was: ${replaces}`, request.kind === "denied" && "The session is told to retry"].filter(Boolean).join("\n"));
   answering.then((answered) => {
     const late = withdrawnLine(answered);
-    if (late) retoast(shown, `${done}. ${late}`, tip);
+    if (late) retoast(shown, `${done}. ${late}`, "");
   });
 }
 
 // PERM-7: this one call runs. Cockpit adds allow rules for exactly this call's commands for 15 minutes
 // (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
 function allowOnce(request) {
-  const shown = toast("Allowed for 15 minutes", false, null, request.summary);
+  const shown = toast("Allowed for 15 minutes");
   const note = takeNote(request);
   answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
     const late = withdrawnLine(answered);
@@ -5874,7 +5831,7 @@ function tellSession(request) {
     return;
   }
   clearDraft(key, sent);
-  const shown = toast("Sent as your message", false, null, text);
+  const shown = toast("Sent as your message");
   answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
@@ -5927,7 +5884,6 @@ function startRuleEdit(request, list, rule) {
 function editRuleButton(request, list, rule, text) {
   return h("button", {
     class: "link-button edit-rule", type: "button",
-    title: `Change this ${RULE_LISTS[list].name} in place, rather than add another beside it`,
     onclick: () => startRuleEdit(request, list, rule),
   }, icon("pencil"), text);
 }
@@ -5947,7 +5903,7 @@ function ruleEditor(request, sessions, close) {
     [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
      ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
-  const fold = iconButton("chevron", "Close the rule editor", { class: "button ghost rule-fold", onclick: close });
+  const fold = iconButton("chevron", "Close editor", { class: "button ghost rule-fold", onclick: close });
   const onInput = (box) => {
     // Text that becomes, or stops being, a rule in place turns the card's button between Retry and adding or
     // changing the rule, so the card redraws then.
@@ -6052,19 +6008,19 @@ function shellCall(command) {
 function callExplanation(request) {
   const explanation = request.explanation;
   if (explanation === null) {
-    return request.state === "open" && h("p", { class: "explain-note" }, h("span", { text: "Claude is reading what this call does…" }));
+    return request.state === "open" && h("p", { class: "explain-note" }, h("span", { text: "Reading the call…" }));
   }
   if (explanation.error) {
     // An error stored before 2026-10-23 has no failed_at and may be Claude's raw output; Cockpit retries it at once.
-    const text = explanation.failed_at ? explanation.error : "No explanation yet. Cockpit is trying again.";
+    const text = explanation.failed_at ? explanation.error : "Retrying the explanation…";
     return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text }));
   }
   // An answer stored before 2026-10-12 has six fields; its one-sentence `short` stands in.
-  const reading = h("p", { class: "explain", title: "Claude's reading of the session's transcript and the files the call runs" },
+  const reading = h("p", { class: "explain" },
     codeSpans(explanation.plain ?? explanation.short));
   // A refusal the session got past without the user says how (PERM-18).
   return request.moved_past
-    ? [h("p", { class: "explain-note" }, h("span", { text: `The session got past this without you: ${explanation.moved_on}` })), reading]
+    ? [h("p", { class: "explain-note" }, h("span", { text: `Already handled: ${explanation.moved_on}` })), reading]
     : reading;
 }
 
@@ -6163,7 +6119,7 @@ function blockedCard(request, sessions, top) {
   const ruleButton = h("button", {
     class: "button", type: "button",
     title: retryOnly
-      ? "This rule is in place already: tell the session to retry the call"
+      ? null
       : changing
         ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
         : ruleOpen
@@ -6211,7 +6167,7 @@ function blockedCard(request, sessions, top) {
           icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
-        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add a note for the session, sent with the retry when you allow the call",
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
@@ -6265,7 +6221,7 @@ function waitingCard(session, state) {
   const open = ui.expanded.has(key);
   const restarting = restartUnderWay(session, state);
   const needs = session.needs || session.detail || "A dialog waits for an answer";
-  const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "A dialog waits in this session's terminal" }, icon("shield"));
+  const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "Terminal dialog" }, icon("shield"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       kind,
@@ -6279,7 +6235,7 @@ function waitingCard(session, state) {
           title: "Stop and resume this session: it makes the call again, and you answer it here",
         }, icon("retry"), "Restart"),
       itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
-      iconButton(open ? "x" : "reply", open ? "Close" : "Answer this session", { class: "button small ghost", onclick: () => toggle(key) })),
+      iconButton(open ? "x" : "reply", open ? "Close" : "Reply", { class: "button small ghost", onclick: () => toggle(key) })),
     h("p", {
       class: "dialog-note",
       text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
@@ -6459,14 +6415,11 @@ function itemControls(item, state, place) {
     ...goals.map(([id, text]) => [clip(text, 60), null, () => patchItem(item, { goal_id: id }, null)]),
   ], "goal-menu");
   const goal = goalNow && state.goals.find((other) => other.id === goalNow[0]);
-  const goalWords = !goal ? "Which of your priorities it serves"
-    : places.has(goal.id) ? `Priority ${places.get(goal.id)}: ${goal.text}` : `Paused priority: ${goal.text}`;
-  labelSummary(goalMenu, goalWords, false);
+  if (goal) labelSummary(goalMenu, places.has(goal.id) ? `Priority ${places.get(goal.id)}: ${goal.text}` : `Paused priority: ${goal.text}`, false);
   const stageMenu = menu(`menu:stage:${place}`, [h("span", { class: "label", text: item.stage ? STAGE_LABELS[item.stage] : "No stage" }), icon("chevron")], [
     ["No stage", null, () => patchItem(item, { stage: null }, null)],
     ...Object.entries(STAGE_LABELS).map(([value, label]) => [label, null, () => patchItem(item, { stage: value }, null)]),
   ], "stage-menu");
-  labelSummary(stageMenu, "Stage", false);
   const blocksKey = `blocks:${place}`;
   const blocks = h("input", { class: "field", "data-key": blocksKey, value: ui.drafts.get(blocksKey) ?? item.blocks, placeholder: "Blocks whose goal?", "aria-label": "Blocks" });
   blocks.addEventListener("input", () => { ui.drafts.set(blocksKey, blocks.value); saveDrafts(); });
@@ -6494,7 +6447,7 @@ function itemControls(item, state, place) {
     pinKey(item, "button ghost"),
     goalMenu,
     stageMenu,
-    h("label", { class: "blocks-field", title: "Whose goal this blocks, in words" }, icon("blocks"), blocks));
+    h("label", { class: "blocks-field" }, icon("blocks"), blocks));
 }
 
 // The sessions on an item, each with its state, what it does now, its marks, Claude use and age (VIEW-3: the list of
@@ -6512,7 +6465,6 @@ function sessionList(linked, item, step, state) {
     else if (session) {
       name.setAttribute("role", "button");
       name.tabIndex = 0;
-      name.title = "Open where you can write to this session";
       name.addEventListener("click", () => openKeyboardSession(sessionId));
       name.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -6701,7 +6653,7 @@ function timeBar(key, after, label) {
     const seconds = (new Date(to) - new Date(from)) / 1000;
     const part = h("span", {
       class: `time-part ${kind}`,
-      "data-tip": `${capitalize(TIME_KIND_WORDS[kind])}, ${longest(seconds)}\n${stamp(from)} to ${stamp(to)}`,
+      "data-tip": `${capitalize(TIME_KIND_WORDS[kind])} · ${longest(seconds)} · ${stamp(from)}–${stamp(to)}`,
     });
     // The page's Content-Security-Policy drops style attributes; a style set from script stands.
     part.style.flexGrow = String(Math.max(seconds, total / 400));
@@ -6762,8 +6714,8 @@ function storyEntry(story) {
   if (!story) return null;
   let note = null;
   if (story.failed) note = h("span", { class: "hist-note fail-text", text: `${story.lines ? "Not updated" : "Not written"}: ${story.failed}` });
-  else if (!story.lines) note = h("span", { class: "hist-note", text: "Claude is writing the story so far" });
-  else if (!story.current) note = h("span", { class: "hist-note", text: "Updating with the latest exchange" });
+  else if (!story.lines) note = h("span", { class: "hist-note", text: "Writing the history…" });
+  else if (!story.current) note = h("span", { class: "hist-note", text: "Updating the history…" });
   return h("li", { class: "hist-story" },
     h("span", { class: "hist-when", "data-time": story.made_at || null, text: "So far" }),
     h("div", { class: "hist-body" },
@@ -6853,13 +6805,13 @@ function itemRow(item, state, sessions, line) {
       (tags.length > 0 || note || ended) && h("div", { class: "row-line2" },
         shownTags,
         ended && endedLine(ended),
-        note && h("span", { class: "row-sub", title: line ? "The sweep's line on where it stands" : item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
+        note && h("span", { class: "row-sub", title: !line && item.agent_summary ? `Latest from the session: ${item.agent_summary}` : null, text: note }))),
     h("div", { class: "row-side" },
       timeChip(item),
-      item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
+      item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} waiting for you`, text: item.open_steps }),
       h("span", { class: "stage-slot" }, itemStageChip(item, sessions)),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
-        stateDot(session ? sessionState(session) : "stopped", `${sessionLabel(session, "")}: ${session ? sessionState(session) : "not running"}`))),
+        stateDot(session ? sessionState(session) : "stopped", session ? `${sessionLabel(session, "")}: ${sessionState(session)}` : "Not running"))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));
   // High and urgent items carry the priority bars in the row's slot, and a red edge once their work stalled.
   const raised = raisedPriority(item) ? ` ${item.priority}${item.stalled_since ? " stalled" : ""}` : "";
@@ -6897,7 +6849,7 @@ function itemRow(item, state, sessions, line) {
 // Pin (CONTROL-13): a pinned item stays in the Pinned list until the user unpins it. Only the user pins.
 function pinKey(item, cls) {
   const pinned = Boolean(item.pinned_at);
-  return iconButton("pin", pinned ? "Unpin: take it off the Pinned list" : "Pin: keep it in the Pinned list at the top of the side", {
+  return iconButton("pin", pinned ? "Unpin: take it off the Pinned list" : "Pin", {
     class: `${cls} pin-key${pinned ? " on" : ""}`, "aria-pressed": String(pinned),
     onclick: () => patchItem(item, { pinned: !pinned }, null),
   });
@@ -6910,17 +6862,15 @@ function renderPinned(state) {
   const items = state.items.filter((item) => item.pinned_at).sort((a, b) => a.pinned_at.localeCompare(b.pinned_at));
   if (!items.length) { fill("pinned"); return; }
   const sessions = sessionMap(state);
-  const head = sectionHead("Pinned");
-  head.firstChild.title = "Items you pinned stay here until you unpin them. Pin an item from its row, from The task on its step, or as you add a to-do.";
-  fill("pinned", head, h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
+  fill("pinned", sectionHead("Pinned"), h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
     h("button", {
-      class: "pin-open", type: "button", title: `${item.title}\nOpen it`,
+      class: "pin-open", type: "button", title: item.title,
       onclick: () => window.openInWork(item.id, item.ball),
     },
       h("span", { class: "pin-title", text: item.title }),
       h("span", { class: "pin-line2" },
         cockpitChip(item.project),
-        item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} of this item wait for you`, text: item.open_steps }),
+        item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} waiting for you`, text: item.open_steps }),
         itemStageChip(item, sessions),
         (item.agent_summary || item.summary) && (item.agent_summary || item.summary) !== item.title && h("span", { class: "pin-sub", text: item.agent_summary || item.summary }))),
     pinKey(item, "button small ghost reveal")))));
@@ -6959,7 +6909,7 @@ function renderWork(state) {
   const head = workHead(state, sort, group, WORK_GROUPS);
   if (group !== "next") {
     const all = [...entries(state.items.filter((item) => !item.archived && item.ball !== "done")), ...loose].sort(workSorter(sort));
-    const list = !all.length ? h("p", { class: "note", text: "No open work and no sessions in the last day." })
+    const list = !all.length ? h("p", { class: "note", text: "Add work or start a session" })
       : group === "none" ? h("div", { class: "list" }, all.map(row))
         : groupEntries(group, all).map((part) => disclosure(`view:${group}:${part.name}`, "group view", [part.name, count(part.entries.length)],
           h("div", { class: "list" }, part.entries.map(row)), true));
@@ -6969,8 +6919,7 @@ function renderWork(state) {
   }
   const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
   const looseGroup = loose.length > 0 && disclosure("ball:loose", "group loose", [LOOSE_NAME, count(loose.length)],
-    [h("p", { class: "note group-caption", text: "Sessions of the last day that no open item lists: Cockpit's own sweep and briefing, sessions of finished tasks, named by their task, and sessions started outside the list of work. Each says who started it and what is left to do." }),
-      h("div", { class: "list" }, (cut ? loose.slice(0, SESSIONS_TOP) : loose).map(row),
+    [h("div", { class: "list" }, (cut ? loose.slice(0, SESSIONS_TOP) : loose).map(row),
         loose.length > SESSIONS_TOP && h("div", { class: "more-row" },
           h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllSessions = !ui.showAllSessions; render(false); } },
             cut ? `Show all ${loose.length}` : "Show fewer")))], true);
@@ -6980,20 +6929,19 @@ function renderWork(state) {
   const focusIds = new Set(focus.map((entry) => entry.item_id));
   const caption = (text) => h("p", { class: "note group-caption", text });
   const mattersMost = focus.length > 0 && disclosure("in-progress", "group in-progress",
-    [h("span", { class: "group-name", title: "Picked by the sweep among the work that waits on someone else" }, "Matters most"),
+    [h("span", { class: "group-name" }, "Matters most"),
       h("span", { class: "group-count", text: focus.length })],
-    [caption("The work that matters most while it waits on someone else, picked by the sweep; each line says what it waits for."),
-      h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
+    [h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
   const groups = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
     const handed = ball === "agents" ? handedList(state) : null;
     const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
     const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
-    if (ball === "done") return [looseGroup, finishedGroup(shown, above, state, sessions)];
+    if (ball === "done") return [looseGroup, finishedGroup(shown, state, sessions)];
     const total = shown.length + (handed ? state.with_agents.length : 0);
     if (!total) return null;
-    const words = above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball];
+    const words = BALL_CAPTIONS[ball] && (above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball]);
     return disclosure(`ball:${ball}`, `group ${ball}`, [label, count(total)],
-      [caption(words), handed, h("div", { class: "list" }, entries(shown).map(row))],
+      [words && caption(words), handed, h("div", { class: "list" }, entries(shown).map(row))],
       !BALLS_COLLAPSED.has(ball));
   });
   fill("work", head, mattersMost, groups);
@@ -7148,16 +7096,16 @@ function findBar(tasks, sessionCount) {
   });
   return h("div", { class: "find-bar", role: "search" },
     h("span", { class: "find-label", text: "Filter" }), field,
-    h("label", { class: "find-closed", title: "Also search the work closed earlier: done, or closed as not needed" },
+    h("label", { class: "find-closed" },
       h("input", { type: "checkbox", "data-key": "find:closed", checked: ui.find.closed, onchange: (event) => setFind(ui.find.text, event.target.checked, null, false) }),
       "Include closed"),
     findWords() && h("span", { class: "find-count", text: `${plural(tasks, "task", "tasks")}, ${plural(sessionCount, "session", "sessions")}` }),
-    h("button", { class: "button small ghost find-clear", type: "button", title: "Show everything again (Esc)", onclick: clearFind }, "Clear"));
+    h("button", { class: "button small ghost find-clear", type: "button", onclick: clearFind }, "Clear"));
 }
 
 function renderFoundWork(state, sessions) {
   const words = findWords();
-  if (!words) { fill("work", findBar(0, 0), h("p", { class: "note find-note", text: "Type words to filter the list of work and sessions." })); return; }
+  if (!words) { fill("work", findBar(0, 0)); return; }
   const { items: found, loose, sessions: sessionCount } = foundWork(state, words);
   const looseGroup = loose.length > 0 && disclosure("find:loose", "group loose", [LOOSE_NAME, h("span", { class: "group-count", text: loose.length })],
     h("div", { class: "list" }, loose.map((session) => sessionRow(session, state))), true);
@@ -7254,9 +7202,9 @@ function stepImages(key, item, size, step) {
 function thumbs(images, size) {
   if (!images.length) return null;
   return h("div", { class: `thumbs ${size}` }, images.map((image) => h("span", { class: `thumb${image.saved ? "" : " uploading"}` },
-    image.url && h("button", { class: "thumb-open", type: "button", title: `Added by ${actorWords(image.by)}; click for full size`, "aria-label": "Open image full size",
+    image.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size",
       onclick: (event) => { event.stopPropagation(); openLightbox(image.url); } }, h("img", { src: image.url, alt: "" })),
-    image.saved && h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
+    image.saved && h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: (event) => { event.stopPropagation(); removeImage(image.id); } }, icon("x")))));
 }
 
@@ -7415,12 +7363,11 @@ function addPartBox(part) {
       icon("pick"),
       h("strong", { text: "Attached" }),
       h("span", { class: "meta", text: part.target.replace(/^page:/, "") }),
-      widerNarrower(part, "Attach the part around this one; last, the whole page.",
-        "Attach the part inside this one, back toward the one you picked.", true),
-      iconButton("x", "Take the part off this to-do", { class: "button small ghost", onclick: () => { ui.addPart = null; renderAddBox(); } })),
+      widerNarrower(part, true),
+      iconButton("x", "Remove attachment", { class: "button small ghost", onclick: () => { ui.addPart = null; renderAddBox(); } })),
     part.quote
       ? h("blockquote", { class: "pick-quote", text: clip(part.quote, 300) })
-      : h("p", { class: "hint", text: "This part shows no text; the to-do names where it is." }));
+      : null);
 }
 
 function stageImages(files) {
@@ -7456,31 +7403,30 @@ function renderAddBox() {
     if (files.length) { event.preventDefault(); stageImages(files); }
   });
   const staged = ui.addImages.length > 0 && h("div", { class: "thumbs small" }, ui.addImages.map((entry) => h("span", { class: "thumb" },
-    entry.url && h("button", { class: "thumb-open", type: "button", title: "Open full size", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
-    h("button", { class: "thumb-remove", type: "button", title: "Remove this image", "aria-label": "Remove this image",
+    entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
+    h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
   const head = target
     ? [h("div", { class: "add-head" },
         h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Add more" })),
         h("h2", { id: "add-title", text: target.title }),
-        iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
+        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
       h("p", { class: "add-kind" }, "Your words join the end of this to-do and go to its session. ",
-        h("button", { class: "link-button", type: "button", title: "Make a new item instead", onclick: () => { ui.addTo = null; renderAddBox(); } },
+        h("button", { class: "link-button", type: "button", onclick: () => { ui.addTo = null; renderAddBox(); } },
           "New item instead"))]
     : [h("div", { class: "add-head" },
         h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
         h("h2", { id: "add-title", text: "Add to your work" }),
-        iconButton("x", "Close; the draft stays", { class: "button ghost", onclick: closeAddBox })),
+        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
       h("p", { class: "add-kind" }, "It shows in Sessions, the list of work, and a session starts on it now. Only a note for the next sweep? ",
-        h("button", { class: "link-button", type: "button", title: "Leave feedback instead: pick the part of the page it is about", onclick: addAsFeedback },
+        h("button", { class: "link-button", type: "button", onclick: addAsFeedback },
           "Leave feedback instead")),
       recent && h("div", { class: "add-recent" },
         h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
             : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
           h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
-        h("button", { class: "button small ghost", type: "button", title: "Open it in All work", onclick: () => openAdded(recent.id) }, "Open"),
-        h("button", { class: "button small ghost", type: "button", title: "Write the rest of it: your words join it and go to its session",
-          onclick: () => openAddMore(recent) }, "Add more"))];
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(recent.id) }, "Open"),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(recent) }, "Add more"))];
   // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
   const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
     onchange: () => stageImages(imageFiles(picker)) });
@@ -7495,14 +7441,14 @@ function renderAddBox() {
         class: "button ghost", onclick: () => picker.click(),
       }),
       picker,
-      !target && iconButton("pick", `Attach a part of the page: ${TOUCH.matches ? "tap" : "click"} it next`, {
+      !target && iconButton("pick", "Attach part", {
         class: "button ghost", onclick: () => { startPicking("add"); renderAddBox(); },
       }),
-      !target && iconButton("pin", ui.addPinned ? "Pinned: it starts in the Pinned list; press to add it unpinned" : "Pin it: it starts in the Pinned list", {
+      !target && iconButton("pin", ui.addPinned ? "Unpin" : "Pin it: it starts in the Pinned list", {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
-      h("button", { class: "button primary", type: "button", title: target ? "Add to this to-do" : "Add", "data-key": "Enter", onclick: submit },
+      h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
         icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
@@ -7611,7 +7557,7 @@ function whenAdded(added, then) {
 function offerAddMore(shown, added) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
-  el.insertBefore(h("button", { type: "button", class: "toast-more", title: "Write the rest of it: your words join it and go to its session",
+  el.insertBefore(h("button", { type: "button", class: "toast-more",
     onclick: () => { closeToast(); whenAdded(added, (id) => openAddMore({ id, title: added.title })); } }, "Add more"), el.querySelector(".toast-time"));
 }
 
@@ -7682,7 +7628,7 @@ function renderGoals(state) {
         place ? String(place) : icon("pause")),
       input,
       h("span", { class: "goal-tools reveal" },
-        iconButton("up", "Move up: its items rank higher", {
+        iconButton("up", "Move up", {
           class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
         }),
         goal.paused_at
@@ -7702,7 +7648,7 @@ function renderGoals(state) {
   const folded = ui.goalsFolded;
   const head = sectionHead("Priorities",
     folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
-    iconButton("chevron", folded ? "Show your priorities" : "Fold your priorities away; this browser keeps them folded until you show them", {
+    iconButton("chevron", folded ? "Show your priorities" : "Hide priorities", {
       class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
       onclick: () => foldGoals(!ui.goalsFolded),
     }));
@@ -7713,7 +7659,7 @@ function renderGoals(state) {
   if (folded) { fill("goals", head); return; }
   fill("goals",
     head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add it on top: the sweeper wakes and reads it now", addGoal),
+    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add priority", addGoal),
     ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
     rows.length > 0 && h("ul", { class: "goal-list" }, rows));
   // A long goal shows four lines, faded at the foot, until the user clicks into it.
@@ -8148,7 +8094,6 @@ function workHead(state, sort, group, groups) {
       listPicker("Group", "work:group", groups, group, (value) => { writeStored("cockpit:work-group", value); render(false); }),
       h("button", {
         class: "button small ghost new-session", type: "button", "aria-expanded": String(starting),
-        title: `${starting ? "Close the new session's composer" : "Start a new session"}\n${SESSION_MEANING} The terminal icon on a session opens it in iTerm2, in your tmux.`,
         onclick: () => toggle(newKey),
       }, icon(starting ? "x" : "plus"), h("span", { class: "label", text: starting ? "Close" : "New session" }))),
     starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(newKey, state),
@@ -8160,7 +8105,7 @@ function workHead(state, sort, group, groups) {
 function sessionMarks(session) {
   return [
     session.provider === "codex" && h("span", { class: "side-mark", text: "Codex" }),
-    session.is_sweep && h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "The sweeper\nThe session that prepares your steps" }, icon("radar")),
+    session.is_sweep && h("span", { class: "side-mark", role: "img", "aria-label": "Sweep", title: "Sweeper" }, icon("radar")),
     session.move_waits && h("span", {
       class: "side-mark", role: "img", "aria-label": `Moves to ${session.move_waits}`,
       title: `Moves to the ${session.move_waits} account once nothing runs in it (${(session.busy_with || []).join(", ") || "now"})`,
@@ -8221,11 +8166,11 @@ function sessionRow(session, state) {
         sessionMarks(session)),
       h("div", { class: "row-line2" },
         ended && h("span", { class: "chip ended-chip", text: ended.archived ? "Task closed" : "Task done" }),
-        h("span", { class: "row-sub session-origin", title: origin, text: origin })),
+        h("span", { class: "row-sub session-origin", text: origin })),
       detail && h("div", { class: "row-line2" }, h("span", { class: "row-sub", title: detail, text: detail }))),
     h("div", { class: "row-side" },
       sessionSpend(session),
-      h("span", { class: "dots" }, stateDot(sessionState(session), sessionDotWords(session))),
+      h("span", { class: "dots" }, stateDot(sessionState(session), capitalize(sessionState(session)))),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })));
   return h("div", { class: `row session-row${open ? " open" : ""}`, "data-session": session.session_id }, head,
     open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }))
@@ -8279,7 +8224,7 @@ function dismissMessage(message) {
       throw refused("Not dismissed", error);
     }
   }, null);
-  toast("Dismissed", false, { label: "Undo", run: () => dismissing.then(() => restoreMessage(message)) }, message.failure || "");
+  toast("Dismissed", false, { label: "Undo", run: () => dismissing.then(() => restoreMessage(message)) });
 }
 
 function restoreMessage(message) {
@@ -8324,7 +8269,7 @@ function messageRow(message, sessions, named) {
     h("div", { class: "msg-text", title: message.text, text: linkWords(message.text) }),
     failed && h("div", { class: "msg-error" },
       h("span", { class: "msg-error-text", title: message.detail || why, text: why }),
-      iconButton("retry", "Send it again", { class: "button small ghost", onclick: () => retryMessage(message) }),
+      iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
       iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })),
     wait && h("div", { class: "msg-wait" },
       h("span", { class: "msg-wait-text" }, lateMark(wait), `Waits ${wait.since} for the session's turn to end`),
@@ -8381,14 +8326,13 @@ function renderMessageWork(state, sessions, group) {
     return el;
   };
   const count = (number) => h("span", { class: "group-count", text: number });
-  const list = !rows.length && !loose.length ? h("p", { class: "note", text: "No open work, no sessions and no messages in the last day." })
+  const list = !rows.length && !loose.length ? h("p", { class: "note", text: "Add work or start a session" })
     : shownGroup === "none" ? h("div", { class: "list" }, rows.map(row))
       : groupEntries(shownGroup, rows).map((part) => disclosure(`view:${shownGroup}:${part.name}`, "group view", [part.name, count(part.entries.length)],
         h("div", { class: "list" }, part.entries.map(row)), true));
   // The steps handed to an agent keep their list, with Take back, as in every other view.
   fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state),
-    h("p", { class: "note group-caption", text: written.length ? "Your messages of the last day under the work they went to, the latest first, then the rest of the open work. An agent's message that failed or waits shows too."
-      : "You sent no messages in the last day; the open work follows, the most recent first." }),
+    !written.length && h("p", { class: "note group-caption", text: "You sent no messages in the last day; the open work follows, the most recent first." }),
     list,
     loose.length > 0 && disclosure("msgs:loose", "group loose", ["Messages to closed or no work", count(loose.length)],
       h("ul", { class: "side-list msg-list" }, loose.map((message) => messageRow(message, sessions, true))), true));
@@ -8434,7 +8378,7 @@ function kindTable(rows) {
     h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Kind" }),
       columns.map(([, name, words]) => h("th", { scope: "col", title: words, "aria-label": words }, icon(name))))),
     h("tbody", {}, rows.map((row) => h("tr", {}, h("th", { scope: "row", text: row.name }),
-      columns.map(([key, , words]) => h("td", { title: `${words}: ${row[key]}`, text: row[key] || "" }))))));
+      columns.map(([key]) => h("td", { text: row[key] || "" }))))));
 }
 
 // Recent sweeps as bars, oldest first: the height is how long the sweep took, red when it failed.
@@ -8443,8 +8387,8 @@ function sweepBars(sweeps) {
   return h("div", { class: "sweep-bars", role: "list", "aria-label": "Recent sweeps" }, [...sweeps].reverse().map((sweep) => {
     const failed = Boolean(sweep.error) && sweep.minutes !== null;
     const words = [
-      `${ago(sweep.started_at)}: ${sweep.minutes === null ? "not finished" : `${sweep.minutes} min`}, ${plural(sweep.steps_put, "step", "steps")}`,
-      sweep.minutes_to_first_step !== null && `first after ${sweep.minutes_to_first_step} min`,
+      [sweep.minutes === null ? "not finished" : `${sweep.minutes} min`, plural(sweep.steps_put, "step", "steps"),
+        sweep.minutes_to_first_step !== null && `first after ${sweep.minutes_to_first_step} min`].filter(Boolean).join(" · "),
       failed && sweep.error,
     ].filter(Boolean).join("\n");
     const bar = h("span", { class: `sweep-bar${failed ? " fail" : ""}${sweep.minutes === null ? " open" : ""}`, role: "listitem", title: words, "data-time": sweep.started_at });
@@ -8457,8 +8401,8 @@ function patternsBody(report) {
   return [
     h("h3", { text: "Repeats" }),
     report.repeats.length
-      ? h("ul", { class: "pattern-list" }, report.repeats.map((repeat) => h("li", { title: repeat, text: repeat })))
-      : h("p", { class: "note", text: "Nothing repeated often enough to flag." }),
+      ? h("ul", { class: "pattern-list" }, report.repeats.map((repeat) => h("li", { text: repeat })))
+      : h("p", { class: "note", text: "No repeated issues" }),
     report.by_kind.length > 0 && [h("h3", { text: "Steps by kind" }), kindTable(report.by_kind)],
     report.median_minutes_to_done !== null && h("p", { class: "note", text: `Median to done: ${span(report.median_minutes_to_done)}` }),
     report.sweeps.length > 0 && [h("h3", { text: "Recent sweeps" }), sweepBars(report.sweeps)],
@@ -8471,7 +8415,7 @@ function renderPatterns() {
   else if (ui.patterns === null || ui.patterns === "loading") body = h("p", { class: "note", text: "Loading…" });
   else body = patternsBody(ui.patterns);
   const reload = (ui.patternsError || (ui.patterns && ui.patterns !== "loading"))
-    && iconButton("retry", "Reload the patterns", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadPatterns(); } });
+    && iconButton("retry", "Reload", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadPatterns(); } });
   const el = disclosure("patterns", "more", [h("span", { class: "summary-text", title: `Last ${PATTERN_DAYS} days`, text: "Patterns" }), reload], body, false);
   // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
   el.addEventListener("toggle", () => { if (el.open && ui.patterns === null && !ui.patternsError) loadPatterns(); });
@@ -8523,7 +8467,7 @@ function timeList(rows) {
 function sizeTable(sizes) {
   return h("table", { class: "pattern-table size-table" },
     h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Size" }), h("th", { scope: "col", text: "Steps" }),
-      h("th", { scope: "col", text: "Total" }), h("th", { scope: "col", title: "Median: half the steps took less, half more", text: "Typical" }))),
+      h("th", { scope: "col", text: "Total" }), h("th", { scope: "col", title: "Half the steps took less time; half took more", text: "Typical" }))),
     h("tbody", {}, sizes.map((row) => h("tr", {},
       h("th", { scope: "row" }, h("span", { class: `size-bar size-${row.size}`, "aria-hidden": "true" }, h("span", { class: "size-track" })),
         ` ${SIZE_WORDS[row.size]}`),
@@ -8553,10 +8497,10 @@ const TIME_CORRECTION_FROM = "8 estimates on 3 finished tasks";
 // [key, name, what it counts, the icon heading the column in place of the name or null]. Feedback gets
 // an icon so the table fits the side column.
 const TIME_COLUMNS = [
-  ["worked", "Worked", "Active on Cockpit, a step's timer running, or writing feedback", null],
-  ["on_steps", "On steps", "A step's timer running", null],
-  ["on_feedback", "Feedback", "Writing feedback on Cockpit", "feedback"],
-  ["active_without_timer", "No timer", "Active on Cockpit while no step's timer ran and you wrote no feedback", null],
+  ["worked", "Worked", "Active time, step timers and feedback", null],
+  ["on_steps", "On steps", "Time tracked on steps", null],
+  ["on_feedback", "Feedback", "Feedback", "feedback"],
+  ["active_without_timer", "No timer", "Active time outside steps and feedback", null],
 ];
 
 function timeBody(report) {
@@ -8567,11 +8511,11 @@ function timeBody(report) {
   return [
     h("table", { class: "pattern-table time-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Day" }),
-        TIME_COLUMNS.map(([, words, tip, head]) => h("th", { scope: "col", title: `${words}\n${tip}`, "aria-label": words },
+        TIME_COLUMNS.map(([, words, tip, head]) => h("th", { scope: "col", title: tip, "aria-label": words },
           head ? icon(head) : words)),
         h("th", { scope: "col", class: "bar-cell", "aria-hidden": "true" }))),
       h("tbody", {}, days.map((day) => h("tr", {}, h("th", { scope: "row", text: day.name }),
-        TIME_COLUMNS.map(([key, words]) => h("td", { title: `${words}: ${shown(day[key])}`, text: shown(day[key]) })),
+        TIME_COLUMNS.map(([key]) => h("td", { text: shown(day[key]) })),
         h("td", { class: "bar-cell" }, dayBar(day, longest))))),
       h("tfoot", {}, h("tr", {}, h("th", { scope: "row", text: `${TIME_DAYS} days` }),
         TIME_COLUMNS.map(([key]) => h("td", { text: shown(report.totals[key]) })), h("td", { class: "bar-cell" })))),
@@ -8594,7 +8538,7 @@ function renderTime() {
   else if (ui.time === null || ui.time === "loading") body = h("p", { class: "note", text: "Loading…" });
   else body = timeBody(ui.time);
   const reload = (ui.timeError || (ui.time && ui.time !== "loading"))
-    && iconButton("retry", "Reload your time", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadTime(); } });
+    && iconButton("retry", "Reload", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadTime(); } });
   const el = disclosure("time", "more", [h("span", { class: "summary-text", title: `Last ${TIME_DAYS} days`, text: "Your time" }), reload], body, false);
   // Redraws set `open` too, which fires toggle again: load only what has not been asked for.
   el.addEventListener("toggle", () => { if (el.open && ui.time === null && !ui.timeError) loadTime(); });
@@ -8690,10 +8634,10 @@ function removeRule(list, rule, announce) {
 }
 
 function ruleList(list, rules) {
-  if (!rules.length) return h("p", { class: "note", text: "None yet." });
+  if (!rules.length) return h("p", { class: "note", text: "Add a rule below" });
   return h("ul", { class: "rule-list" }, rules.map((rule) => h("li", {},
     list === "allow" ? h("code", { text: rule }) : h("span", { class: "rule-sentence", title: rule, text: rule }),
-    iconButton("x", "Remove this rule", { class: "button small ghost reveal", onclick: () => removeRule(list, rule, true) }))));
+    iconButton("x", "Remove rule", { class: "button small ghost reveal", onclick: () => removeRule(list, rule, true) }))));
 }
 
 function ruleAdder(list) {
@@ -8712,7 +8656,7 @@ function ruleAdder(list) {
     const adds = list === "allow" ? event.key === "Enter" : event.key === "Enter" && (event.ctrlKey || event.metaKey);
     if (adds) { event.preventDefault(); addRule(list); }
   });
-  adder.append(box, iconButton("plus", `Add this ${RULE_LISTS[list].name}`, {
+  adder.append(box, iconButton("plus", "Add rule", {
     class: "button small add-rule", "data-key": list === "allow" ? "Enter" : "Ctrl+Enter", onclick: () => addRule(list),
   }));
   return adder;
@@ -8729,7 +8673,7 @@ function permissionsBody(rules) {
         : "The auto-mode check weighs these when it decides whether an action is fine.",
       text: "Auto-mode sentences",
     }),
-    !rules.auto_keeps_defaults && h("p", { class: "note fail-text", text: "This list replaces Claude Code's built-in sentences: only what is written here counts." }),
+    !rules.auto_keeps_defaults && h("p", { class: "note fail-text", text: "These sentences replace Claude Code's built-in rules" }),
     ruleList("auto", rules.auto),
     ruleAdder("auto"),
   ];
@@ -8739,7 +8683,7 @@ function renderPermissions() {
   let body;
   if (ui.permissionsError) {
     body = [h("p", { class: "note fail-text", text: `Could not read the rules: ${ui.permissionsError}` }),
-      h("div", { class: "panel-foot" }, iconButton("retry", "Read the rules again", { class: "button small", onclick: loadPermissions }))];
+      h("div", { class: "panel-foot" }, iconButton("retry", "Retry", { class: "button small", onclick: loadPermissions }))];
   } else if (ui.permissions === null || ui.permissions === "loading") {
     body = h("p", { class: "note", text: "Loading…" });
   } else {
@@ -8764,7 +8708,7 @@ function renderStatus() {
     live.setAttribute("aria-label", "Not updating");
   } else if (ui.lastOk) {
     live.className = "live-dot ok";
-    live.title = `Updated ${when(ui.lastOk)}; refreshes every ${POLL_MS / 1000} s`;
+    live.title = `Updated ${when(ui.lastOk)}`;
     live.setAttribute("aria-label", "Up to date");
   }
   document.getElementById("reload").hidden = !newerVersion();
@@ -9014,7 +8958,7 @@ function nextStepAction(key) {
   const step = ui.next;
   if (!step) return;
   if (ui.focusLost) {
-    toast("Keys paused: click the page", true, null, "The box you were typing in closed; a click on the page turns the keys back on.");
+    toast("Keys paused: click the page", true);
     return;
   }
   // A reason typed in Close item's box counts too: E would otherwise finish the task past it (feedback 265).
@@ -9126,8 +9070,7 @@ function pauseOutside(event) {
     const now = ui.state && drawn(ui.state).timer;
     if (!now || now.step_id !== timer.step_id) return;
     setTimer(timer.step_id, false);
-    toast("Paused: you left the step", false, { label: "Continue", run: () => setTimer(timer.step_id, true) },
-      `A press outside the step you were on paused its timer at ${timerClock(timerSeconds(timer))}.`);
+    toast("Paused: you left the step", false, { label: "Continue", run: () => setTimer(timer.step_id, true) });
   });
 }
 document.addEventListener("click", pauseOutside, true);
@@ -9333,7 +9276,7 @@ window.addEventListener("cockpit:left-answered", (event) => {
   if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
   ui.expanded.add(words.key);
   ui.pendingRender = true;
-  toast("Taken back from the page you left. Your words are back in the step's reply box.", false, null, `Your words: ${clip(back, 300)}`);
+  toast("Taken back from the page you left. Your words are back in the step's reply box.");
 });
 
 // Another tab changed the stored drafts (the user typed or sent there, or it put back the words of an action

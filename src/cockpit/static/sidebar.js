@@ -204,11 +204,11 @@ function renderSidebar(state) {
   const starting = ui.expanded.has("msg:new-session");
   const head = h("div", { class: "sidebar-head" },
     h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
-      title: "Show the first step in your queue, as Next up does", onclick: () => selectItem(null) },
+      onclick: () => selectItem(null) },
     icon("arrow"), h("span", { text: "Next up" })),
     h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": String(starting),
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
-      title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
+      title: starting ? "Close the new session's message box" : "New session",
       onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
@@ -284,7 +284,7 @@ function sidebarRow(item, mark, sessions) {
     h("span", { class: "sidebar-title", text: item.title })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
-        title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id, item.id) },
+        title: "Open conversation", onclick: () => openSessionView(session.session_id, item.id) },
       stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
       h("span", { text: sessionLabel(session, "") }))))));
 }
@@ -297,7 +297,7 @@ const sessionView = { id: null, item: null, turn: 0, log: null, error: "", timer
 
 function sessionViewButton(session, props, ...children) {
   return h("button", {
-    ...props, type: "button", title: `Show ${sessionLabel(session, session.cwd)}'s conversation here`,
+    ...props, type: "button", title: "Open conversation",
     // It opens the view, not iTerm2, so its name says so whatever the caller's label said.
     "aria-label": `Show the conversation of ${sessionLabel(session, session.cwd)}`, "data-opens": session.session_id,
     onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id, openedFrom(event.currentTarget, session.session_id)); },
@@ -361,7 +361,7 @@ function drawSessionView() {
   const iterm = itermAnchor(session, { class: "button small ghost" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" }));
   fill("session-view", h("article", { class: "card session-card" },
     h("header", { class: "session-head" },
-      h("button", { class: "button small ghost", type: "button", title: "Back to the step", onclick: () => closeSessionView(true) }, icon("back"),
+      h("button", { class: "button small ghost", type: "button", onclick: () => closeSessionView(true) }, icon("back"),
         h("span", { class: "label", text: item ? item.title : "Back" })),
       h("div", { class: "session-name", id: "session-name" }),
       iterm),
@@ -461,9 +461,9 @@ function drawSessionLog(first) {
   if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. iTerm2 above opens it." }));
   else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
   else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
-  else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Nothing in this session yet." }));
+  else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Send a message to start" }));
   else {
-    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Its last ${log.parts.length} messages and tool calls; iTerm2 above has the rest.` }));
+    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Last ${log.parts.length} entries; open iTerm2 for earlier messages` }));
     let calls = [];
     const flush = () => { if (calls.length) nodes.push(callRun(calls)); calls = []; };
     for (const part of log.parts) {
@@ -492,7 +492,7 @@ function drawSessionLog(first) {
   if (session.working_now) {
     const last = log && log.parts.at(-1);
     const now = last && last.kind === "call" ? `: ${last.tool_name} ${clip(callTitle(last), 80)}`.trimEnd() : "";
-    nodes.push(h("p", { class: "log-working" }, stateDot("working", "Working"), `Working${now}`));
+    nodes.push(h("p", { class: "log-working" }, h("span", { class: "dot working", "aria-hidden": "true" }), `Working${now}`));
   }
   el.replaceChildren(...nodes);
   if (focused) el.querySelector(`details[data-call="${CSS.escape(focused)}"] > summary`)?.focus({ preventScroll: true });
@@ -506,7 +506,7 @@ function showNewActivity(show) {
   let button = card.querySelector(".new-activity");
   if (!show) { if (button) button.remove(); return; }
   if (button) return;
-  button = h("button", { class: "button small accent new-activity", type: "button", title: "Go to the end of the conversation",
+  button = h("button", { class: "button small accent new-activity", type: "button",
     onclick: () => { toCardEnd(matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"); button.remove(); } }, icon("arrow"), "New activity");
   card.append(button);
 }

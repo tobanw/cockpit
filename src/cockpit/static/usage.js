@@ -24,10 +24,10 @@ const TOP_ROWS = 25;
 const RANK_ROWS = 6;
 // Token kinds in the order a call uses them, with what each one is.
 const KINDS = [
-  ["fresh", "Uncached input", "Input read without the prompt cache, at the full input price."],
+  ["fresh", "Uncached input", "Input charged at full price"],
   ["cache_write", "Cache writes", "Input written to the prompt cache: 1.25 times the input price to keep it 5 minutes, 2 times to keep it an hour."],
-  ["cache_read", "Cache reads", "Input read back from the prompt cache, at a twentieth of the input price on Opus 5.5."],
-  ["output", "Output", "What Claude wrote, thinking included."],
+  ["cache_read", "Cache reads", "Cached input, charged at 5% of the input price"],
+  ["output", "Output", "Includes thinking tokens"],
 ];
 // What started a turn (spend.py ORIGINS): its name on the page and what it covers.
 const ORIGINS = {
@@ -63,7 +63,7 @@ const MEASURES = {
     of: (usd, data) => (usd / data.week_list_usd) * 100, show: percent,
   },
   api: {
-    label: "API price", words: "Claude at API list prices", title: "The cost at API list prices",
+    label: "API price", words: "Claude at API list prices", title: null,
     of: (usd) => usd, show: dollars,
   },
   plan: {
@@ -130,7 +130,7 @@ function fill(id, ...children) {
 
 // A section's heading, as on the Cockpit page, with a line on how to read the section beside it.
 function head(id, title, hint) {
-  return h("div", { class: "section-head" }, h("h2", { id, text: title }), h("span", { class: "hint", text: hint }));
+  return h("div", { class: "section-head" }, h("h2", { id, text: title }), hint && h("span", { class: "hint", text: hint }));
 }
 
 // $6,349 / $138 / $4.20 / $0.02: cents only where they matter.
@@ -225,7 +225,7 @@ function useTitle(use) {
 
 // The parts of a cost that subagents, the work after background tasks and cache misses make up, as table columns.
 const SHARE_COLUMNS = [
-  { key: "subagent_usd", label: "Subagents", title: "The part that subagents' calls make up", value: (row) => row.use.subagent_usd, show: measured },
+  { key: "subagent_usd", label: "Subagents", value: (row) => row.use.subagent_usd, show: measured },
   {
     key: "woken_usd", label: "After tasks",
     title: "The part spent after a background command or subagent finished and woke the session",
@@ -233,7 +233,7 @@ const SHARE_COLUMNS = [
   },
   {
     key: "miss_usd", label: "Cache misses",
-    title: "What writing the conversation to the cache again cost over reading it back (see Cache misses)",
+    title: "Extra cost of rewriting cached input",
     value: (row) => row.use.miss_usd, show: measured,
   },
 ];
@@ -260,7 +260,6 @@ function meter({ name, plan, used, elapsed, pace, line, title }) {
 function sumMeter(name, used, count) {
   return h("div", {
     class: "meter sum",
-    title: "The accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.",
   },
     h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name })),
     h("span", { class: "spend-figure", text: meterPercent(used) }),
@@ -285,7 +284,7 @@ function renderLimits(data) {
     ...weeks.map(({ account, week }) => meter({
       name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
       line: weekLine(week.used, week.elapsed, week.resets_at),
-      title: [`${account.email}, ${account.plan}`, `Reported ${moment(account.captured_at)}`,
+      title: [`Reported ${moment(account.captured_at)}`,
         week.paced && `Its pace runs to ${moment(week.paced.until)}, while ${week.paced.account} is used up`].filter(Boolean).join("\n"),
     })),
   ];
@@ -303,9 +302,9 @@ function renderLimits(data) {
         })),
   ];
   fill("spend-limits",
-    head("limits-title", "Weekly limits", "Each account's own meter, as it last reported it. Each allows 100 % a week."),
+    head("limits-title", "Weekly limits", "Each account allows 100% a week"),
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
-    !accounts.length && !error ? h("p", { class: "note", text: "No Claude account has reported its limits yet." }) : null,
+    !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
     h("div", { class: "meters" }, claudeCards),
     preferenceRow(accounts),
     codex.length ? h("div", { class: "meters" }, codexCards) : null);
@@ -435,7 +434,7 @@ function codexTile(codex) {
   const { fresh, cached, output } = codex.total;
   const line = codex.calls
     ? `${codex.calls.toLocaleString("en-US")} calls in ${codex.sessions.length} sessions; ${shareOf(cached, fresh + cached)} of the input read from the cache, ${tokens(output)} tokens out.`
-    : "No Codex use in this period.";
+    : "Choose a longer period to find Codex use";
   // Each Codex account allows 100 % a week, and Codex resets a week early at times, so a period can hold several
   // weeks: the label says what they allow together.
   const label = codex.weeks > 1
@@ -470,8 +469,7 @@ function renderTotals(data) {
         + `${shareOf(use.paused_miss_usd, use.miss_usd)} of it after a pause of 5 minutes or more.`,
         `${tokens(use.miss_tokens)} tokens written to the cache again\n${dollars(use.miss_usd)} at API list prices over reading them back`),
       tile(shareOf(use.tokens.cache_read, input), "of the input read from the cache",
-        `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`,
-        "Input read from the cache costs a twentieth of the input price on Opus 5.5; writing it costs 1.25 or 2 times."),
+        `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`),
       codexTile(data.codex)),
     note && h("p", { class: "spend-note", text: note }),
     h("div", { class: "kinds" },
@@ -522,22 +520,22 @@ function renderWhere(data) {
     value: entry.use.usd, figure: measured(entry.use.usd), title: useTitle(entry.use), ...row(entry),
   }));
   fill("spend-where",
-    head("where-title", "Where it went", "The sessions, skills and kinds of prompt that used the most, and the Codex sessions. Hover a row for its tokens and the other measures."),
+    head("where-title", "Where it went", null),
     h("div", { class: "cards" },
       card("Sessions", rankList(rows(data.sessions, (row) => ({
         name: row.name || row.session_id,
         meta: `${(SESSION_KINDS[row.kind] || [row.kind])[0]} · ${row.turns} turns`,
-      })), "No session used Claude in this period."), "spend-sessions"),
+      })), "Choose a longer period to find sessions"), "spend-sessions"),
       card("Skills", rankList(rows(data.skills, (row) => ({
         name: row.skill || "No skill loaded", meta: `${row.turns} turns in ${row.sessions} sessions`,
-      })), "No skill was loaded in this period."), "spend-skills"),
+      })), "Choose a longer period to find skill use"), "spend-skills"),
       card("What started the work", rankList(rows(data.origins, (row) => ({
         name: (ORIGINS[row.origin] || [row.origin])[0], meta: `${row.turns} turns in ${row.sessions} sessions`,
-      })), "No turns in this period."), "spend-origins"),
+      })), "Choose a longer period to find work"), "spend-origins"),
       card("Codex sessions", rankList(data.codex.sessions.slice(0, RANK_ROWS).map((row) => ({
         value: row.week_percent, figure: percent(row.week_percent), name: folder(row.cwd) || row.session_id,
         title: codexTitle(row), meta: `${codexAccount(data.codex, row)}${CODEX_SOURCES[row.source] || row.source || "unknown start"} · ${row.calls} calls · from ${moment(row.first)}`,
-      })), "No Codex use in this period."), "spend-codex", "codex")));
+      })), "Choose a longer period to find Codex use"), "spend-codex", "codex")));
 }
 
 // What a cache miss is, in the words spend.py counts it by.
@@ -637,7 +635,7 @@ function renderDaily(data) {
         }))));
   };
   fill("spend-daily",
-    head("daily-title", `The last ${days.length} days`, "Whatever the period above, in this browser's time zone. Today's paler column is the day so far."),
+    head("daily-title", `The last ${days.length} days`, "Local time; today is shown so far"),
     h("div", { class: "daily" },
       chart("use", measure.words, useOf, (at) => (ui.measure === "week" ? `${axisFigure(at)} %` : `$${axisFigure(at)}`)),
       chart("codex", "Codex, as a share of its own weekly limit", (day) => day.codex, (at) => `${axisFigure(at)} %`),
@@ -686,7 +684,7 @@ function useTable(name, label, rows, lead, extra) {
   const columns = [
     { key: "value", label: measure.label, title: measure.title, value: (row) => row.use.usd, show: measured },
     ...extra,
-    { key: "per_turn", label: "Per turn", title: `${measure.title}, per turn`, value: (row) => row.use.usd / Math.max(1, row.turns), show: measured },
+    { key: "per_turn", label: "Per turn", value: (row) => row.use.usd / Math.max(1, row.turns), show: measured },
     ...SHARE_COLUMNS,
     ...KINDS.map(([kind, kindLabel, meaning]) => ({ key: kind, label: kindLabel, title: meaning, value: (row) => row.use.tokens[kind], show: tokens })),
   ];
@@ -715,8 +713,8 @@ function showAll(name, count, top) {
     ui.all[name] ? "Show fewer" : `Show all ${count}`);
 }
 
-const TURNS_COLUMN = { key: "turns", label: "Turns", title: "Prompts that started work in this period", value: (row) => row.turns, show: String };
-const SESSIONS_COLUMN = { key: "sessions", label: "Sessions", title: "Sessions with such a turn", value: (row) => row.sessions, show: String };
+const TURNS_COLUMN = { key: "turns", label: "Turns", title: "Prompts that started work", value: (row) => row.turns, show: String };
+const SESSIONS_COLUMN = { key: "sessions", label: "Sessions", value: (row) => row.sessions, show: String };
 
 // A row's name and what it covers, from one of the label maps above.
 function named(labels, key) {
@@ -737,13 +735,13 @@ function perMillion(usd) {
 
 function renderModels(data) {
   fill("spend-models",
-    head("models-title", "By model", "Each call counts under the model that answered it, subagents' calls included. Prices are list prices per million tokens."),
+    head("models-title", "By model", "Prices are per million tokens; includes subagents"),
     data.models.length
       ? useTable("models", "Model", data.models,
           (row) => [h("span", { class: "row-name", text: modelName(row.model) }),
             h("span", { class: "row-meta", text: `${perMillion(row.prices.input)} in · ${perMillion(row.prices.output)} out · ${perMillion(row.prices.cache_read)} cache read` })],
-          [{ ...TURNS_COLUMN, title: "Turns with a call to this model" }, { ...SESSIONS_COLUMN, title: "Sessions with a call to this model" }])
-      : h("p", { class: "note", text: "No Claude use in this period." }));
+          [{ ...TURNS_COLUMN, title: "Turns with a call to this model" }, SESSIONS_COLUMN])
+      : h("p", { class: "note", text: "Choose a longer period to find Claude use" }));
 }
 
 function renderOrigins(data) {
@@ -751,7 +749,7 @@ function renderOrigins(data) {
     head("origins-title", "What started the work", "Each turn counts under the prompt that started it, with its subagents and the work after its background tasks finished."),
     data.origins.length
       ? useTable("origins", "Started by", data.origins, (row) => named(ORIGINS, row.origin), [TURNS_COLUMN, SESSIONS_COLUMN])
-      : h("p", { class: "note", text: "No turns in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find work" }));
 }
 
 function renderSessionKinds(data) {
@@ -759,10 +757,10 @@ function renderSessionKinds(data) {
     head("session-kinds-title", "Kinds of session", "A session's kind comes from its first prompt; the sweeper is the session Cockpit wakes."),
     data.session_kinds.length
       ? useTable("session_kinds", "Kind", data.session_kinds, (row) => named(SESSION_KINDS, row.kind), [
-          { key: "sessions", label: "Sessions", title: "Sessions of this kind that used Claude in this period", value: (row) => row.sessions, show: String },
+          { key: "sessions", label: "Sessions", value: (row) => row.sessions, show: String },
           TURNS_COLUMN,
         ])
-      : h("p", { class: "note", text: "No session used Claude in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find sessions" }));
 }
 
 // The prompt without the line Cockpit puts before a message, on one line, with a markdown link shown as
@@ -783,7 +781,7 @@ function renderTop(data) {
     ["Started by", null, "text-col"], ["Skills", null, "text-col"],
   ];
   fill("spend-top",
-    head("top-title", "Biggest turns", "One prompt and all the work it set off. Hover a turn for its prompt and token counts."),
+    head("top-title", "Biggest turns", "One prompt and the work it started"),
     turns.length
       ? [
           h("div", { class: "table-scroll" },
@@ -800,7 +798,7 @@ function renderTop(data) {
                 h("td", { class: turn.skills.length ? "text-col" : "text-col none", text: turn.skills.join(", ") || "none" })))))),
           showAll("top", data.top_turns.length, TOP_TURN_ROWS),
         ]
-      : h("p", { class: "note", text: "No turns in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find work" }));
 }
 
 function folder(cwd) {
@@ -809,13 +807,13 @@ function folder(cwd) {
 
 function renderSessions(data) {
   fill("spend-sessions",
-    head("sessions-title", "Sessions", "Each session counts its subagents. Click a column to sort by it."),
+    head("sessions-title", "Sessions", "Includes each session's subagents"),
     data.sessions.length
       ? useTable("sessions", "Session", data.sessions,
           (row) => [h("span", { class: "row-name", text: row.name || row.session_id }),
             h("span", { class: "row-meta", text: `${(SESSION_KINDS[row.kind] || [row.kind])[0]} · ${folder(row.cwd)} · ${row.session_id.slice(0, 8)} · last call ${moment(row.last)}` })],
           [TURNS_COLUMN])
-      : h("p", { class: "note", text: "No session used Claude in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find sessions" }));
 }
 
 function renderSkills(data) {
@@ -825,16 +823,16 @@ function renderSkills(data) {
       ? useTable("skills", "Skill", data.skills,
           (row) => [h("span", { class: row.skill ? "row-name" : "row-name none", text: row.skill || "No skill loaded" })],
           [{ ...TURNS_COLUMN, title: "Turns that loaded the skill" }, SESSIONS_COLUMN])
-      : h("p", { class: "note", text: "No skill was loaded in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find skill use" }));
 }
 
 // Codex use, counted apart from Claude's: its tokens per session. Cockpit has no list price for Codex's
 // models, so it shows in tokens; its share of Codex's own weekly limit is the meter at the top.
 const CODEX_KINDS = [
-  ["fresh", "Uncached input", "Input read without the prompt cache."],
-  ["cached", "Cached input", "Input read back from the prompt cache."],
-  ["output", "Output", "What Codex wrote, its reasoning included."],
-  ["reasoning", "Reasoning", "The part of the output Codex spent reasoning."],
+  ["fresh", "Uncached input", null],
+  ["cached", "Cached input", null],
+  ["output", "Output", "Includes reasoning tokens"],
+  ["reasoning", "Reasoning", "Reasoning is included in Output"],
 ];
 // How Codex's share of its weekly limit is counted (codex.py).
 const CODEX_SHARE = "Codex's share of its own weekly limit, from its meter: each whole-percent rise is shared out over the "
@@ -873,7 +871,7 @@ function renderCodex(data) {
           h("div", { class: "table-scroll" },
             h("table", { class: "spend-table codex-table" },
               h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "name-col", text: "Session" }),
-                h("th", { scope: "col", title: "The share of Codex's own weekly limit", "aria-sort": "descending", text: "Of its week" }), h("th", { scope: "col", text: "Calls" }),
+                h("th", { scope: "col", "aria-sort": "descending", text: "Of its week" }), h("th", { scope: "col", text: "Calls" }),
                 CODEX_KINDS.map(([, label, meaning]) => h("th", { scope: "col", title: meaning, text: label })))),
               h("tbody", {}, rows.map((row) => h("tr", {},
                 h("th", { scope: "row", class: "name-col", title: codexTitle(row) },
@@ -884,7 +882,7 @@ function renderCodex(data) {
                 CODEX_KINDS.map(([kind]) => heatCell(tokens(row.tokens[kind]), row.tokens[kind], most[kind], false))))))),
           showAll("codex", codex.sessions.length, TOP_ROWS),
         ]
-      : h("p", { class: "note", text: "No Codex use in this period." }));
+      : h("p", { class: "note", text: "Choose a longer period to find Codex use" }));
 }
 
 function lede(data) {

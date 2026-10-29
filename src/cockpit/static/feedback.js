@@ -123,7 +123,7 @@
 
   const key = h("button", {
     id: "feedback-mode", class: "button icon-only", type: "button", "data-key": "F",
-    title: "Feedback on a part of the page", "aria-label": "Feedback on a part of the page",
+    title: "Feedback", "aria-label": "Feedback",
     onclick: () => (ui.picking ? stopPicking() : startPicking()),
   }, icon("feedback"), h("span", { class: "feedback-count", hidden: true }));
   // On a phone the header has no room for the key; the brand menu holds it instead (UI-20).
@@ -164,7 +164,7 @@
       el.hidden = count === 0;
       el.textContent = count || "";
     }
-    key.title = count > 0 ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${count}` : "Feedback on a part of the page";
+    key.title = count > 0 ? `Feedback\nYour notes waiting for a sweep to pick them up: ${count}` : "Feedback";
   }
   showCount();
   setInterval(() => { if (!document.hidden) showCount(); }, 60e3);
@@ -186,7 +186,7 @@
       icon("pick"),
       h("span", { text: ui.pick ? `${tap} it again for another guess` : `${tap} the part your feedback is about` }),
       h("button", {
-        class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
+        class: "button small ghost whole-page", type: "button",
         onclick: () => choosePick(document.body, document.body),
       }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
       h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
@@ -358,29 +358,29 @@
     });
     const whole = pick.el === document.body;
     const wider = h("button", {
-      class: "button ghost", type: "button", title: "Wider\nComment on the part around this one; last, the whole page.",
+      class: "button ghost", type: "button", title: "Wider",
       disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)),
     }, icon("wider"), h("span", { class: "label", text: "Wider" }));
     const narrower = h("button", {
-      class: "button ghost", type: "button", title: "Narrower\nComment on the part inside this one, back toward the one you picked.",
+      class: "button ghost", type: "button", title: "Narrower",
       disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)),
     }, icon("narrower"), h("span", { class: "label", text: "Narrower" }));
     box.replaceChildren(...[
       h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
         h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
       h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
-      preview(pick, whole),
+      preview(pick),
       area,
       h("div", { class: "actions" },
-        h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
+        h("button", { class: "button", type: "button", onclick: sendPick }, icon("send"), "Send"),
         whole ? narrowerPart(pick) && narrower : [wider, narrower],
-        h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
+        h("button", { class: "button ghost", type: "button", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),
-        h("button", { class: "button ghost close icon-only", type: "button", title: "Close; the draft stays", "aria-label": "Close; the draft stays", onclick: closePick }, icon("x"))),
+        h("button", { class: "button ghost close icon-only", type: "button", title: "Close", "aria-label": "Close", onclick: closePick }, icon("x"))),
       !whole && h("div", { class: "pick-writing" },
         h("span", { class: "meta", text: "Keep as an example of" }),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("good"),
-          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
+          title: "Good writing" },
         icon("writing-good"), "Good writing"),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("bad"),
           title: "Hard to understand\nKeep this as an example of writing to avoid; your words above say what made it hard." },
@@ -391,7 +391,7 @@
 
   // The picked part as the user sees it, scaled into the box where it fits (pick.js), with its words under a
   // copy too small to read; else its words.
-  function preview(pick, whole) {
+  function preview(pick) {
     const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
     if (copy) {
       // Set through the style object: the page's content policy drops style attributes.
@@ -400,8 +400,7 @@
       if (!copy.classList.contains("small") || !pick.quote) return frame;
       return h("div", { class: "pick-shown" }, frame, h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }));
     }
-    if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
-    return !whole && h("p", { class: "hint", text: "This part has no text." });
+    return pick.quote && h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
   }
 
   // F starts and stops picking, Escape stops it or closes the box. These run before the page's own keys,

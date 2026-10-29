@@ -217,12 +217,12 @@ function renderList(listed) {
   const words = listed.skills.reduce((sum, skill) => sum + skill.words, 0);
   fill("summary",
     h("span", { class: "count" }, h("span", { text: "Skills" }), h("b", { text: listed.skills.length })),
-    h("span", { class: "count", title: "All skills together" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
+    h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
   fill("banner");
   // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
-    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good or as hard to understand, and who wrote it" },
+    h("a", { class: "writing-link", href: "/writing" },
       icon("writing-good"), "Writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
@@ -259,7 +259,7 @@ const LONG_EXAMPLE = 700;
 function renderWriting() {
   const examples = ui.examples;
   fill("summary",
-    h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: "Skills" })),
+    h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: "Skills" })),
     h("span", { class: "count" }, h("span", { text: "Examples" }), h("b", { text: examples.length })));
   fill("banner");
   const good = examples.filter((example) => example.verdict === "good");
@@ -343,7 +343,7 @@ function writingCard(example) {
 // The first press asks for a second within a few seconds; the second removes the example for good.
 function removeButton(example) {
   if (ui.removing !== example.id) {
-    return iconButton("x", "Remove this example", () => {
+    return iconButton("x", "Remove example", () => {
       ui.removing = example.id;
       renderWriting();
       setTimeout(() => { if (ui.removing === example.id) { ui.removing = null; renderWriting(); } }, 4000);
@@ -471,16 +471,16 @@ function sendComment(block) {
 
 // Pieces
 
-// A block's Comment and Edit buttons. `noun` names the block in the Edit tooltip ("row", "part").
-function actions(block, noun) {
+// A block's Comment and Edit buttons.
+function actions(block) {
   const count = block.comments.length;
-  const commentWords = count ? `${plural(count, "comment")}; add one` : "Comment";
+  const commentWords = count ? "Comments" : "Comment";
   return h("div", { class: count ? "block-actions shown" : "block-actions" },
     h("button", {
       class: count ? "button small ghost comment-button" : "button small ghost icon-only", type: "button",
       title: commentWords, "aria-label": commentWords, onclick: () => openComment(block),
     }, icon("chat"), count > 0 && h("span", { class: "comment-count", text: count })),
-    iconButton("pencil", `Edit this ${noun}`, () => openEditor(block), null));
+    iconButton("pencil", "Edit", () => openEditor(block), null));
 }
 
 function openComment(block) {
@@ -547,8 +547,8 @@ function commentList(comments) {
     h("div", { class: "comment-meta" },
       h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }),
       comment.read_at
-        ? h("span", { class: "comment-state read", title: "Read by a sweep", "aria-label": "Read by a sweep" }, icon("check"))
-        : h("span", { class: "comment-state waiting", title: "Waiting: a sweep reads it within minutes", "aria-label": "Waiting for a sweep" })))));
+        ? h("span", { class: "comment-state read", title: "Read", "aria-label": "Read" }, icon("check"))
+        : h("span", { class: "comment-state waiting", title: "Unread", "aria-label": "Waiting for a sweep" })))));
 }
 
 function textBox(key, initial, rows, onSubmit) {
@@ -650,7 +650,7 @@ function requirementCard(block) {
     h("div", { class: "req-head" },
       h("a", { class: "req-id", href: `#${id}`, text: id, title: origin && origin !== "Agent" ? `Origin: ${origin}` : null }),
       editing ? rowEditor(block, true) : h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
-      actions(block, "row")),
+      actions(block)),
     !editing && h("div", { class: "req-meta" },
       choiceMenu("Strength", cell(block, "Strength"), saveTo("Strength")),
       choiceMenu("Status", status, saveTo("Status")),
@@ -672,7 +672,7 @@ function plainRow(block) {
         ? rowEditor(block, false)
         : h("div", { class: "req-text" }, block.cells_html.map((html, index) =>
           h("span", { class: "plain-cell", title: block.columns[index] || "", html }))),
-      actions(block, "row")),
+      actions(block)),
     commentList(block.comments),
     commentBox(block));
 }
@@ -694,10 +694,10 @@ function proseBlock(block) {
   const content = block.kind === "heading"
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
     : isFrontmatter(block)
-      ? h("p", { class: "skill-lead", title: "The skill's description, from its frontmatter: Claude Code reads it to decide when to load the skill", text: frontmatterDescription(block.text) })
+      ? h("p", { class: "skill-lead", text: frontmatterDescription(block.text) })
       : h("div", { class: "prose", html: block.html });
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
-    h("div", { class: "block-line" }, editing ? null : content, actions(block, block.kind === "heading" ? "heading" : "part")),
+    h("div", { class: "block-line" }, editing ? null : content, actions(block)),
     editing && proseEditor(block),
     commentList(block.comments),
     commentBox(block));
@@ -719,7 +719,7 @@ function renderSummary() {
   if (DOC.skill) {
     const words = ui.spec.text.split(/\s+/).filter(Boolean).length;
     fill("summary",
-      h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: DOC.skill })),
+      h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: DOC.skill })),
       h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
     return;
   }
@@ -913,7 +913,7 @@ function renderDoc() {
       nodes.push(proseBlock(block));
     }
   }
-  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: `No requirement is ${ui.filter}.` }));
+  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: "Choose another status to see requirements" }));
   fill("doc", nodes);
 }
 
@@ -945,7 +945,7 @@ function renderEditAll() {
     h("div", { class: "spec-box edit-all" },
       textBox(key, ui.spec.text, 30, () => submit(false)),
       h("div", { class: "edit-foot" },
-        ui.moved && h("button", { class: "button", type: "button", "data-save": true, title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
+        ui.moved && h("button", { class: "button", type: "button", "data-save": true, onclick: () => submit(true) }, "Save over newer changes"),
         cancelButton(),
         h("button", {
           class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,

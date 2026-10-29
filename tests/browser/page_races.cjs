@@ -293,7 +293,7 @@ let browser;
       await new Promise((resolve) => { release = resolve; });
       await route.continue();
     });
-    await page.locator('#doc button[aria-label^="Edit this"]').first().evaluate((button) => button.click());
+    await page.locator('#doc button[aria-label="Edit"]').first().evaluate((button) => button.click());
     const area = page.locator("#doc .spec-box textarea, #doc .row-edit textarea").first();
     await area.waitFor();
     await area.fill(`${await area.inputValue()} Added before Save.`);

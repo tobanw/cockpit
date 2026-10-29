@@ -82,7 +82,7 @@ async function main() {
       const clockButton = page.locator(".step-timer.running .time-edit");
       await clockButton.waitFor();
       const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
-      check(`${width}: the running chip has Pause and no +`, buttons === "Pause the timer", buttons);
+      check(`${width}: the running chip has Pause and no +`, buttons === "Pause timer", buttons);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
       const box = await page.locator("#timer .timer-chip").boundingBox();

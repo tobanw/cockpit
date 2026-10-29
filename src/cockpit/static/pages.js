@@ -122,8 +122,8 @@ function matching(term) {
 function renderCount() {
   const items = new Set(pages.map((page) => page.item_id)).size;
   document.getElementById("pages-count").textContent = pages.length
-    ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} on ${items} ${items === 1 ? "item" : "items"}, last changed first.`
-    : "No pages yet.";
+    ? `${pages.length} ${pages.length === 1 ? "page" : "pages"} on ${items} ${items === 1 ? "item" : "items"}`
+    : "Ask a session to share a page";
 }
 
 function row(page) {
@@ -181,7 +181,7 @@ function previewHead(page) {
   // without a link.
   const item = page.item_on_board ? h("a", { href: itemHref(page), text: page.item_title }) : h("span", { text: page.item_title });
   const back = !stepId && h("a", {
-    class: "button small ghost pages-back", href: "/pages", title: "Back to the list of pages", "data-head": "back",
+    class: "button small ghost pages-back", href: "/pages", "data-head": "back",
     onclick: (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -198,8 +198,7 @@ function previewHead(page) {
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
     h("div", { class: "pages-preview-buttons" },
       h("button", {
-        class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment",
-        title: commenting ? "Hide the comment column" : "Comment on words or parts of this page", onclick: toggleCommenting,
+        class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment", onclick: toggleCommenting,
       }, icon("chat"), commenting ? "Hide comments" : "Comment"),
       h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener", "data-head": "open" }, icon("arrow"), "Open the page")));
 }
@@ -390,11 +389,12 @@ function renderReply() {
   const count = here.length + elsewhere.length;
   const focused = document.activeElement && document.activeElement.id === "pages-reply-text";
   const pending = takes
-    ? (count ? h("p", { class: "pages-pending" }, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }),
-      " go with this answer", elsewhere.length ? ` (${elsewhere.length} on another page)` : "", ".")
-      : h("p", { class: "pages-pending quiet", text: "No page comments yet. Select words on the page, or pick a part, to comment." }))
+    ? count > 0 && h("p", { class: "pages-pending" }, h("b", { text: `${count} comment${count === 1 ? "" : "s"}` }),
+      " with this answer", elsewhere.length ? `, including ${elsewhere.length} on another page` : "")
     : h("p", { class: "pages-pending" + (here.length ? "" : " quiet"), text: here.length
-      ? `${here.length} unsent comment${here.length === 1 ? "" : "s"} on this page. ${toItem ? "Send sends" : "Its item has no session, so Add as new item makes a to-do of"} ${here.length === 1 ? "it" : "them"}${toItem ? " to the session working on the page's item" : ""}.`
+      ? toItem
+        ? `${here.length} comment${here.length === 1 ? "" : "s"} ready to send to this item's session`
+        : `${here.length} unsent comment${here.length === 1 ? "" : "s"} on this page. Its item has no session, so Add as new item makes a to-do of ${here.length === 1 ? "it" : "them"}.`
       : toItem ? "Comments you leave here go to the session working on this page's item with Send, or to a new item with Add as new item."
         : "Comments you leave here go to a new item with Add as new item." });
   const sending = takes ? send : sendToItem;

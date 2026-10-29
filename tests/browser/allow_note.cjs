@@ -89,7 +89,7 @@ function explained(id) {
       return page.locator(`#blocked .blocked-card[data-request="${id}"]`);
     };
     const card = await open(noted);
-    await card.getByRole("button", { name: "Add a note for the session" }).click();
+    await card.getByRole("button", { name: "Add note" }).click();
     const box = card.getByRole("textbox", { name: "Note for the session" });
     await box.waitFor();
     assert.equal(await box.evaluate((el) => el === document.activeElement), true, "the note box takes focus");

@@ -6,8 +6,8 @@
 //   as close to the queue as the queue's own groups sit to each other;
 // - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the
 //   queue, Ready next or Snoozed also has a row below, also when its step is a result to read;
-// - each group below the queue says what it holds, in a line under its heading, and Finished this week is the last
-//   group, with no Closed group beside it (VIEW-20);
+// - only the group whose name does not say what it holds (No one) has a line under its heading, and Finished this
+//   week is the last group, with no Closed group beside it (VIEW-20);
 // - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order
 //   put; a long line wraps instead of being cut off;
 // - the handed step shows under You handed these at the top of With agents, and its arrow key opens its item's row;
@@ -111,7 +111,7 @@ async function main() {
           repeated: rows.filter((id) => stepItems.has(id)),
           lastGroup: groups.at(-1).className,
           closed: document.querySelectorAll("details.group.closed").length,
-          uncaptioned: groups.filter((each) => !each.classList.contains("closed") && !each.querySelector(":scope > .group-caption")?.textContent).map((each) => each.className),
+          captioned: groups.filter((each) => each.querySelector(":scope > .group-caption")?.textContent).map((each) => each.className),
           first: groups[0] === group,
           head: [group.querySelector(".group-name").firstChild.textContent, group.querySelector(".group-count").textContent].join(" "),
           entries: [...group.querySelectorAll(":scope > .list > .row")].map((row) => ({
@@ -130,7 +130,7 @@ async function main() {
       check(`${width} px: there is no Waiting for you group`, seen.youGroup === 0, String(seen.youGroup));
       check(`${width} px: no item with a step in the queue, Ready next or Snoozed has a row below`, seen.repeated.length === 0, JSON.stringify(seen.repeated));
       check(`${width} px: Finished this week is the last group, and there is no Closed group`, /\bdone\b/.test(seen.lastGroup) && seen.closed === 0, JSON.stringify([seen.lastGroup, seen.closed]));
-      check(`${width} px: every group below the queue says what it holds`, seen.uncaptioned.length === 0, JSON.stringify(seen.uncaptioned));
+      check(`${width} px: only the No one group has a line under its heading`, seen.captioned.every((cls) => /\bnobody\b/.test(cls)), JSON.stringify(seen.captioned));
       check(`${width} px: Matters most is the first group below the queue`, seen.first, "another group first");
       check(`${width} px: it is headed Matters most 3`, seen.head === "Matters most 3", seen.head);
       const expected = picked.map((item, index) => ({ id: item.id, title: item.title, line: LINES[index] }));

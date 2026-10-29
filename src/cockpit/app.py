@@ -2007,7 +2007,7 @@ def create_app(
         doc = skill_doc(name)
         return spec.edit_all(doc, body.version, body.text, "user")
 
-    # Which controls the user presses and which hover texts they stop on (SPEC UI-46).
+    # Which controls the user presses and which hover texts they stop on (SPEC UI-45).
 
     @app.post("/api/control-uses", dependencies=[Depends(user_only)])
     def post_control_uses(body: ControlUsesIn, conn: Conn) -> dict[str, int]:

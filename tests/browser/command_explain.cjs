@@ -90,7 +90,7 @@ let browser;
       assert.equal(text.replace(/\s+/g, " "), RUN.replace(/\s+/g, " "));
       assert.equal(await block.locator("pre .sh-command").first().textContent(), "systemd-run");
       // Copy copies the command as the session put it.
-      await block.getByRole("button", { name: "Copy the command" }).click();
+      await block.getByRole("button", { name: "Copy command" }).click();
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), RUN);
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       assert.equal(fits, true, `${width}: the page is wider than the window`);

@@ -92,7 +92,7 @@ async function main() {
       // motion.js moves a title into data-tip, which the page's own tooltip shows.
       const tip = async (button) => (await button.getAttribute("data-tip")) || (await button.getAttribute("title")) || "";
       check(`${at}: their tooltips say what a press keeps`,
-        (await tip(good)).includes("good writing") && (await tip(bad)).includes("writing to avoid"), `${await tip(good)} / ${await tip(bad)}`);
+        (await tip(good)) === "Good writing" && (await tip(bad)).includes("writing to avoid"), `${await tip(good)} / ${await tip(bad)}`);
       // Good writing is drawn in the theme's green, Hard to understand in its red. The icons and the theme's colours
       // are read in one pass, retried, since a redraw of the card replaces its icons.
       const paints = () => page.evaluate((id) => {

@@ -104,7 +104,7 @@ function drawTeam() {
   team.save.addEventListener("click", saveTeam);
   document.getElementById("team").replaceChildren(
     h("h2", { id: "team-title", text: "Your team" }),
-    h("p", { class: "note", text: "The briefing follows the people you work with most closely: name each with what they do. Leave it empty for no briefing." }),
+    h("p", { class: "note", text: "One person per line, with their role; leave empty to stop briefings" }),
     team.field,
     h("div", { class: "briefing-team-actions" }, team.save, team.said),
   );
@@ -167,8 +167,8 @@ async function load() {
     const hour = `${String(listing.hour).padStart(2, "0")}:00`;
     article.replaceChildren(h("h1", { text: "Morning briefing" }), status || h("p", { class: "note",
       text: listing.team
-        ? `No briefing yet. Cockpit asks for the first one at ${hour} in the setup's timezone.`
-        : `No briefing: name your team below, and Cockpit asks for one each morning at ${hour} in the setup's timezone.` }));
+        ? `Your first briefing is due at ${hour} your time`
+        : "Name your team below to start daily briefings" }));
     renderDays(listing, null);
     shownListing = key;
     return;
@@ -180,7 +180,7 @@ async function load() {
     ...[status].filter(Boolean),
     h("header", { class: "briefing-head" },
       h("h1", { text: `Briefing for ${dayWords(shown.day, "long")}` }),
-      h("p", { class: "note", text: `What happened from ${at(shown.since)} to ${at(shown.until)}, your time; ${written}.` })),
+      h("p", { class: "note", text: `${at(shown.since)}–${at(shown.until)}, local time · ${written}` })),
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);

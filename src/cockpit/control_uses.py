@@ -1,4 +1,4 @@
-"""Which controls the user presses and which hover texts they stop on (SPEC UI-46).
+"""Which controls the user presses and which hover texts they stop on (SPEC UI-45).
 
 The page's uses.js names each control by where it sits and what it says, and sends counts in batches. A
 control the page showed on a day counts as seen once that day, so the report can name the controls that

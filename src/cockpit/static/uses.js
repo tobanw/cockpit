@@ -1,6 +1,6 @@
 "use strict";
 
-// Which controls the user presses, and which hover texts they stop on (SPEC UI-46), so a control used rarely
+// Which controls the user presses, and which hover texts they stop on (SPEC UI-45), so a control used rarely
 // can move out of the way and one never used can go. A control is named by the part of the page it sits in and
 // what it says: `work/row chip "To-do"`. Words that differ per item (an answer, a title) are left out of the
 // name, so every step's answer button counts as one control; the last words seen go along as its sample.

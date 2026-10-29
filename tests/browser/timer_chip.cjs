@@ -92,7 +92,7 @@ async function main() {
       const runningText = (await chip.textContent()).trim();
       check(`${width}: the running chip shows no time`, !/\d/.test(runningText), runningText);
       const buttons = await chip.locator("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
-      check(`${width}: the running chip holds only Pause`, buttons === "Pause the timer", buttons);
+      check(`${width}: the running chip holds only Pause`, buttons === "Pause timer", buttons);
       const tip = await chip.getAttribute("data-tip");
       check(`${width}: the running chip names the item in its tooltip`, (tip || "").startsWith("Timing Timer chip test"), tip);
       check(`${width}: the step's clock shows the time`, CLOCK.test(card) && card.startsWith("20:"), card);

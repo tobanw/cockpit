@@ -90,7 +90,6 @@
 .spend-more > summary::-webkit-details-marker { display: none; }
 .spend-more > summary::before { content: "▸"; color: var(--text-3); transition: transform .15s; }
 .spend-more[open] > summary::before { transform: rotate(90deg); }
-.spend-more-hint { color: var(--text-3); font-weight: 400; }
 .spend-more > section { margin-top: 20px; }
 .spend-more > section:first-of-type { margin-top: 8px; }
 /* Opened by a card's "All in the table" button: open at once, so the page can scroll to the table. */

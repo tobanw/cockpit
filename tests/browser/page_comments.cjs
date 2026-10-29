@@ -155,7 +155,7 @@ async function main() {
       const order = await page.locator(".pc-card.own .pc-on").allTextContents();
       check(`${at}: the column follows the page's order`, order[0] === "“doubled in March”" && order[1].startsWith("Part:"), JSON.stringify(order));
       const pending = await page.locator(".pages-pending").textContent();
-      check(`${at}: the reply box counts the comments`, pending.startsWith("2 page comments go with this answer"), pending);
+      check(`${at}: the reply box counts the comments`, pending.startsWith("2 comments with this answer"), pending);
       await shot("2-two-comments");
 
       // The step card lists them above its reply box.

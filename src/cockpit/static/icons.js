@@ -163,7 +163,7 @@
     if (project !== "cockpit") return null;
     const tag = document.createElement("span");
     tag.className = "chip cockpit";
-    tag.title = "Cockpit: about Cockpit itself, not your work";
+    tag.title = "Cockpit";
     const mark = document.createElement("span");
     mark.className = "cockpit-mark";
     mark.setAttribute("aria-hidden", "true");

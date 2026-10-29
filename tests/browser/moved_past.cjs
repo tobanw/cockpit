@@ -100,7 +100,7 @@ function explained(id, movedOn) {
     const card = page.locator(`#blocked .blocked-card[data-request="${past}"]`);
     await card.waitFor();
     const note = card.locator(".explain-note").first();
-    assert.equal((await note.textContent()).trim(), `The session got past this without you: ${MOVED_ON}`);
+    assert.equal((await note.textContent()).trim(), `Already handled: ${MOVED_ON}`);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the page is wider than the window`);
     await page.locator("#blocked").screenshot({ path: path.join(work, `opened-${width}.png`) });

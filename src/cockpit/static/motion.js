@@ -168,7 +168,7 @@
     return below;
   }
 
-  // uses.js counts the hover texts the user stops on (SPEC UI-46).
+  // uses.js counts the hover texts the user stops on (SPEC UI-45).
   function tipEvent(el, open) {
     document.dispatchEvent(new CustomEvent("cockpit:tip", { detail: { el, open } }));
   }

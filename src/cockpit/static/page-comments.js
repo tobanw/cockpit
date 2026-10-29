@@ -212,7 +212,7 @@ window.PageComments = (() => {
       },
       h("p", { class: "pc-on", text: onWords(comment.anchor) }),
       h("p", { class: "pc-text", text: comment.text }),
-      own ? h("button", { class: "button small ghost pc-delete", type: "button", title: "Delete this comment", "aria-label": "Delete this comment", onclick: () => remove(comment) }, Icons.icon("x"))
+      own ? h("button", { class: "button small ghost pc-delete", type: "button", title: "Delete comment", "aria-label": "Delete comment", onclick: () => remove(comment) }, Icons.icon("x"))
         : said && h("p", { class: "pc-status" }, said));
     }
 
@@ -246,8 +246,7 @@ window.PageComments = (() => {
       ];
       const lost = comments.filter((comment) => mine(comment) && found.looked.has(comment.id) && !found.ids.includes(comment.id));
       const pick = h("button", {
-        class: `button small${picking ? " on" : ""}`, type: "button", "aria-pressed": String(picking),
-        title: "Pick a part: then click a chart, an image or a table row on the page to comment on it (P)", onclick: () => setPicking(!picking),
+        class: `button small${picking ? " on" : ""}`, type: "button", "aria-pressed": String(picking), onclick: () => setPicking(!picking),
       }, Icons.icon("pick"), picking ? "Click a part…" : "Pick a part", h("kbd", { class: "pc-key", text: "P" }));
       const empty = !placed.length && !lost.length && !draft;
       // A redraw while the user types in the comment box (the minute's poll) keeps them typing where they were.
@@ -256,7 +255,7 @@ window.PageComments = (() => {
         ? { start: typing.selectionStart, end: typing.selectionEnd, direction: typing.selectionDirection, scroll: typing.scrollTop } : null;
       column.replaceChildren(...[
         h("header", { class: "pc-head" }, h("h2", { text: "Comments" }), pick),
-        empty && h("p", { class: "pc-hint", text: "Select words on the page and press Comment, or pick a part, to comment on it." }),
+        empty && h("p", { class: "pc-hint", text: "Select words or pick a part to comment" }),
         draft && draftCard(),
         lost.length > 0 && h("section", { class: "pc-lost" },
           h("h3", { text: "Their words are no longer on the page" }),

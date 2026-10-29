@@ -94,12 +94,12 @@ async function main() {
       check(`${width} px: a press beside the panel closes it`, await dialog.isHidden(), "still open");
 
       await page.locator("#add").click();
-      await page.locator("#add-box .add-foot button[aria-label^='Attach a part']").click();
+      await page.locator("#add-box .add-foot button[aria-label^='Attach part']").click();
       check(`${width} px: Attach steps the dialog aside`, await dialog.isHidden(), "still open");
       await page.locator(".layout > .primary section:not(:empty)").first().click({ position: { x: 20, y: 10 } });
       await page.locator("#add-box .add-part").waitFor();
       check(`${width} px: the picked part comes back attached`, await area.isVisible(), "no text box");
-      await page.locator("#add-box .add-part button[aria-label^='Take the part off']").click();
+      await page.locator("#add-box .add-part button[aria-label^='Remove attachment']").click();
 
       // On a phone the feedback key sits in the menu; the mode is the same.
       await page.evaluate(() => startPicking("feedback"));

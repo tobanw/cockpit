@@ -445,7 +445,7 @@
   });
   input.addEventListener("input", () => { query = input.value; paint(); loadClosed(); });
   // Include closed (VIEW-21): the page's filter keeps the same choice, in this browser.
-  const closedLabel = el("label", { class: "command-closed", title: "Also search the work closed earlier: done, or closed as not needed" });
+  const closedLabel = el("label", { class: "command-closed" });
   const closedSwitch = el("input", { type: "checkbox" });
   closedLabel.append(closedSwitch, document.createTextNode("Include closed"));
   closedSwitch.addEventListener("change", () => {
@@ -489,7 +489,7 @@
     hint.append(option);
   }
   document.body.append(dialog, hint);
-  const trigger = el("button", { class: "command-trigger button ghost", type: "button", title: `Search commands (${modifier}K)`,
+  const trigger = el("button", { class: "command-trigger button ghost", type: "button",
     "aria-label": "Search commands", "aria-keyshortcuts": mac ? "Meta+k" : "Control+k" });
   trigger.append(el("span", {}, "Search"), keycap(`${modifier}K`));
   trigger.addEventListener("click", open);

@@ -65,11 +65,11 @@
   // group of its own. `word` tags an entry with its stage on the plates of the people and the bots.
   const STAGES = [
     { id: "research", label: "Research and questions", mark: "Research", word: "research", hint: "No PR: a question, an analysis or a plan" },
-    { id: "building", label: "Building", mark: "Build", word: "building", hint: "Code in progress, its PR not yet in review" },
-    { id: "review", label: "In review", mark: "Review", word: "in review", hint: "The PR is open: reviewers read it, or an agent answers them" },
-    { id: "dev", label: "On dev", mark: "Dev", word: "on dev", hint: "Merged and on dev" },
-    { id: "staging", label: "On staging", mark: "Staging", word: "on staging", hint: "On staging, waiting for the prod release" },
-    { id: "prod", label: "In prod", mark: "Prod", word: "in prod", hint: "Shipped; something on it is still open" },
+    { id: "building", label: "Building", mark: "Build", word: "building" },
+    { id: "review", label: "In review", mark: "Review", word: "in review" },
+    { id: "dev", label: "On dev", mark: "Dev", word: "on dev" },
+    { id: "staging", label: "On staging", mark: "Staging", word: "on staging" },
+    { id: "prod", label: "In prod", mark: "Prod", word: "in prod" },
     { id: "done", label: "Done", mark: "Done", word: "done", hint: "Finished; something on it is still open" },
     { id: "cockpit", label: "Cockpit", mark: "Cockpit", word: "Cockpit", hint: "Changes to Cockpit itself, live as soon as they are built" },
   ];
@@ -278,13 +278,13 @@
   const dimWords = (ball) => (ball === "you" ? "ready next" : "idle");
 
   // The plate's detail line: how many of the user's items have a step in the queue, how many of the
-  // agents' items have their agent working and how many are idle (both always), or that no one holds
-  // the items; the other groups need none. A stage's plate says what the stage holds.
+  // agents' items have their agent working and how many are idle (both always); the other groups need none.
+  // Some stages' plates say what the stage holds.
   function groupDetail(group) {
     if (group.stage) return group.stage.hint;
     const dim = group.entries.filter((entry) => !entry.lit).length;
     const lit = group.entries.length - dim;
-    if (group.ball === "nobody") return "No one holds these";
+    if (group.ball === "nobody") return "";
     if (group.ball === "agents") {
       const stalled = group.entries.filter((entry) => entry.stalledAt).length;
       return `${lit} working · ${dim} idle${stalled ? ` · ${stalled} stalled` : ""}`;
@@ -516,7 +516,6 @@
     drawnPrint = print;
     const total = entries.length;
     const sum = el("span", "lights-sum", total ? `${total} open` : "Nothing open");
-    sum.title = `${total} open items, one light each`;
     const stageSum = el("span", "lights-sum", "by stage");
     stageSum.title = "The same items by where the work stands, each light in the colour of who has the next move";
     const strips = [drawStrip(holders, "ball", entries, sum)];
