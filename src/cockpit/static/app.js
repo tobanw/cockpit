@@ -5431,13 +5431,13 @@ function mergedNote(state) {
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
-// Line 1: the priority, the item's short title, the ask, and marks; line 2 (closed rows only): the sweeper's reasons. The side holds the check and the age.
+// Line 1: the priority, the item's short title, the ask, and marks. The side holds the size, the check and the age. A
+// closed row leaves the project, the image count and the sweeper's reasons to the open step (item 350).
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
   const open = ui.expanded.has(key);
   const full = stepItem(step, state);
-  const images = full ? shownImages(full).length : 0;
   // The item's short title leads, so the ask can be the bare question (SPEC SESSION-3); an open row shows it above the step.
   const lead = !open && h("span", { class: "row-item", title: step.item.title, text: step.item.title });
   const title = opens(h("span", { class: "row-title", title: plainText(step.ask_html), html: step.ask_html }), key);
@@ -5445,17 +5445,12 @@ function queueRow(step, state, group) {
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
-  const line2 = open ? [] : step.left ? [cockpitChip(step.item.project)].filter(Boolean) : [
-    PHONE.matches && tag,
-    cockpitChip(step.item.project),
-    reasonChips(step),
-  ].flat().filter(Boolean);
+  const line2 = !open && !step.left && PHONE.matches && tag ? [tag] : [];
   return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-drop-item": full && full.todo ? full.id : null },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
       h("div", { class: "row-main" },
-        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), earlyMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false),
-          images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
+        h("div", { class: "row-line1" }, newDot(step), lead, !open && stepOf(step, state), title, quickMark(step), earlyMark(step), group === "queue" && reorderButton(step, state, false), !open && !step.left && draftMark(step, false), updatedMark(step, false)),
         line2.length > 0 && h("div", { class: "row-line2" }, line2), step.left && leftNote(step)),
       h("div", { class: "row-side" },
         group === "ready" && !step.left && takeButton(step),
@@ -6885,7 +6880,9 @@ function itemRow(item, state, sessions, line) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  const tags = [cockpitChip(item.project), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  // A closed row keeps whom the item waits on and the user's own marks (goal, what it blocks); the project, To-do
+  // and stage show once it opens (item 350).
+  const tags = [open && cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
@@ -6900,11 +6897,9 @@ function itemRow(item, state, sessions, line) {
   // A done item still waiting on someone shows in their group, and still says who closed it and why (VIEW-4).
   const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
   const note = !ended && !open && sub && sub !== item.title && sub;
-  const images = shownImages(item).length;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
-      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key),
-        images > 0 && h("span", { class: "img-count", title: plural(images, "image", "images") }, icon("image"), images)),
+      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key)),
       (tags.length > 0 || note || ended) && h("div", { class: "row-line2" },
         shownTags,
         ended && endedLine(ended),
@@ -6912,7 +6907,7 @@ function itemRow(item, state, sessions, line) {
     h("div", { class: "row-side" },
       timeChip(item),
       item.open_steps > 0 && h("span", { class: "count-chip", title: `${plural(item.open_steps, "step", "steps")} waiting for you`, text: item.open_steps }),
-      h("span", { class: "stage-slot" }, itemStageChip(item, sessions)),
+      open && h("span", { class: "stage-slot" }, itemStageChip(item, sessions)),
       h("span", { class: "dots" }, linked.slice(0, 3).map(([sessionId, session]) =>
         stateDot(session ? sessionState(session) : "stopped", session ? `${sessionLabel(session, "")}: ${sessionState(session)}` : "Not running"))),
       h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) })));
