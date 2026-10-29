@@ -420,12 +420,12 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   // The answer goes to the working fake session, so it waits for the turn to end (MSG-3); the next poll
-  // shows it waiting with Send now.
-  await control("Send now (You handed these)", async () => {
+  // shows it waiting with Interrupt and send.
+  await control("Interrupt and send (You handed these)", async () => {
     await openGroup("With agents");
-    const waiting = `#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Send now"]`;
+    const waiting = `#work .with-agents li[data-step="${steps.answer}"] button.interrupt`;
     await page.locator(waiting).first().waitFor({ timeout: 12e3 });
-    await press("Send now (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
+    await press("Interrupt and send (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
   });
   await settle();
   await control("Take back (You handed these)", async () => {

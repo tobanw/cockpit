@@ -39,9 +39,14 @@ function messageDelivery(message) {
   if (message.state === "queued" && message.waits_since) return "waiting";
   return message.behind_dialog ? "held" : message.state;
 }
-const SEND_NOW_TIP = "Send now: Cockpit stops the session at once and resumes it with your message; work under way in its turn stops";
+// Interrupt and send on a message that waits (MSG-3): its label says that it stops the session's turn, so it needs
+// no hover (item 350).
+function interruptButton(message) {
+  return h("button", { class: "button small ghost interrupt", type: "button", onclick: () => sendNow(message) },
+    icon("send"), h("span", { class: "label", text: "Interrupt and send" }));
+}
 // A waiting message says since when; from LONG_WAIT_MINUTES it also says how long. Cockpit sends it itself
-// after 15 minutes (MSG-7), so only a wait past LATE_WAIT_MINUTES is red: then Send now is the user's to press.
+// after 15 minutes (MSG-7), so only a wait past LATE_WAIT_MINUTES is red: then Interrupt and send is the user's to press.
 // A late wait's sentence leads with a red mark, the alert and how long, and the sentence itself stays quiet.
 const LONG_WAIT_MINUTES = 10;
 const LATE_WAIT_MINUTES = 20;
@@ -55,7 +60,7 @@ function waitWords(message) {
 
 function lateMark(wait) {
   if (!wait || !wait.late) return null;
-  return h("span", { class: "late-mark", title: `Waiting ${wait.span}\nPast the 15 minutes after which Cockpit sends it itself; Send now sends it` },
+  return h("span", { class: "late-mark", title: `Waiting ${wait.span}\nPast the 15 minutes after which Cockpit sends it itself; Interrupt and send sends it` },
     icon("alert"), wait.span);
 }
 
@@ -3201,7 +3206,7 @@ function deliveryMark(delivery, detail) {
 
 // One line under a box the user sent from: how the message is doing, to whom and when, and its first words.
 // A message that did not arrive also says why, on its own line (feedback 245).
-// `action`: Retry for a message that did not arrive, Send now for one that waits, or null.
+// `action`: Retry for a message that did not arrive, Interrupt and send for one that waits, or null.
 // The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
 const RECEIPT_WORDS = {
   sending: (to) => `Sending to ${to}`,
@@ -3251,7 +3256,7 @@ function receipt(mark, state) {
   const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
   const action = !message ? null
     : delivery === "failed" ? iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) })
-    : delivery === "waiting" ? iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })
+    : delivery === "waiting" ? interruptButton(message)
     : null;
   return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
 }
@@ -5607,7 +5612,7 @@ function handedList(state) {
       h("span", { class: `row-sub${trouble ? " fail-text" : ""}`, title: ran ? outputTail(ran) : null, text: sub }),
       h("span", { class: "row-age", "data-time": handoff.created_at, text: ago(handoff.created_at) }),
       message && iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
-      (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
+      (waiting || kept) && interruptButton(handoff),
       items.has(step.item_id) && iconButton("arrow", "Open task",
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
       iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
@@ -8255,7 +8260,7 @@ function retryMessage(message) {
   }, null);
 }
 
-// Send now on a message that waits for its session's turn (MSG-3): the session stops at once and
+// Interrupt and send on a message that waits for its session's turn (MSG-3): the session stops at once and
 // resumes with it. It shows as sending at once; if the server refuses, it shows as waiting again.
 function sendNow(message) {
   return run(`send-now:${message.id}`, async () => {
@@ -8336,11 +8341,11 @@ function messageRow(message, sessions, named) {
       iconButton("x", "Clear it: the work was done another way or is no longer needed", { class: "button small ghost", onclick: () => dismissMessage(message) })),
     wait && h("div", { class: "msg-wait" },
       h("span", { class: "msg-wait-text" }, lateMark(wait), `Waits ${wait.since} for the session's turn to end`),
-      iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(message) })));
+      interruptButton(message)));
 }
 
 // The messages a row of the list shows: the user's own, and from anyone the failed ones, which need their Retry and
-// Clear (or Restore, once cleared), and the waiting ones, which need their Send now.
+// Clear (or Restore, once cleared), and the waiting ones, which need their Interrupt and send.
 function shownMessage(message) {
   return message.author === "user" || message.state === "failed" || needsUser(message) || ui.retried.has(message.id);
 }
