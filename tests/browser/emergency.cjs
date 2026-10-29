@@ -136,7 +136,7 @@ async function main() {
     check("the list at the left shows the emergency session", await row.isVisible(), "no row");
     // The row shows only its name, as every row in the list does (feedback 355); its account is in its title.
     const rowText = await row.innerText().catch(() => "");
-    const rowTitle = (await row.getAttribute("title").catch(() => "")) || "";
+    const rowTitle = (await row.getAttribute("data-tip").catch(() => "")) || "";
     check("its row shows the last message, and its title names its account",
       rowText.includes("The Cockpit page shows nothing") && rowTitle.includes("Work account"), `${rowText} | ${rowTitle}`);
     const rowGround = await row.evaluate((node) => getComputedStyle(node).backgroundColor);
