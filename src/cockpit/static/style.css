@@ -3235,6 +3235,32 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   .hist-fold > .hist-list { margin-left: -72px; }
 }
 
+/* An item's side chat (MSG-11): the user's questions to read-only copies of its session, set apart in the
+   margin's colour as an aside to the work, right above the box the user asks from. "You" wears the user's
+   amber, as in the history; the copy's answer reads as prose. */
+.side-chat { max-width: var(--measure); margin: 16px 0 0; padding: 8px 12px 10px; background: var(--margin); box-shadow: inset 3px 0 0 var(--margin-line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
+.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0 0 4px; color: var(--text-2); font-weight: 500; cursor: help; }
+.side-note { color: var(--text-3); font-weight: 400; }
+.side-list { margin: 0; padding: 0; list-style: none; }
+.side-entry { padding: 6px 0; }
+.side-entry + .side-entry { border-top: 1px solid var(--margin-line); }
+.side-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.side-who { color: var(--accent-text); font-weight: 600; }
+.side-text { flex: 1 1 16em; min-width: 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; white-space: pre-line; overflow-wrap: anywhere; }
+.side-when { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side-send, .side-sent { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
+.side-sent { color: var(--text-3); }
+.side-unsent { flex-shrink: 0; }
+.side-sent svg, .side-send svg { width: 12px; height: 12px; }
+.side-a { margin: 4px 0 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; }
+.side-a.asking { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); }
+.side-a.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
+.side-a.failed { font-size: var(--fs-meta); }
+.side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
+.side-chat + .composer { margin-top: 8px; }
+/* Ask while it works, left of Send in an item's box while its session works. */
+.side-ask { display: inline-flex; align-items: center; gap: 4px; }
+.side-ask svg { width: 14px; height: 14px; }
 /* Send, keep step (CONTROL-22), left of Send in a step's reply box. */
 .send-keep { display: inline-flex; align-items: center; gap: 4px; }
 .send-keep svg { width: 14px; height: 14px; }

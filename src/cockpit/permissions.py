@@ -464,7 +464,7 @@ FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__ma
 # CODEX-88).
 SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
-# sign-in secrets among them, and Codex's.
+# sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
 SECRET_PLACES = (
     ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
     *SECRET_NAMES,

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import cli, codex_agent, config, db, explain, permissions, sessions
+from cockpit import cli, codex_agent, config, db, explain, permissions, sessions, sidechat
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -193,6 +193,7 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("//registry.npmjs.org/:_authToken=npm_0123456789")
         assert permissions.showable(home / name, home) is None, name
+        assert f"**/{Path(name).name}" in sidechat.SECRET_FILES
     (home / "dev/app/npmrc.md").write_text("notes")
     assert permissions.showable(home / "dev/app/npmrc.md", home) == home / "dev/app/npmrc.md"
     # From the fifth fix review: a link loop among the credential places keeps the file closed, and raises nothing.
