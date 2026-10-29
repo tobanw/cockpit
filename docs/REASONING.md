@@ -210,6 +210,14 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 - soft [my choice]: At most 10 pages per item and 10 MB per page, enough for a report with inline images, small enough that the SQLite file stays small.
 - firm [my choice]: The attribution hook refuses Artifact publishes instead of a deny rule in settings. A refusal from the hook carries a reason the session reads, naming `cockpit page add`, so the session switches at once; a deny rule only says the tool is denied. Reading, listing and opening an existing artifact stay allowed, since old links still hold work.
 
+## Emergency session
+
+- firm: An emergency session, one option in the menu at the top left, minimal, available and very unlikely to break, with the account picked by hand (SESSION-21), asked on 2026-10-29 at 07:30:23 (item 351).
+- firm [my choice]: The page shares nothing with the main page but the server: its own HTML, CSS and script, no database, no session list. Those are what a bad change to the main page breaks, so the page keeps working while they are broken.
+- firm [my choice]: Each message is a `claude -p` turn that resumes the session, rather than a long-lived session Cockpit delivers to. Nothing then waits on Cockpit's delivery, tmux or archive, the session is never idle-stopped (each message starts it), and the account can change from one message to the next because both accounts share the transcripts.
+- firm [my choice]: The page cannot show a permission card, so its turns refuse calls that would ask (`COCKPIT_EMERGENCY` makes the hook step aside) and show the refusal, instead of a turn that waits for a card on a page that may be broken. Auto mode still lets through what it lets through elsewhere.
+- soft [my choice]: The page runs inside the Cockpit server. A server that does not start takes it down too; a second, separate service would cover that, and is left for when the server itself proves the weak point.
+
 ## Permissions
 
 - firm: the user approves blocked tool calls and adds permissions from Cockpit (PERM-1, PERM-2), asked at 12:43:44 together with API-2.

@@ -783,10 +783,13 @@ def permission_ask(payload: Any, agent: str) -> str | None:
     the newest call with the same tool and input, leaving out the ones that already
     had a result when the hook started, which are older calls.
     """
+    # The emergency page cannot show a dialog's card, so its turns leave every dialog to Claude Code (emergency.py).
+    if os.environ.get("COCKPIT_EMERGENCY"):
+        return None
     body = _hook_report("asked", payload, "")
     if body is None:
         return None
-    transcript = Path(payload.get("transcript_path") or "/nonexistent")
+    transcript =Path(payload.get("transcript_path") or "/nonexistent")
     tool = (payload["tool_name"], payload["tool_input"])
     older = set()
     if transcript.is_file():

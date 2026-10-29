@@ -1,6 +1,7 @@
 // Good writing and Hard to understand are two icons on a step card, one press each (SPEC FEEDBACK-8, feedback on step 766).
 // Checks, at 320, 390 and 1280 px in the light and the dark theme:
 // - Next up's card shows both icons in its row of keys, visible and not clipped, with their words as tooltips;
+// - Good writing is drawn in green and Hard to understand in red;
 // - the More menu no longer lists them;
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
 // - a press on each keeps the step as an example with that verdict, and the toast names it;
@@ -78,7 +79,7 @@ async function main() {
       page.setDefaultTimeout(60e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
@@ -92,6 +93,29 @@ async function main() {
       const tip = async (button) => (await button.getAttribute("data-tip")) || (await button.getAttribute("title")) || "";
       check(`${at}: their tooltips say what a press keeps`,
         (await tip(good)).includes("good writing") && (await tip(bad)).includes("writing to avoid"), `${await tip(good)} / ${await tip(bad)}`);
+      // Good writing is drawn in the theme's green, Hard to understand in its red. The icons and the theme's colours
+      // are read in one pass, retried, since a redraw of the card replaces its icons.
+      const paints = () => page.evaluate((id) => {
+        const card = document.querySelector(`#next [data-step="${id}"]`);
+        const drawn = (label) => card && card.querySelector(`.step-keys button[aria-label="${label}"] svg`);
+        const theme = (name) => {
+          const probe = document.createElement("span");
+          probe.style.color = `var(${name})`;
+          document.body.append(probe);
+          const colour = getComputedStyle(probe).color;
+          probe.remove();
+          return colour;
+        };
+        const [good, bad] = [drawn("Good writing"), drawn("Hard to understand")];
+        return { good: good && getComputedStyle(good).color, bad: bad && getComputedStyle(bad).color, ok: theme("--ok"), fail: theme("--fail") };
+      }, stepId);
+      let painted = await paints();
+      for (let tries = 0; tries < 30 && !(painted.good === painted.ok && painted.bad === painted.fail); tries++) {
+        await sleep(500);
+        painted = await paints();
+      }
+      check(`${at}: Good writing is green and Hard to understand red`,
+        painted.good === painted.ok && painted.bad === painted.fail, JSON.stringify(painted));
 
       const more = card.locator("details.more").first();
       await more.locator("summary").click();
@@ -122,7 +146,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(60e3);
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${longStep}"]`).first();
       await card.locator(".writing-keys").waitFor({ timeout: 60e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-long-${width}.png`), timeout: 60e3 });

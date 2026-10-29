@@ -36,6 +36,7 @@ from cockpit import (
     config,
     db,
     delivery,
+    emergency,
     gcloud,
     history,
     logins,
@@ -695,6 +696,11 @@ class TeamIn(Body):
     team: str
 
 
+class EmergencyIn(Body):
+    text: Annotated[str, StringConstraints(min_length=1, max_length=100_000)]
+    account: str
+
+
 class PageIn(Body):
     title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     # A whole HTML document; store.PAGE_MAX_BYTES bounds it.
@@ -996,9 +1002,20 @@ def create_app(
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
+    # The Cockpit page with the list of items at its left (SPEC VIEW-26). The page from before it stays at /classic
+    # while the list grows to hold what only that page has, such as the list of sessions.
     @app.get("/")
     def index() -> HTMLResponse:
+        return cockpit_page("sidebar")
+
+    @app.get("/classic")
+    def classic_page() -> HTMLResponse:
         return cockpit_page("classic")
+
+    # Where the sidebar page was tried; old links keep working.
+    @app.get("/next")
+    def next_page() -> RedirectResponse:
+        return RedirectResponse("/", status_code=308)
 
     # The spec, the list of skills, each skill and the writing examples share one page; its script reads
     # which from the path.
@@ -1021,11 +1038,38 @@ def create_app(
     def pages_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
 
-    # The Cockpit page with the list of items at its left (SPEC VIEW-26), while the user tries it: the same page and
-    # script as "/", with the sidebar in place of the status lights, the queue and the list of work.
-    @app.get("/next")
-    def next_page() -> HTMLResponse:
-        return cockpit_page("sidebar")
+    # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
+    # while the rest of the page is broken.
+    @app.get("/emergency")
+    def emergency_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "emergency.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/emergency", dependencies=[Depends(user_only)])
+    def emergency_view() -> dict[str, Any]:
+        return emergency.view()
+
+    @app.post("/api/emergency/send", dependencies=[Depends(user_only)])
+    def emergency_send(body: EmergencyIn) -> Response:
+        try:
+            emergency.send(body.text, body.account, settings.checkouts_dir)
+        except LookupError as exc:
+            return _error(400, str(exc))
+        except emergency.Busy as exc:
+            return _error(409, str(exc))
+        return JSONResponse(emergency.view())
+
+    @app.post("/api/emergency/stop", dependencies=[Depends(user_only)])
+    def emergency_stop() -> dict[str, Any]:
+        emergency.stop()
+        return emergency.view()
+
+    @app.post("/api/emergency/start-over", dependencies=[Depends(user_only)])
+    def emergency_start_over() -> Response:
+        try:
+            emergency.start_over()
+        except emergency.Busy as exc:
+            return _error(409, str(exc))
+        return JSONResponse(emergency.view())
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1124,7 +1168,7 @@ def create_app(
     def item_history(item_id: int, conn: Conn) -> dict[str, Any]:
         store.get_item(conn, item_id)
         working = {session.session_id for session in session_cache.get() if session.working_now}
-        return history.item_history(conn, item_id, datetime.now(UTC), working)
+        return history.item_history(conn, item_id, datetime.now(UTC), working, True)
 
     # The user's Add: a to-do that becomes an item for the sweeper to pick up.
     @app.post("/api/items/add", dependencies=[Depends(user_only)])
@@ -1657,7 +1701,7 @@ def create_app(
         return message
 
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
-    # A session's conversation as the preview's session view shows it (/next).
+    # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
     def read_session_log(session_id: SessionId) -> dict[str, Any]:
         log = session_log(session_id)

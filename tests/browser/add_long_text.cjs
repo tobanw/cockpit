@@ -46,7 +46,7 @@ async function main() {
       page.setDefaultTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
       await page.locator("#add").click();
       const title = `Read this pasted log ${width}`;

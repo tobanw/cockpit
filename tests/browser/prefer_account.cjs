@@ -75,7 +75,7 @@ async function main() {
       check(`${width} px: nothing wider than the window`,
         await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, "overflow");
       if (width === 1280) {
-        await page.goto(`${info.origin}/`);
+        await page.goto(`${info.origin}/classic`);
         await closeAway(page);
         await page.locator(".usage.accts").hover();
         const card = await page.locator(".tip.tip-card").textContent({ timeout: 30e3 }).catch(() => "");
@@ -194,7 +194,7 @@ async function shortWindow(browser, info, check, work, pageErrors) {
   await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
   const page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.goto(`${info.origin}/`);
+  await page.goto(`${info.origin}/classic`);
   await closeAway(page);
   await page.locator(".usage.accts").hover();
   const card = page.locator(".tip.tip-card");

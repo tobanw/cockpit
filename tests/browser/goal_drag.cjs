@@ -67,7 +67,7 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       const moves = [];
       page.on("request", (request) => { if (/\/api\/goals\/\d+\/move$/.test(request.url())) moves.push(JSON.parse(request.postData())); });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const list = page.locator("#goals .goal-list");
       await list.waitFor({ timeout: 30000 });
       // The first polls redraw the list a few times after the page loads; the drags start once it is still.

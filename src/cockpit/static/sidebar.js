@@ -1,6 +1,6 @@
 "use strict";
 
-// The page with the list of items at its left (VIEW-26), served at /next while the user tries it. Feedback on step
+// The page with the list of items at its left (VIEW-26), served at /; /classic serves the page without it. Feedback on step
 // 758 (29 Oct): "I would start with adding the sidebar to the current design substituting what is above and below
 // the card, the whole page can become the card ... and then the button that currently tries to link to the original
 // session will instead open the session view". The step card stays as it is; the sidebar replaces the status lights

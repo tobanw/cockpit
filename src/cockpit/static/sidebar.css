@@ -12,8 +12,7 @@ body[data-layout="sidebar"] .layout {
 body[data-layout="sidebar"] .top-inner { max-width: 1680px; }
 /* Patterns, Your time and Permissions stay on the classic page; this page leaves them out (feedback on step 758). */
 body[data-layout="sidebar"] .board { display: none; }
-body[data-layout="sidebar"] #overview,
-body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; }
+body[data-layout="sidebar"] #overview { display: none; }
 
 .sidebar {
   grid-row: 1 / span 2;

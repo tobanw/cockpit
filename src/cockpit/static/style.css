@@ -712,6 +712,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* A button that is only an icon: square, its words in the tooltip. */
 .button.icon-only { width: 30px; padding: 0; }
 .button.icon-only .icon { width: 16px; height: 16px; margin: 0; color: var(--text-2); }
+/* Good writing is green and writing that is hard to understand red, wherever the two show (FEEDBACK-8, step 766). */
+.icon.icon-writing-good, .button .icon.icon-writing-good { color: var(--ok); }
+.icon.icon-writing-bad, .button .icon.icon-writing-bad { color: var(--fail); }
 .button.small.icon-only { width: 24px; }
 .link-button .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: 0; }
 /* The words sit on the baseline and the icon in the middle, so a hint or a switch beside the label

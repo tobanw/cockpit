@@ -75,7 +75,7 @@ let browser;
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(origin);
+      await page.goto(origin + "/classic");
       const block = page.locator(`[data-step="${step.id}"] .step-run`);
       await block.waitFor();
       // The explanation comes first, as Markdown: its list and code words render.

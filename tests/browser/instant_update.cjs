@@ -212,7 +212,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   page.on("request", (request) => note("ask", request));
   page.on("response", (response) => note("answer", response.request()));
   const trafficTail = () => traffic.slice(-8).map(({ at, line }) => `${at - Date.now()} ms ${line}`).join(" | ");
-  await page.goto(`${info.origin}/`);
+  await page.goto(`${info.origin}/classic`);
   await page.waitForSelector("#next .card, #next .empty, #queue .row", { timeout: 15e3 });
 
   const results = [];

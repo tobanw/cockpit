@@ -44,7 +44,7 @@ async function main() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const summary = page.locator("#sweep-status .sweep-summary");
     await summary.waitFor();
     // The page moves each title into its own tooltip, data-tip.

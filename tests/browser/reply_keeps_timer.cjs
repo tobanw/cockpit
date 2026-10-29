@@ -80,7 +80,7 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
 
     const card = page.locator(`#next [data-step="${id}"]`);
     await card.locator(".step-timer.running").waitFor();

@@ -67,7 +67,7 @@ async function main() {
         page.setDefaultTimeout(8000);
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
-        await page.goto(`${info.origin}/`);
+        await page.goto(`${info.origin}/classic`);
         const group = page.locator("#work details.group.done");
         await group.waitFor({ timeout: 20000 });
         if (!(await group.evaluate((el) => el.open))) await group.locator(":scope > summary").click();

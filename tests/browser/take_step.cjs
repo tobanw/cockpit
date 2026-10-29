@@ -81,7 +81,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const group = page.locator("details.ready-next");
       // The first load of the copied database, and every action on a busy devbox, can take well over 5 s.
       await group.locator("summary").click();
@@ -191,7 +191,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(30000);
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const group = page.locator("details.ready-next");
       await group.locator("summary").click();
       await group.locator(`.step-row[data-step="${weak.id}"] button.take`).waitFor();

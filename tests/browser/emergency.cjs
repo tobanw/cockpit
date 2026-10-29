@@ -1,0 +1,172 @@
+// The emergency session (SPEC SESSION-21): one option in the menu at the top left opens a minimal page that keeps
+// working when the main page breaks. Checks:
+// - the top-left menu on the Cockpit page offers "Emergency session", which opens /emergency;
+// - with the main page's script failing to load, the menu still opens and the option still leads there;
+// - the page lists both accounts, sends a message on the one picked, and shows Claude's reply, its call and the
+//   refused call; the account picked stays picked after a reload;
+// - at 1440 px light and 390 px dark there is no sideways scroll, and there are no page errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// with a fake `claude` first on PATH, and drives a headless Chromium. Prints one line per check and exits 1 when
+// one failed. Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/emergency.cjs [screenshot folder]
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// Answers the way `claude -p --output-format stream-json --verbose` does, after a second, naming its account.
+const FAKE_CLAUDE = `#!/bin/sh
+cat > /dev/null
+sleep 1
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"systemctl --user restart cockpit"}}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"auto mode blocked this call"}]}}'
+echo "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"Answered from \${CLAUDE_CONFIG_DIR:-the default folder}.\\"}]}}"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+`;
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const shots = process.argv[2] || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-"));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-bin-"));
+  fs.writeFileSync(path.join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], {
+    stdio: ["ignore", "inherit", "inherit"],
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const errors = [];
+    const open = async (options) => {
+      const context = await browser.newContext(options);
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+      return { context, page };
+    };
+
+    // The menu at the top left, on the working page.
+    let { context, page } = await open({ viewport: { width: 1440, height: 900 } });
+    await page.goto(`${info.origin}/`);
+    await page.click(".brand-menu > summary");
+    const option = page.locator(".brand-menu .menu-list a[href='/emergency']");
+    check("the top-left menu offers Emergency session", await option.isVisible(), "the option is hidden");
+    check("its words say what it is", (await option.innerText()).trim() === "Emergency session", await option.innerText());
+    if (shots) await page.screenshot({ path: path.join(shots, "menu-1440-light.png") });
+    await option.click();
+    await page.waitForURL(`${info.origin}/emergency`);
+    check("the option opens the emergency page", page.url().endsWith("/emergency"), page.url());
+    await context.close();
+
+    // The same with the main page's script broken.
+    ({ context, page } = await open({ viewport: { width: 1440, height: 900 } }));
+    await page.route("**/static/app.js*", (route) => route.abort());
+    await page.goto(`${info.origin}/`);
+    await page.click(".brand-menu > summary");
+    const brokenOption = page.locator(".brand-menu .menu-list a[href='/emergency']");
+    check("with app.js failing, the menu still offers it", await brokenOption.isVisible(), "the option is hidden");
+    await brokenOption.click();
+    await page.waitForURL(`${info.origin}/emergency`);
+    check("and it still opens the emergency page", page.url().endsWith("/emergency"), page.url());
+    await context.close();
+    errors.length = 0;  // the aborted script's own load error
+
+    // The page itself, light at 1440 px.
+    ({ context, page } = await open({ viewport: { width: 1440, height: 900 }, colorScheme: "light" }));
+    await page.goto(`${info.origin}/emergency`);
+    await page.waitForSelector("#accounts input");
+    const names = await page.$$eval("#accounts input", (inputs) => inputs.map((input) => input.value));
+    check("both accounts are offered", JSON.stringify(names) === '["personal","work"]', JSON.stringify(names));
+    await page.check("#accounts input[value='work']");
+    await page.fill("#text", "The Cockpit page shows nothing");
+    await page.click("#send");
+    await page.waitForSelector(".working", { timeout: 5000 });
+    check("while Claude answers, Stop shows and Send waits",
+      await page.isVisible("#stop") && await page.isDisabled("#send"), "the controls did not change");
+    await page.waitForSelector(".says", { timeout: 15000 });
+    const reply = await page.innerText(".says");
+    check("the reply comes from the picked account", reply.includes(".claude-work") || reply.includes("work"), reply);
+    check("the call shows", (await page.innerText(".call")).includes("systemctl --user restart cockpit"), await page.innerText(".call"));
+    check("the refused call shows in red", (await page.innerText(".refused")).includes("auto mode blocked"), "no refused line");
+    const red = await page.$eval(".refused", (node) => getComputedStyle(node).color);
+    check("refused is red", /rgb\((1[5-9]\d|2\d\d), \d{1,2}, \d{1,2}\)/.test(red), red);
+    check("the turn names the account", (await page.innerText(".who")).includes("work account"), await page.innerText(".who"));
+    check("the message box emptied", (await page.inputValue("#text")) === "", await page.inputValue("#text"));
+    await page.waitForSelector("#send:not([disabled])");
+    check("the session is named", (await page.innerText("#where")).startsWith("Session "), await page.innerText("#where"));
+    if (shots) await page.screenshot({ path: path.join(shots, "emergency-1440-light.png"), fullPage: true });
+    await page.reload();
+    await page.waitForSelector("#accounts input");
+    check("the picked account stays picked after a reload",
+      await page.isChecked("#accounts input[value='work']"), "personal is picked");
+    check("no sideways scroll at 1440 px",
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
+    await context.close();
+
+    // Dark at 390 px.
+    ({ context, page } = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark" }));
+    await page.goto(`${info.origin}/emergency`);
+    await page.waitForSelector(".says");
+    check("no sideways scroll at 390 px",
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
+    const ground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    check("the dark look has a dark ground", ground === "rgb(20, 18, 16)", ground);
+    if (shots) await page.screenshot({ path: path.join(shots, "emergency-390-dark.png"), fullPage: true });
+    await context.close();
+
+    check("no page errors", errors.length === 0, errors.join(" | "));
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+    await sleep(200);
+    fs.rmSync(bin, { recursive: true, force: true });
+  }
+  const failed = results.filter((result) => !result.ok);
+  console.error(`${results.length - failed.length} of ${results.length} checks passed`);
+  if (failed.length) process.exitCode = 1;
+}
+
+// The harness's cookie file, once it is written and the server answers.
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 120e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 120 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

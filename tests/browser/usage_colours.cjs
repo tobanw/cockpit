@@ -146,7 +146,7 @@ async function main() {
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
-        await page.goto(`${info.origin}/`);
+        await page.goto(`${info.origin}/classic`);
         await page.waitForSelector(`#usage .acct-bar.short.${round.paces[0]} + .acct-bar.long.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);

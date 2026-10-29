@@ -69,7 +69,7 @@ async function main() {
           body.progress_correction = correction;
           await route.fulfill({ response, json: body });
         });
-        await page.goto(`${info.origin}/`);
+        await page.goto(`${info.origin}/classic`);
         const bar = page.locator(`[data-step="${step.id}"] a.size-bar:visible`).first();
         await bar.waitFor();
         // A poll may redraw the bar while it is measured; the measure is taken again until the bar is drawn.

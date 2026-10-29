@@ -70,7 +70,7 @@ async function main() {
         await route.fulfill({ response, json: body }).catch(() => {});
       });
 
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const highRow = page.locator(`#work [data-item="${high.id}"]`).first();
       const normalRow = page.locator(`#work [data-item="${normal.id}"]`).first();
       await highRow.waitFor();
@@ -95,7 +95,7 @@ async function main() {
       await highRow.screenshot({ path: path.join(work, `stalled-high-row-${width}.png`) });
       await normalRow.screenshot({ path: path.join(work, `stalled-normal-row-${width}.png`) });
 
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const stripLamp = (item) => page.locator(`#overview .lights.holders .lamps .lamp[data-item="${item.id}"]`).first();
       await stripLamp(high).waitFor({ state: "attached" });
       const entry = (locator) => locator.evaluate((el) => ({

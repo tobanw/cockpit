@@ -90,7 +90,7 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
     await card.locator("section.history .hist-entry.current").waitFor();
 

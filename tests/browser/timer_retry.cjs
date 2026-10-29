@@ -97,7 +97,7 @@ async function main() {
     page.on("request", (request) => {
       if (request.url().endsWith("/api/page-errors") && request.method() === "POST") reports.push(JSON.parse(request.postData()).message);
     });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     await card(steps.one).waitFor();
     // A step below Next up is a folded row: its title opens it, and its play is the overlay over its body.

@@ -78,7 +78,7 @@ async function main() {
         await route.fulfill({ response, json: body }).catch(() => {});
       });
 
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       let row;
       let key;
       if (queued) {
@@ -166,7 +166,7 @@ async function main() {
         delete body.side_chats;
         await route.fulfill({ response, json: body }).catch(() => {});
       });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator("#work .row").first().waitFor({ state: "attached" });
       await sleep(1500);
       check("a state without side chats draws with no error", errors.length === 0, errors.join("; "));

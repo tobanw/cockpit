@@ -78,7 +78,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const clockButton = page.locator(".step-timer.running .time-edit");
       await clockButton.waitFor();
       const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));

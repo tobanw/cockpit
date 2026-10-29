@@ -62,7 +62,7 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const shown = async () => {
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator("#queue [data-step]").first().waitFor();
       return page.evaluate(() => {
         const ids = [...document.querySelectorAll("#next [data-step], #queue [data-step]")]

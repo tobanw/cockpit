@@ -5,7 +5,7 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
-// The page with the list of items at its left (VIEW-26), served at /next while the user tries it (sidebar.js).
+// The page with the list of items at its left (VIEW-26), served at /; /classic serves the page without it (sidebar.js).
 const SIDEBAR = document.body.dataset.layout === "sidebar";
 // One try of an image upload may take this long on a slow connection before it is sent again.
 const UPLOAD_TRY_MS = 120e3;
@@ -2388,10 +2388,10 @@ function renderPick() {
       h("span", { class: "meta", text: "Keep as an example of" }),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("good"),
         title: "Good writing\nKeep this as an example of good writing, with who wrote it; your words above say why." },
-      icon("star"), "Good writing"),
+      icon("writing-good"), "Good writing"),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("bad"),
         title: "Hard to understand\nKeep this as an example of writing to avoid, with who wrote it; your words above say what made it hard." },
-      icon("unclear"), "Hard to understand")),
+      icon("writing-bad"), "Hard to understand")),
   ].filter(Boolean));
   box.hidden = false;
 }
@@ -3397,8 +3397,8 @@ function stepBody(step, state, group) {
   const markStep = (verdict) => markWriting(
     { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null);
   const writingMarks = [
-    iconButton("star", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
-    iconButton("unclear", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
+    iconButton("writing-good", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
+    iconButton("writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
   ];
   labelSummary(more, "More", true);
   let snooze;
@@ -4599,6 +4599,8 @@ function scrollToId(id) {
 
 // The failed messages, in the work list's Your latest message view; the list when none is drawn.
 function openFailures() {
+  // The page with the list of items at its left has no list of work: /classic opens them.
+  if (SIDEBAR) { location.assign("/classic#board/failed"); return; }
   showMessages();
   const first = document.querySelector("#work .msg.failed");
   for (let group = first?.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
@@ -6742,12 +6744,14 @@ function storyEntry(story) {
       note));
 }
 
-// The history of an item. `stepId`: on a step card, the current exchange is the user's last action on that
-// step (or on the item as a whole), and the step below is its full answer; on the item row, every
-// exchange shows.
+// The history of an item, as compact on the item row as on a step card: the story so far, Earlier folded, the
+// previous exchange in quiet lines and the current one. `stepId`: on a step card, the current exchange is the
+// user's last action on that step (or on the item as a whole), and the step below is its full answer; on the item
+// row (null), it is the item's last exchange, with its answer.
 function historyBlock(item, state, stepId) {
   const known = historyOf(item.id, historyVersion(item.id, state));
-  const key = `hist:${item.id}`;
+  // The item row keeps its own folds, so an Earlier opened on a step card leaves the row compact.
+  const key = stepId === null ? `hist:${item.id}:row` : `hist:${item.id}`;
   if (!known || !known.data) {
     return known && known.error ? h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` }) : null;
   }
@@ -6757,18 +6761,10 @@ function historyBlock(item, state, stepId) {
   const rows = [];
   // The user's latest message, usually the ask that matters now (VIEW-15).
   const latest = entries.map((entry) => entry.you.kind).lastIndexOf("message");
-  if (stepId === null) {
-    if (data.start) rows.push(startEntry(data.start));
-    entries.forEach((entry, index) => {
-      rows.push(historyEntry(`${key}:${index}`, entry, data, false, index === latest));
-      rows.push(timeBar(`${key}:${index}`, entry.after, index === entries.length - 1 ? "since" : null));
-    });
-    return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, rows));
-  }
   // The current exchange is the user's last action on this step or on the item as a whole, a press folded into
   // an entry included; a step the user has not acted on answers the item's last action, whichever step that was on.
   const actedOn = (entry) => entry.step_id === stepId || entry.folded.some((press) => press.step_id === stepId);
-  const onStep = entries.some(actedOn);
+  const onStep = stepId !== null && entries.some(actedOn);
   let current = entries.length - 1;
   if (onStep) entries.forEach((entry, index) => { if (actedOn(entry) || entry.step_id === null) current = index; });
   if (current < 0) return h("section", { class: "history", "aria-label": "History", "data-item": item.id }, h("ol", { class: "hist-list" }, startEntry(data.start)));
@@ -9562,7 +9558,11 @@ window.CockpitKeys?.connect({
     return { tasks: found.items.length, sessions: found.sessions };
   },
   // G P shows Priorities folded out; G M sorts the work list by Your latest message.
-  showSection: (id) => { if (id === "goals") foldGoals(false); else if (id === "messages") showMessages(); },
+  showSection: (id) => {
+    if (id === "goals") foldGoals(false);
+    else if (id === "messages") showMessages();
+    else if (id === "failed") openFailures();
+  },
   reply: keyboardReply,
   // T on a highlighted ready-next row (NEXT-36); false leaves the key alone on any other row.
   take: (row) => {

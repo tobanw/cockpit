@@ -64,7 +64,7 @@ async function main() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.locator(`#next [data-step="${steps[0].id}"]`).waitFor();
 
     // Opening: a press on Next up's ask, with no timer.

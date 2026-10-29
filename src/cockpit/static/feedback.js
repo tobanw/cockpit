@@ -381,10 +381,10 @@
         h("span", { class: "meta", text: "Keep as an example of" }),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("good"),
           title: "Good writing\nKeep this as an example of good writing; your words above say why." },
-        icon("star"), "Good writing"),
+        icon("writing-good"), "Good writing"),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("bad"),
           title: "Hard to understand\nKeep this as an example of writing to avoid; your words above say what made it hard." },
-        icon("unclear"), "Hard to understand")),
+        icon("writing-bad"), "Hard to understand")),
     ].filter(Boolean));
     box.hidden = false;
   }

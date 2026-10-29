@@ -66,7 +66,7 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`[data-step="${STEP}"]:visible`).first();
       await card.waitFor();
       // Next up veils the body until the user presses play (its timer starts, and stays running for the next
