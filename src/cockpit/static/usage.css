@@ -209,6 +209,10 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .prefer .seg button.prefer-chosen { display: inline-flex; align-items: center; gap: 6px; padding-right: 8px; background: var(--text); color: var(--surface); font-weight: 600; }
 .prefer-undo { font-size: 14px; line-height: 1; opacity: .7; }
 .prefer-chosen:hover .prefer-undo { opacity: 1; }
+/* How much of the chosen length has passed: a strip along the button's bottom that fills from the left. */
+.prefer .seg button.prefer-chosen { position: relative; }
+.prefer-passed { position: absolute; inset: auto 0 0 0; height: 3px; overflow: hidden; border-radius: 0 0 var(--radius-xs) var(--radius-xs); background: color-mix(in oklab, var(--surface) 25%, transparent); }
+.prefer-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--surface); opacity: .75; }
 #spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {

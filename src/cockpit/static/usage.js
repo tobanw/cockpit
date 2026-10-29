@@ -332,18 +332,28 @@ function preferenceRow(accounts) {
     folders.map((account) => h("span", { class: "prefer-account" },
       h("span", { class: "prefer-label", text: `Prefer ${account.folder} for` }),
       h("span", { class: "seg", role: "group", "aria-label": `Prefer ${account.folder} for` },
-        // The length chosen shows pressed with a cross: pressing it again undoes the choice, another replaces it.
+        // The length chosen shows pressed with a cross and a bar for how much of it has passed: pressing it again
+        // undoes the choice, another replaces it.
         PREFER_FOR.map(([minutes, words]) => account.preferred_minutes === minutes
           ? h("button", {
             type: "button", class: "prefer-chosen", "aria-pressed": "true",
             title: `Undo: new sessions start by the usual order again`, onclick: () => prefer(null, 0),
-          }, words, h("span", { class: "prefer-undo", "aria-hidden": "true", text: "×" }))
+          }, words, h("span", { class: "prefer-undo", "aria-hidden": "true", text: "×" }),
+          preferPassed(account, "prefer-passed"))
           : h("button", {
             type: "button", text: words, "aria-pressed": "false",
             title: `New sessions start on ${account.folder} for the next ${words}, unless it is at its usage limit`,
             onclick: () => prefer(account.folder, minutes),
           }))))),
     chosen && h("button", { type: "button", class: "link-button", text: "Back to the usual order", onclick: () => prefer(null, 0) }));
+}
+
+// The bar along the bottom of the chosen length's button, filled by how much of that length has passed.
+function preferPassed(account, cls) {
+  const left = (new Date(account.preferred_until).getTime() - Date.now()) / 60000;
+  const strip = h("span", { class: cls, "aria-hidden": "true" });
+  strip.style.setProperty("--passed", `${Math.min(100, Math.max(0, 100 * (1 - left / account.preferred_minutes))).toFixed(1)}%`);
+  return strip;
 }
 
 async function prefer(account, minutes) {

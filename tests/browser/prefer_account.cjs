@@ -4,8 +4,8 @@
 // window, and the header's usage card has no line explaining the bars (feedback 297).
 // The header's hover card makes the same choice (feedback 323): the card stays open while the pointer moves from the
 // usage bars onto it, "30 min" for personal there makes personal the choice and shows pressed in another colour,
-// "2 h" changes it, pressing the chosen "2 h" again undoes it (todo 346), and the card closes once the pointer
-// leaves it.
+// "2 h" changes it, pressing the chosen "2 h" again undoes it (todo 346), the chosen length carries a bar for how
+// much of it has passed, and the card closes once the pointer leaves it.
 // In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
 // for work, can be pressed (CODEX-73).
 //
@@ -66,6 +66,11 @@ async function main() {
         /^New sessions start on work, your choice until \d\d:\d\d \(in (1 h 59 min|2 h)\)\. Press its length again to undo, or another to change it\.$/.test(await status()), await status());
       const pressed = await page.locator(".prefer .prefer-chosen[aria-pressed=true]").evaluateAll((buttons) => buttons.map((button) => button.closest(".prefer-account").textContent));
       check(`${width} px: work's 2 h shows pressed`, pressed.length === 1 && /^Prefer work for.*2 h/.test(pressed[0]), JSON.stringify(pressed));
+      const bar = await page.evaluate(() => {
+        const strip = document.querySelector(".prefer .prefer-chosen .prefer-passed");
+        return strip && { width: strip.offsetWidth, filled: parseFloat(getComputedStyle(strip, "::before").width) };
+      });
+      check(`${width} px: work's 2 h has an empty bar for how much of it has passed`, bar && bar.width > 20 && bar.filled < 2, JSON.stringify(bar));
       await page.locator(".prefer").screenshot({ path: path.join(work, `prefer-${width}.png`) });
       check(`${width} px: nothing wider than the window`,
         await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, "overflow");
@@ -128,6 +133,15 @@ async function chooseInCard(page, check, work) {
   check("the card shows personal's 30 min pressed, in another colour than the other lengths",
     marked.length === 1 && /personal for 30 min/.test(marked[0].label) && marked[0].pressed === "true" && marked[0].fill !== marked[0].other,
     JSON.stringify(marked));
+  // A bar along the chosen length's bottom shows how much of it has passed: none yet, half 15 minutes in.
+  const bar = await page.evaluate(() => {
+    const strip = document.querySelector(".tip.tip-card .uc-chosen .uc-passed");
+    return strip && { width: strip.offsetWidth, filled: parseFloat(getComputedStyle(strip, "::before").width) };
+  });
+  check("the chosen length has a bar for how much of it has passed, empty just after the choice",
+    bar && bar.width > 20 && bar.filled < 2, JSON.stringify(bar));
+  const half = await page.evaluate(() => preferPassed({ preferred_until: new Date(Date.now() + 15 * 60e3).toISOString(), preferred_minutes: 30 }, "uc-passed").style.getPropertyValue("--passed"));
+  check("the bar is half full halfway through", half === "50.0%", half);
   await card.screenshot({ path: path.join(work, "prefer-card.png") });
   await card.getByRole("button", { name: "Start new sessions on personal for 2 h" }).click();
   await page.waitForFunction(() => /personal for 2 h/.test(document.querySelector(".tip.tip-card .uc-chosen")?.getAttribute("aria-label") || ""), null, { timeout: 30e3 }).catch(() => {});

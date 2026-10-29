@@ -4797,7 +4797,8 @@ function usageCard(lines, starting) {
 
 // The user's choice to send new sessions to one account for a while ahead of the usual order (SESSION-17), as on
 // the Usage page: one row of lengths per signed-in account, and the way back while a choice holds. The length
-// chosen shows filled with a cross: pressing it again undoes the choice, and another length replaces it.
+// chosen shows filled with a cross and a bar along its bottom for how much of it has passed: pressing it again
+// undoes the choice, and another length replaces it.
 const PREFER_FOR = [[30, "30 min"], [120, "2 h"], [1440, "1 day"]];
 
 function usageChoice(lines) {
@@ -4814,7 +4815,8 @@ function usageChoice(lines) {
             type: "button", class: "uc-chosen", "aria-pressed": "true", "data-focus": `prefer-${account.folder}-${minutes}`,
             "aria-label": `Undo: start new sessions by the usual order, not on ${account.folder} for ${words}`,
             onclick: () => preferAccount(null, 0, ""),
-          }, words, h("span", { class: "uc-undo", "aria-hidden": "true", text: "×" }))
+          }, words, h("span", { class: "uc-undo", "aria-hidden": "true", text: "×" }),
+          preferPassed(account, "uc-passed"))
           : h("button", {
             type: "button", text: words, "aria-pressed": "false", "data-focus": `prefer-${account.folder}-${minutes}`,
             "aria-label": `Start new sessions on ${account.folder} for ${words}`,
@@ -4824,6 +4826,14 @@ function usageChoice(lines) {
       type: "button", class: "uc-usual", text: "Back to the usual order", "aria-label": "Back to the usual order",
       onclick: () => preferAccount(null, 0, ""),
     }));
+}
+
+// The bar along the bottom of the chosen length's button, filled by how much of that length has passed.
+function preferPassed(account, cls) {
+  const left = (new Date(account.preferred_until).getTime() - Date.now()) / 60000;
+  const strip = h("span", { class: cls, "aria-hidden": "true" });
+  strip.style.setProperty("--passed", `${Math.min(100, Math.max(0, 100 * (1 - left / account.preferred_minutes))).toFixed(1)}%`);
+  return strip;
 }
 
 // The toast shows at once; a refusal replaces it with the reason (run).
