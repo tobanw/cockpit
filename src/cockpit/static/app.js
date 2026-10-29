@@ -96,7 +96,8 @@ const STAGE_LABELS = {
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
-const GOALS_FOLDED_KEY = "cockpit.goalsFolded";
+// In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
+const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
@@ -149,7 +150,7 @@ const ui = {
   busy: new Set(),
   // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
   goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, false) === true,
+  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
   // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
   goalsPress: false,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
@@ -4737,6 +4738,8 @@ function renderCounts(state) {
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
 const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
 function fitHeader() {
+  // The page with the rail has no top bar (sidebar.js).
+  if (SIDEBAR) return;
   const inner = document.querySelector(".top-inner");
   const counts = document.getElementById("counts");
   inner.classList.remove(...TIGHT_STEPS);
@@ -6445,8 +6448,9 @@ function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
-  // Refusals the sessions got past without the user fold under one line at the end (PERM-18).
-  const past = state.moved_past || [];
+  // Refusals the sessions got past without the user fold under one line at the end (PERM-18). The page with the rail
+  // leaves them to the classic page: nothing in them waits on the user (feedback on step 758).
+  const past = SIDEBAR ? [] : state.moved_past || [];
   if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
@@ -6973,12 +6977,12 @@ function renderPinned(state) {
 // with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
 // the sessions on no item, with nothing left out for showing above.
 function renderWork(state) {
-  // On the page with the list of items, the list lives in the sidebar; below the card stay a search's matches, the
-  // new session's composer and the steps closed in the last day.
+  // On the page with the list of items, the list lives in the sidebar; below the card stay only a search's matches
+  // and the new session's composer. The steps closed in the last day stay on the classic page (feedback on step 758).
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
     fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
-      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state), closedSteps(state));
+      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state));
     return;
   }
   const sessions = sessionMap(state);
