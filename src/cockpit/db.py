@@ -1111,7 +1111,8 @@ MIGRATIONS: list[str] = [
     """,
     # Which of the page's controls the user presses, and which hover texts they stop on (SPEC UI-45, 2026-10-29):
     # one row per day, page, control and kind ('press', 'hover', or 'seen' once a day the control was on the page),
-    # so rarely used controls can move out of the way and unused ones go.
+    # so rarely used controls can move out of the way and unused ones go. A page sends a batch again until
+    # Cockpit takes it; `control_batches` holds the batches taken in the last two days, so none counts twice.
     """
     CREATE TABLE control_uses (
         day TEXT NOT NULL,
@@ -1121,6 +1122,7 @@ MIGRATIONS: list[str] = [
         count INTEGER NOT NULL,
         PRIMARY KEY (day, page, control, kind)
     );
+    CREATE TABLE control_batches (id TEXT PRIMARY KEY, day TEXT NOT NULL);
     """,
 ]
 

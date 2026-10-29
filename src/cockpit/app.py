@@ -635,6 +635,7 @@ class ControlUse(Body):
 
 
 class ControlUsesIn(Body):
+    batch: Line
     page: Line
     uses: list[ControlUse] = Field(max_length=500)
 
@@ -2011,7 +2012,7 @@ def create_app(
     @app.post("/api/control-uses", dependencies=[Depends(user_only)])
     def post_control_uses(body: ControlUsesIn, conn: Conn) -> dict[str, int]:
         uses = [use.model_dump() for use in body.uses]
-        return {"recorded": control_uses.record(conn, body.page, uses, datetime.now(UTC).strftime("%Y-%m-%d"))}
+        return {"recorded": control_uses.record(conn, body.batch, body.page, uses, datetime.now(UTC))}
 
     @app.get("/api/control-uses")
     def get_control_uses(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from cockpit import spec
 from tests.conftest import World
 
 COCKPIT_SKILL = """---
@@ -186,3 +187,9 @@ def test_a_clash_on_an_oddly_named_file_or_one_deleted_upstream_leaves_the_skill
     # With the clash cleared, the next edit goes through and is pushed.
     response = world.client.post("/api/skills/cockpit/part", json=edit, headers=world.user())
     assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+
+
+def test_a_folded_description_reads_as_one_line() -> None:
+    head = "---\nname: cockpit\ndescription: >-\n  Read and update Cockpit,\n  the user's work page.\nmetadata: x"
+    assert spec.frontmatter_description(head) == "Read and update Cockpit, the user's work page."
+    assert spec.frontmatter_description('---\ndescription: "Review a PR."') == "Review a PR."

@@ -44,11 +44,11 @@
   const LOOKS = new Set(["button", "small", "ghost", "icon-only", "phone-only", "active", "on"]);
   // Lists of items and answers: the words there are the item's own, so they do not name the control.
   const OWN_WORDS = ".row, .side-row, .answers, .prose, .row-body, .task-body, .hist-body";
-  // A menu's choices are Cockpit's own words, also in a menu on an item's row.
-  const MENUS = ".menu, .menu-list, [role=menu], [role=listbox]";
+  // A menu on an item's row can hold the user's own words (a goal), so its choices are named by place.
+  const MENU = ".menu, [role=menu], [role=listbox]";
 
   function named(el, said) {
-    if (!el.matches(PRESSABLE) || (el.closest(OWN_WORDS) && !el.closest(MENUS))) return false;
+    if (!el.matches(PRESSABLE) || el.closest(OWN_WORDS)) return false;
     if (el.matches("a") && !el.closest("header, nav")) return false;
     return said.split(" ").length <= 3 && said.length <= 32;
   }
@@ -57,6 +57,11 @@
     // An icon-only control's name comes before any colon: "Session: writing-dense" is "Session".
     const said = el.classList.contains("icon-only") ? words(el).split(/[:.]/)[0].slice(0, 32) : words(el);
     const kind = el.dataset.use || [...el.classList].find((name) => !LOOKS.has(name)) || el.tagName.toLowerCase();
+    const menu = el.closest(MENU);
+    if (menu && el.closest(OWN_WORDS) && el.matches("button")) {
+      const choices = [...menu.querySelectorAll("button")];
+      return { control: `${partName(menu)} ${menu.classList[menu.classList.length - 1]} choice ${choices.indexOf(el) + 1}` };
+    }
     if (!el.classList.contains("icon-only") && !named(el, said)) return { control: `${partName(el)} ${kind}` };
     // A count in a label ("3 comments") varies; a choice's number ("7 days") is the choice.
     const label = el.hasAttribute("aria-pressed") ? said : said.replace(/\d+/g, "#");
@@ -92,26 +97,32 @@
     }
   }
 
-  function send() {
-    if (!counts.size) return;
-    const uses = [];
-    let bytes = 0;
+  // The batch on its way: sent again, under the same id, until Cockpit answers, which counts it once.
+  let pending = null;
+
+  function nextBatch() {
+    const batch = { batch: crypto.randomUUID(), page, uses: [] };
+    let bytes = new Blob([JSON.stringify(batch)]).size;
     for (const use of counts.values()) {
-      bytes += JSON.stringify(use).length + 1;
-      if (uses.length >= 500 || bytes > BATCH_BYTES) break;
-      uses.push(use);
+      bytes += new Blob([JSON.stringify(use)]).size + 1;
+      if (batch.uses.length === 500 || bytes > BATCH_BYTES) break;
+      batch.uses.push(use);
     }
-    for (const use of uses) counts.delete(`${use.kind}\n${use.control}`);
-    const putBack = () => { for (const use of uses) add(use.control, use.kind, use.count); };
-    fetch("/api/control-uses", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ page, uses }),
-      keepalive: true,
-    }).then((answer) => {
-      // A refused batch would be refused again; a failed request is tried again with the next batch.
-      if (!answer.ok) throw new Error(`control uses: Cockpit answered ${answer.status}`);
-    }, (error) => { putBack(); throw error; }).catch((error) => { if (window.logError) window.logError(error, "control uses"); });
+    for (const use of batch.uses) counts.delete(`${use.kind}\n${use.control}`);
+    return JSON.stringify(batch);
+  }
+
+  function send() {
+    if (pending === null && !counts.size) return;
+    const body = pending || nextBatch();
+    pending = body;
+    fetch("/api/control-uses", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true })
+      .then((answer) => {
+        // A refused batch would be refused again, so only a failed request or a server error sends it again.
+        if (answer.ok || answer.status < 500) pending = null;
+        if (!answer.ok) throw new Error(`control uses: Cockpit answered ${answer.status}`);
+      })
+      .catch((error) => { if (window.logError) window.logError(error, "control uses"); });
   }
 
   const picking = () => document.body.classList.contains("picking");
@@ -119,11 +130,14 @@
   // A key that presses a control (Enter on a focused one, a shortcut calling .click()) sends an untrusted click.
   let keyAt = -Infinity;
   const editing = (el) => el instanceof Element && el.closest("input, textarea, select, [contenteditable]");
+  // Keys count by name; in a text field only a key held with Ctrl or Cmd is a shortcut (Ctrl+Enter sends).
   document.addEventListener("keydown", (event) => {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || picking()) return;
     keyAt = performance.now();
-    if (event.ctrlKey || event.metaKey || event.altKey || editing(event.target) || picking()) return;
-    if (event.key.length === 1 && event.key !== " ") add(`key "${event.key.toLowerCase()}"`, "press", 1);
+    const held = event.ctrlKey || event.metaKey;
+    if (event.altKey || (editing(event.target) && !held)) return;
+    if (!(event.key.length === 1 && event.key !== " ") && !(held && event.key === "Enter")) return;
+    add(`key "${held ? "ctrl+" : ""}${event.key.toLowerCase()}"`, "press", 1);
   }, true);
 
   document.addEventListener("click", (event) => {
@@ -142,11 +156,12 @@
     shown = null;
   });
 
-  // Menus and dialogs come and go between the minute's scans, so a change to the page scans it soon after.
+  // Menus and dialogs come and go between the minute's scans, so a change to the page, or a menu that
+  // opens, scans it soon after.
   let scanSoon = null;
   new MutationObserver(() => {
-    if (!scanSoon) scanSoon = setTimeout(() => { scanSoon = null; noteSeen(); }, 2e3);
-  }).observe(document.body, { childList: true, subtree: true });
+    if (!scanSoon) scanSoon = setTimeout(() => { scanSoon = null; noteSeen(); }, 500);
+  }).observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "hidden"] });
   setInterval(noteSeen, SEEN_MS);
   setTimeout(noteSeen, 5e3);
   setInterval(send, SEND_MS);

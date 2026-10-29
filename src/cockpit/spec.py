@@ -89,9 +89,26 @@ def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
     for path in sorted(where.glob("*/SKILL.md")):
         text = path.read_text()
         head = text.split("\n---", 1)[0] if text.startswith("---\n") else ""
-        description = next((line.removeprefix("description:") for line in head.split("\n") if line.startswith("description:")), "")
-        found.append({"name": path.parent.name, "description": description.strip().strip("\"'"), "words": len(text.split())})
+        found.append({"name": path.parent.name, "description": frontmatter_description(head), "words": len(text.split())})
     return found
+
+
+def frontmatter_description(head: str) -> str:
+    """The `description:` of a skill's frontmatter: on its own line, or a YAML block (`>-`, `|`) of the indented
+    lines below it."""
+    lines = head.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith("description:")), None)
+    if start is None:
+        return ""
+    value = lines[start].removeprefix("description:").strip()
+    if value[:1] not in (">", "|"):
+        return value.strip("\"'")
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith((" ", "\t")):
+            break
+        block.append(line.strip())
+    return " ".join(part for part in block if part)
 
 
 def version(text: str) -> str:

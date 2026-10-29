@@ -83,7 +83,7 @@
 @media (min-width: 1001px) { :root #timer { display: inline-flex; } :root #timer + #usage { margin-left: 0; } }
 :root #timer > .timer-chip { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
 :root #timer > .timer-chip > .timer-button { margin-left: auto; }
-@media (max-width: 640px) { :root #timer { --timer-slot: 64px; } }
+@media (max-width: 640px) { :root #timer { --timer-slot: 68px; } }
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }
