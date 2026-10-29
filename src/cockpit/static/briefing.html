@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/static/briefing.css">
   <link rel="stylesheet" href="/static/look.css">
   <link rel="stylesheet" href="/static/keyboard.css">
+  <link rel="stylesheet" href="/static/loading.css">
   <script src="/static/errors.js"></script>
   <script src="/static/icons.js"></script>
   <script src="/static/motion.js" defer></script>
@@ -21,6 +22,7 @@
   <script src="/static/prefs.js" defer></script>
   <script src="/static/keyboard.js" defer></script>
   <script src="/static/pick.js" defer></script>
+  <script src="/static/loading.js" defer></script>
   <script src="/static/feedback.js" defer></script>
   <script src="/static/briefing.js" defer></script>
 </head>
@@ -45,7 +47,7 @@
   </header>
   <div id="banner" class="banner-area"></div>
   <main class="briefing-layout">
-    <article id="briefing" class="briefing-doc" aria-live="polite"><p class="note">Loading the briefing…</p></article>
+    <article id="briefing" class="briefing-doc" aria-live="polite"><div class="ghost-box" data-ghost role="status" aria-label="Loading the briefing"><span class="ghost-bar tall w-60"></span><span class="ghost-bar small w-40"></span><span class="ghost-gap"></span><span class="ghost-gap"></span><span class="ghost-bar w-90"></span><span class="ghost-bar w-80"></span><span class="ghost-bar w-90"></span><span class="ghost-bar w-70"></span><span class="ghost-gap"></span><span class="ghost-bar w-90"></span><span class="ghost-bar w-80"></span><span class="ghost-bar w-60"></span><span class="ghost-gap"></span><span class="ghost-bar w-90"></span><span class="ghost-bar w-70"></span><p class="note ghost-note"></p></div></article>
     <nav id="days" class="briefing-days" aria-label="Earlier briefings"></nav>
     <section id="team" class="briefing-team" aria-labelledby="team-title"></section>
   </main>
