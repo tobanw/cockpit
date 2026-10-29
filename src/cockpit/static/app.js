@@ -2388,10 +2388,10 @@ function renderPick() {
       h("span", { class: "meta", text: "Keep as an example of" }),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("good"),
         title: "Good writing\nKeep this as an example of good writing, with who wrote it; your words above say why." },
-      icon("star"), "Good writing"),
+      icon("writing-good"), "Good writing"),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("bad"),
         title: "Hard to understand\nKeep this as an example of writing to avoid, with who wrote it; your words above say what made it hard." },
-      icon("unclear"), "Hard to understand")),
+      icon("writing-bad"), "Hard to understand")),
   ].filter(Boolean));
   box.hidden = false;
 }
@@ -3394,8 +3394,8 @@ function stepBody(step, state, group) {
   const markStep = (verdict) => markWriting(
     { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null);
   const writingMarks = [
-    iconButton("star", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
-    iconButton("unclear", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
+    iconButton("writing-good", "Good writing\nKeep this step as an example of good writing", { class: "button", onclick: () => markStep("good") }),
+    iconButton("writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
   ];
   labelSummary(more, "More", true);
   let snooze;

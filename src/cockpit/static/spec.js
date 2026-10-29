@@ -223,7 +223,7 @@ function renderList(listed) {
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
     h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good or as hard to understand, and who wrote it" },
-      icon("star"), "Writing examples"),
+      icon("writing-good"), "Writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
