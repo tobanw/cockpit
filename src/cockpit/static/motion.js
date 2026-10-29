@@ -168,6 +168,11 @@
     return below;
   }
 
+  // uses.js counts the hover texts the user stops on (SPEC UI-46).
+  function tipEvent(el, open) {
+    document.dispatchEvent(new CustomEvent("cockpit:tip", { detail: { el, open } }));
+  }
+
   function showTip(el, via, quick) {
     clearTimeout(tipTimer);
     clearTimeout(leaveTimer);
@@ -175,6 +180,10 @@
     tipPending = null;
     const instant = quick || tipFor !== null || performance.now() - tipHiddenAt < TIP_SKIP_MS;
     if (!fillTip(el)) { hideTip(); return; }
+    if (tipFor !== el) {
+      if (tipFor) tipEvent(tipFor, false);
+      tipEvent(el, true);
+    }
     tipFor = el;
     tipVia = via;
     for (const animation of tip.getAnimations()) animation.cancel();
@@ -195,6 +204,7 @@
     leaveTimer = 0;
     tipPending = null;
     if (!tipFor) return;
+    tipEvent(tipFor, false);
     tipFor = null;
     tipVia = "";
     tip.hidden = true;

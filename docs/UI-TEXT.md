@@ -1,0 +1,62 @@
+# Words and motion on Cockpit's page
+
+How the page's own words read: labels, hover texts, help lines, notices. Every session that changes the page follows this, together with Anthropic's `frontend-design` skill and the two looks the spec sets (UI-22, UI-29). Step cards that agents write follow the `cockpit` skill instead.
+
+Fela, 2026-10-29 (item 350): "The more text the less total reading a user will do because they will be overwheled". Readers take in about a fifth of a page's words ([NN/g](https://www.nngroup.com/articles/how-little-do-users-read/)), so each extra word costs one already there.
+
+## The order of choices
+
+For anything the page needs to say, take the first of these that works:
+
+1. **Nothing.** The control's place, icon and label already say it.
+2. **The page shows it.** Pressing the control changes what it acts on, visibly and at once, with Undo on the notice. A chip that turns from "planning" to "building" teaches more than a hover text announcing it.
+3. **A better label.** One to three words, verb first, in the words Fela uses.
+4. **A hover text** (rules below).
+5. **A help line** on the page (rules below).
+
+## Hover texts
+
+A hover text belongs on:
+
+- an icon-only control: its name, the same as a label would be ("Snooze", "Pin");
+- a shortened value: the whole value ("6h 0m" → "6 h 2 min on this item");
+- a time or count: the exact time, or what is counted;
+- a control whose result Fela cannot see from the page: the result, in one line ("Moves it to building").
+
+Write it as:
+
+- one line, at most about 60 characters; a second line only for a key shortcut or one fact the first line cannot hold;
+- the name or result, never a repeat of the visible label, never how Cockpit works inside;
+- plain words: no "the sweep", "queue place", "session's turn" unless the label itself uses them.
+
+Leave it out when it would repeat the label, describe the obvious ("Open: opens it"), or explain a rule of Cockpit's. Anything Fela needs to decide goes on the page, not in a hover text: hover texts vanish and do not exist on a phone.
+
+## Help lines
+
+A help line under a heading or field is one short sentence, at most about 80 characters, with no full stop. Add one only when most visits need it; a first-time explanation belongs in the spec or the docs. An empty list says what to do, not why it is empty.
+
+## Labels and notices
+
+- A control keeps one name everywhere: the button "Snooze" makes the notice "Snoozed", the same verb.
+- A notice says what happened in a few words and offers Undo: "Closed: Dense step sentences · Undo".
+- Sentence case. No ALL-CAPS labels, no labels above values whose format already says what they are.
+
+## Motion
+
+- Motion answers Fela's action and shows what changed: a chip that changes colour, a card that slides out where it went.
+- 100 ms for small feedback, 200–300 ms for panels and cards, ease-out on entry, slightly faster exits.
+- Animate `transform` and `opacity`. When a size must change, animate the height from its old to its new value; nothing jumps.
+- Reserve space for what loads later, so the page holds still while it fills in.
+- Under `prefers-reduced-motion`, fades replace movement.
+- Pulsing, dots and badges mark real state only.
+
+## Use decides what stays
+
+Cockpit counts which controls Fela presses and which hover texts Fela stops on (`cockpit ui-usage`). Read it before adding or keeping a control:
+
+- Pressed often: visible, in reach, with a key.
+- Pressed rarely but needed: under More, or a key in Search.
+- Not pressed in a month: a candidate for removal; ask Fela on the item with the numbers.
+- A hover text Fela stops on often: the control is unclear, so rename or redesign it rather than lengthen the text.
+
+Sources: [NN/g tooltip guidelines](https://www.nngroup.com/articles/tooltip-guidelines/), [NN/g progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/), [NN/g confirmation dialogs](https://www.nngroup.com/articles/confirmation-dialog/), [NN/g animation duration](https://www.nngroup.com/articles/animation-duration/), [GOV.UK hint text](https://design-system.service.gov.uk/components/text-input/), [web.dev layout shift](https://web.dev/articles/cls), [Refactoring UI on labels](https://www.refactoringui.com/previews/labels-are-a-last-resort), [signs of a vibe-coded UI](https://www.thefountaininstitute.com/blog/signs-vibe-coded-ui).

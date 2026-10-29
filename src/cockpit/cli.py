@@ -487,6 +487,19 @@ def patterns_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def control_uses_text(report: dict[str, Any]) -> str:
+    """One line per control, most pressed first: presses, hover stops, days on the page, then where and its label."""
+    if not report["controls"]:
+        return f"No control uses recorded since {report['since']}."
+    lines = [
+        f"Since {report['since']} (tracked since {report['tracked_since']}):",
+        f"{'press':>6} {'hover':>6} {'days':>5}  page  control  [last label]",
+    ]
+    for c in report["controls"]:
+        lines.append(f"{c['press']:>6} {c['hover']:>6} {c['seen']:>5}  {c['page']}  {c['control']}  [{c['sample']}]")
+    return "\n".join(lines)
+
+
 def page_errors_text(listing: dict[str, Any]) -> str:
     """Each error with its count and where it happened, then its stack; the listing holds the most recent few."""
     if not listing["total"]:
@@ -1124,6 +1137,10 @@ def main(argv: list[str] | None = None) -> int:
     pattern.add_argument("--days", type=int, required=True, help="how many days back, 1-90")
     pattern.add_argument("--json", action="store_true")
 
+    uses = commands.add_parser("ui-usage", help="which page controls the user presses and which hover texts they stop on")
+    uses.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
+    uses.add_argument("--json", action="store_true")
+
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1338,6 +1355,9 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "patterns":
         report = call("GET", f"/api/patterns?days={args.days}", None, None)
         return report if args.json else patterns_text(report)
+    if args.command == "ui-usage":
+        report = call("GET", f"/api/control-uses?days={args.days}", None, None)
+        return report if args.json else control_uses_text(report)
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)

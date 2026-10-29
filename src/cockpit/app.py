@@ -34,6 +34,7 @@ from cockpit import (
     codex_agent,
     commands,
     config,
+    control_uses,
     db,
     delivery,
     emergency,
@@ -625,6 +626,18 @@ class SpecPart(Body):
 class SpecWhole(Body):
     version: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
     text: Annotated[str, StringConstraints(max_length=1_000_000)]
+
+
+class ControlUse(Body):
+    control: Line
+    kind: Literal["press", "hover", "seen"]
+    count: int = Field(ge=1, le=10000)
+    sample: Line
+
+
+class ControlUsesIn(Body):
+    page: Line
+    uses: list[ControlUse] = Field(max_length=500)
 
 
 class PageErrorIn(Body):
@@ -1993,6 +2006,17 @@ def create_app(
     def edit_skill(name: str, body: SpecWhole) -> dict[str, Any]:
         doc = skill_doc(name)
         return spec.edit_all(doc, body.version, body.text, "user")
+
+    # Which controls the user presses and which hover texts they stop on (SPEC UI-46).
+
+    @app.post("/api/control-uses", dependencies=[Depends(user_only)])
+    def post_control_uses(body: ControlUsesIn, conn: Conn) -> dict[str, int]:
+        uses = [use.model_dump() for use in body.uses]
+        return {"recorded": control_uses.record(conn, body.page, uses, datetime.now(UTC).strftime("%Y-%m-%d"))}
+
+    @app.get("/api/control-uses")
+    def get_control_uses(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
+        return control_uses.report(conn, days, datetime.now(UTC))
 
     # Errors Cockpit's own pages met (SPEC CODE-2).
 
