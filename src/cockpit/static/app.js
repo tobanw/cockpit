@@ -695,6 +695,10 @@ async function refresh() {
     ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
     renderStatus();
     if (ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
+    else {
+      Loading.failed(document);
+      Loading.failed(document.getElementById("next"), `Cockpit did not send the page (${error.message}); trying again`);
+    }
   } finally {
     // The first drawing is done: rules boot.js read that it did not need would be stale by the time they are.
     window.CockpitBoot = null;
@@ -3689,6 +3693,7 @@ function placeFigures() {
       frame.parentNode.moveBefore(kept, frame);
       frame.remove();
     } else {
+      Loading.frame(frame);
       frame.src = frame.dataset.src;
       delete frame.dataset.src;
     }
@@ -6784,9 +6789,14 @@ function historyBlock(item, state, stepId) {
   // The item row keeps its own folds, so an Earlier opened on a step card leaves the row compact.
   const key = stepId === null ? `hist:${item.id}:row` : `hist:${item.id}`;
   if (!known || !known.data) {
-    return known && known.error ? h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` }) : null;
+    if (known && known.error) return h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` });
+    return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-30|w-80|w-60", "Loading the history", "hist-ghost"));
   }
-  const data = known.data;
+  return Loading.arrive(`history:${item.id}`, historyDrawn(item, known.data, stepId, key));
+}
+
+// historyBlock's history once it has loaded; null when there is nothing to tell.
+function historyDrawn(item, data, stepId, key) {
   const entries = data.entries;
   if (!entries.length && !data.start) return null;
   const rows = [];
@@ -8462,8 +8472,8 @@ function patternsBody(report) {
 function renderPatterns() {
   let body;
   if (ui.patternsError) body = h("p", { class: "note fail-text", text: `Could not load patterns: ${ui.patternsError}` });
-  else if (ui.patterns === null || ui.patterns === "loading") body = h("p", { class: "note", text: "Loading…" });
-  else body = patternsBody(ui.patterns);
+  else if (ui.patterns === null || ui.patterns === "loading") body = Loading.waiting("patterns", Loading.ghost("w-80|w-60|w-70", "Loading the patterns"));
+  else body = Loading.arrive("patterns", patternsBody(ui.patterns));
   const reload = (ui.patternsError || (ui.patterns && ui.patterns !== "loading"))
     && iconButton("retry", "Reload", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadPatterns(); } });
   const el = disclosure("patterns", "more", [h("span", { class: "summary-text", title: `Last ${PATTERN_DAYS} days`, text: "Patterns" }), reload], body, false);
@@ -8585,8 +8595,8 @@ function timeBody(report) {
 function renderTime() {
   let body;
   if (ui.timeError) body = h("p", { class: "note fail-text", text: `Could not load your time: ${ui.timeError}` });
-  else if (ui.time === null || ui.time === "loading") body = h("p", { class: "note", text: "Loading…" });
-  else body = timeBody(ui.time);
+  else if (ui.time === null || ui.time === "loading") body = Loading.waiting("time", Loading.ghost("w-70|w-90|w-50", "Loading your time"));
+  else body = Loading.arrive("time", timeBody(ui.time));
   const reload = (ui.timeError || (ui.time && ui.time !== "loading"))
     && iconButton("retry", "Reload", { class: "button small ghost head-action", onclick: (event) => { event.preventDefault(); loadTime(); } });
   const el = disclosure("time", "more", [h("span", { class: "summary-text", title: `Last ${TIME_DAYS} days`, text: "Your time" }), reload], body, false);
@@ -8735,9 +8745,9 @@ function renderPermissions() {
     body = [h("p", { class: "note fail-text", text: `Could not read the rules: ${ui.permissionsError}` }),
       h("div", { class: "panel-foot" }, iconButton("retry", "Retry", { class: "button small", onclick: loadPermissions }))];
   } else if (ui.permissions === null || ui.permissions === "loading") {
-    body = h("p", { class: "note", text: "Loading…" });
+    body = Loading.waiting("permissions", Loading.ghost("w-60|w-80|w-70", "Loading the permission rules"));
   } else {
-    body = permissionsBody(ui.permissions);
+    body = Loading.arrive("permissions", permissionsBody(ui.permissions));
   }
   const loaded = ui.permissions && ui.permissions !== "loading";
   const summary = h("span", { class: "summary-text", title: loaded ? `Mode: ${ui.permissions.mode}\nStored in ${ui.permissions.path}` : null, text: "Permissions" });
@@ -8928,6 +8938,8 @@ function render(keepFocused) {
   // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
   ui.heldKeys = new Set(SECTIONS.filter(([ids]) => keepFocused && holdsField(ids))
     .flatMap(([ids]) => ids.flatMap((id) => [...document.querySelectorAll(`#${id} textarea[data-key]`)].map((field) => field.dataset.key))));
+  // The first drawing takes the place of the ghosts the page opened with (UI-48).
+  if (!ui.renderedAt) Loading.settle(document.querySelector(".layout"));
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
     renderCounts(state);
