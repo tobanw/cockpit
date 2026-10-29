@@ -403,13 +403,12 @@ const NOT_PUT_BACK = "The box now writes to another session, so your words stay 
 function putBack(key, sent, choice, picks) {
   const since = ui.choices.get(key);
   if (choice && since && since !== choice) return false;
-  if (picks && !ui.starts.has(key)) {
-    ui.starts.set(key, picks);
-    // An open box, such as Add, is not drawn again by render: its line shows the picks Send now uses.
-    drawStartLines();
-  }
+  const restoring = picks && !ui.starts.has(key);
+  if (restoring) ui.starts.set(key, picks);
   restoreDraft(key, sent);
   restoreChoice(key, choice);
+  // An open box, such as Add, is not drawn again by render: its line shows the picks Send now uses.
+  if (restoring) drawStartLines();
   return true;
 }
 
@@ -421,8 +420,9 @@ function drawStartLines() {
     const focused = holder.contains(document.activeElement) ? document.activeElement : null;
     const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
     holder.draw();
-    // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one.
-    if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary")).focus();
+    // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
+    // line emptied for an agent no longer enabled has none.
+    if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
   }
 }
 
