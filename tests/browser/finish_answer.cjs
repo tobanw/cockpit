@@ -106,12 +106,12 @@ async function main() {
       const text = await card.innerText();
       const body = text.slice(text.indexOf("You wrote on"));
       const wrote = body.indexOf("Don't hand them to Jake, he is not technical");
-      const answered = body.indexOf(`${AGENT}'s reply: Nothing sits with Jake now. His two tickets went to Michał`);
-      const task = body.indexOf(`The task: Hand tickets on ${width}`);
-      check(`${width} px: the user's message and the reply come before the task`,
-        text.includes("You wrote on") && wrote >= 0 && answered > wrote && task > answered, JSON.stringify({ wrote, answered, task, text }));
-      check(`${width} px: where it stands is the agent's summary now, and the stale last step is gone`,
-        body.includes("Where it stands: Every ticket is with Dawid, Michał or Nameer") && !body.includes("Hand four tickets"), body);
+      const stands = body.indexOf("Where it stands: Every ticket is with Dawid, Michał or Nameer");
+      check(`${width} px: the user's message comes before where it stands`,
+        text.includes("You wrote on") && wrote >= 0 && stands > wrote, JSON.stringify({ wrote, stands, text }));
+      // The reply fits in the ask and why, so the body does not say it again, nor the task's title (item 350).
+      check(`${width} px: the body leaves out the reply, the title and the stale last step`,
+        !body.includes(`${AGENT}'s reply:`) && !body.includes("The task:") && !body.includes("Hand four tickets"), body);
       const shot = path.join(work, `finish-answer-${width}.png`);
       await card.screenshot({ path: shot }).catch(() => card.screenshot({ path: shot }));
       console.error(`  screenshot ${shot}`);
