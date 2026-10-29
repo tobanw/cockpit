@@ -82,12 +82,32 @@ async function main() {
       // it, rather than waiting in Ready next until Cockpit's answer moves it (item 362).
       const placed = await page.evaluate((id) => {
         const step = ui.state.queue.find((other) => other.id === id);
-        const away = { ...step, handoff: { text: "x" }, handoff_message_id: 1, queued_at: null };
-        const handed = { ...withoutStep(ui.state, id), with_agents: [away, ...ui.state.with_agents] };
-        const back = applyAction(handed, away, "return");
-        return { first: back.queue[0] && back.queue[0].id, ready: back.ready_next.some((other) => other.id === id), handoff: back.queue[0] && back.queue[0].handoff };
+        const old = "2026-01-01T00:00:00Z";
+        const other = (n, fields) => ({ ...step, id: 1e9 + n, score: 50 - n, queued_at: old, taken_at: null, started_in_place: false, timer: null, early: false, snoozed_until: null, handoff: null, handoff_message_id: null, ...fields });
+        const away = (fields) => ({ ...step, handoff: { text: "x" }, handoff_message_id: 1, queued_at: null, timer: null, snoozed_until: null, ...fields });
+        const board = (queue, handed) => recount({ ...ui.state, queue, ready_next: [], snoozed: [], with_agents: [handed] });
+        const where = (state) => ({ queue: state.queue.map((s) => s.id), ready: state.ready_next.map((s) => s.id), snoozed: state.snoozed.map((s) => s.id) });
+        const four = [1, 2, 3, 4].map((n) => other(n));
+        const full = applyAction(board(four, away()), away(), "return");
+        const over = applyAction(board([...four, other(5)], away()), away(), "return");
+        const confirmed = board(four, away());
+        const already = { ...confirmed, queue: [{ ...step, handoff: null, queued_at: old, taken_at: old }, ...four.slice(0, 3)], with_agents: [] };
+        const snoozedBack = applyAction(board(four, away({ snoozed_until: "2099-01-01T00:00:00Z" })), away(), "return");
+        const timed = applyAction(board(four, away({ timer: { started_at: old } })), away(), "return");
+        return {
+          full: where(full), firstHandoff: full.queue[0].handoff, over: where(over),
+          replay: applyAction(already, step, "return") === already, snoozed: where(snoozedBack),
+          timerStarted: timed.queue.find((s) => s.id === id).started_in_place,
+        };
       }, id);
-      check(`${width}: Take back draws the step at the top of the queue at once`, placed.first === id && !placed.ready && !placed.handoff, JSON.stringify(placed));
+      const wanted = (list) => JSON.stringify(list);
+      check(`${width}: Take back draws the step at the top of a full queue at once`,
+        wanted(placed.full.queue) === wanted([id, 1e9 + 1, 1e9 + 2, 1e9 + 3]) && wanted(placed.full.ready) === wanted([1e9 + 4]) && !placed.firstHandoff, JSON.stringify(placed.full));
+      check(`${width}: Take back on a queue over four places leaves four`, placed.over.queue.length === 4 && placed.over.queue[0] === id, JSON.stringify(placed.over));
+      check(`${width}: a Take back Cockpit already made is left as Cockpit placed it`, placed.replay, "the replay changed the state");
+      check(`${width}: a snoozed step taken back stays snoozed and moves no other step`,
+        wanted(placed.snoozed.snoozed) === wanted([id]) && placed.snoozed.queue.length === 4 && placed.snoozed.ready.length === 0, JSON.stringify(placed.snoozed));
+      check(`${width}: a step taken back has no time in its new place`, placed.timerStarted === false, String(placed.timerStarted));
       const box = card.locator(`textarea[data-key="msg:step:${id}"]`);
       const words = `Create a summary of the changes ${width}`;
       await box.fill(words);

@@ -814,30 +814,46 @@ function applyAction(state, step, action, body) {
     const shown = current.item ? withStep(state, current, { status: "open" }) : state;
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
-  // The user's Take back puts the step at the top of their queue, as a take, as the server does (store.step_action).
   if (action === "return") {
-    return applyAction(withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, started_in_place: false }), step, "take", body);
+    // A return replayed on a state where Cockpit already took the step back leaves it where Cockpit put it.
+    if (!state.with_agents.some((other) => other.id === step.id)) return state;
+    // The user's Take back puts the step at the top of their queue, as a take (store.step_action). The hand-off
+    // stopped its timer, so its new place has no time in it.
+    return takePlace(state, { ...current, handoff: null, handoff_message_id: null, timer: null }, false);
   }
   if (action === "take") {
     // A pending take replayed on a state that already has it (a taken step in the queue) leaves it as the server says.
     if (taken(current) && state.queue.some((other) => other.id === step.id)) return state;
-    // A place now, first; over four places, the last step the user has not worked on in its place waits in Ready
-    // next, else the last paused one the user has (store._take_place). As on the server, a take leads the last
-    // one even in the same second.
-    const last = Math.max(0, ...state.queue.filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
-    const now = isoUtc(new Date(Math.max(Date.now(), last)));
     // The take gives the step a new place, so only a timer that runs now has run in it (`_started_in_place`);
     // a step that waits in Ready next has none.
-    const shown = withStep(state, current, { queued_at: now, taken_at: now, started_in_place: timerRuns(current) });
-    if (shown.queue.length <= QUEUE_LIMIT) return shown;
+    return takePlace(state, current, timerRuns(current));
+  }
+  return state;
+}
+
+// The state with the step at the top of the user's queue, as store._take_place puts it. A place now, first; while
+// the queue is over four places, its last step the user has not worked on in its place waits in Ready next, else
+// its last paused one. As on the server, a take leads the last one even in the same second. A snoozed step keeps
+// its snooze and holds the place for when it wakes.
+function takePlace(state, step, startedInPlace) {
+  const last = Math.max(0, ...STEP_LISTS.flatMap((name) => state[name]).filter(taken).map((other) => Date.parse(other.taken_at) + 1000));
+  const now = isoUtc(new Date(Math.max(Date.now(), last)));
+  const placed = { ...step, queued_at: now, taken_at: now, started_in_place: startedInPlace };
+  if (placed.snoozed_until && Date.parse(placed.snoozed_until) > Date.now()) {
+    const shown = withoutStep(state, step.id);
+    return recount({ ...shown, snoozed: [...shown.snoozed, placed] });
+  }
+  let shown = withStep(state, placed, {});
+  while (shown.queue.length > QUEUE_LIMIT) {
     const others = shown.queue.filter((other) => other.id !== step.id && !timerRuns(other));
     // An early look the user has not worked on waits first: the step the take sends back takes its place
     // (store.fill_queue, SPEC NEXT-42).
     const fresh = others.filter((other) => !other.started_in_place);
     const back = fresh.filter((other) => other.early && !taken(other) && !other.snoozed_until).at(-1) || fresh.at(-1) || others.at(-1);
-    return back ? withStep(shown, back, { queued_at: null, started_in_place: false }) : shown;
+    if (!back) break;
+    shown = withStep(shown, back, { queued_at: null, started_in_place: false });
   }
-  return state;
+  return shown;
 }
 
 // What the actions that take a step off the page say afterwards, and the action that undoes each.
@@ -1841,7 +1857,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
   const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
+    { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
   offerFollowUp(shown, handing, mark, label, step.id);
   flyToAgents(step, fromRect);
@@ -4508,6 +4524,13 @@ function takeStep(step) {
   scrollToId("next");
 }
 
+// Take back leads the queue as a take does (CONTROL-3, MSG-8): no step the user read holds a place above it.
+function takeBack(step) {
+  ui.placed.clear();
+  ui.order = [];
+  act(step, "return");
+}
+
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
@@ -5554,7 +5577,7 @@ function handedList(state) {
       (waiting || kept) && iconButton("send", SEND_NOW_TIP, { class: "button small ghost", onclick: () => sendNow(handoff) }),
       items.has(step.item_id) && iconButton("arrow", "Open task",
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
-      iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent", { class: "button small ghost", onclick: () => act(step, "return") }));
+      iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent", { class: "button small ghost", onclick: () => takeBack(step) }));
   });
   return h("div", { class: "with-agents" },
     h("p", { class: "handed-head", title: "Steps you gave an agent with your answer or message. The agent works on each, closes it"

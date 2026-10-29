@@ -162,8 +162,8 @@ function handedNote(step, state) {
     h("p", { class: "handed-ask", html: step.ask_html }),
     h("p", { class: "handed-words" }, h("span", { class: "handed-label", text: `${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"} to ${to}, ${ago(handoff.created_at)}` }),
       h("span", { class: "handed-text", text: handoff.text })),
-    iconButton("back", "Take back: into your queue, or ready next when your four places are full; a message still waiting is not sent",
-      { class: "button small ghost", onclick: () => act(step, "return") }));
+    iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent",
+      { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
 // One line per item, grouped by who moves next: the user's steps in queue order, then the steps the user handed to
