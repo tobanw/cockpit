@@ -409,7 +409,6 @@ Each also appears in REASONING.md marked [my choice].
 - Messages need a target: a step's session, an item's session, a chosen session, or a new session in a checkout. There is no "find the right agent" router.
 - A sweep runs when the user presses "Full sweep now", when an agent asks, or when Cockpit wakes the sweeper after the board changed. There is no timer: new Slack messages, review requests and Linear notifications reach Cockpit at the next full sweep.
 - The queue's order is the sweeper's score alone (RANK-18); the server's item and recency bonuses are gone.
-- The recency bonus: up to +10 for the user's own work, fading over 24 hours, and up to +10 for a ping, fading over 12 hours. The user's own work is updated at each sweep and each Cockpit message, not live.
 - Agents cannot take the user's step actions (reopen, snooze, hand off, the step timer) and cannot overwrite the priority, goal, blocks or archived values the user set; withdrawing a step that is no longer ready, and returning a step the user handed off, are agent actions.
 - The sweep sends agent work to a session at most once per session per 6 hours.
 - An item the sweeper wants ready that has no session gets a new background session in the item's checkout (`~/dev/keeper` for Slack, Linear and note items), instead of a step asking the user to start one.
