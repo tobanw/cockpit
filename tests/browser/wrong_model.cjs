@@ -61,7 +61,7 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
-      await page.goto(`${info.origin}/`, { waitUntil: "networkidle" });
+      await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
       const at = `${width} px ${scheme}`;
       await page.waitForSelector(".banner.fail .banner-text", { timeout: 15e3 });
       const words = await page.locator("#banner .banner.fail .banner-text").allTextContents();

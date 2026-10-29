@@ -58,7 +58,7 @@ async function main() {
       page.setDefaultTimeout(8000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator("#work .row-msgs").first().waitFor();
 
       const seen = await page.evaluate(() => {
@@ -110,7 +110,7 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie });
     await context.addInitScript(() => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("cockpit:work-sort", JSON.stringify("recent")); sessionStorage.setItem("seeded", "1"); } });
     const page = await context.newPage();
-    await page.goto(`${info.origin}/#board/messages`);
+    await page.goto(`${info.origin}/classic#board/messages`);
     await page.locator("#work .row-msgs").first().waitFor();
     check("#board/messages sorts the list by Your latest message",
       await page.locator('#work select[data-key="work:sort"]').inputValue() === "messages", "not sorted");

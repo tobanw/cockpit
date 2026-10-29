@@ -79,7 +79,7 @@ async function main() {
       page.setDefaultTimeout(60e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
@@ -146,7 +146,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(60e3);
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${longStep}"]`).first();
       await card.locator(".writing-keys").waitFor({ timeout: 60e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-long-${width}.png`), timeout: 60e3 });

@@ -75,7 +75,7 @@ async function main() {
         sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       };
     });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.locator("#goals .goals-fold").waitFor();
     await page.evaluate(() => localStorage.removeItem("cockpit.goalsFolded"));
     await page.reload();
@@ -110,6 +110,9 @@ async function main() {
     await page.locator("body").click({ position: { x: 5, y: 300 } });
     await page.keyboard.press("g");
     await page.keyboard.press("p");
+    // Priorities are on / (VIEW-26): G P goes there from /classic.
+    await page.waitForURL(`${info.origin}/#home/goals`);
+    await page.locator("#goals .goals-fold").waitFor();
     const jumped = await waitFor(look, (value) => !value.folded);
     check("G P opens Priorities folded out", !jumped.folded && jumped.list, JSON.stringify(jumped));
 
@@ -160,6 +163,9 @@ async function main() {
     check("leaving the window during a press on the heading ends the hold", held === true && leftHold === false, `held ${held}, after blur ${leftHold}`);
 
     // The band of Messages, Patterns, Your time and Permissions (VIEW-3) spans the page under both columns, whatever the side column's width.
+    // G P went to /, the page with the list of items at its left (VIEW-26); the band is the page's from before it.
+    await page.goto(`${info.origin}/classic`);
+    await page.locator("#goals .goals-fold").waitFor();
     const board = await page.evaluate(() => ({
       band: Math.round(document.querySelector(".side.board").getBoundingClientRect().width),
       main: Math.round(document.querySelector(".layout").getBoundingClientRect().width),
@@ -182,7 +188,7 @@ async function main() {
     await phone.setExtraHTTPHeaders({ cookie: headers.cookie });
     const small = await phone.newPage();
     small.on("pageerror", (error) => errors.push(error.message));
-    await small.goto(`${info.origin}/`);
+    await small.goto(`${info.origin}/classic`);
     await small.locator("#goals .goals-fold").waitFor();
     await small.evaluate(() => localStorage.removeItem("cockpit.goalsFolded"));
     await small.reload();

@@ -148,7 +148,7 @@ function explained(id) {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(origin);
+      await page.goto(origin + "/classic");
       const card = page.locator(`#blocked .blocked-card[data-request="${id}"]`);
       const line = page.locator(`#blocked [data-request="${id}"]`);
       await line.waitFor();

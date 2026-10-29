@@ -25,6 +25,9 @@
 
 (() => {
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The page with the list of items at its left (VIEW-26) has no list of work: its Sessions tab goes to /classic.
+  // This script runs before the body exists, so it asks when it needs to know.
+  const sidebar = () => document.body.dataset.layout === "sidebar";
 
   // The tab that reads as current: Sessions once the list's top is in the upper half of the view.
   function markTabs() {
@@ -32,7 +35,7 @@
     const top = list && list.getClientRects().length ? list.getBoundingClientRect().top : Infinity;
     // A short page cannot scroll the list up to the header; at the page's end with the list in view, that is Sessions.
     const atEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-    const view = top < window.innerHeight / 2 || (atEnd && top < window.innerHeight) ? "sessions" : "cockpit";
+    const view = !sidebar() && (top < window.innerHeight / 2 || (atEnd && top < window.innerHeight)) ? "sessions" : "cockpit";
     for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
       if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
       else tab.removeAttribute("aria-current");
@@ -599,6 +602,9 @@
     for (const tab of document.querySelectorAll(".page-tabs a[data-view]")) {
       tab.addEventListener("click", (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Each page keeps its own tab in place: / its Cockpit tab, /classic its Sessions tab. The other tab is a
+        // link to the other page.
+        if (tab.dataset.view !== (sidebar() ? "cockpit" : "sessions")) return;
         event.preventDefault();
         if (tab.dataset.view === "sessions") {
           if (location.hash !== "#sessions") history.pushState(null, "", "#sessions");
@@ -609,8 +615,14 @@
         }
       });
     }
-    if (LIST_HASHES.has(location.hash)) showList(false);
-    window.addEventListener("hashchange", () => { if (LIST_HASHES.has(location.hash)) showList(true); });
+    // The page with the list of items at its left sends a link to the list of work on to /classic, which has it.
+    const toList = (smooth) => {
+      if (!LIST_HASHES.has(location.hash)) return;
+      if (sidebar()) location.replace(`/classic${location.hash}`);
+      else showList(smooth);
+    };
+    toList(false);
+    window.addEventListener("hashchange", () => toList(true));
     let marking = false;
     window.addEventListener("scroll", () => {
       if (marking) return;

@@ -89,7 +89,7 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`[data-step="${stepId}"]`).first();
       await card.waitFor();
       // A press on the overlay starts the timer and shows the content.

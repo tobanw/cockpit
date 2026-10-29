@@ -8,8 +8,8 @@
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
   const destinations = [
     ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["sessions", "Sessions", "/#sessions", "s", "all work board projects items agents conversations in progress done"],
-    ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
+    ["sessions", "Sessions", "/classic#sessions", "s", "all work board projects items agents conversations in progress done"],
+    ["messages", "Messages", "/classic#board/messages", "m", "replies delivery"],
     ["priorities", "Priorities", "/#home/goals", "p", "goals"],
     ["briefing", "Briefing", "/briefing", "r", "morning team"],
     ["pages", "Pages", "/pages", "a", "html reports charts plans shared"],
@@ -18,6 +18,11 @@
     ["skills", "Skills", "/skills", "k", "instructions"],
   ];
   const SHOW_KEY = "cockpit.showSection";
+  // The Cockpit page with the list of items at its left (VIEW-26), and the page from before it that still holds the
+  // list of sessions.
+  const COCKPIT_PAGES = new Set(["/", "/classic"]);
+  // The routes into the list of work, which only /classic has.
+  const WORK_ROUTES = new Set(["sessions", "messages", "failed", "work"]);
   let bridge = {};
   let cachedState = null;
   let cachedAt = 0;
@@ -118,7 +123,7 @@
     routeHandled = "";
     // Going to a section shows it, also one the user folded; a route a load restores keeps the fold. From
     // another page the ask waits in this tab's storage for the Cockpit page to load.
-    const section = target.pathname === "/" ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
+    const section = COCKPIT_PAGES.has(target.pathname) ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
     if (target.pathname === location.pathname && target.search === location.search) {
       if (section) bridge.showSection?.(section[1]);
       if (target.hash !== location.hash) location.hash = target.hash;
@@ -144,10 +149,15 @@
   }
 
   function followRoute() {
-    if (location.pathname !== "/" || routeHandled === location.href) return;
-    const match = location.hash.match(/^#(?:board|home)\/(sessions|messages|goals|work|patterns|time|permissions|item\/\d+|session\/[0-9a-f-]+)$/);
+    if (!COCKPIT_PAGES.has(location.pathname) || routeHandled === location.href) return;
+    const match = location.hash.match(/^#(?:board|home)\/(sessions|messages|failed|goals|work|patterns|time|permissions|item\/\d+|session\/[0-9a-f-]+)$/);
     if (!match) return;
     const route = match[1];
+    // The page with the list of items at its left (VIEW-26) has no list of work: its routes go on to /classic.
+    if (WORK_ROUTES.has(route) && document.body.dataset.layout === "sidebar") {
+      location.replace(`/classic${location.hash}`);
+      return;
+    }
     if (route.startsWith("item/")) {
       if (!bridge.state?.() || !bridge.openItem) return;
       routeHandled = location.href;
@@ -160,7 +170,7 @@
       if (!bridge.state?.()) return;
       routeHandled = location.href;
       // Messages is the list of work sorted by Your latest message, so it always sorts the list.
-      if (takeShowAsk() === route || route === "messages") bridge.showSection?.(route);
+      if (takeShowAsk() === route || route === "messages" || route === "failed") bridge.showSection?.(route);
       // A task lets the page finish this hashchange before the scroll. Sessions is the list of work (VIEW-3).
       setTimeout(() => document.getElementById(route === "sessions" || route === "messages" ? "work" : route)?.scrollIntoView({ block: "start" }));
     }

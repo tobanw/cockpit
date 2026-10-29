@@ -81,7 +81,7 @@ function explained(id, movedOn) {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(origin);
+    await page.goto(origin + "/classic");
     await page.locator(`#blocked [data-request="${needed}"]`).waitFor();
     assert.equal(await page.locator(`#blocked [data-request="${fresh}"]`).count(), 0, "a refusal under a minute old shows");
     assert.equal(await page.locator(`#blocked [data-request="${past}"]`).count(), 0, "the call got past shows before it is opened");

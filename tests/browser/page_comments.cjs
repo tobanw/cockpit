@@ -160,7 +160,7 @@ async function main() {
 
       // The step card lists them above its reply box.
       const home = await context.newPage();
-      await home.goto(`${info.origin}/`);
+      await home.goto(`${info.origin}/classic`);
       const card = home.locator(`[data-step="${stepId}"]`).first();
       await card.waitFor();
       // A step that is not the top one shows as a row; opening it shows its card.

@@ -53,7 +53,7 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       // The first drawing can take a while on a busy devbox.
       await page.locator(".layout > .primary").waitFor({ timeout: 30e3 });
       await page.locator("#add").click();

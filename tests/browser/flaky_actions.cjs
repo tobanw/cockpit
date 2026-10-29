@@ -82,7 +82,7 @@ async function main() {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     const press = async (id, text) => {
       const folded = card(id).locator('.row-title[aria-expanded="false"]');
@@ -248,7 +248,7 @@ async function main() {
     const owner = () => page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("cockpit.outbox."))?.[1]);
     const first = JSON.parse(await owner()).page;
     const other = await context.newPage();
-    await other.goto(`${info.origin}/`);
+    await other.goto(`${info.origin}/classic`);
     await sleep(3000);
     check("a second tab leaves the first tab's reply alone", JSON.parse(await owner()).page === first && messagesFor(work, steps.closed) === 0,
       `${messagesFor(work, steps.closed)} messages`);
@@ -269,7 +269,7 @@ async function main() {
     await box.click();
     await other.keyboard.type("still typing ");
     const third = await context.newPage();
-    await third.goto(`${info.origin}/`);
+    await third.goto(`${info.origin}/classic`);
     // Another tab sees a page's writes a moment later: the third tab puts words back once it sees the box's latest text.
     const putBack = async (text) => {
       const latest = await box.inputValue();

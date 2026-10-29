@@ -72,7 +72,7 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
-      await page.goto(`${info.origin}/`, { waitUntil: "networkidle" });
+      await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
       const at = `${width} px ${scheme}`;
       await page.waitForSelector(".banner.account-problem", { timeout: 15e3 });
       const banners = page.locator(".banner.account-problem");

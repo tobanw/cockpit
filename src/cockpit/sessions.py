@@ -421,7 +421,7 @@ def transcript_after(session_id: str, tool_use_id: str, budget: int) -> list[dic
     return parts
 
 
-# The session view of the redesign preview (/next, SPEC VIEW-25): its last parts, each text cut this long.
+# The session view of the sidebar page (SPEC VIEW-26): its last parts, each text cut this long.
 SESSION_LOG_PARTS = 60
 SESSION_LOG_TEXT_MAX = 12000
 SESSION_LOG_RESULT_MAX = 1500

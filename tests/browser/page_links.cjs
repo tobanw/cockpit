@@ -76,7 +76,7 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = (id) => page.locator(`[data-step="${id}"]`).first();
       await card(steps.next).waitFor();
       for (const name of ["next", "queued"]) {

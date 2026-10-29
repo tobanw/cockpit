@@ -86,7 +86,7 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const group = page.locator("#work details.group.in-progress");
       await group.locator(".row").first().waitFor();
 
@@ -229,7 +229,7 @@ async function main() {
         board.hash === "#sessions" && (board.top < board.header + 40 || board.atEnd) && board.work !== "none" && board.current === "sessions" && !board.sessionsPanel,
         JSON.stringify(board));
 
-      await page.goto(`${info.origin}/#board/item/${picked[2].id}`);
+      await page.goto(`${info.origin}/classic#board/item/${picked[2].id}`);
       const linked = await waitFor(() => page.evaluate((id) => ({
         open: !!document.querySelector(`#work .row.open[data-item="${id}"]`),
       }), picked[2].id), (now) => now.open);
@@ -242,7 +242,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: headers.cookie });
     const page = await context.newPage();
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.locator("#work details.group").first().waitFor();
     await sleep(500);
     const after = await page.evaluate((ids) => ({

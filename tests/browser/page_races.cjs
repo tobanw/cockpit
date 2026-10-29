@@ -45,7 +45,7 @@ let browser;
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin);
+  await page.goto(origin + "/classic");
   await page.locator("#next [data-step]").waitFor();
   const failed = [];
   // Each check runs on its own: a failure is printed and the next check still runs.
@@ -132,7 +132,7 @@ let browser;
       localStorage.setItem("cockpit.drafts", JSON.stringify([...drafts]));
       localStorage.setItem("cockpit.draft-targets", "[]");
     }, left);
-    await page.goto(origin);
+    await page.goto(origin + "/classic");
     await page.locator("#next [data-step]").waitFor();
   });
 

@@ -96,7 +96,7 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       // The 409 of the bug shows as a console error too; any other console error fails the run as well.
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const dialog = page.locator("#time-dialog");
       await dialog.locator("h2").waitFor();
       const title = await dialog.locator("h2").textContent();

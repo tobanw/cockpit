@@ -1002,9 +1002,20 @@ def create_app(
         policy = SECURITY_HEADERS["Content-Security-Policy"] + f"; style-src 'self' 'nonce-{nonce}'"
         return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
+    # The Cockpit page with the list of items at its left (SPEC VIEW-26). The page from before it stays at /classic
+    # while the list grows to hold what only that page has, such as the list of sessions.
     @app.get("/")
     def index() -> HTMLResponse:
+        return cockpit_page("sidebar")
+
+    @app.get("/classic")
+    def classic_page() -> HTMLResponse:
         return cockpit_page("classic")
+
+    # Where the sidebar page was tried; old links keep working.
+    @app.get("/next")
+    def next_page() -> RedirectResponse:
+        return RedirectResponse("/", status_code=308)
 
     # The spec, the list of skills, each skill and the writing examples share one page; its script reads
     # which from the path.
@@ -1059,12 +1070,6 @@ def create_app(
         except emergency.Busy as exc:
             return _error(409, str(exc))
         return JSONResponse(emergency.view())
-
-    # The Cockpit page with the list of items at its left (SPEC VIEW-26), while the user tries it: the same page and
-    # script as "/", with the sidebar in place of the status lights, the queue and the list of work.
-    @app.get("/next")
-    def next_page() -> HTMLResponse:
-        return cockpit_page("sidebar")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1696,7 +1701,7 @@ def create_app(
         return message
 
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
-    # A session's conversation as the preview's session view shows it (/next).
+    # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
     def read_session_log(session_id: SessionId) -> dict[str, Any]:
         log = session_log(session_id)

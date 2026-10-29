@@ -5,7 +5,7 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
-// The page with the list of items at its left (VIEW-26), served at /next while the user tries it (sidebar.js).
+// The page with the list of items at its left (VIEW-26), served at /; /classic serves the page without it (sidebar.js).
 const SIDEBAR = document.body.dataset.layout === "sidebar";
 // One try of an image upload may take this long on a slow connection before it is sent again.
 const UPLOAD_TRY_MS = 120e3;
@@ -4595,6 +4595,8 @@ function scrollToId(id) {
 
 // The failed messages, in the work list's Your latest message view; the list when none is drawn.
 function openFailures() {
+  // The page with the list of items at its left has no list of work: /classic opens them.
+  if (SIDEBAR) { location.assign("/classic#board/failed"); return; }
   showMessages();
   const first = document.querySelector("#work .msg.failed");
   for (let group = first?.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
@@ -9548,7 +9550,11 @@ window.CockpitKeys?.connect({
     return { tasks: found.items.length, sessions: found.sessions };
   },
   // G P shows Priorities folded out; G M sorts the work list by Your latest message.
-  showSection: (id) => { if (id === "goals") foldGoals(false); else if (id === "messages") showMessages(); },
+  showSection: (id) => {
+    if (id === "goals") foldGoals(false);
+    else if (id === "messages") showMessages();
+    else if (id === "failed") openFailures();
+  },
   reply: keyboardReply,
   // T on a highlighted ready-next row (NEXT-36); false leaves the key alone on any other row.
   take: (row) => {

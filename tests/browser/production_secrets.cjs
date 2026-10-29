@@ -89,7 +89,7 @@ function explained(id) {
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(origin);
+    await page.goto(origin + "/classic");
     // The top request shows as a card, the next ones as a line that opens it, the rest behind "+N more".
     const open = async (id) => {
       const shown = page.locator(`#blocked [data-request="${id}"]`);

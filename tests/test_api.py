@@ -2131,8 +2131,11 @@ def test_an_item_read_gives_the_user_s_messages_on_it(world: World) -> None:
 
 
 def test_the_page_with_the_list_of_items_is_the_cockpit_page_with_the_sidebar_on(world: World) -> None:
-    # SPEC VIEW-26: /next is "/" with the sidebar's layout flag; "/" keeps the classic layout.
-    sidebar, classic = world.client.get("/next"), world.client.get("/")
+    # SPEC VIEW-26: "/" is the page with the sidebar's layout flag; /classic keeps the page from before it, and the
+    # /next it was tried at sends to "/".
+    sidebar, classic = world.client.get("/"), world.client.get("/classic")
+    moved = world.client.get("/next", follow_redirects=False)
+    assert moved.status_code == 308 and moved.headers["location"] == "/"
     assert sidebar.status_code == 200 and '<body data-layout="sidebar">' in sidebar.text
     assert '<body data-layout="classic">' in classic.text
     assert '<script src="/static/sidebar.js?v=' in sidebar.text and '<script src="/static/app.js?v=' in sidebar.text

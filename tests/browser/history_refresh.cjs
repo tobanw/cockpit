@@ -92,7 +92,7 @@ async function main() {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     const fetches = [];
     page.on("request", (request) => { if (request.url().endsWith(`/history`)) fetches.push(Date.now()); });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
     const history = card.locator("section.history");
     await history.waitFor();

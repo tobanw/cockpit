@@ -71,7 +71,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const group = page.locator("details.snoozed");
       await group.locator("summary").first().click();
       const row = page.locator(`.step-row[data-step="${id}"]`).first();

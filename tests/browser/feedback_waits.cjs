@@ -176,7 +176,7 @@ const elsewhere = (origin) => `${origin.replace("127.0.0.1", "localhost")}/stati
 // Where each page keeps its feedback box: app.js keeps every box's draft in one stored list, under PICK_KEY;
 // feedback.js keeps its one box under its own key.
 const stores = {
-  "/": { store: "cockpit.drafts", key: "fb:pick" },
+  "/classic": { store: "cockpit.drafts", key: "fb:pick" },
   "/usage": { store: "cockpit:feedback:/usage", key: null },
 };
 
@@ -189,7 +189,7 @@ const stores = {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
-  await run(page, cookie.origin, "/", ["#goals h2", "#next h1"]);
+  await run(page, cookie.origin, "/classic", ["#goals h2", "#next h1"]);
   await run(page, cookie.origin, "/usage", ["h1", ".page-tabs a[href='/spec']"]);
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
   await browser.close();

@@ -66,7 +66,7 @@ async function main() {
         await route.fulfill({ response, json: body }).catch(() => {});
       });
 
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const lamp = page.locator(`#overview .lights.holders .lamps .lamp[data-item="${item.id}"]`).first();
       await lamp.waitFor({ state: "attached" });
       const classes = await waitFor(() => lamp.getAttribute("class"), (value) => !/\bdim\b/.test(value));
