@@ -1000,7 +1000,8 @@ def main(argv: list[str] | None = None) -> int:
         "move", parents=[agent],
         help=(
             f"move a Claude session to another Claude account, only when {user_name()} asked for that move (never"
-            " the sweeper; Cockpit refuses while its turn runs); a session the usage limit stopped continues there"
+            " the sweeper); a move asked while its turn runs waits, exits 0 and says so, and Cockpit moves the session"
+            " once its turn is over; a session the usage limit stopped continues there"
         ),
     )
     move.add_argument("session_id", metavar="UUID")
