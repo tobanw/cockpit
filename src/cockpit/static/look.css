@@ -75,15 +75,17 @@
   :root #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
 }
 
-/* The header's timer has a slot of one width, as wide as its widest chip (Paused with Play). Running, paused
+/* The header's timer has a slot of one width, as wide as its widest chip (Paused with Play; on a phone, away with its alert). Running, paused
    or held, the chip fills the slot with its key at the end, so starting or pausing a timer moves nothing
    beside it. On a one-line header the slot is kept while no timer runs too; on two lines it shows only
    with a timer. Its readouts take tabular figures. */
-:root #timer { --timer-slot: 124px; min-width: var(--timer-slot); }
+:root #timer { --timer-slot: 124px; position: relative; width: var(--timer-slot); }
 @media (min-width: 1001px) { :root #timer { display: inline-flex; } :root #timer + #usage { margin-left: 0; } }
 :root #timer > .timer-chip { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
 :root #timer > .timer-chip > .timer-button { margin-left: auto; }
-@media (max-width: 640px) { :root #timer { --timer-slot: 68px; } }
+@media (max-width: 640px) { :root #timer { --timer-slot: 96px; } }
+/* The time added while away drops just below the timer, so its pop moves nothing in the header. */
+:root #timer .time-added { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; }
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }

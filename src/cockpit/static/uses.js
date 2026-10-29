@@ -119,7 +119,7 @@
     fetch("/api/control-uses", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true })
       .then((answer) => {
         // A refused batch would be refused again, so only a failed request or a server error sends it again.
-        if (answer.ok || answer.status < 500) pending = null;
+        if ((answer.ok || answer.status < 500) && pending === body) pending = null;
         if (!answer.ok) throw new Error(`control uses: Cockpit answered ${answer.status}`);
       })
       .catch((error) => { if (window.logError) window.logError(error, "control uses"); });
