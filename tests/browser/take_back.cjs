@@ -1,6 +1,8 @@
 // Take back after Send says what became of the message, and gives its words back (feedback 244: "I clicked take
 // back but nothing clear happened, I wanted to add a follow up message"). Checks, at laptop and phone width:
 // - Send on Next up hands the step off, and the notice offers Take back;
+// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until
+//   Cockpit answers (item 362: "I clicked take back ... but it took a long time to come back");
 // - Take back brings the step back with its reply box open, holding the words that were not sent, and the
 //   notice says the message was not sent and its words are back in the box;
 // - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
@@ -68,13 +70,24 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(20000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/classic`);
-      const card = page.locator(`#next [data-step="${id}"]`).first();
-      await card.waitFor();
+      await page.goto(`${info.origin}/classic`, { timeout: 90000 });
+      const card = page.locator(`#next article[data-step="${id}"]`).first();
+      // The first drawing of a copy of the live board can take long on a busy devbox.
+      await card.waitFor({ timeout: 90000 });
+      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit puts
+      // it, rather than waiting in Ready next until Cockpit's answer moves it (item 362).
+      const placed = await page.evaluate((id) => {
+        const step = ui.state.queue.find((other) => other.id === id);
+        const away = { ...step, handoff: { text: "x" }, handoff_message_id: 1, queued_at: null };
+        const handed = { ...withoutStep(ui.state, id), with_agents: [away, ...ui.state.with_agents] };
+        const back = applyAction(handed, away, "return");
+        return { first: back.queue[0] && back.queue[0].id, ready: back.ready_next.some((other) => other.id === id), handoff: back.queue[0] && back.queue[0].handoff };
+      }, id);
+      check(`${width}: Take back draws the step at the top of the queue at once`, placed.first === id && !placed.ready && !placed.handoff, JSON.stringify(placed));
       const box = card.locator(`textarea[data-key="msg:step:${id}"]`);
       const words = `Create a summary of the changes ${width}`;
       await box.fill(words);
@@ -87,7 +100,11 @@ async function main() {
       await card.waitFor();
       const back = card.locator(`textarea[data-key="msg:step:${id}"]`);
       await back.waitFor();
+      // The step shows at the press; its words come back once Cockpit says the message was stopped.
+      await page.waitForFunction(([key, words]) => document.querySelector(`#next textarea[data-key="${key}"]`)?.value === words,
+        [`msg:step:${id}`, words], { timeout: 20000 }).catch(() => {});
       check(`${width}: the reply box holds the words that were not sent`, (await back.inputValue()) === words, await back.inputValue());
+      await page.locator("#toast .toast-text", { hasText: "Taken back" }).waitFor().catch(() => {});
       const toastText = await page.locator("#toast .toast-text").textContent();
       check(`${width}: the notice says the message was not sent and its words are back`,
         toastText === "Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.", toastText);

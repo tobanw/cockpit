@@ -814,7 +814,10 @@ function applyAction(state, step, action, body) {
     const shown = current.item ? withStep(state, current, { status: "open" }) : state;
     return { ...shown, closed_recently: { ...state.closed_recently, steps: state.closed_recently.steps.filter((other) => other.id !== step.id) } };
   }
-  if (action === "return") return withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, started_in_place: false });
+  // The user's Take back puts the step at the top of their queue, as a take, as the server does (store.step_action).
+  if (action === "return") {
+    return applyAction(withStep(state, current, { handoff: null, handoff_message_id: null, queued_at: null, started_in_place: false }), step, "take", body);
+  }
   if (action === "take") {
     // A pending take replayed on a state that already has it (a taken step in the queue) leaves it as the server says.
     if (taken(current) && state.queue.some((other) => other.id === step.id)) return state;
