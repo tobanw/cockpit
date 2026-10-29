@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/static/page-comments.css">
   <link rel="stylesheet" href="/static/look.css">
   <link rel="stylesheet" href="/static/keyboard.css">
+  <link rel="stylesheet" href="/static/loading.css">
   <script src="/static/errors.js"></script>
   <script src="/static/uses.js" defer></script>
   <script src="/static/icons.js"></script>
@@ -23,6 +24,7 @@
   <script src="/static/prefs.js" defer></script>
   <script src="/static/keyboard.js" defer></script>
   <script src="/static/pick.js" defer></script>
+  <script src="/static/loading.js" defer></script>
   <script src="/static/feedback.js" defer></script>
   <script src="/static/page-comments.js" defer></script>
   <script src="/static/pages.js" defer></script>
@@ -52,10 +54,10 @@
     <section class="pages-index" aria-labelledby="pages-title">
       <header class="pages-head">
         <h1 id="pages-title">Pages</h1>
-        <p id="pages-count" class="note">Loading the pages…</p>
+        <p id="pages-count" class="note"><span class="ghost-box" data-ghost role="status" aria-label="Counting the pages"><span class="ghost-bar small w-40"></span></span></p>
         <input id="pages-find" class="field" type="search" placeholder="Find a page or item" aria-label="Find a page by its title or its item's title" autocomplete="off">
       </header>
-      <div id="pages-list" aria-live="polite"></div>
+      <div id="pages-list" aria-live="polite"><div class="ghost-box ghost-pages" data-ghost role="status" aria-label="Loading the pages"><span class="ghost-bar w-80"></span><span class="ghost-bar small w-50"></span><span class="ghost-gap"></span><span class="ghost-bar w-70"></span><span class="ghost-bar small w-40"></span><span class="ghost-gap"></span><span class="ghost-bar w-90"></span><span class="ghost-bar small w-50"></span><span class="ghost-gap"></span><span class="ghost-bar w-60"></span><span class="ghost-bar small w-30"></span><span class="ghost-gap"></span><span class="ghost-bar w-80"></span><span class="ghost-bar small w-40"></span><p class="note ghost-note"></p></div></div>
     </section>
     <div id="pages-preview" class="pages-preview" role="region" aria-label="The chosen page"></div>
   </main>
