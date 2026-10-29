@@ -77,6 +77,8 @@ const ui = {
   // `period` is the one the buttons chose; `shownPeriod` the one `data` covers, whose words label it until the
   // chosen period's data is in.
   period: periodFromUrl(), shownPeriod: null, measure: measureChosen(), data: null, loads: 0,
+  // Whether the load line runs for a period switch; the latest load ends it.
+  lineOn: false,
   sort: { models: "value", origins: "value", session_kinds: "value", sessions: "value", skills: "value" },
   all: { models: false, origins: false, session_kinds: false, top: false, sessions: false, skills: false, codex: false },
 };
@@ -125,6 +127,7 @@ function measureChosen() {
 }
 
 function fill(id, ...children) {
+  Loading.settle(document.getElementById(id));
   document.getElementById(id).replaceChildren(...children.flat().filter(Boolean));
 }
 
@@ -933,9 +936,24 @@ async function load() {
   const mine = ++ui.loads;
   let wait = POLL_MS;
   const period = ui.period;
+  // Another period's figures fade back while this one's load, with the load line running (UI-48).
+  const layout = document.querySelector(".spend-layout");
+  const switching = ui.data !== null && period !== ui.shownPeriod;
+  layout.classList.toggle("switching", switching);
+  if (switching && !ui.lineOn) {
+    ui.lineOn = true;
+    Loading.start();
+  }
+  // The latest load ends the line, also when it is not a switch itself (the user picked the shown period again).
+  const done = () => {
+    layout.classList.remove("switching");
+    if (ui.lineOn) Loading.stop();
+    ui.lineOn = false;
+  };
   try {
     const data = await api(`/api/spend?period=${period}`);
     if (mine !== ui.loads) return;
+    done();
     if (data.ready_at) {
       ui.data = data;
       ui.shownPeriod = period;
@@ -947,6 +965,8 @@ async function load() {
   } catch (error) {
     if (mine !== ui.loads) return;
     logError("loading usage", error);
+    done();
+    Loading.failed(layout);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Usage did not load: ${error.message}` }));
   }
   timer = setTimeout(load, wait);

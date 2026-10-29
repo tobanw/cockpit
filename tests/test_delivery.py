@@ -1007,6 +1007,70 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     assert f"cockpit step done {step['id']}" in content
 
 
+def test_send_keep_step_starts_the_session_and_leaves_the_step_with_the_user(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SPEC CONTROL-22, item 358: a head start for the session while the user goes on with the step.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    queued = world.client.get("/api/state").json()["queue"]
+    assert [entry["id"] for entry in queued] == [step["id"]]
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+
+    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    sent = message(world, response.json()["id"])
+    assert (sent["state"], sent["step_id"], sent["session_id"], sent["keeps_step"], sent["hands_off"]) == (
+        "sent", step["id"], SESSION_A, 1, 0)
+    content = world.runner.calls[-1][0][-1]
+    assert f"this answers step {step['id']}" in content
+    assert "keeps this step" in content and "Leave the step as it is" in content
+    assert f"cockpit step done {step['id']}" not in content
+
+    state = world.client.get("/api/state").json()
+    assert [entry["id"] for entry in state["queue"]] == [step["id"]]
+    assert state["queue"][0]["handoff_message_id"] is None and state["with_agents"] == []
+
+    # The full answer later hands the step off as usual.
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+
+
+def test_send_keep_step_guards(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    url = f"/api/steps/{step['id']}/send-keep"
+    assert agent.post(url, json={"text": "x"}, headers=world.agent()).status_code == 403
+    assert world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user()).status_code == 200
+    # A step already with an agent has nothing to keep.
+    assert world.client.post(url, json={"text": "x"}, headers=world.user()).status_code == 409
+
+
+def test_a_kept_message_delivered_after_the_step_went_elsewhere_says_so(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A, SESSION_B]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A", "session_id": SESSION_A},
+                             headers=world.user()).json()
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take B", "session_id": SESSION_B},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    try:
+        content = delivery.compose(conn, message(world, kept["id"]))
+    finally:
+        conn.close()
+    assert "sent this while keeping the step" in content and "leave it as it is" in content
+    assert "keeps this step" not in content
+
+
 def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:
     launched = world.client.post("/api/update", headers=world.user())
     assert launched.status_code == 200, launched.text

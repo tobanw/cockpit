@@ -149,6 +149,7 @@ function renderList() {
   const term = document.getElementById("pages-find").value.trim();
   const found = matching(term);
   const list = document.getElementById("pages-list");
+  Loading.settle(list);
   // A redraw keeps the keyboard on the row it was on.
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.page : null;
   if (!pages.length) {
@@ -270,6 +271,7 @@ function renderPreview() {
       class: "pages-frame", src, "data-src": src, "aria-label": page.title,
       sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
     });
+    Loading.frame(frame);
     pane.replaceChildren(...[
       previewHead(page),
       h("div", { class: "pages-reader" }, frame),
@@ -613,6 +615,7 @@ async function loadState() {
 function refresh() {
   load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
     logError("loading the pages", error);
+    Loading.failed(document);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Cockpit could not load the pages: ${error.message}` }));
   });
 }

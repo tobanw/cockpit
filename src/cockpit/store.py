@@ -2220,6 +2220,25 @@ def hand_off_step(
     return get_message(conn, message["id"])
 
 
+def send_keeping_step(
+    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
+) -> dict[str, Any]:
+    """The user's message gives the step's session a head start while the user keeps the step (SPEC CONTROL-22).
+
+    `target` is {session_id, new_cwd}, both None for the step's own session. The step stays open, in its place and
+    with its timer as it was; the delivery tells the session that the user still works on the step and answers on it
+    later. Nothing leaves the user's queue, so the message goes at once, without a wait for Take back.
+    Returns the queued message.
+    """
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        check_open_for_hand_off(step)
+        target = target | {"item_id": step["item_id"], "step_id": step_id}
+        message = create_message(conn, "user", text, target, checkouts_dir)
+        conn.execute("UPDATE messages SET keeps_step = 1 WHERE id = ?", (message["id"],))
+    return get_message(conn, message["id"])
+
+
 def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
     """End a hand-off's wait for Take back (SPEC MSG-8). True when the message is now free to go; false when
     it no longer waited for Take back: the user took the step back, or it was released or sent now before."""

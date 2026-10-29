@@ -3337,6 +3337,9 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 /* Ask while it works, left of Send in an item's box while its session works. */
 .side-ask { display: inline-flex; align-items: center; gap: 4px; }
 .side-ask svg { width: 14px; height: 14px; }
+/* Send, keep step (CONTROL-22), left of Send in a step's reply box. */
+.send-keep { display: inline-flex; align-items: center; gap: 4px; }
+.send-keep svg { width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
