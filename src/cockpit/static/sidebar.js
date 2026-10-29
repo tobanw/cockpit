@@ -375,21 +375,29 @@ function viewedItem() {
 // Opening a session slides its view in from the right as the card moves off to the left, and Back slides the card
 // back in (feedback on step 758: "6 is a nice design but I think it should just have a nice animation and
 // transition into the new one"). sidebar.css draws the slide; with reduced motion the two cross-fade, and a browser
-// without view transitions changes at once.
+// without view transitions changes at once. The browser runs `change` a moment later, after it has pictured the old
+// page; the promise resolves once it has run. A second slide started meanwhile replaces the first.
+let sliding = null;
+
 function slideView(direction, change) {
   if (!document.startViewTransition) {
     change();
-    return;
+    return Promise.resolve();
   }
   const root = document.documentElement;
   root.dataset.slide = direction;
-  document.startViewTransition(change).finished.finally(() => {
-    if (root.dataset.slide === direction) delete root.dataset.slide;
+  const transition = document.startViewTransition(change);
+  sliding = transition;
+  transition.finished.finally(() => {
+    if (sliding !== transition) return;
+    sliding = null;
+    delete root.dataset.slide;
   });
+  return transition.updateCallbackDone;
 }
 
 function openSessionView(sessionId, itemId) {
-  slideView("in", () => {
+  return slideView("in", () => {
     clearTimeout(sessionView.timer);
     Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
     document.body.classList.add("viewing-session");
@@ -397,8 +405,8 @@ function openSessionView(sessionId, itemId) {
     drawSessionView();
     render(false);
     window.scrollTo({ top: 0 });
+    loadSessionLog();
   });
-  loadSessionLog();
 }
 
 // Back gives the focus to the key the user opened the view from: the session's key on the card, or the session's

@@ -7732,7 +7732,8 @@ function renderGoals(state) {
         })));
   });
   // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css).
+  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
+  // heading row folds it.
   const folded = ui.goalsFolded;
   const head = sectionHead("Priorities",
     folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
@@ -7740,8 +7741,10 @@ function renderGoals(state) {
       class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
       onclick: () => foldGoals(!ui.goalsFolded),
     }));
-  head.firstChild.title = "What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback at the top right (F).";
-  head.firstChild.addEventListener("click", () => foldGoals(!ui.goalsFolded));
+  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
+  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
+    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
+  });
   head.addEventListener("pointerdown", holdGoals);
   document.getElementById("goals").classList.toggle("folded", folded);
   if (folded) { fill("goals", head); return; }
@@ -9542,7 +9545,7 @@ window.openItemStep = openItemStep;
 async function openKeyboardSession(sessionId) {
   if (!ui.state) return;
   if (SIDEBAR) {
-    openSessionView(sessionId, openedFrom(null, sessionId));
+    await openSessionView(sessionId, openedFrom(null, sessionId));
     focusDraft(document.querySelector("#session-composer textarea"), { preventScroll: true });
     return;
   }

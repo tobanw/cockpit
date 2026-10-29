@@ -60,7 +60,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .rail > :is(#goals, #pinned) > .section-head h2::before { display: none; }
 .rail > #goals > .section-head .group-count { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .rail > #goals > .section-head .goals-fold { margin-left: auto; }
-.rail > :is(#goals:not(.folded), #pinned) { max-height: 40vh; overflow-y: auto; }
+.rail > :is(#goals:not(.folded), #pinned) { max-height: 40vh; padding-bottom: 10px; overflow-y: auto; }
 
 .sidebar {
   flex: 1 1 auto;
@@ -88,6 +88,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .rail-keys > .key-tray { margin-left: auto; }
 .rail-keys > .add-button { width: 32px; padding: 0; justify-content: center; }
 .rail-keys > .add-button > .label { display: none; }
+.rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-top {
@@ -134,8 +135,8 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
-.sidebar-age { color: var(--text-4); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.sidebar-list li.sel .sidebar-age { color: var(--text-3); }
+.sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 
 /* The mark before an item says who moves next: a filled amber dot for the user's queue, a ring for ready next and
@@ -175,10 +176,9 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 body[data-layout="sidebar"] .layout > .primary {
   --section-gap: 12px;
   width: 100%;
-  max-width: 1080px;
+  max-width: 1200px;
   min-height: 100vh;
   min-height: 100dvh;
-  justify-self: center;
   padding: 12px 20px;
 }
 body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
@@ -194,9 +194,10 @@ body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
    under it. */
 body[data-layout="sidebar"] .next-card::after { content: ""; order: 1; flex: 1 0 12px; }
 body[data-layout="sidebar"] .next-card > :is(.composer, .receipt) { order: 2; }
-body[data-layout="sidebar"] .next-card > .composer {
-  position: sticky; bottom: 12px; z-index: 3; margin: 0;
-  box-shadow: inset 0 0 0 1px var(--line), 0 0 0 12px var(--surface);
+body[data-layout="sidebar"] .next-card > .composer { --ring: 12px; position: sticky; bottom: var(--ring); z-index: 3; margin: 0; }
+body[data-layout="sidebar"] .next-card > .composer::before {
+  content: ""; position: absolute; inset: calc(-1 * var(--ring)); z-index: -1;
+  border: var(--ring) solid var(--surface); pointer-events: none;
 }
 body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
@@ -299,18 +300,19 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .sidebar-list > li.changed .sidebar-mark { animation: none; }
 }
 
-/* On a phone the rail sits above the card, its list at most a third of the screen high. */
+/* On a phone the rail sits above the card, its list at most a quarter of the screen high. */
 @media (max-width: 1000px) {
   body[data-layout="sidebar"] .layout { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
   .rail { position: static; height: auto; padding: 8px 8px 0; }
-  .rail .sidebar { flex: none; max-height: 34vh; }
+  .rail .sidebar { flex: none; max-height: 24vh; }
   body[data-layout="sidebar"] .layout > .primary { padding: 8px 16px; }
   body[data-layout="sidebar"] .next-card { padding: 16px 16px 8px; }
-  body[data-layout="sidebar"] .next-card > .composer { bottom: 8px; box-shadow: inset 0 0 0 1px var(--line), 0 0 0 8px var(--surface); }
+  body[data-layout="sidebar"] .next-card > .composer { --ring: 8px; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
   .rail-foot > #usage, .rail-keys > *, .rail-keys > #timer { order: 0; }
   .rail-foot > #usage { flex: none; margin: 0; }
   .rail-keys > #timer { padding: 0; }
+  .rail-keys > .add-button { height: 32px; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
