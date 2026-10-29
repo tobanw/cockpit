@@ -122,7 +122,9 @@
         if ((answer.ok || answer.status < 500) && pending === body) pending = null;
         if (!answer.ok) throw new Error(`control uses: Cockpit answered ${answer.status}`);
       })
-      .catch((error) => { if (window.logError) window.logError(error, "control uses"); });
+      // A request cut off as the page goes away is sent again from the next page; one that fails while the
+      // page is open is an error.
+      .catch((error) => { if (window.logError && document.visibilityState === "visible") window.logError(error, "control uses"); });
   }
 
   const picking = () => document.body.classList.contains("picking");
