@@ -461,6 +461,11 @@
           const targets = new Map(JSON.parse(localStorage.getItem(words.targets) || "[]"));
           if (!targets.has(words.key)) localStorage.setItem(words.targets, JSON.stringify([...targets, [words.key, words.choice]]));
         }
+        // So do the picks a new session from the box was to start with (SPEC SESSION-22).
+        if (words.picks && words.starts) {
+          const starts = new Map(JSON.parse(localStorage.getItem(words.starts) || "[]"));
+          if (!starts.has(words.key)) localStorage.setItem(words.starts, JSON.stringify([...starts, [words.key, words.picks]]));
+        }
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));

@@ -3004,14 +3004,12 @@ def create_message(
         step_ask = step["ask"]
         step_version = conn.execute("SELECT MAX(id) FROM step_versions WHERE step_id = ?", (step_id,)).fetchone()[0]
     # A to-do's first session starts with what the user picked on Add, unless the start names its own; once a
-    # session starts on the item, later ones start at the defaults (SPEC SESSION-22).
-    if new_cwd is not None and item_id is not None:
+    # session starts on the item (delivery's _after_send clears them), later ones start at the defaults (SPEC SESSION-22).
+    if new_cwd is not None and item_id is not None and provider is None and not any(chosen.values()):
         kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
         if kept is not None and kept[0] is not None:
-            if provider is None and not any(chosen.values()):
-                stored = json.loads(kept[0])
-                provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
-            conn.execute("UPDATE items SET start_options = NULL WHERE id = ?", (item_id,))
+            stored = json.loads(kept[0])
+            provider, chosen = stored["provider"], {key: stored[key] for key in START_OPTION_KEYS}
     provider, new_options = start_options(provider, chosen)
     if session_id is None and new_cwd is None:
         if item_id is None:

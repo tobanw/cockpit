@@ -574,9 +574,10 @@ async function api(method, path, body) {
 
 // An action that carries words the user wrote in a box: `words` is {key, text}, the box's draft key and its
 // text as sent. When a closed or reloaded page left the action behind and Cockpit then does not take it, the
-// words go back into that box (errors.js, CODE-5).
+// words go back into that box (errors.js, CODE-5), with their "To" choice and their new session's picks.
 async function apiWritten(method, path, body, words) {
-  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, targets: TARGETS_KEY, ...words }));
+  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS,
+    { store: DRAFTS_KEY, targets: TARGETS_KEY, starts: STARTS_KEY, ...words }));
 }
 
 // A sign-in code (gcloud's, a Claude account's): a credential that works once, so it is sent once from this page
@@ -3074,6 +3075,9 @@ function startOptions(key, saved) {
   const holder = h("div", { class: "start-options" });
   const draw = () => {
     const state = ui.state;
+    // The Add box opens before the page has its state; render draws the line once it does.
+    holder.toggleAttribute("data-waiting", !state);
+    if (!state) { holder.replaceChildren(); return; }
     const offered = state.session_options || {};
     const picks = startPicks(key, saved);
     const provider = picks.provider || state.default_provider || "claude";
@@ -3120,6 +3124,7 @@ function startOptions(key, saved) {
         accounts.length > 1 && pick("account", "Account",
           [["", "Most room (automatic)"], ...accounts.map((name) => [name, name])], picks.account || "")));
   };
+  holder.draw = draw;
   draw();
   return holder;
 }
@@ -7677,14 +7682,16 @@ function addItem() {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, ...start }, { key: ADD_KEY, text: sent }),
+        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, ...start },
+          { key: ADD_KEY, text: sent, picks: start }),
         () => {
           ui.uploading.delete(local.id);
+          // The picks first, so the draft's save keeps them.
+          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
           ui.addPinned = ui.addPinned || pinned;
-          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
           ui.adding = true;
           renderAddBox();
         });
@@ -9038,6 +9045,7 @@ function drawnPrint(state) {
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   if (!ui.state) return;
+  for (const waiting of document.querySelectorAll(".start-options[data-waiting]")) waiting.draw();
   const state = drawn(ui.state);
   ui.drawnPrint = drawnPrint(state);
   ui.pendingRender = false;
@@ -9481,6 +9489,14 @@ window.addEventListener("storage", (event) => {
   }
   if (event.key === DRAFTS_KEY) {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  // A new session's picks go with their draft between tabs: the stored ones, which every save writes for the boxes
+  // with a draft, are the latest. Picks here for a box with no draft are not stored, so they stay.
+  if (event.key === STARTS_KEY) {
+    const unstored = [...ui.starts].filter(([key]) => !ui.drafts.get(key));
+    ui.starts = new Map([...unstored, ...readStored(STARTS_KEY, [])]);
+    if (ui.state) safeRender();
     return;
   }
   // The rule a draft changes in place (PERM-11) goes with the draft between tabs.

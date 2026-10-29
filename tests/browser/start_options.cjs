@@ -139,6 +139,62 @@ async function main() {
     check("the item Add makes carries the picks",
       added && added.status === 200 && added.body.model === "claude-sonnet-5-5" && added.body.effort === "low" && added.body.account === account
         && added.body.provider === null, JSON.stringify(added && added.body));
+
+    // A refused Add keeps its picks with its words, also after a reload.
+    await page.route("**/api/items/add", (route) => route.fulfill({ status: 400, contentType: "application/json",
+      body: JSON.stringify({ detail: "refused for the check" }) }));
+    await page.locator("#add").click();
+    await addSummary.click();
+    await page.locator('#add-box select[data-key="add:new:model"]').selectOption("claude-sonnet-5-5");
+    await page.locator('#add-box select[data-key="add:new:effort"]').selectOption("low");
+    await addArea.fill("Refused add");
+    await addArea.press("Enter");
+    await page.waitForFunction(() => ui.drafts.get("add:new") === "Refused add");
+    await page.unroute("**/api/items/add");
+    await page.reload();
+    await page.waitForFunction(() => typeof ui !== "undefined" && ui.state);
+    // The reload's notice of the refusal may cover the button.
+    await page.evaluate(() => { if (!ui.adding) openAddBox(); });
+    await addArea.waitFor();
+    check("a refused Add keeps its picks after a reload", (await addSummary.innerText()).trim() === "Claude Sonnet 5.5, low effort",
+      await addSummary.innerText());
+    await page.keyboard.press("Escape");
+
+    // Another tab that saves its drafts keeps this tab's picks.
+    await page.evaluate(() => startKeyboardSession());
+    await area.fill("Two tabs");
+    await summary.click();
+    await box.locator('select[data-key="msg:new-session:model"]').selectOption("claude-haiku-5-5");
+    const other = await context.newPage();
+    await other.goto(`${info.origin}/`);
+    await other.waitForFunction(() => typeof ui !== "undefined" && ui.state);
+    await other.evaluate(() => { ui.drafts.set("msg:new-session", "Two tabs, more"); saveDrafts(); });
+    await page.waitForFunction(() => ui.drafts.get("msg:new-session") === "Two tabs, more");
+    await other.evaluate(() => { ui.drafts.set("check:other", "words"); saveDrafts(); });
+    await other.close();
+    await page.reload();
+    await page.waitForFunction(() => typeof ui !== "undefined" && ui.state);
+    const kept = await page.evaluate(() => ui.starts.get("msg:new-session"));
+    check("another tab's save keeps the picks", kept && kept.model === "claude-haiku-5-5", JSON.stringify(kept));
+
+    // A send a closed page left, refused on another page, puts its picks back with its words.
+    await page.evaluate(() => {
+      const key = "msg:new-session";
+      localStorage.setItem("cockpit.drafts", "[]");
+      localStorage.setItem("cockpit.draft-starts", "[]");
+      localStorage.setItem("cockpit.outbox.start-test", JSON.stringify({
+        path: "/api/messages", method: "POST", headers: {}, body: "{}", tryMs: 30000,
+        words: { store: "cockpit.drafts", targets: "cockpit.draft-targets", starts: "cockpit.draft-starts", key, text: "Left words",
+                 choice: null, picks: { provider: "codex", model: "gpt-6.1-terra", effort: "xhigh", account: null } },
+        // Older than a day: the page that takes it reports it as not sent without sending it.
+        at: Date.now() - 2 * 24 * 3600e3, n: 0, page: "closed-page",
+      }));
+    });
+    await page.goto(`${info.origin}/spec`);
+    await page.waitForFunction(() => (localStorage.getItem("cockpit.drafts") || "").includes("Left words"));
+    const leftPicks = await page.evaluate(() => new Map(JSON.parse(localStorage.getItem("cockpit.draft-starts") || "[]")).get("msg:new-session"));
+    check("a send refused on another page puts its picks back", leftPicks && leftPicks.model === "gpt-6.1-terra"
+      && leftPicks.effort === "xhigh", JSON.stringify(leftPicks));
     await context.close();
 
     // A phone in the dark.

@@ -1059,13 +1059,16 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
 
 
 def _after_send(conn, message: dict, new_session_id: str | None) -> None:
-    """The user writing about an item means they worked on it; a new session joins the item first in line."""
+    """The user writing about an item means they worked on it; a new session joins the item first in line, and the
+    item's picks from Add are used up (SPEC SESSION-22)."""
     item = db.row(conn.execute("SELECT sessions FROM items WHERE id = ?", (message["item_id"],)).fetchone())
     if item is None:
         return
     now = db.now_iso()
     if message["author"] == "user":
         conn.execute("UPDATE items SET touched_at = ? WHERE id = ?", (now, message["item_id"]))
+    if new_session_id:
+        conn.execute("UPDATE items SET start_options = NULL WHERE id = ?", (message["item_id"],))
     if new_session_id and new_session_id not in item["sessions"]:
         conn.execute(
             "UPDATE items SET sessions = ?, updated_at = ?, updated_by = ? WHERE id = ?",
