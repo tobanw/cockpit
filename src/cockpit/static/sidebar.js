@@ -160,9 +160,23 @@ function renderSidebar(state) {
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
       title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
       onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
-  fill("sidebar", head, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) =>
+  const emergency = ["emergency", "Emergency session", state.emergency ? [emergencyRow(state.emergency)] : [], true];
+  fill("sidebar", head, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) =>
     disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open)));
+}
+
+// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, and a link
+// to its own page, where it goes on working when this page does not. Feedback on step 782 (29 Oct): "I created one
+// but can't clearly see it in the list on the left here".
+function emergencyRow(session) {
+  const sub = session.running ? `Claude is answering, on the ${session.account} account`
+    : `${capitalize(session.account)} account, ${ago(session.at)}`;
+  return h("li", {},
+    h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}` },
+      h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
+      h("span", { class: "sidebar-title", text: session.text }),
+      h("span", { class: "sidebar-sub", text: sub })));
 }
 
 // An item's line: its mark, title and one line of what it asks or where it stands. The shown item also lists its

@@ -48,6 +48,7 @@ body[data-layout="sidebar"] #overview { display: none; }
   width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm, 6px); background: none;
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
+.sidebar-list a.side-row { text-decoration: none; }
 .sidebar-list .side-row:hover { background: var(--hover); }
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }

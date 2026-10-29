@@ -41,6 +41,10 @@ SHOWN_TURNS = 30
 CALL_CHARS = 300
 OUTPUT_TAIL_CHARS = 2000
 
+# What each turn in the state file holds.
+TURN_KEYS = {"at", "account", "text", "pid", "started", "output"}
+
+# Held by every read of the state file as well as every write, since a read moves a damaged file aside.
 _lock = threading.Lock()
 
 
@@ -61,7 +65,8 @@ def _read_state() -> dict[str, Any]:
         return {"session_id": None, "turns": []}
     except ValueError:
         state = None
-    if isinstance(state, dict) and isinstance(state.get("turns"), list):
+    turns = state.get("turns") if isinstance(state, dict) else None
+    if isinstance(turns, list) and all(isinstance(turn, dict) and TURN_KEYS <= turn.keys() for turn in turns):
         return state
     aside = STATE_PATH.with_name(f"emergency.broken-{datetime.now(UTC):%Y%m%dT%H%M%S}.json")
     STATE_PATH.replace(aside)
@@ -161,7 +166,8 @@ def _result_words(content: Any) -> str:
 
 def view() -> dict[str, Any]:
     """The accounts to pick from, the session, and its latest turns as the page shows them."""
-    state = _read_state()
+    with _lock:
+        state = _read_state()
     turns = []
     for turn in state["turns"][-SHOWN_TURNS:]:
         events, finished = _events(Path(turn["output"]))
@@ -179,11 +185,23 @@ def view() -> dict[str, Any]:
     }
 
 
+def summary() -> dict[str, Any] | None:
+    """The session as the main page's list shows it: the user's last message, when and on which account it went,
+    and whether Claude is still answering it; None before the first message."""
+    with _lock:
+        state = _read_state()
+    if not state["turns"]:
+        return None
+    last = state["turns"][-1]
+    return {"text": last["text"], "at": last["at"], "account": last["account"], "running": _running(state) is not None}
+
+
 def _running(state: dict[str, Any]) -> dict[str, Any] | None:
     if not state["turns"]:
         return None
     last = state["turns"][-1]
-    return last if not _events(Path(last["output"]))[1] and _alive(last) else None
+    # The process first: an ended turn's output, however long, is not read again on every poll.
+    return last if _alive(last) and not _events(Path(last["output"]))[1] else None
 
 
 def _transcript_exists(session_id: str) -> bool:

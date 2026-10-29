@@ -1138,6 +1138,12 @@ def create_app(
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
         result["side_chats"] = sidechat.recent(conn, now)
+        try:
+            result["emergency"] = emergency.summary()
+        except Exception:
+            # The main page keeps working without the emergency session's row.
+            log.exception("emergency session: could not read it for the main page")
+            result["emergency"] = None
         result["version"] = version
         return result
 
