@@ -910,11 +910,11 @@ summary.button::-webkit-details-marker { display: none; }
    no ring for it. */
 #work:focus { outline: none; }
 
-/* The status lights (views.js): a strip at the top of both views, one light per open item,
-   grouped by who has the next move and lit in that group's colour; dim while its agent is idle or
-   stopped, or no one has it. After amber, the bright lamps are the ones the user can act on; review bots,
-   other people, planning and no one share one dark slate. Each group lists its items on a plate while the pointer or focus is on
-   it. The strip keeps one height, so Next up below it never moves when the lights change. */
+/* The stage counts (views.js, VIEW-6): one strip at the top of the page with list of work, a cell per stage of the
+   work that holds open items, its name and its count. Each stage lists its items on a plate while the pointer or
+   focus is on it, each with a lamp in its holder's colour: amber the user's, blue the agents', green a merge's,
+   slate anyone else's; dim while its agent is idle or stopped, or the user's step waits for a place in the queue.
+   The strip keeps one height, so Next up below it never moves when the counts change. */
 #overview { flex-shrink: 0; }
 .lights {
   display: flex;
@@ -929,39 +929,30 @@ summary.button::-webkit-details-marker { display: none; }
 .light-group {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   height: 24px;
-  padding: 0 8px;
+  padding: 4px 8px 0;
   border-radius: 0;
   cursor: default;
-  --lamp: var(--lamp-grey);
+  --lamp: var(--lamp-slate);
   --ink: var(--text-3);
 }
 .light-group + .light-group { box-shadow: -1px 0 0 0 oklch(0.24 0.02 258); }
 .light-group:focus-visible { outline-offset: -2px; }
-.light-group.you { --lamp: var(--lamp-amber); --ink: var(--accent); }
-.light-group.agents { --lamp: var(--lamp-blue); --ink: var(--working); }
-.light-group:is(.bots, .people) { --lamp: var(--lamp-slate); }
-.light-group.merge { --lamp: var(--lamp-green); --ink: var(--ok); }
-.light-group.nobody { --lamp: var(--lamp-slate); }
-/* The group's mark, as on All work's groups, in its lamp colour. */
-.light-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
-.light-group.you > .light-mark { --glyph: var(--mark-person); }
-.light-group.agents > .light-mark { --glyph: var(--mark-bot); }
-.light-group.bots > .light-mark { --glyph: var(--mark-bug); }
-.light-group.people > .light-mark { --glyph: var(--mark-people); }
-.light-group.merge > .light-mark { --glyph: var(--mark-merge); }
-.light-group.nobody > .light-mark { --glyph: var(--mark-nobody); opacity: .45; }
-/* Two rows of 6 px lights, filled down then across. */
-.lamps { display: grid; grid-auto-flow: column dense; grid-template-rows: repeat(2, 6px); grid-auto-columns: 6px; gap: 2px; }
+.stage-mark { flex-shrink: 0; font: 400 11px/16px var(--sans); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
+.stage-count { color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
+/* A stage with an item new or moved since the user last looked at its plate (VIEW-7). */
+.light-group.moved > .stage-count { color: var(--accent); }
 .lamp { width: 6px; height: 6px; background: var(--lamp); }
-.lamp.dim { opacity: .6; }
+.lamp.ball-you { --lamp: var(--lamp-amber); --ink: var(--accent); }
+.lamp.ball-agents { --lamp: var(--lamp-blue); --ink: var(--working); }
+.lamp.ball-merge { --lamp: var(--lamp-green); --ink: var(--ok); }
 /* VIEW-11: a lamp grows with the Claude use its item took so far: tall from 5 % of a week, big
    from 20 %. While one of its sessions uses Claude, it fades softly down and back, with no glow: every
    2.4 s, 1.6 s from $2 of use in the last ten minutes, 1 s from $4 (views.js). It is UI-23's exception. */
-.lamp.size-2 { grid-row: span 2; height: 14px; }
-.lamp.size-3 { grid-row: span 2; grid-column: span 2; width: 14px; height: 14px; }
+.lamp.size-2 { height: 14px; }
+.lamp.size-3 { width: 14px; height: 14px; }
 @keyframes lamp-pulse { 50% { opacity: .3; } }
 .lamp:is(.pulse-1, .pulse-2, .pulse-3) { animation: lamp-pulse 2.4s ease-in-out infinite; }
 .lamp.pulse-2 { animation-duration: 1.6s; }
@@ -970,23 +961,7 @@ summary.button::-webkit-details-marker { display: none; }
   .lamp:is(.pulse-1, .pulse-2, .pulse-3) { animation: none; }
 }
 .lights-sum { margin-left: auto; padding: 0 8px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; letter-spacing: .5px; text-transform: uppercase; }
-/* VIEW-12: the (i) at the end of the top strip; its legend is a plate like a group's. */
-.lights-key { position: relative; display: flex; flex-shrink: 0; align-items: center; height: 24px; }
-.lights.tight .lights-key { margin-left: auto; }
-.lights-info { display: grid; place-items: center; width: 24px; height: 24px; color: var(--shield-label); cursor: help; }
-.lights-info:focus-visible { outline-offset: -2px; }
-.lights-key:is(:hover, :focus-within) > .lights-info { color: var(--shield-text); }
-.light-list.lights-legend { width: 320px; cursor: default; }
-.legend-row { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 2px 6px; color: var(--text); font-size: var(--fs-meta); line-height: 16px; }
-.legend-row > .lamp { flex-shrink: 0; }
-.legend-row > .lamp:not(.size-3) { margin-inline: 4px; }
-.legend-row > .lamp.moved { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--lamp); }
-.lights-legend .ball-you { --lamp: var(--lamp-amber); }
-.lights-legend .ball-agents { --lamp: var(--lamp-blue); }
-.lights-legend .ball-merge { --lamp: var(--lamp-green); }
-.lights-legend .ball-people { --lamp: var(--lamp-slate); }
-.legend-foot { margin: 6px 6px 2px; color: var(--text-2); font-size: var(--fs-meta); line-height: 16px; }
-/* A group's items: a plate under the strip. It waits a moment, so a pointer passing over the strip
+/* A stage's items: a plate under the strip. It waits a moment, so a pointer passing over the strip
    opens nothing. */
 .light-list {
   position: absolute;
@@ -1010,22 +985,14 @@ summary.button::-webkit-details-marker { display: none; }
   opacity: 0;
   transition: opacity 0s 150ms, visibility 0s 150ms;
 }
-:is(.light-group, .lights-key):is(:hover, :focus-within) > .light-list { visibility: visible; opacity: 1; }
-:is(.light-group, .lights-key):not(:hover, :focus-within) > .light-list { transition: none; }
-/* The plate's header: the group's mark in its lamp colour, its name with a short grey detail under it,
-   and the count as a readout in the lamp colour on the right. */
+.light-group:is(:hover, :focus-within) > .light-list { visibility: visible; opacity: 1; }
+.light-group:not(:hover, :focus-within) > .light-list { transition: none; }
+/* The plate's header: the stage's name with a short grey detail under it, and the count as a readout on the right. */
 .light-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 10px; margin: -6px -6px 4px; padding: 10px 12px 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
-.light-head-mark { flex-shrink: 0; width: 14px; height: 14px; background: var(--lamp); }
-.light-group.you .light-head-mark { --glyph: var(--mark-person); }
-.light-group.agents .light-head-mark { --glyph: var(--mark-bot); }
-.light-group.bots .light-head-mark { --glyph: var(--mark-bug); }
-.light-group.people .light-head-mark { --glyph: var(--mark-people); }
-.light-group.merge .light-head-mark { --glyph: var(--mark-merge); }
-.light-group.nobody .light-head-mark { --glyph: var(--mark-nobody); }
 .light-naming { display: flex; flex-direction: column; min-width: 0; }
 .light-name { color: var(--shield-text); font-size: 13px; font-weight: 600; line-height: 18px; }
 .light-detail { color: var(--shield-label); font-size: var(--fs-meta); line-height: 16px; }
-.light-count { margin-left: auto; padding-left: 12px; color: var(--lamp); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
+.light-count { margin-left: auto; padding-left: 12px; color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .light-item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--fs-meta); text-align: left; cursor: pointer; }
 .light-age { flex-shrink: 0; margin-left: auto; padding-left: 12px; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .light-item > .lamp { flex-shrink: 0; background: var(--ink); }
@@ -1039,55 +1006,26 @@ summary.button::-webkit-details-marker { display: none; }
   .light-group:hover { background: oklch(1 0 0 / .05); }
   .light-item:hover { background: var(--hover); }
 }
-/* A strip too wide for the screen (views.js) shows its lamps at one size, then drops its sum and narrows
-   its groups, then packs its lamps at 5 px, 1 px apart; the plates keep the sizes. */
-.lights.one-size .lamps > .lamp:is(.size-2, .size-3) { grid-row: auto; grid-column: auto; width: 6px; height: 6px; }
+/* A strip too wide for the screen (views.js) first drops its sum and narrows its cells, then wraps onto a
+   second line, so every stage stays in view. */
 .lights.tight .lights-sum { display: none; }
-.lights.tight .light-group { gap: 4px; padding: 0 4px; }
-.lights.packed .lamps { grid-template-rows: repeat(2, 5px); grid-auto-columns: 5px; gap: 1px; }
-.lights.packed .lamps > .lamp { width: 5px; height: 5px; }
-.lights.packed .light-group { padding: 0 3px; }
-/* A phone has room for the lights alone. */
-@media (max-width: 640px) {
-  .light-group { padding: 0 6px; }
-  .light-mark { display: none; }
-  .lights-sum { display: none; }
-  .lights-key { margin-left: auto; }
-}
-
-/* The stage strip (VIEW-6), right under the status lights: the same lights by where the work stands,
-   each in the colour of who holds it, after the stage's name. */
-#overview > .lights + .lights { margin-top: 1px; }
-.light-group.stage-group { --lamp: var(--lamp-slate); --ink: var(--text-3); }
-.stage-group .ball-you { --lamp: var(--lamp-amber); --ink: var(--accent); }
-.stage-group .ball-agents { --lamp: var(--lamp-blue); --ink: var(--working); }
-.stage-group .ball-merge { --lamp: var(--lamp-green); --ink: var(--ok); }
-.stage-mark { flex-shrink: 0; font: 400 11px/16px var(--sans); font-synthesis: none; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
-/* A light whose item is new or moved since the user last looked at its group (VIEW-7): a ring in its colour
-   round a bright core, on the strip and on the plate. */
-.lamp.moved { background: var(--shield-text); box-shadow: inset 0 0 0 2px var(--lamp); }
+.lights.tight .light-group { gap: 4px; padding-inline: 6px; }
+.lights.wrap { flex-wrap: wrap; height: auto; padding-block: 4px; }
+/* A light whose item is new or moved since the user last looked at its stage (VIEW-7): a ring in its colour
+   round a bright core, on the plate. */
 .light-item.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--ink); }
 .light-moved { flex-shrink: 0; color: var(--accent); font-size: 11px; line-height: 16px; white-space: nowrap; }
 /* Urgent or high work none of whose sessions has worked for half an hour (SPEC SWEEP-20): a red lamp at full
-   strength among the agents' blue ones, idle or not, on the strip, on the plate and in the legend. */
-.lamp.stalled { --lamp: var(--lamp-red); background: var(--lamp-red); opacity: 1; }
-.lamp.stalled.moved { background: var(--shield-text); }
+   strength among the agents' blue ones, idle or not. */
 .light-item.stalled > .lamp { background: var(--lamp-red); opacity: 1; }
 .light-item.stalled.moved > .lamp { background: var(--surface-pop); box-shadow: inset 0 0 0 2px var(--lamp-red); }
 .light-item.stalled > .light-title { color: var(--text); }
 .light-stalled { flex-shrink: 0; color: var(--text-3); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .light-stalled.raised { color: var(--fail); }
-/* A plate's parts by who holds the items (VIEW-5): a small head with the holder and a count, a hairline
-   between parts. The tags line up before the age. */
+/* The tags line up before the age. */
 .holder { display: flex; flex-direction: column; }
-.holder + .holder { margin-top: 4px; padding-top: 4px; box-shadow: inset 0 1px 0 var(--line); }
-.holder-head { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px 2px; color: var(--text-2); font-size: 11px; font-weight: 600; line-height: 16px; }
-.holder-count { margin-left: auto; color: var(--text-3); font: 400 11px/16px var(--sans); font-synthesis: none; }
 .light-item > .light-title { flex: 1 1 auto; }
 .entry-tag { flex-shrink: 0; max-width: 18ch; overflow: hidden; padding: 0 5px; border-radius: var(--radius-xs); background: var(--chip); color: var(--text-3); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 640px) {
-  .stage-mark { display: none; }
-}
 
 /* Between 1001 and 1279 px (a laptop zoomed in, UI-5) the side column is narrower, so the cards keep their room.
    The header's timer and usage keep their room; the details are in the tooltips. */

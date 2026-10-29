@@ -1086,7 +1086,7 @@ function finishItem(step, how, answer, reason, words, pressed) {
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
-  closeAnimation(step.item_id, document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
+  closeAnimation(document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const outcome = { answer: null };
@@ -1144,7 +1144,7 @@ function closedToast(text, undo, gone, tip) {
 // Close in an expanded All work row archives the item at once, with the same animation and notice as a close
 // from its step (CONTROL-17). Undo shows the row again at once; its request waits for the close's (`patchItem`).
 function closeItemRow(item, pressed) {
-  closeAnimation(item.id, pressed.closest(".row") || pressed, pressed, false);
+  closeAnimation(pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
   closedToast(closedWords(closedCount(drawn(ui.state))), () => patchItem(item, { archived: false }, null), null,
     `Closed: ${item.title}. Finished this week, at the end of the list, keeps it with Unarchive.`);
@@ -1238,14 +1238,12 @@ function finishPanel(step, ending, ends, replyKey) {
 // The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays this one animation. The key
 // that closed it presses in, floods with light and springs back, and a ring leaves it, with sparks when the
 // task is done (`sparks`); then the card, or the All work row, tears from the key and breaks into many
-// pieces that spin and fall away. The item's lamp in the status lights flares and leaves the strip. Copies
+// pieces that spin and fall away. Copies
 // do the moving, so the page redraws underneath at once. The key goes down as the pointer does (its
 // `:active` look), so the press shows before the page redraws; the pieces are built a few a frame while the
 // key springs back, and only transform and opacity move, so the compositor runs it. `torn`: the step's card
 // or the row, or null; `pressed`: the key in it, or null. With reduced motion, the copy fades.
-function closeAnimation(itemId, torn, pressed, sparks) {
-  const lamp = document.querySelector(`#overview .lamp[data-item="${itemId}"]`);
-  if (lamp) sendLampOff(lamp);
+function closeAnimation(torn, pressed, sparks) {
   const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
   const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
@@ -1480,24 +1478,6 @@ function burst(x, y, after) {
     ], { duration: 560 + Math.random() * 200, delay: after, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
       .finished.catch(() => {}).then(() => spark.remove());
   }
-}
-
-// The item's lamp flares in the completion colour and rises off the strip.
-function sendLampOff(lamp) {
-  const at = lamp.getBoundingClientRect();
-  if (!at.width) return;
-  const copy = h("span", { class: "lamp lamp-leaving", "aria-hidden": "true" });
-  Object.assign(copy.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
-  document.body.append(copy);
-  lamp.style.visibility = "hidden";
-  const frames = REDUCED.matches
-    ? [{ opacity: 1 }, { opacity: 0 }]
-    : [
-      { scale: "1", translate: "0 0", opacity: 1, easing: EASE_OUT },
-      { scale: "2.2", translate: "0 0", opacity: 1, offset: 0.3, easing: EASE_OUT },
-      { scale: "0.4", translate: "0 -26px", opacity: 0 },
-    ];
-  copy.animate(frames, { duration: REDUCED.matches ? 300 : 820 }).finished.catch(() => {}).then(() => copy.remove());
 }
 
 // A labelled paragraph's words without its label.

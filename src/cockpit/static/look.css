@@ -153,7 +153,7 @@
 :root :is(.button, .veil-play):active:not(:disabled) { transform: none; }
 :root .side { box-shadow: none; }
 
-/* The status lights: a white strip with round lamps, hairlines between the groups. */
+/* The stage counts: a white strip, hairlines between the stages; the plates' lamps are round. */
 :root .lights { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
 :root .light-group { border-radius: var(--radius-sm); }
 :root .light-group + .light-group { box-shadow: none; }
@@ -162,14 +162,11 @@
 :root :is(.lamp, .light-item > .lamp) { border-radius: 50%; }
 :root .lamp.size-2 { border-radius: 3px; }
 :root .lights-sum { letter-spacing: 0; text-transform: none; }
-/* The stage strip shares the status lights' card, a hairline between the two; its stage names read as
-   words in the meta size, like the sum beside them. */
-:root #overview:has(> .lights + .lights) { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
-:root #overview:has(> .lights + .lights) > .lights { border-radius: 0; background: none; box-shadow: none; }
-:root #overview > .lights + .lights { margin-top: 0; box-shadow: inset 0 1px 0 0 var(--line); }
+/* The stage names read as words in the meta size, like the sum; the counts in ink. */
 :root .stage-mark { font: 400 var(--fs-meta)/16px var(--sans); letter-spacing: 0; text-transform: none; }
-/* A new or moved light is a ring on the strip as on the plate. */
-:root .lamp.moved { background: var(--surface-pop); }
+:root .stage-count { color: var(--text); }
+:root .light-group.moved > .stage-count { color: var(--accent); }
+:root .light-count { color: var(--text); }
 :root .light-head { background: var(--surface-pop); box-shadow: inset 0 -1px 0 0 var(--line); }
 
 /* Section headings in the serif: the main column's at 20 px in ink, the side's at 17 px in sepia;
@@ -385,7 +382,7 @@
   :root .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
   /* Cards run edge to edge, with hairlines above and below instead of a frame and a margin, so the
      text gets the screen's width (UI-33). Text inside starts 16 px in, as the page's own does. */
-  :root :is(#overview, #overview:has(> .lights + .lights), .next-card, #queue > .list, :is(#queue, #work) .group > :is(.list, .closed-list)) {
+  :root :is(#overview, .next-card, #queue > .list, :is(#queue, #work) .group > :is(.list, .closed-list)) {
     margin-inline: -16px;
     border-radius: 0;
     box-shadow: inset 0 1px 0 0 var(--line), inset 0 -1px 0 0 var(--line);

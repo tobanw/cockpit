@@ -14,8 +14,6 @@
 .row:is(.high, .urgent) > .row-head::before,
 li.paused > .goal-place::before,
 #goals > .quick-box::before,
-.light-mark,
-.light-head-mark,
 .chip.goal > :is(.goal-sprite, .goal-paused),
 a:is(.src-github, .src-linear)::before {
   -webkit-mask: var(--glyph) 0 0 / 100% 100% no-repeat;
