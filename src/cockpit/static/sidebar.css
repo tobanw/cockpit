@@ -113,14 +113,12 @@ body[data-layout="sidebar"] #overview { display: none; }
   body[data-layout="sidebar"] .next-card > .actions { margin: 16px -28px 0; padding: 12px 28px; }
 }
 body[data-layout="sidebar"] .next-card > .actions { box-shadow: none; }
-body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
 body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
 body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bottom: 0; }
 
-/* An item with no step for the user, laid out as a step: no "Next up" label, as nothing in it asks the user; its
+/* An item with no step for the user, laid out as a step: its
    controls end the card in place of a step's keys and stay where they are. */
-.item-card > .step-context::before { content: none; }
 .item-card > .step-context > .context-marks { gap: 6px; }
 .item-card > .item-note { margin: 0 0 12px; }
 .item-card > .item-actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }

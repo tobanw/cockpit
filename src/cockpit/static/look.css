@@ -221,32 +221,11 @@
 :root .blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
 :root .kind .badge { font-weight: 600; }
 
-/* Next up: a white card with a soft lift; a breadcrumb line led by an amber "Next up", the ask
-   as its serif title. */
+/* Next up: a white card with a soft lift; the item's line small above the ask, the ask as its serif title. */
 :root .next-card { padding-top: 26px; box-shadow: var(--shadow-next); }
-:root .next-card > .step-context::before {
-  position: static;
-  flex-shrink: 0;
-  align-self: center;
-  height: auto;
-  padding: 0 8px 0 0;
-  margin-right: 2px;
-  background: none;
-  box-shadow: inset -1px 0 0 var(--line-strong);
-  color: var(--accent-text);
-  font: 650 11px/16px var(--sans);
-  letter-spacing: .09em;
-}
-:root .next-card.left > .step-context::before { color: var(--text-3); }
-/* Paused (TRACK-6): the card's label turns grey. */
-:root .next-card.paused-clock > .step-context::before { color: var(--text-3); }
 :root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
 :root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
 :root .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-float); color: var(--text-2); font-size: 24px; font-weight: 600; }
-/* The label leads the line, so the priority tag stands after it instead of hanging in the padding. */
-@media (min-width: 641px) {
-  :root .next-card > .step-context > .prio { width: auto; padding: 0 8px; margin: 0; }
-}
 :root .ask { font-weight: 600; line-height: 34px; letter-spacing: -.012em; }
 :root .ask a { text-decoration-thickness: 1.5px; }
 :root .step-full .ask { line-height: 26px; }
@@ -369,32 +348,25 @@
 @media (max-width: 640px) {
   :root #reload { padding: 0 8px; font-size: 13px; }
   :root #reload :is(.icon, .reload-news) { display: none; }
-  /* Next up's marks have the card's first row to themselves, at its right, and "Next up" leads the item's
-     line as on wider screens. Even all of them at once (Updated, size, a running timer, check, info) fit
-     one row there, never wrapping, so the row is 24 px whatever they show: the label is never covered,
-     and the ask stays put on play, pause, hold and when Updated comes or goes (UI-16). Each mark is only
-     as far from the one before as keeps their 44 px tap areas apart: 25 px between the pause key and the
-     check, 30 between the check and the info mark. Below 360 px Updated is its pencil alone, as on a row.
-     Every mark stands in the row's 24 px, and its tap area rises from the row's foot into the card's empty
-     top padding; 14 px under the row keep the item's line's tap areas (the priority, the chips) apart. */
+  /* Next up's marks (Updated and the timer) have the card's first row to themselves, at its right, never
+     wrapping, so the row is 24 px whatever they show, and the ask stays put on play, pause, hold and when
+     Updated comes or goes (UI-16). Below 360 px Updated is its pencil alone, as on a row. Every mark stands
+     in the row's 24 px, and its tap area rises from the row's foot into the card's empty top padding; 14 px
+     under the row keep the item's line's tap areas (the priority, the chips) apart. */
   :root .next-card { padding-top: 20px; }
   :root .next-card > .step-context > .context-marks {
     position: static; order: -1; flex: 0 0 100%; flex-wrap: nowrap; justify-content: flex-end; gap: 6px;
     height: 24px; margin: 0 0 10px; padding: 0; background: none; box-shadow: none;
   }
-  :root .next-card > .step-context > .context-marks > .checked { margin-left: 19px; }
-  :root .next-card > .step-context > .context-marks > .info-mark { margin-left: 24px; }
-  :root .next-card > .step-context > .context-marks > :is(.updated-mark, .checked, .info-mark, .size-bar),
+  :root .next-card > .step-context > .context-marks > .updated-mark,
   :root .next-card > .step-context > .context-marks .timer-button { height: 24px; }
-  :root .next-card > .step-context > .context-marks > .size-bar { padding-block: 7px; }
-  :root .next-card > .step-context > .context-marks :is(.updated-mark, .checked, .info-mark, .timer-button, .step-timer.held)::after {
+  :root .next-card > .step-context > .context-marks :is(.updated-mark, .timer-button, .step-timer.held)::after {
     top: auto; bottom: 0; height: 44px; transform: translateX(-50%);
   }
   /* The held timer is 16 px tall, centred in the row: its area reaches down the 4 px to the row's foot,
      past its own 1 px border (an ::after is placed from inside the border). */
   :root .next-card > .step-context > .context-marks > .step-timer.held::after { bottom: -5px; }
-  :root .next-card > .step-context > .context-marks > a.size-bar::after { inset: auto -4px 0; height: 44px; }
-  :root .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer, .checked, .info-mark) { color: var(--text-3); }
+  :root .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer) { color: var(--text-3); }
   :root .next-card > .step-context > .context-marks { --focus: var(--accent); }
   :root .ask { line-height: 30px; }
   :root :is(#queue, #work) .group > summary,
@@ -494,8 +466,7 @@
   :root #reload { width: 32px; padding: 0; justify-content: center; }
   :root #reload .icon { display: block; }
   :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Next up's Updated is its pencil alone, 20 px clear of the size bar for their tap areas (see the phone block). */
-  :root .next-card > .step-context > .context-marks > .updated-mark { margin-right: 14px; }
+  /* Next up's Updated is its pencil alone (see the phone block). */
   :root .next-card > .step-context > .context-marks > .updated-mark > .label { display: none; }
 }
 

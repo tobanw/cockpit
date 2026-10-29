@@ -1210,7 +1210,7 @@ summary.button::-webkit-details-marker { display: none; }
   box-shadow: var(--shadow-card);
 }
 
-/* Next up is the main display: a white card with a soft lift, the item's line led by an amber "Next up",
+/* Next up is the main display: a white card with a soft lift, the item's line small and grey above the ask,
    the ask as its title, a standfirst, then the step's text at a reading measure. Nothing in it moves unless the user pressed something (UI-16). */
 .next-card {
   position: relative;
@@ -1218,27 +1218,6 @@ summary.button::-webkit-details-marker { display: none; }
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
-}
-/* The "Next up" label, in amber: the step waits on the user. look.css sets it at the start of the item's
-   line. */
-.next-card > .step-context::before {
-  content: "Next up";
-  position: absolute;
-  z-index: 5;
-  top: -15px;
-  left: 25px;
-  height: 20px;
-  padding: 2px 11px;
-  border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
-  color: var(--lamp-amber);
-  font: var(--readout);
-  font-variant-numeric: tabular-nums;
-  font-synthesis: none;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  pointer-events: none;
 }
 
 .step-full { padding: 4px 0 0; }
@@ -1261,7 +1240,8 @@ summary.button::-webkit-details-marker { display: none; }
 .step-context .item-title { color: var(--text); font-weight: 650; }
 /* "step 1 of 2": the step's place among its item's open steps (SESSION-4). */
 .step-of { flex: none; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
-.next-card > .step-context .item-title { font-size: 19px; line-height: 24px; letter-spacing: -.01em; }
+/* On the card the item's title is a quiet line above the ask, which is what the user reads (item 350). */
+.next-card > .step-context .item-title { color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; line-height: 24px; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
 .sep { color: var(--text-4); margin: 0 8px; }
 .step-context .sep { margin: 0; }
@@ -1291,7 +1271,7 @@ summary.button::-webkit-details-marker { display: none; }
   .next-card > .step-context > .context-tags > .chip.blocks { flex: 1 1 0; min-width: 0; max-width: calc-size(fit-content, min(size, 24ch)); }
   .next-card > .step-context > .context-tags .chip-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
-/* Who prepared the step and when, and its rank: the words are in the tooltip. */
+/* An info icon whose words are in its tooltip, as in a section's head. */
 .info-mark { display: inline-flex; color: var(--text-3); cursor: help; }
 .info-mark .icon { width: 12px; height: 12px; padding: 0; }
 .step-context > .prio { align-self: center; }
@@ -1513,8 +1493,7 @@ summary.button::-webkit-details-marker { display: none; }
    keys. */
 @media (min-width: 641px) {
   .next-card > .step-context > .context-marks { gap: 4px; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark, .reorder, .updated-mark) > .icon { width: 16px; height: 16px; padding: 0; }
-  .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { width: 24px; height: 24px; align-items: center; justify-content: center; }
+  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .updated-mark) > .icon { width: 16px; height: 16px; padding: 0; }
 }
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
@@ -1780,7 +1759,6 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
 @media (prefers-reduced-motion: reduce) {
   .time-added { animation: none; }
 }
-.next-card.paused-clock > .step-context::before { color: var(--lamp-grey); }
 /* The step the user is on carries an orange stripe down its left edge, inside the card and following its
    corners; the rest of the page stays as it is. The stripe sits over the sticky actions bar. */
 .next-card.on-clock::after {
@@ -1893,6 +1871,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
+/* A line of text at the top of a menu, such as when the step was checked; a rule sets it off from the actions. */
+.menu-list > .menu-note { max-width: 340px; margin: 0; padding: 4px 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.menu-list > .menu-note:has(+ button) { margin-bottom: 4px; padding-bottom: 8px; box-shadow: inset 0 -1px 0 var(--line); }
 /* A closed menu's list takes no room: the browser lays out a closed <details>'s content, and the sweep
    menu's list, anchored right in the header, reached past a phone's edge. */
 details.menu:not([open]) > .menu-list { display: none; }
@@ -2908,7 +2889,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .next-card { padding: 27px 12px 14px; }
   /* Scrolled to, Next up stops 28 px under the header, so the marks' tap areas clear it. */
   #next { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 28px); }
-  .next-card > .step-context::before { left: 7px; }
   /* The step's marks stand apart from the item's line, at the card's top right (look.css places them),
      so the item's line has the card's width; its title keeps two lines, its full words in its tooltip. */
   .next-card > .step-context > .context-marks {
@@ -2927,18 +2907,17 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     box-shadow: var(--shield-well-in);
   }
   .next-card > .step-context > .context-marks :is(.timer-button, .reorder) { height: 20px; min-height: 0; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer, .checked, .info-mark) { color: var(--shield-label); }
+  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer) { color: var(--shield-label); }
   .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
   .next-card > .step-context > .context-marks { --focus: var(--shield-text); }
   .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
   /* The step's marks are drawn at 16 px, like Reorder's beside them. Every one of them and every mark on
      the item's line answers a tap 44 px across (Reorder and Pause have theirs from the rule for small
      keys), the marks and the chips unchanged: an area round the mark. */
-  .next-card > .step-context > .context-marks :is(.timer-button, .checked, .info-mark) > .icon { width: 16px; height: 16px; padding: 0; }
+  .next-card > .step-context > .context-marks .timer-button > .icon { width: 16px; height: 16px; padding: 0; }
   .next-card > .step-context > .context-marks > .reorder > .icon { color: currentColor; }
-  .next-card > .step-context > .context-marks > :is(.checked, .info-mark) { position: relative; width: 14px; height: 14px; }
   .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip, .next-card > .step-context > .context-marks > .updated-mark { position: relative; }
-  :is(.next-card > .step-context > .context-marks > :is(.checked, .info-mark, .updated-mark), .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
+  :is(.next-card > .step-context > .context-marks > .updated-mark, .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
   /* The last mark's tap area reached 1 px past the screen's edge and scrolled the page sideways: the card

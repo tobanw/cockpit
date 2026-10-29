@@ -3002,17 +3002,20 @@ function rankTitle(step) {
   return `Sweep score ${step.score}`;
 }
 
-// `cls`: the menu's own class besides "menu" ("snooze", "more", …).
+// `cls`: the menu's own class besides "menu" ("snooze", "more", …). An entry whose action is null is a line of text,
+// such as when the step was checked.
 function menu(key, label, entries, cls) {
   const el = h("details", { class: `menu ${cls}` });
   el.open = ui.open.has(key);
   rememberOpen(el, (open) => { if (open) ui.open.add(key); else ui.open.delete(key); });
   el.append(
     h("summary", { class: "button" }, label),
-    h("div", { class: "menu-list" }, entries.map(([text, hint, onclick]) => h("button", {
-      type: "button",
-      onclick: () => { ui.open.delete(key); el.open = false; onclick(); },
-    }, h("span", { class: "menu-label" }, text), hint && h("span", { class: "when", text: hint })))),
+    h("div", { class: "menu-list" }, entries.map(([text, hint, onclick]) => onclick === null
+      ? h("p", { class: "menu-note" }, text)
+      : h("button", {
+        type: "button",
+        onclick: () => { ui.open.delete(key); el.open = false; onclick(); },
+      }, h("span", { class: "menu-label" }, text), hint && h("span", { class: "when", text: hint })))),
   );
   return el;
 }
@@ -3340,17 +3343,19 @@ function stepItem(step, state) {
   return state.items.find((other) => other.id === step.item_id) || null;
 }
 
-// The info mark's tooltip: where the step's work sits, who prepared it, why it ranks where it does.
-// `checked`: when the step was last checked against live state, for a top step in Next up, or null.
-function aboutStep(step, group, checked) {
+// What the More menu says about the step, a line each: when it was checked, what is ready, where the step's work
+// sits, who prepared it, why it ranks where it does. `checked`: when the step was last checked against live state,
+// for a top step in Next up, or null. `ready`: what the agent made ready, or "".
+function aboutStep(step, group, checked, ready) {
   const item = step.item;
   return [
+    ready && `Ready: ${ready}`,
     item.project && `Project: ${item.project}`,
     item.stage && `Stage: ${STAGE_LABELS[item.stage] || item.stage}`,
     step.prepared_by && `Prepared by ${actorWords(step.prepared_by)} ${ago(step.prepared_at)}`,
     checked,
     group === "next" && rankTitle(step),
-  ].filter(Boolean).join("\n");
+  ].filter(Boolean);
 }
 
 // A step's details as collapsed sections, one under the other: each shows its whole title and opens
@@ -3388,11 +3393,6 @@ function draftBox(key, step) {
     }, folded ? `Show whole draft (${words} words)` : "Show less"));
 }
 
-// Ready (the agent did its part): a check whose tooltip says what is ready.
-function readyMark(words) {
-  return h("span", { class: "checked ready", role: "img", "aria-label": "Ready", title: `Ready: ${words}` }, icon("check"));
-}
-
 // group: "next" (the Next up card), or the list of an expanded row: "queue", "ready" or "snoozed".
 function stepBody(step, state, group) {
   const isNext = group === "next";
@@ -3404,7 +3404,7 @@ function stepBody(step, state, group) {
   if (body) pageComments(body, step);
   // Next up shows the After line whole, so it needs no tooltip of the same words.
   if (isNext && body) for (const after of body.querySelectorAll(".label-after")) after.removeAttribute("title");
-  // The Ready paragraph goes into the check mark's tooltip; the draft below shows what is ready.
+  // The Ready paragraph becomes a line in More; the draft below shows what is ready.
   const readyParagraph = body && body.querySelector(":scope > .label-ready");
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
@@ -3415,9 +3415,9 @@ function stepBody(step, state, group) {
     goalChip(item, state),
     blocksChip(item),
   ].filter(Boolean);
-  const about = aboutStep(step, group, isNext && isTop(step, state) ? checkedTitle(step) : null);
-  const aboutMark = about && h("span", { class: "info-mark", role: "img", "aria-label": "About this step", title: about, "data-time": step.prepared_at || null }, icon("info"));
-  const check = (isNext && isTop(step, state) && checkedMark(step, state, ready)) || (ready && readyMark(ready));
+  // The header keeps the title, the priority and the timer; when the step was checked and why it ranks where it
+  // does are lines at the top of More (item 350).
+  const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
   const feedbackOpen = ui.expanded.has(feedbackKey);
@@ -3425,6 +3425,7 @@ function stepBody(step, state, group) {
   const closeOpen = ui.expanded.has(closeKey);
   // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
   const more = menu(`menu:more:${step.id}`, icon("more"), [
+    ...about.map((line) => [line, null, null]),
     [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
     [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
@@ -3519,7 +3520,7 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), sizeBar(step), stepTimer(step, full), check, aboutMark)),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -5194,6 +5195,14 @@ function checkedMark(step, state, ready) {
   ].filter(Boolean).join("\n");
   return h("span", { class: `checked ${kind}`, role: "img", "aria-label": words, title, "data-time": step.checked_at || null },
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
+}
+
+// When a top step was last checked, in words for the More menu: "Checking now", "Check overdue: …" or "Checked …".
+function checkWords(step, state) {
+  if (state.checking && state.checking.step_ids.includes(step.id)) return "Checking now";
+  if (!step.checked_at) return checkedTitle(step);
+  const overdue = Date.now() - new Date(step.checked_at).getTime() >= state.check_every_minutes * 60e3;
+  return overdue ? `Check overdue: ${checkedTitle(step).replace(/^C/, "c")}` : checkedTitle(step);
 }
 
 // Update is an icon with a dot for how fresh the check of the top steps is; its hover is short: what it
