@@ -165,7 +165,7 @@ function itemCard(item, state, handed) {
     handed && handedNote(handed, state),
     own && h("p", { class: "item-note", text: own }),
     thumbs(shownImages(item), "small"),
-    historyBlock(item, state, null),
+    historyBlock(item, state, null, false),
     linkList(`item:${item.id}`, itemLinks(item, null), ""),
     sessionList(linked, item, null, state),
     h("div", { class: "actions item-actions" }, itemControls(item, state, `${item.id}`), h("button", {

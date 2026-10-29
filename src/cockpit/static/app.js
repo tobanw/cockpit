@@ -3431,6 +3431,9 @@ function stepBody(step, state, group) {
   const readyParagraph = body && body.querySelector(":scope > .label-ready");
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
+  // A step an agent gave back opens with "You wrote …:", the user's message, so the history leaves it out.
+  const quoted = Boolean(body) && [...body.querySelectorAll(":scope > p > strong:first-child")]
+    .some((label) => label.textContent.startsWith("You wrote"));
   const tags = [
     earlyChip(step),
     cockpitChip(item.project),
@@ -3496,7 +3499,7 @@ function stepBody(step, state, group) {
   const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
   const content = [
-    historyBlock(item, state, step.id),
+    historyBlock(item, state, step.id, quoted),
     body && body.children.length > 0 && body,
     strip,
     detailList(key, step.details, step, otherImages),
@@ -6582,11 +6585,12 @@ function taskFold(item, step, state) {
   const sessions = sessionMap(state);
   const key = `task:${step.id}`;
   return h("div", { class: "details task-details" }, disclosure(key, "detail", "Task details",
+    // The task's project and where it stands show in More and the history above, so the fold keeps what shows
+    // nowhere else on the card (item 350): on an item the user added, the user's own words, which the session's
+    // status replaced as its summary.
     h("div", { class: "task-body" },
-      item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
-      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
-      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
+      item.agent_summary && item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       sessionList(itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
@@ -6820,7 +6824,8 @@ function storyEntry(story) {
 // previous exchange in quiet lines and the current one. `stepId`: on a step card, the current exchange is the
 // user's last action on that step (or on the item as a whole), and the step below is its full answer; on the item
 // row (null), it is the item's last exchange, with its answer.
-function historyBlock(item, state, stepId) {
+// `quoted`: the step's body already gives the user's latest message on it.
+function historyBlock(item, state, stepId, quoted) {
   const known = historyOf(item.id, historyVersion(item.id, state));
   // The item row keeps its own folds, so an Earlier opened on a step card leaves the row compact.
   const key = stepId === null ? `hist:${item.id}:row` : `hist:${item.id}`;
@@ -6828,11 +6833,11 @@ function historyBlock(item, state, stepId) {
     if (known && known.error) return h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` });
     return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-30|w-80|w-60", "Loading the history", "hist-ghost"));
   }
-  return Loading.arrive(`history:${item.id}`, historyDrawn(item, known.data, stepId, key));
+  return Loading.arrive(`history:${item.id}`, historyDrawn(item, known.data, stepId, key, quoted));
 }
 
 // historyBlock's history once it has loaded; null when there is nothing to tell.
-function historyDrawn(item, data, stepId, key) {
+function historyDrawn(item, data, stepId, key, quoted) {
   const entries = data.entries;
   if (!entries.length && !data.start) return null;
   const rows = [];
@@ -6861,7 +6866,9 @@ function historyDrawn(item, data, stepId, key) {
   const now = entries[current];
   rows.push(h("li", { class: "hist-entry current" },
     histWhen(now.at),
-    h("div", { class: "hist-body" }, stepTag(now, data), youLine(`${key}:${current}`, now, current === latest),
+    // On the step card the ask stands above, so the entry does not tag it with the step again (item 350).
+    h("div", { class: "hist-body" }, now.step_id === stepId ? null : stepTag(now, data),
+      quoted && now.step_id === stepId ? null : youLine(`${key}:${current}`, now, current === latest),
       now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data, true),
       now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
   rows.push(timeBar(`${key}:${current}`, now.after, current === entries.length - 1 ? "since" : null));
@@ -6918,7 +6925,7 @@ function itemRow(item, state, sessions, line) {
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       thumbs(shownImages(item), "small"),
-      historyBlock(item, state, null),
+      historyBlock(item, state, null, false),
       linkList(key, itemLinks(item, null), ""),
       sessionList(linked, item, null, state),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {
