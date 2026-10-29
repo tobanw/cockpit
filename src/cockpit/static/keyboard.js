@@ -52,7 +52,7 @@
   };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
-      "#next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
+      "#sidebar .sidebar-list > li[data-item], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
     )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
     return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);

@@ -41,6 +41,22 @@ function selectItem(itemId) {
   window.scrollTo({ top: 0 });
 }
 
+// Shows an item that search, the pinned list or the keyboard asks for: picks it, opens its group, and returns its
+// line in the sidebar; null when the page does not list it.
+function showInSidebar(itemId) {
+  if (!ui.state || !(ui.state.items.some((item) => item.id === itemId) || closedEntry(ui.state, itemId))) return null;
+  selectItem(itemId);
+  const row = document.querySelector(`#sidebar li[data-item="${itemId}"]`);
+  for (let group = row?.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+  row?.scrollIntoView({ block: "nearest" });
+  return row;
+}
+
+// A task closed as not needed this week, which Finished this week lists beside the done ones.
+function closedEntry(state, itemId) {
+  return state.closed_recently.items.find((entry) => entry.action === "archived" && entry.id === itemId) || null;
+}
+
 // After the user answers, hands off, snoozes or closes the step they picked, the card shows the queue's first step
 // again, as it does without the sidebar.
 function followQueue(step) {
@@ -63,7 +79,8 @@ function renderSelected(state, lists) {
   let itemId = selectedItem();
   const items = new Map(state.items.map((item) => [item.id, item]));
   const found = itemId !== null ? stepOfItem(itemId, lists) : null;
-  if (itemId !== null && !found && !items.has(itemId)) { keepSelected(null); itemId = null; }
+  const closed = itemId !== null && !found && !items.has(itemId) ? closedEntry(state, itemId) : null;
+  if (itemId !== null && !found && !items.has(itemId) && !closed) { keepSelected(null); itemId = null; }
   if (itemId === null) {
     ui.shownItem = lists.queue[0] ? lists.queue[0].item_id : null;
     renderNext(lists.queue[0], state);
@@ -74,6 +91,10 @@ function renderSelected(state, lists) {
   ui.next = null;
   if (found) {
     fill("next", h("article", { class: "card next-card", "data-step": found.step.id, "data-parts": true }, stepBody(found.step, state, "snoozed")));
+    return;
+  }
+  if (closed) {
+    fill("next", h("article", { class: "card next-card item-card", "data-item": itemId }, closedItemRow(closed, state)));
     return;
   }
   const item = items.get(itemId);
@@ -110,19 +131,35 @@ function renderSidebar(state) {
   const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
     .map((step) => sidebarRow(items.get(step.item_id), mark, linkWords(step.ask || ""), sessions));
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
-  const groups = [
+  // Every item shows once, in its first group: the queue, Ready next, You handed these, Snoozed, then by who moves
+  // next. Snoozed takes its items before the groups by who moves next, and shows last.
+  const mine = [
     ["queue", "Your queue", stepRows(queue, "queue"), true],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
     ["handed", "You handed these", stepRows(state.with_agents, "handed"), true],
-    ...BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => [ball, label.replace(/^Waiting for /, "Waits for "),
-      state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
-        .map((item) => sidebarRow(item, ball, item.agent_summary || item.summary, sessions)), !BALLS_COLLAPSED.has(ball)]),
-    ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false],
   ];
+  const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
+  const byBall = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
+    const rows = state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
+      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, ball, item.agent_summary || item.summary, sessions) }));
+    if (ball === "done") {
+      for (const entry of state.closed_recently.items) {
+        if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ at: endedAt(entry), row: sidebarRow(entry, "done", "Closed as not needed", sessions) });
+      }
+      rows.sort((a, b) => b.at.localeCompare(a.at));
+    }
+    return [ball, label.replace(/^Waiting for /, "Waits for "), rows.map((entry) => entry.row), !BALLS_COLLAPSED.has(ball)];
+  });
+  const groups = [...mine, ...byBall, snoozed];
+  const starting = ui.expanded.has("msg:new-session");
   const head = h("div", { class: "sidebar-head" },
     h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
       title: "Show the first step in your queue, as Next up does", onclick: () => selectItem(null) },
-    icon("arrow"), h("span", { text: "Next up" })));
+    icon("arrow"), h("span", { text: "Next up" })),
+    h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": String(starting),
+      "aria-label": starting ? "Close the new session's message box" : "Start a new session",
+      title: starting ? "Close the new session's message box" : `Start a new session: its message box opens under the card\n${SESSION_MEANING}`,
+      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
   fill("sidebar", head, groups.filter(([, , rows]) => rows.length).map(([key, label, rows, open]) =>
     disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open)));
@@ -132,7 +169,8 @@ function renderSidebar(state) {
 // sessions, each opening its conversation.
 function sidebarRow(item, mark, sub, sessions) {
   const selected = ui.shownItem === item.id;
-  const linked = itemSessions(item).map((id) => sessions.get(id) || { session_id: id });
+  // A task closed as not needed lists no sessions.
+  const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
   const working = linked.some((session) => session.working_now);
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
   const line = sub && sub !== item.title ? sub : "";
@@ -143,21 +181,39 @@ function sidebarRow(item, mark, sub, sessions) {
     h("span", { class: "sidebar-title", text: item.title }),
     line && h("span", { class: "sidebar-sub", text: line })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
-      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button",
-        title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id) },
+      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-session": session.session_id,
+        title: `Show its conversation: ${sessionLabel(session, "")}`, onclick: () => openSessionView(session.session_id, item.id) },
       stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
       h("span", { text: sessionLabel(session, "") }))))));
 }
 
 // The session view: the conversation of one session in place of the card, with its own message box. It reads the
 // session's transcript every few seconds while it shows.
-const sessionView = { id: null, log: null, error: "", timer: null, printed: "", open: new Set() };
+// `item` is the item the user opened it from, which its Back and its messages go to; `turn` counts the openings, so a
+// reading that comes back after the view closed or opened again is dropped.
+const sessionView = { id: null, item: null, turn: 0, log: null, error: "", timer: null, printed: "", open: new Set() };
 
 function sessionViewButton(session, props, ...children) {
   return h("button", {
     ...props, type: "button", title: `Show ${sessionLabel(session, session.cwd)}'s conversation here`,
-    onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id); },
+    onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id, openedFrom(event.currentTarget, session.session_id)); },
   }, ...children);
+}
+
+// The item a session's key belongs to: the step card or row it sits in, else the item the card shows when it lists
+// the session, else the first item that lists it.
+function openedFrom(button, sessionId) {
+  if (!ui.state) return null;
+  const host = button.closest("[data-item], [data-step]");
+  const stepId = host && !host.dataset.item ? Number(host.dataset.step) : null;
+  const step = stepId !== null ? [ui.next, ...ui.state.queue, ...ui.state.ready_next, ...ui.state.snoozed, ...ui.state.with_agents].find((one) => one && one.id === stepId) : null;
+  if (host && host.dataset.item) return Number(host.dataset.item);
+  if (step) return step.item_id;
+  const lists = (item) => itemSessions(item).includes(sessionId);
+  const shown = ui.state.items.find((item) => item.id === ui.shownItem);
+  if (shown && lists(shown)) return shown.id;
+  const first = ui.state.items.find(lists);
+  return first ? first.id : null;
 }
 
 function viewedSession() {
@@ -165,34 +221,39 @@ function viewedSession() {
   return sessions.get(sessionView.id) || { session_id: sessionView.id };
 }
 
-function sessionItem(sessionId) {
-  return ui.state ? ui.state.items.find((item) => itemSessions(item).includes(sessionId)) || null : null;
+function viewedItem() {
+  return ui.state ? ui.state.items.find((item) => item.id === sessionView.item) || null : null;
 }
 
-function openSessionView(sessionId) {
+function openSessionView(sessionId, itemId) {
   clearTimeout(sessionView.timer);
-  Object.assign(sessionView, { id: sessionId, log: null, error: "", printed: "", open: new Set() });
+  Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
   document.body.classList.add("viewing-session");
-  const item = sessionItem(sessionId);
-  if (item && ui.shownItem !== item.id) keepSelected(item.id);
+  if (itemId !== null && ui.shownItem !== itemId) keepSelected(itemId);
   drawSessionView();
   render(false);
   window.scrollTo({ top: 0 });
   loadSessionLog();
 }
 
+// Back gives the focus to the key the user opened the view from: the session's key on the card, or the session's
+// line in the sidebar.
 function closeSessionView(redraw) {
   if (!sessionView.id) return;
+  const id = sessionView.id;
   clearTimeout(sessionView.timer);
-  sessionView.id = null;
+  Object.assign(sessionView, { id: null, item: null, turn: sessionView.turn + 1 });
   document.body.classList.remove("viewing-session");
   fill("session-view");
-  if (redraw) render(false);
+  if (!redraw) return;
+  render(false);
+  const opener = document.querySelector("#next .session-key") || document.querySelector(`#sidebar .session-row[data-session="${CSS.escape(id)}"]`);
+  opener?.focus({ preventScroll: true });
 }
 
 function drawSessionView() {
   const session = viewedSession();
-  const item = sessionItem(session.session_id);
+  const item = viewedItem();
   const iterm = itermAnchor(session, { class: "button small ghost" }, icon("terminal"), h("span", { class: "label", text: "iTerm2" }));
   fill("session-view", h("article", { class: "card session-card" },
     h("header", { class: "session-head" },
@@ -214,7 +275,7 @@ function drawSessionComposer() {
   const el = document.getElementById("session-composer");
   if (!el) return;
   const session = viewedSession();
-  const item = sessionItem(session.session_id);
+  const item = viewedItem();
   const made = composer(sessionKey(), {
     session: { session_id: session.session_id, name: session.name || "", state: session.state || "stopped", alive: Boolean(session.alive), working_now: Boolean(session.working_now), provider: session.provider },
     context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false,
@@ -241,17 +302,17 @@ function drawSessionHead() {
 
 async function loadSessionLog() {
   clearTimeout(sessionView.timer);
-  const id = sessionView.id;
+  const { id, turn } = sessionView;
   if (!id) return;
   const session = viewedSession();
   if (session.provider !== "codex") {
     try {
       const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
-      if (sessionView.id !== id) return;
+      if (sessionView.turn !== turn) return;
       sessionView.log = log;
       sessionView.error = "";
     } catch (error) {
-      if (sessionView.id !== id) return;
+      if (sessionView.turn !== turn) return;
       console.error("a session's conversation did not load", error);
       sessionView.error = error.message;
     }
@@ -259,13 +320,22 @@ async function loadSessionLog() {
     drawSessionLog(false);
   }
   const wait = session.working_now ? SESSION_LOG_MS : SESSION_LOG_IDLE_MS;
+  clearTimeout(sessionView.timer);
   sessionView.timer = setTimeout(function again() {
+    if (sessionView.turn !== turn) return;
     if (document.hidden) sessionView.timer = setTimeout(again, wait);
     else loadSessionLog();
   }, wait);
 }
 
-const atPageEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+// The end of the conversation is the session card's bottom, where its message box sits; the panels below the card
+// are not part of it.
+function cardBottom() {
+  const card = document.querySelector(".session-card");
+  return card ? card.getBoundingClientRect().bottom : 0;
+}
+const atCardEnd = () => cardBottom() <= window.innerHeight + 120;
+const toCardEnd = (behavior) => window.scrollTo({ top: Math.max(0, window.scrollY + cardBottom() - window.innerHeight), behavior });
 
 // The conversation, oldest first: the user's and agents' messages, the session's words, and its tool calls folded
 // into one line per run of calls. A redraw keeps the calls the reader opened open. A reader at the end stays at the
@@ -276,11 +346,13 @@ function drawSessionLog(first) {
   const session = viewedSession();
   const log = sessionView.log;
   const chats = (ui.state ? ui.state.side_chats || [] : []).filter((chat) => chat.session_id === session.session_id);
-  const printed = JSON.stringify([log && log.total, log && log.parts.length, log && log.parts.at(-1), chats, session.working_now, sessionView.error]);
+  const printed = JSON.stringify([log, chats, session.working_now, sessionView.error]);
   if (!first && printed === sessionView.printed) return;
   const grew = Boolean(sessionView.printed) && printed !== sessionView.printed;
   sessionView.printed = printed;
-  const atEnd = atPageEnd();
+  const atEnd = atCardEnd();
+  // A redraw replaces the tool calls; the one the keyboard was on takes the focus back.
+  const focused = el.contains(document.activeElement) ? document.activeElement.closest("details[data-call]")?.dataset.call : null;
   const nodes = [];
   if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. iTerm2 above opens it." }));
   else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
@@ -319,7 +391,8 @@ function drawSessionLog(first) {
     nodes.push(h("p", { class: "log-working" }, stateDot("working", "Working"), `Working${now}`));
   }
   el.replaceChildren(...nodes);
-  if (first || atEnd) { window.scrollTo({ top: document.documentElement.scrollHeight }); showNewActivity(false); }
+  if (focused) el.querySelector(`details[data-call="${CSS.escape(focused)}"] > summary`)?.focus({ preventScroll: true });
+  if (first || atEnd) { toCardEnd("instant"); showNewActivity(false); }
   else if (grew) showNewActivity(true);
 }
 
@@ -330,11 +403,11 @@ function showNewActivity(show) {
   if (!show) { if (button) button.remove(); return; }
   if (button) return;
   button = h("button", { class: "button small accent new-activity", type: "button", title: "Go to the end of the conversation",
-    onclick: () => { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" }); button.remove(); } }, icon("arrow"), "New activity");
+    onclick: () => { toCardEnd(matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"); button.remove(); } }, icon("arrow"), "New activity");
   card.append(button);
 }
 
-window.addEventListener("scroll", () => { if (sessionView.id && atPageEnd()) showNewActivity(false); }, { passive: true });
+window.addEventListener("scroll", () => { if (sessionView.id && atCardEnd()) showNewActivity(false); }, { passive: true });
 
 // What a tool call did, as a counted noun: "6 reads · 2 edits · 1 command".
 const CALL_KINDS = {
@@ -350,6 +423,7 @@ const callTitle = (call) => call.title || (call.text || "").split("\n", 1)[0];
 const callKey = (call) => `${call.at || ""}|${call.tool_name}|${call.title || ""}`;
 
 function keptOpen(key, el) {
+  el.dataset.call = key;
   el.open = sessionView.open.has(key);
   el.addEventListener("toggle", () => { if (el.open) sessionView.open.add(key); else sessionView.open.delete(key); });
   return el;

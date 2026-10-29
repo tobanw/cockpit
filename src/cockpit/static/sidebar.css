@@ -25,6 +25,7 @@ body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; 
   padding: 4px 4px 12px 0;
 }
 
+.sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-top {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px;
   border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
@@ -88,9 +89,12 @@ body[data-layout="sidebar"] .page-tabs a[data-view="sessions"] { display: none; 
 .handed-label { color: var(--text-3); font-size: var(--fs-meta); }
 .handed-text { white-space: pre-wrap; }
 .handed-note > .button { align-self: flex-start; }
+.new-session-box { margin-bottom: 16px; }
+.new-session-title { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 600; }
 
 /* The session view: one session's conversation in place of the card. */
-body.viewing-session #next, body.viewing-session #blocked { display: none; }
+/* The permission and dialog cards above stay: the session may wait on one of them. */
+body.viewing-session #next { display: none; }
 #session-view:empty { display: none; }
 .session-card { position: relative; padding: 0; overflow: clip; }
 .session-head {
