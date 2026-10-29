@@ -1099,6 +1099,11 @@ MIGRATIONS: list[str] = [
              ELSE 1440 END)
     WHERE key = 'account_preference' AND json_type(value) = 'object' AND json_extract(value, '$.minutes') IS NULL;
     """,
+    # When the user pressed Allow on the step's permission (SPEC NEXT-41, 2026-10-29): the press is final, so the
+    # card shows it allowed in place of the button until the step asks for another rule.
+    """
+    ALTER TABLE steps ADD COLUMN permission_allowed_at TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -3418,7 +3418,7 @@ function stepBody(step, state, group) {
   const ends = archivesSession(step, state);
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
-  const archiveFirst = ends && ending.finished && !step.command && !step.permission;
+  const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
   // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
   // feedback 265), in place of Done and Archive; the chevron beside it opens the finish panel with the other
   // endings.
@@ -3579,9 +3579,18 @@ const PERMISSION_EFFECTS = {
   auto: "Adds an auto-mode sentence to your settings: auto mode allows the calls it describes.",
 };
 
-// A permission the step's session needs (NEXT-18): Allow adds it and tells the session to go ahead.
+// A permission the step's session needs (NEXT-18): Allow adds it and tells the session to go ahead. Once
+// pressed, the block says when, in place of the button (NEXT-41).
 function permissionBlock(step, target) {
   const { list, rule } = step.permission;
+  const allowed = step.permission_allowed_at;
+  if (allowed) {
+    return h("div", { class: "step-run", role: "group", "aria-label": "Permission" },
+      h("div", { class: "step-run-head" }, icon("check"),
+        h("span", {}, "You allowed this ", h("span", { "data-time": allowed, "data-ago": allowed, text: ago(allowed) }),
+          `; Cockpit added the ${RULE_LISTS[list].name} to your settings then.`)),
+      h(list === "allow" ? "pre" : "p", { class: "step-run-text", text: rule }));
+  }
   return h("div", { class: "step-run", role: "group", "aria-label": "Permission" },
     h("div", { class: "step-run-head" }, icon("shield"), h("span", { text: PERMISSION_EFFECTS[list] })),
     h(list === "allow" ? "pre" : "p", { class: "step-run-text", text: rule }),

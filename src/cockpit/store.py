@@ -1374,8 +1374,14 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             step_id = existing["id"]
             values = _encode(sent, STEP_JSON) | stamp
             event = "updated"
+            # The user's Allow stays final while the step asks for the same rule; another rule, or the step put back
+            # after a withdrawal, is a new ask (NEXT-41).
+            if "permission" in sent and sent["permission"] != existing["permission"]:
+                values["permission_allowed_at"] = None
             if existing["withdrawn_at"]:
-                values = _encode(STEP_DEFAULTS | sent, STEP_JSON) | stamp | {"withdrawn_at": None, "created_at": now}
+                values = _encode(STEP_DEFAULTS | sent, STEP_JSON) | stamp | {
+                    "withdrawn_at": None, "created_at": now, "permission_allowed_at": None,
+                }
                 event = "created"
             assignments = ", ".join(f"{name} = ?" for name in values)
             conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))

@@ -2425,8 +2425,9 @@ def allow_step(
 
     `seen` is the permission ({list, rule}) and `seen_session` the session told, as the user's page showed them;
     when either changed since, the press is refused. The checks, the rule and the hand-off happen under the settings
-    lock in one transaction, so an agent's change to the step waits until the press is done (CODEX-90). Returns the
-    message.
+    lock in one transaction, so an agent's change to the step waits until the press is done (CODEX-90). The press
+    is final (NEXT-41): the step keeps `permission_allowed_at`, its card shows the rule allowed in place of the
+    button, and a second press is refused. Returns the message.
     """
     with _write_lock, db.transaction(conn):
         step = store.get_step(conn, step_id)
@@ -2436,11 +2437,17 @@ def allow_step(
             raise store.Conflict(f"step {step_id} asks for no permission")
         if wanted != seen:
             raise store.Conflict(f"step {step_id}'s permission changed since your page showed it; read it again")
+        if step["permission_allowed_at"]:
+            raise store.Conflict(
+                f"you allowed step {step_id}'s permission at {step['permission_allowed_at'][11:16]} UTC, and Cockpit"
+                " added its rule then"
+            )
         session_id = store.target_session(conn, step["item_id"], step_id)
         if session_id is None:
             raise store.Conflict(f"step {step_id} has no session to tell")
         store.check_seen_target(step_id, session_id, seen_session)
         rule, _ = add_rule(conn, settings_path, wanted["list"], wanted["rule"])
+        conn.execute("UPDATE steps SET permission_allowed_at = ? WHERE id = ?", (db.now_iso(), step_id))
         text = (
             f"{user_name()} pressed Allow on step {step_id}: {_effect(rule, wanted['list'], None)}. Your session reloads"
             " the rules by itself, so go ahead with the work the step asked about."

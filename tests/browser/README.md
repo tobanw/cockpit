@@ -486,3 +486,18 @@ PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/
 ```
 
 It prints one line per width and look, and the folder of its screenshots, and exits 0 when all passed.
+
+## Allow is final
+
+`allow_final.cjs` checks a step's Allow (NEXT-41) on the keyboard fixture's isolated database. It presses Allow on a
+step that asks for a tool rule, has the session return the step, and then checks at laptop and phone width, in light
+and dark:
+
+- the returned step says the user allowed it, with its rule and no Allow button;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/allow_final.cjs
+```
+
+It prints one line per width and look and the folder of its screenshots, and exits 0 when all passed.
