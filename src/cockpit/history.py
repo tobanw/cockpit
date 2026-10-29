@@ -18,10 +18,10 @@ Cockpit reads each turn of every item's sessions from the session's transcript (
 a one-line summary of each long text in the background (`summarize_next`). Until a summary is ready the page
 shows the text's first words.
 
-An item with two exchanges or more that the page shows, on a step card or an open item row, also gets its story:
-one short dated line per turn of the work, from how it started to where it stands, shown above the earlier
-exchanges. Claude writes it in the background from the whole history, again whenever the history changed;
-meanwhile the page shows the last one.
+An item with an open step and two exchanges or more also gets its story: one short dated line per turn of the
+work, from how it started to where it stands, which a step card shows above the earlier exchanges. Claude writes it
+in the background from the whole history, again whenever the history changed; meanwhile the page shows the last one.
+Once the item has no open step, it keeps the last story written and Claude writes no new one.
 """
 
 from __future__ import annotations
@@ -326,12 +326,9 @@ def time_split(layers: dict[str, list[tuple[str, str]]], start: str, end: str) -
     return {"from": start, "to": end, "segments": segments, "seconds": seconds}
 
 
-def item_history(
-    conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str], shown: bool
-) -> dict[str, Any]:
+def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str]) -> dict[str, Any]:
     """The item's history, oldest entry first. `working`: the sessions doing work now, whose turn under way
-    counts as agent time. `shown`: the page asked for it to show it, so it gets a story even with no open step.
-    Asks for the summaries it lacks (`summaries`)."""
+    counts as agent time. Asks for the summaries it lacks (`summaries`)."""
     item = db.row(conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
     if item is None:
         raise LookupError(f"item {item_id} does not exist")
@@ -487,7 +484,7 @@ def item_history(
         "item_id": item_id,
         "now": end_of_all,
         "start": start_entry,
-        "story": _story(conn, item, start_entry, entries, steps, shown),
+        "story": _story(conn, item, start_entry, entries, steps),
         "entries": entries,
         "steps": {str(step_id): {"ask": step["ask"], "status": step["status"]} for step_id, step in steps.items()},
     }
@@ -574,17 +571,29 @@ def _others_line(messages: list[dict[str, Any]], checks: list[dict[str, Any]]) -
 
 def _story(
     conn: sqlite3.Connection, item: dict[str, Any], start: dict[str, Any] | None, entries: list[dict[str, Any]],
-    steps: dict[int, dict[str, Any]], shown: bool,
+    steps: dict[int, dict[str, Any]],
 ) -> dict[str, Any] | None:
     """The item's story, asking for a new one when its history changed since the last: the newest written text,
-    whether it tells the history as it is now, and why the newest attempt failed. None for an item the page is not
-    showing that has no open step (no card shows it), or with fewer than two exchanges (nothing before the last to
-    tell)."""
-    has_open_step = any(step["status"] == "open" and step["withdrawn_at"] is None for step in steps.values())
-    if not (shown or has_open_step) or len(entries) < 2:
+    whether no newer one is on its way, and why the newest attempt failed. An item with no open step gets the last
+    story written, if any, and no new one is asked for: one still waiting is dropped. None for an item with fewer
+    than two exchanges (nothing before the last to tell)."""
+    if len(entries) < 2:
         return None
-    text = story_text(conn, item, start, entries, steps)
     prefix = f"story:{item['id']}:"
+    if not any(step["status"] == "open" and step["withdrawn_at"] is None for step in steps.values()):
+        with db.transaction(conn):
+            conn.execute(
+                "DELETE FROM summaries WHERE ref LIKE ? AND summary IS NULL AND failed IS NULL", (prefix + "%",)
+            )
+            written = conn.execute(
+                "SELECT summary, made_at FROM summaries WHERE ref LIKE ? AND summary IS NOT NULL"
+                " ORDER BY at DESC, made_at DESC LIMIT 1",
+                (prefix + "%",),
+            ).fetchone()
+        if written is None:
+            return None
+        return {"lines": story_lines(written["summary"]), "made_at": written["made_at"], "current": True, "failed": None}
+    text = story_text(conn, item, start, entries, steps)
     ref = prefix + hashlib.sha256(text.encode()).hexdigest()[:16]
     # One short transaction: the page's history request and the startup backfill may assemble the same item at
     # once, and one's drop of a waiting story must not land between the other's insert and its read.
@@ -695,7 +704,7 @@ def backfill(conn: sqlite3.Connection, now: datetime) -> int:
         if record["item_id"] is not None
     ]
     for item_id in item_ids:
-        item_history(conn, item_id, now, set(), False)
+        item_history(conn, item_id, now, set())
     return len(item_ids)
 
 

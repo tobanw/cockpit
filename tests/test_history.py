@@ -122,7 +122,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     )
     history.read_turns(conn, SESSION_A, path)
 
-    found = history.item_history(conn, item["id"], NOW, set(), False)
+    found = history.item_history(conn, item["id"], NOW, set())
     first, second = found["entries"]
     assert first["you"]["text"] == LONG and first["you"]["summary"] is None
     assert first["answer"]["kind"] == "step"
@@ -142,24 +142,9 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
 
     while history.summarize_next(conn, ask) is not None:
         pass
-    again = history.item_history(conn, item["id"], NOW, set(), False)
+    again = history.item_history(conn, item["id"], NOW, set())
     assert again["entries"][0]["you"]["summary"] == f"message: {LONG[:20]}"
     assert again["entries"][0]["answer"]["summary"] == "version: Pick the first subti"
-
-
-def test_an_item_with_no_open_step_gets_its_story_once_the_page_shows_it(world: World) -> None:
-    """An open item row shows the history as compactly as a step card, story first (message of 2026-10-29)."""
-    item = put_item(world)
-    step = put_step(world)["step"]
-    conn = connect(world)
-    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
-    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
-    message(conn, item["id"], step["id"], "Start with the first", "2026-10-14T10:00:00Z")
-    conn.execute("UPDATE steps SET status = 'done', closed_at = '2026-10-14T10:30:00Z' WHERE id = ?", (step["id"],))
-    assert history.item_history(conn, item["id"], NOW, set(), False)["story"] is None
-    shown = history.item_history(conn, item["id"], NOW, set(), True)["story"]
-    assert shown is not None and shown["lines"] is None
-    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE ?", (f"story:{item['id']}:%",)).fetchone()[0] == 1
 
 
 def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(world: World) -> None:
@@ -177,7 +162,7 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
         " VALUES ('step', ?, ?, 'done', 'agent:sweep', '2026-10-14T10:05:00Z', 'posted in the thread')",
         (step["id"], item["id"]),
     )
-    found = history.item_history(conn, item["id"], NOW, set(), False)
+    found = history.item_history(conn, item["id"], NOW, set())
     (entry,) = found["entries"]
     assert entry["you"]["text"] == "Why is this needed?"
     assert entry["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
@@ -194,7 +179,7 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
     # A step put up after the closure does not answer the press: the closure came back first.
     later = put_step(world, need="complete", ask="Is this task done?")["step"]
     conn.execute("UPDATE step_versions SET at = '2026-10-14T11:00:00Z' WHERE step_id = ?", (later["id"],))
-    (entry,) = history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
     assert entry["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
     conn.execute("DELETE FROM steps WHERE id = ?", (later["id"],))
     # A new version of the pressed step itself after the closure (reopened and rewritten) is the press's answer.
@@ -204,12 +189,12 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
         " command, permission FROM step_versions WHERE step_id = ?",
         (step["id"],),
     )
-    pressed = history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    pressed = history.item_history(conn, item["id"], NOW, set())["entries"]
     assert [(entry["you"]["kind"], entry["answer"]["kind"]) for entry in pressed] == [("message", "none"), ("ran", "step")]
     conn.execute("DELETE FROM step_versions WHERE at = '2026-10-14T10:30:00Z'")
     # A press the agent has yet to answer stays an entry of its own.
     conn.execute("DELETE FROM closures")
-    assert [entry["you"]["kind"] for entry in history.item_history(conn, item["id"], NOW, set(), False)["entries"]] == [
+    assert [entry["you"]["kind"] for entry in history.item_history(conn, item["id"], NOW, set())["entries"]] == [
         "message", "ran"]
 
 
@@ -219,12 +204,12 @@ def test_the_user_s_done_and_dismiss_are_actions_in_the_history(world: World) ->
     item = put_item(world)
     step = put_step(world)["step"]
     assert world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.user()).status_code == 200
-    (entry,) = history.item_history(connect(world), item["id"], datetime.now(UTC), set(), False)["entries"]
+    (entry,) = history.item_history(connect(world), item["id"], datetime.now(UTC), set())["entries"]
     assert (entry["you"]["kind"], entry["you"]["text"], entry["step_id"]) == ("closed", "Dismissed the step", step["id"])
     assert entry["answer"]["kind"] == "none"
     conn = connect(world)
     message(conn, item["id"], step["id"], "Is this still needed?", "2026-10-14T09:00:00Z")
-    (entry,) = history.item_history(conn, item["id"], datetime.now(UTC), set(), False)["entries"]
+    (entry,) = history.item_history(conn, item["id"], datetime.now(UTC), set())["entries"]
     assert entry["you"]["text"] == "Is this still needed?"
     assert [press["step_id"] for press in entry["folded"]] == [step["id"]]
 
@@ -248,7 +233,7 @@ def test_a_run_is_answered_only_by_the_session_it_went_to(world: World) -> None:
             "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
             (session_id, "2026-10-14T09:00:05Z", f"2026-10-14T{ended}:00Z", text),
         )
-    (entry,) = history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
     assert (entry["you"]["kind"], entry["answer"]["session_id"], entry["answer"]["text"]) == (
         "ran", SESSION_A, "The run passed."
     )
@@ -267,9 +252,9 @@ def test_a_codex_turn_stamped_to_the_millisecond_reads_as_whole_seconds(world: W
         "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
         (SESSION_A, "2026-10-14T09:00:00Z", "2026-10-14T10:00:00.500Z", "Merged."),
     ).lastrowid
-    stamped = history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    stamped = history.item_history(conn, item["id"], NOW, set())["entries"]
     conn.execute("UPDATE session_turns SET ended_at = '2026-10-14T10:00:00Z' WHERE id = ?", (turn,))
-    assert stamped == history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    assert stamped == history.item_history(conn, item["id"], NOW, set())["entries"]
     assert stamped[0]["answer"]["at"] == "2026-10-14T10:00:00Z"
 
 
@@ -288,7 +273,7 @@ def test_the_wait_on_the_user_ends_when_an_agent_closes_the_item_s_last_step(wor
         " VALUES ('step', ?, ?, 'done', 'agent:sweep', '2026-10-14T10:00:00Z', 'merged')",
         (step["id"], item["id"]),
     )
-    (entry,) = history.item_history(conn, item["id"], NOW, set(), False)["entries"]
+    (entry,) = history.item_history(conn, item["id"], NOW, set())["entries"]
     assert entry["answer"]["kind"] == "closed"
     assert entry["after"]["time"]["seconds"] == {"you": 0, "agent": 0, "waiting_on_you": 0, "waiting": 10800}
 
@@ -302,10 +287,10 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
     backdate(conn, step["id"], "2026-10-14T08:00:00Z")
     message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
     # One exchange: nothing before it to tell, so no story.
-    assert history.item_history(conn, item["id"], NOW, set(), False)["story"] is None
+    assert history.item_history(conn, item["id"], NOW, set())["story"] is None
 
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
-    found = history.item_history(conn, item["id"], NOW, set(), False)
+    found = history.item_history(conn, item["id"], NOW, set())
     assert found["story"] == {"lines": None, "made_at": None, "current": False, "failed": None}
     asked = conn.execute("SELECT text FROM summaries WHERE ref LIKE 'story:%'").fetchone()["text"]
     assert "Task: PR 1" in asked and "Why is this needed?" in asked and "Merge it" in asked
@@ -318,25 +303,41 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set(), False)["story"]["lines"] == [
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"] == [
         {"at": "2026-10-14T09:00:00Z", "text": "You asked why"}, {"at": "2026-10-14T10:00:00Z", "text": "Story 1"}]
 
     # The history changes twice before Claude gets to it: the last story shows meanwhile, and only the newest
     # history waits for a new one.
     message(conn, item["id"], step["id"], "Also the tests", "2026-10-14T11:00:00Z")
-    history.item_history(conn, item["id"], NOW, set(), False)
+    history.item_history(conn, item["id"], NOW, set())
     message(conn, item["id"], step["id"], "And the docs", "2026-10-14T11:30:00Z")
-    again = history.item_history(conn, item["id"], NOW, set(), False)["story"]
+    again = history.item_history(conn, item["id"], NOW, set())["story"]
     assert (again["lines"][-1]["text"], again["current"]) == ("Story 1", False)
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set(), False)["story"]["lines"][-1]["text"] == "Story 2"
+    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"][-1]["text"] == "Story 2"
     assert stories == ["story", "story"]
 
-    # Once its last step closes, no card shows the item, so it gets no story.
+    # Once its last step closes, the item row shows the last story as it is, and Claude writes no new one
+    # (message of 2026-10-29: "We don't need the story so far on pieces without a step").
+    # A story still waiting when the step closes is dropped.
+    message(conn, item["id"], step["id"], "Thanks", "2026-10-14T12:00:00Z")
+    history.item_history(conn, item["id"], NOW, set())
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
     conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (step["id"],))
-    assert history.item_history(conn, item["id"], NOW, set(), False)["story"] is None
+    closed = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert (closed["lines"][-1]["text"], closed["current"], closed["failed"]) == ("Story 2", True, None)
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 0
+
+    # An item that never had a story while it had a step gets none.
+    other = put_item(world, key="session:other", title="PR 2")
+    later = put_step(world, item_key="session:other")["step"]
+    message(conn, other["id"], later["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    message(conn, other["id"], later["id"], "Merge it", "2026-10-14T10:00:00Z")
+    conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (later["id"],))
+    assert history.item_history(conn, other["id"], NOW, set())["story"] is None
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE ?", (f"story:{other['id']}:%",)).fetchone()[0] == 0
 
 
 def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
@@ -345,14 +346,14 @@ def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
     conn = connect(world)
     message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
-    history.item_history(conn, item["id"], NOW, set(), False)
+    history.item_history(conn, item["id"], NOW, set())
 
     def paragraph(kind: str, text: str) -> str:
         return "14 Oct: You asked why it is needed.\n2026-10-14 10:00: You asked to merge it."
 
     while history.summarize_next(conn, paragraph) is not None:
         pass
-    story = history.item_history(conn, item["id"], NOW, set(), False)["story"]
+    story = history.item_history(conn, item["id"], NOW, set())["story"]
     assert story["lines"] is None
     assert story["failed"].startswith("a line of the story has no time first: 14 Oct")
 
@@ -361,7 +362,7 @@ def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: Worl
     item = put_item(world)
     conn = connect(world)
     message(conn, item["id"], None, LONG, "2026-10-14T09:00:00Z")
-    history.item_history(conn, item["id"], NOW, set(), False)
+    history.item_history(conn, item["id"], NOW, set())
 
     def broken(kind: str, text: str) -> str:
         raise history.SummaryError("claude exited with 1")
@@ -407,8 +408,8 @@ def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assemb
     assembled = history.item_history
     writes: list[int] = []
 
-    def assemble_and_write_beside(conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str], shown: bool) -> Any:
-        found = assembled(conn, item_id, now, working, shown)
+    def assemble_and_write_beside(conn: sqlite3.Connection, item_id: int, now: datetime, working: set[str]) -> Any:
+        found = assembled(conn, item_id, now, working)
         other = sqlite3.connect(world.db_path, timeout=0, isolation_level=None)
         other.execute("BEGIN IMMEDIATE")
         other.execute("COMMIT")
