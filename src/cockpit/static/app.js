@@ -3148,14 +3148,17 @@ function menu(key, label, entries, cls) {
         onclick: () => { ui.open.delete(key); el.open = false; onclick(); },
       }, h("span", { class: "menu-label" }, text), hint && h("span", { class: "when", text: hint })))),
   );
-  // A menu that opens upward (Next up's keys) with more lines than the room above its button is cut to that room
-  // and scrolls inside, so its first lines stay on screen.
+  // A menu that opens upward (Next up's keys) with more lines than the room above it, below a header that stays on
+  // screen, is cut to that room and scrolls inside, so its first lines stay in view. The room is measured from what
+  // the menu sits on, which its opening animation leaves in place.
   el.addEventListener("toggle", () => {
-    if (!el.open) return;
+    if (!el.open || !el.closest(".next-card > .actions")) return;
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
-    const box = list.getBoundingClientRect();
-    if (box.top < 8) list.style.maxHeight = `${box.height + box.top - 8}px`;
+    const header = document.getElementById("header");
+    const ceiling = header && /sticky|fixed/.test(getComputedStyle(header).position) ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+    const room = list.offsetParent.getBoundingClientRect().top - 6 - ceiling - 8;
+    if (list.offsetHeight > room) list.style.maxHeight = `${Math.max(room, 120)}px`;
   });
   return el;
 }
