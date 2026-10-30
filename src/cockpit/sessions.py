@@ -640,15 +640,19 @@ def limit_resets(words: str, stopped: datetime) -> datetime | None:
         return None
     hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
     local = stopped.astimezone(zone)
-    if found["month"]:
-        when = local.replace(
-            month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
-            minute=int(found["minute"] or 0), second=0, microsecond=0,
-        )
-        if when < local - timedelta(days=1):
-            when = when.replace(year=when.year + 1)
-        return when
-    when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    try:
+        if found["month"]:
+            when = local.replace(
+                month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
+                minute=int(found["minute"] or 0), second=0, microsecond=0,
+            )
+            if when < local - timedelta(days=1):
+                when = when.replace(year=when.year + 1)
+            return when
+        when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    except ValueError:
+        log.error("a usage-limit stop names a reset time that does not exist: %r", words)
+        return None
     return when if when > local else when + timedelta(days=1)
 
 
