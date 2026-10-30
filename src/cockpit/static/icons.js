@@ -12,7 +12,8 @@
 //   colour through --glyph. This script loads in <head> without defer, so the masks are there at the
 //   first paint.
 //
-// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot; a step is the stairs; an
+// Concepts (UI-25): a session is a dot in its state's colour; agents are the bot, Claude the spark and Codex the
+// terminal prompt; a step is the stairs; an
 // item is the page with a folded corner; a goal is the target; a message is the envelope; feedback is the
 // speech bubble; good writing is lines of text with a check, in green, and writing that is hard to understand lines
 // ending in a scribble, in red (style.css colours them);
@@ -26,6 +27,8 @@
   const filled = (d) => `<path d="${d}" fill="currentColor" stroke="none"/>`;
   const bar = (x, y, opacity) => `<rect x="${x}" y="${y}" width="3" height="${13.5 - y}" rx="1" fill="currentColor" stroke="none"${opacity ? ` opacity="${opacity}"` : ""}/>`;
   const bars = (lit) => [[1.5, 9], [6.5, 6], [11.5, 2.5]].map(([x, y], i) => bar(x, y, i < lit ? 0 : 0.3)).join("");
+  const effort = (lit) => [10.5, 8.5, 6.5, 4.5, 2.5].map((y, i) =>
+    `<rect x="${1.25 + 3 * i}" y="${y}" width="2" height="${13.5 - y}" rx=".75" fill="currentColor" stroke="none"${i < lit ? "" : ` opacity=".3"`}/>`).join("");
   // Duotone: a closed shape drawn twice, a soft fill of the line's colour under the line itself.
   const TINT = `fill="currentColor" fill-opacity=".16"`;
   const soft = (d) => `<path d="${d}" ${TINT} stroke="none"/><path d="${d}"/>`;
@@ -95,6 +98,15 @@
     "bars-low": bars(1),
     "bars-normal": bars(2),
     "bars-high": bars(3),
+    // A new session's agent and reasoning effort (SPEC SESSION-22): Claude's spark, Codex's terminal prompt, and one
+    // to five lit bars for low, medium, high, xhigh and max.
+    claude: `<path d="M8 1.75v12.5M1.75 8h12.5M3.6 3.6l8.8 8.8M12.4 3.6l-8.8 8.8"/>`,
+    codex: `${softRect(1.75, 2.75, 12.5, 10.5, 2.25)}<path d="M4.75 6.25L6.75 8l-2 1.75M8.75 10h2.5"/>`,
+    "effort-1": effort(1),
+    "effort-2": effort(2),
+    "effort-3": effort(3),
+    "effort-4": effort(4),
+    "effort-5": effort(5),
     slack: `<path d="M6.3 2.5L5 13.5M11 2.5L9.7 13.5M2.8 6H13.5M2.5 10h10.7"/>`,
     // A link's source shows its own logo: GitHub's and Linear's marks from Simple Icons (CC0),
     // drawn on their 24-unit grid and fitted into 14 of the 16 units, in the line's colour.

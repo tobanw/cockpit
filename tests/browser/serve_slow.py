@@ -97,7 +97,7 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
         oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        accounts.append(config.Account(name=name, folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+        accounts.append(config.Account(name=name, letter={"personal": "N", "work": "K", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
 
 

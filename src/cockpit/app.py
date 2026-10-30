@@ -1199,7 +1199,9 @@ def create_app(
             }
             for provider in settings.providers
         }
-        result["session_accounts"] = [account.name for account in accounts.in_use(settings.claude_accounts, [])]
+        result["session_accounts"] = [
+            {"name": account.name, "letter": account.letter} for account in accounts.in_use(settings.claude_accounts, [])
+        ]
         result["codex_requests"] = deliverer.codex.requests() if deliverer.codex is not None else []
         # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
         # Codex approvals and questions show under Blocked from codex_requests.

@@ -85,6 +85,13 @@ button:disabled { opacity: .5; cursor: default; }
 /* The model and effort of each message, and the agent before the first (SPEC SESSION-22). */
 .picks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 8px; color: var(--text-2); font-size: 14px; }
 .picks label { display: inline-flex; gap: 8px; align-items: center; }
+/* The agent's mark, the effort's bars and the account's letter (K for Keeper, N for personal), as on the main page. */
+.mark { width: 14px; height: 14px; flex: none; }
+#effort-bars { display: inline-flex; margin-right: -2px; }
+.account-letter {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; flex: none;
+  border: 1px solid currentColor; border-radius: 3px; font-size: 10px; font-weight: 650; line-height: 1;
+}
 select {
   min-height: 32px;
   padding: 0 8px;

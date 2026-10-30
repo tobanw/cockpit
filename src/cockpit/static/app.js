@@ -151,10 +151,9 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
-  // Per box: what a new session from it starts with (startPicks), kept with the box's draft, and whether its
-  // settings row is open. A send takes the picks with it, and a refused send puts them back with its words.
+  // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
+  // picks with it, and a refused send puts them back with its words.
   starts: new Map(readStored(STARTS_KEY, [])),
-  startsOpen: new Set(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -464,14 +463,23 @@ function drawStartLines() {
   }
 }
 
-// One start line draws again, its focused control keeping focus.
+// One start line draws again, its focused button, or the button of the list focus is in, keeping focus.
 function drawStartLine(holder) {
   const focused = holder.contains(document.activeElement) ? document.activeElement : null;
-  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+  const button = focused && focused.closest(".start-pick")?.querySelector(":scope > .start-button");
+  const again = focused && (button ? `[data-key="${CSS.escape(button.dataset.key)}"]` : ".start-button");
   holder.draw();
   // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
   // line still waiting for the page's state has none.
-  if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+  if (again) (holder.querySelector(again) || holder.querySelector(".start-button"))?.focus();
+}
+
+// An open list holds back the page's keyboard shortcuts, so the lists of a line that hides close (their toggle
+// takes them out of ui.open). Whether one was open, so Escape closes it before the box around it.
+function closeStartPicks(holder) {
+  const open = [...holder.querySelectorAll(".start-pick[open]")];
+  for (const each of open) each.open = false;
+  return open.length > 0;
 }
 
 // What the page offers a new session, as drawn: a start line drawn with other choices draws again (render).
@@ -1782,7 +1790,6 @@ function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
   ui.starts.delete(key);
-  ui.startsOpen.delete(key);
   saveDrafts();
   const el = document.activeElement;
   if (el && el.dataset && el.dataset.key === key) { el.blur(); ui.focusLost = true; }
@@ -3284,13 +3291,21 @@ function startPicks(key, saved) {
     provider: picks.provider,
     model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
     effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
-    account: provider === "claude" && (ui.state.session_accounts || []).includes(picks.account) ? picks.account : null,
+    account: provider === "claude" && (ui.state.session_accounts || []).some((each) => each.name === picks.account) ? picks.account : null,
   };
 }
 
-// The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
-// SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
-// pick from. Picking another agent puts the rest back to that agent's defaults.
+// The efforts in rising order: an effort's place is how many of its icon's five bars are lit (icons.js).
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+// An account's letter, as its button shows it: K for Keeper (work), N for personal (config.ACCOUNTS).
+function accountLetter(account) {
+  return h("span", { class: "account-letter", "aria-hidden": "true", text: account.letter });
+}
+
+// The settings a new session starts with (SPEC SESSION-22): one small button per choice beside the target, each with
+// its icon, which opens that choice's own list. Agent shows while both Claude and Codex are on, Account while a
+// Claude session has two accounts to pick from. Picking another agent puts the rest back to that agent's defaults.
 function startOptions(key, saved) {
   const holder = h("div", { class: "start-options" });
   const draw = () => {
@@ -3306,11 +3321,10 @@ function startOptions(key, saved) {
     const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
     const effort = picks.effort || choices.effort;
     const accounts = provider === "claude" ? state.session_accounts || [] : [];
+    const account = accounts.find((each) => each.name === picks.account) || null;
     const agents = Object.keys(offered);
     const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
-    const summary = [agents.length > 1 ? `${agentName(provider)} ${model.label}` : model.label, `${effort} effort`,
-      picks.account ? `${picks.account} account` : null].filter(Boolean).join(", ");
-    const open = ui.startsOpen.has(key);
+    const effortIcon = (name) => icon(`effort-${EFFORTS.indexOf(name) + 1}`);
     const set = (field, value) => {
       const next = field === "provider"
         ? { provider: value, model: null, effort: null, account: null }
@@ -3321,28 +3335,46 @@ function startOptions(key, saved) {
       const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
       if (again) again.focus();
     };
-    const pick = (field, label, values, current) => h("label", { class: "start-pick" },
-      h("span", { text: label }),
-      h("select", { "data-key": `${key}:${field}`, onchange: (event) => set(field, event.target.value || null) },
-        values.map(([value, words]) => h("option", { value, selected: value === current }, words))));
-    const mark = (isDefault) => (isDefault ? " (default)" : "");
+    // One choice's button and its list. `shown`: the button's icon and words; `entries`: [value, icon, words, hint]
+    // per line of the list, the value null for the default where the pick is stored as null (Automatic).
+    const pick = (field, label, shown, current, entries) => {
+      const menuKey = `start:${key}:${field}`;
+      const el = h("details", { class: "menu start-pick" });
+      el.open = ui.open.has(menuKey);
+      rememberOpen(el, (isOpen) => { if (isOpen) ui.open.add(menuKey); else ui.open.delete(menuKey); });
+      // Escape closes the open list alone, back on its button; in Add it leaves the dialog open.
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !el.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        ui.open.delete(menuKey);
+        el.open = false;
+        el.querySelector(".start-button").focus();
+      });
+      el.append(
+        h("summary", { class: "start-button", "data-key": `${key}:${field}`, title: `${label}: ${shown.title}`, "aria-label": `${label}: ${shown.title}` },
+          shown.icon, shown.words && h("span", { class: "start-words", text: shown.words }), icon("chevron")),
+        h("div", { class: "menu-list" }, entries.map(([value, mark, words, hint]) => h("button", {
+          type: "button", class: value === current ? "picked" : "", "data-value": value || "", "aria-current": value === current ? "true" : null,
+          onclick: () => { ui.open.delete(menuKey); el.open = false; set(field, value); },
+        }, h("span", { class: "menu-label" }, mark, words), h("span", { class: "when" }, hint, value === current && icon("check"))))));
+      return el;
+    };
+    const isDefault = (yes) => (yes ? "default" : "");
+    const defaultAgent = state.default_provider || "claude";
     holder.replaceChildren(
-      h("button", {
-        class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
-        title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
-        onclick: () => {
-          if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key);
-          draw();
-          holder.querySelector(".start-summary").focus();
-        },
-      }, h("span", { text: summary }), icon("chevron")),
-      open && h("div", { class: "start-picks" },
-        agents.length > 1 && pick("provider", "Agent",
-          agents.map((name) => [name, agentName(name) + mark(name === (state.default_provider || "claude"))]), provider),
-        pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
-        pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
-        accounts.length > 1 && pick("account", "Account",
-          [["", "Automatic: favours soonest reset"], ...accounts.map((name) => [name, name])], picks.account || "")));
+      agents.length > 1 && pick("provider", "Agent", { icon: icon(provider), words: agentName(provider), title: agentName(provider) }, provider,
+        agents.map((name) => [name, icon(name), agentName(name), isDefault(name === defaultAgent)])),
+      pick("model", "Model", { icon: null, words: model.label, title: model.label }, model.name,
+        choices.models.map((each, at) => [each.name, null, each.label, isDefault(at === 0)])),
+      pick("effort", "Effort", { icon: effortIcon(effort), words: effort, title: `${effort} effort` }, effort,
+        choices.efforts.map((each) => [each, effortIcon(each), each, isDefault(each === choices.effort)])),
+      accounts.length > 1 && pick("account", "Account",
+        account ? { icon: accountLetter(account), words: "", title: `${account.name} account` }
+          : { icon: icon("meter"), words: "Auto", title: "Automatic, favours the account whose week resets soonest" },
+        picks.account,
+        [[null, icon("meter"), "Automatic", "favours soonest reset"],
+          ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]));
   };
   holder.draw = draw;
   draw();
@@ -3447,6 +3479,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     box.classList.toggle("filled", filled);
     box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
+    if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
     if (keepButton) keepButton.disabled = !filled;
   });
@@ -3462,6 +3495,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
     starting.hidden = !fresh;
+    if (!fresh) closeStartPicks(starting);
     // Ask a fork goes with the item's own session, so it shows while the box writes to that session; the arrow
     // shows while the menu has a way to offer.
     if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
@@ -7735,6 +7769,8 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  // A list left open in Add does not open again with the next Add.
+  for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
   if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
@@ -7808,7 +7844,11 @@ function renderAddBox() {
   area.setAttribute("aria-label", target ? "More words" : "New item");
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
-    else if (event.key === "Escape") { event.preventDefault(); if (lightboxOpen()) closeLightbox(); else closeAddBox(); }
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      if (lightboxOpen()) closeLightbox();
+      else if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox();
+    }
   });
   area.addEventListener("paste", (event) => {
     const files = imageFiles(event.clipboardData);
@@ -7932,7 +7972,6 @@ function addItem() {
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
-  ui.startsOpen.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
@@ -9446,7 +9485,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
-  if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
+  if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }
   // The Add dialog is modal: the page's keys wait until it closes.
   if (ui.adding && !ui.picking) return;
   if (event.key === "a") {

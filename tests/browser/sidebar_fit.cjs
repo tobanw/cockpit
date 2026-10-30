@@ -93,11 +93,11 @@ async function main() {
         // Another checkout than the box's default, and another effort than the last round's.
         const picked = options[options.length - 1];
         await to.selectOption(picked);
-        await card.locator(".start-summary").first().click();
-        const effort = card.locator(`select[data-key="${draftKey}:effort"]`);
-        const efforts = await effort.locator("option").evaluateAll((all) => all.map((option) => option.value).filter(Boolean));
+        const effort = card.locator(`.start-pick:has(> .start-button[data-key="${draftKey}:effort"])`);
+        await effort.locator(".start-button").click();
+        const efforts = await effort.locator(".menu-list button").evaluateAll((all) => all.map((button) => button.dataset.value));
         const pickedEffort = efforts[round % efforts.length];
-        await effort.selectOption(pickedEffort);
+        await effort.locator(`.menu-list button[data-value="${pickedEffort}"]`).click();
         await card.locator(".composer:not(.feedback-box) button.send").first().click();
         const notice = page.locator("#toast button", { hasText: "Take back" });
         await notice.waitFor();
@@ -124,12 +124,12 @@ async function main() {
           to: document.querySelector(`#next select[data-key="${key}:to"]`)?.value || null,
           choice: ui.choices.get(key) || null,
           starts: ui.starts.get(key) || null,
-          line: document.querySelector("#next .start-summary")?.textContent || "",
+          line: document.querySelector(`#next .start-button[data-key="${key}:effort"]`)?.textContent.trim() || "",
         }), draftKey);
         check(`${width}, Take back from the ${how}: puts back the checkout picked under To`,
           options.length > 1 && picked.endsWith("other-repo") && back.to === picked && back.choice === picked, JSON.stringify({ options, ...back }));
         check(`${width}, Take back from the ${how}: puts back the start line's picks`,
-          back.starts && back.starts.effort === pickedEffort && back.line.includes(`${pickedEffort} effort`), JSON.stringify({ pickedEffort, ...back }));
+          back.starts && back.starts.effort === pickedEffort && back.line === pickedEffort, JSON.stringify({ pickedEffort, ...back }));
         const toastText = await page.locator("#toast .toast-text").textContent();
         const said = how === "left" ? "Taken back from the page you left" : "Taken back. Your message was not sent";
         check(`${width}, Take back from the ${how}: the message was not sent`, toastText.startsWith(said), toastText);

@@ -420,7 +420,7 @@ def view() -> dict[str, Any]:
         "count": len(state["turns"]),
         "cwd": state.get("cwd"),
         "provider": state["provider"],
-        "accounts": [{"name": each.name, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS],
+        "accounts": [{"name": each.name, "letter": each.letter, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS],
         # What a turn may run on, per enabled agent: its models, the default first, its efforts and default effort.
         "options": {
             provider: {

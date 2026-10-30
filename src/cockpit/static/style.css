@@ -3307,30 +3307,41 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
 .msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
 
-/* A new session's settings (SPEC SESSION-22): a quiet summary beside the target, which opens one row of labelled
-   selects under it. */
+/* A new session's settings (SPEC SESSION-22): one small button per choice beside the target, each with its icon,
+   which opens that choice's own list. They wrap under the target where the line is too narrow. */
 .start-options { display: contents; }
 .start-options[hidden] { display: none; }
-.composer-target:has(.start-picks) { flex-wrap: wrap; }
+.composer-target:has(.start-pick) { flex-wrap: wrap; row-gap: 2px; }
 .add-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-meta); color: var(--text-3); margin-right: auto; min-width: 0; }
-.add-starts:has(.start-picks) { flex-basis: 100%; }
-.start-summary {
-  display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto;
-  padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: transparent;
-  color: var(--text-3); font: inherit; cursor: pointer; white-space: nowrap;
+details.menu.start-pick { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.start-options > .start-pick + .start-pick { margin-left: -4px; }
+.start-button {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+  padding: 2px 5px; border-radius: var(--radius-xs); color: var(--text-2); font: inherit; cursor: pointer; white-space: nowrap;
 }
-.start-summary span { overflow: hidden; text-overflow: ellipsis; }
-.start-summary:hover, .start-summary.open { color: var(--text-2); background: var(--hover); }
-.start-summary .icon { width: 12px; height: 12px; flex: none; transition: transform 120ms ease; }
-.start-summary.open .icon { transform: rotate(180deg); }
-.start-picks { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 4px; }
-.start-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-3); }
-.start-pick select {
-  border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
-  min-width: 0; padding: 2px 16px 2px 0; font-size: var(--fs-meta); text-overflow: ellipsis; cursor: pointer;
-  -webkit-appearance: none; appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; background-size: 4px 4px; background-repeat: no-repeat;
+.start-button:hover, details.menu[open] > .start-button { color: var(--text); background: var(--hover); }
+.start-button .icon { width: 12px; height: 12px; flex: none; }
+.start-button > .icon-chevron { width: 10px; height: 10px; color: var(--text-3); transition: transform 120ms ease; }
+details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); }
+.start-words { overflow: hidden; text-overflow: ellipsis; }
+.start-pick > .menu-list { min-width: 180px; font-size: var(--fs-body); }
+.start-pick > .menu-list button { align-items: center; }
+.start-pick > .menu-list .menu-label { align-items: center; }
+.start-pick > .menu-list .when { display: inline-flex; align-items: center; gap: 6px; }
+.start-pick > .menu-list .when .icon { width: 12px; height: 12px; color: var(--text); }
+.start-pick > .menu-list button.picked { background: var(--hover); }
+/* An account's letter in a small square, the size of an icon: K for Keeper (work), N for personal. */
+.account-letter {
+  display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none;
+  border: 1px solid currentColor; border-radius: 3px; font-size: 9px; font-weight: 650; line-height: 1;
 }
-@media (prefers-reduced-motion: reduce) { .start-summary .icon { transition: none; } }
-@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-pick select { font-size: 16px; height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .start-button > .icon-chevron { transition: none; } }
+@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-button { min-height: 32px; padding: 4px 8px; } }
+/* On a phone a list opens from the start of its line, so the last button's list stays on screen; in Add the
+   buttons take a row of their own above the others. */
+@media (max-width: 640px) {
+  details.menu.start-pick { position: static; }
+  .add-foot:has(.start-pick) { flex-wrap: wrap; }
+  .add-starts { order: -1; flex-basis: 100%; }
+  :is(.composer-target, .add-starts):has(.start-pick) { position: relative; }
+}
