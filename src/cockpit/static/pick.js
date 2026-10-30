@@ -22,17 +22,22 @@ const Pick = (() => {
     return part;
   }
 
-  // The part at a point: the smallest pickable part under it, an input box included.
+  // The part at a point: the smallest pickable part under it, an input box included. Every element the user
+  // sees can be picked (feedback 364): under a point no pickable part holds, the topmost element there is the
+  // part, as `of` gives it.
   function at(x, y, pickable, controls) {
     const stack = document.elementsFromPoint(x, y);
     const passed = stack.length > 0 && passedAt(stack[0], x, y);
-    if (passed) return passed.closest(controls) ? null : passed.closest(pickable);
-    for (const el of stack) {
-      if (el.closest(controls)) return null;
-      const part = el.closest(pickable);
-      if (part) return part;
-    }
-    return null;
+    if (passed) return passed.closest(controls) ? null : of(passed, pickable);
+    if (stack.some((el) => el.closest(controls))) return null;
+    return stack.length > 0 ? of(stack[0], pickable) : null;
+  }
+
+  // The part an element is in: the nearest pickable one around it, else the element itself, or the HTML
+  // element an icon's drawing sits in. Null for the page itself.
+  function of(el, pickable) {
+    const part = el.closest(pickable) || (el instanceof SVGElement ? (el.ownerSVGElement || el).parentElement : el);
+    return part && part !== document.body && part !== document.documentElement ? part : null;
   }
 
   // Safari and Firefox send no click from a disabled control, such as Update while a check runs, and a click
@@ -203,5 +208,5 @@ const Pick = (() => {
     return "var(--bg)";
   }
 
-  return { around, at, guesses, toward, words, copy, ground };
+  return { around, at, of, guesses, toward, words, copy, ground };
 })();

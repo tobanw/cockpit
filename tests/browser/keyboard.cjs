@@ -72,10 +72,12 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The one item the words find, then showing the matches on the page (VIEW-21), then the session that works on it.
+  // The one item the words find, the session that works on it right under it (feedback 362), then showing the
+  // matches on the page (VIEW-21).
   assert.equal(await palette.getByRole("option").count(), 3);
   assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
-  assert.match(await palette.getByRole("option").nth(1).innerText(), /Show matches on the page/);
+  assert.match(await palette.getByRole("option").nth(1).innerText(), /session 1111/);
+  assert.match(await palette.getByRole("option").nth(2).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
@@ -88,22 +90,24 @@ let page;
     await press(`${mod}+k`);
     await search.fill(words);
     await palette.getByRole("option").first().waitFor();
-    const found = await palette.getByRole("option").allInnerTexts();
+    // Each result is one line (feedback 362): its class says what it is, so the text leads with that class.
+    const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));
   };
   for (const words of ["skill", "skill session"]) {
-    const found = (await options(words)).filter((text) => !text.startsWith("Show matches on the page"));
-    const at = found.findIndex((text) => /Alpha release review.*Work/.test(text));
+    const found = await options(words);
+    const at = found.findIndex((text) => /^command-work .*Alpha release review/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
-    assert.match(found[at + 1] || "", /session 1111.*Session/, `${words}: ${found.join(" | ")}`);
+    // The session sits indented under the work it is on, as the rail lists it.
+    assert.match(found[at + 1] || "", /^command-session under session 1111$/, `${words}: ${found.join(" | ")}`);
   }
   const zebra = await options("zebra");
   assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
   const walrus = await options("walrus");
   assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
-  assert.ok(!walrus.some((text) => /Session/.test(text)), walrus.join(" | "));
+  assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
   await press("g");

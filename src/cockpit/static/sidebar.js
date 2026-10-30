@@ -47,7 +47,8 @@ function buildRail() {
     div("rail-top", document.querySelector(".brand-menu"), tabs),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
-    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => el.id !== "live" && el.id !== "add"))));
+    div("rail-foot", byId("usage"), byId("resume-sweeps"),
+      div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id)))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.

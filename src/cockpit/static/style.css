@@ -842,6 +842,9 @@ summary.button { list-style: none; }
 summary.button::-webkit-details-marker { display: none; }
 .button:disabled { opacity: .45; cursor: default; }
 .button[hidden] { display: none; }
+/* Restart sweeps (SWEEP-11) shows its words in the rail's foot; the top bar of /classic has room for its icon only. */
+.top-right > #resume-sweeps { width: 30px; padding: 0; }
+.top-right > #resume-sweeps > .label { display: none; }
 /* The main key: amber with white words. */
 .button.primary {
   background: var(--key-accent);
@@ -1188,12 +1191,12 @@ summary.button::-webkit-details-marker { display: none; }
 }
 /* A banner with a button (sweeps stopped while the user was away; gcloud signed out): the words, then
    the button at the right end; on a phone the button goes below the words, still on the right. */
-.banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.banner.paused > .icon, .banner.action > .icon { flex-shrink: 0; }
-.banner.paused .banner-text, .banner.action .banner-text { flex: 1 1 16rem; min-width: 0; }
-.banner.paused .banner-more, .banner.action .banner-more { color: var(--text-2); }
-.banner.paused .button, .banner.action .button { flex-shrink: 0; }
-.banner.paused .button, .banner.action .banner-text + .button { margin-left: auto; }
+.banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.banner.action > .icon { flex-shrink: 0; }
+.banner.action .banner-text { flex: 1 1 16rem; min-width: 0; }
+.banner.action .banner-more { color: var(--text-2); }
+.banner.action .button { flex-shrink: 0; }
+.banner.action .banner-text + .button { margin-left: auto; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
 /* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }

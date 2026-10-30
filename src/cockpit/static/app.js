@@ -2233,7 +2233,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, iframe, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -4925,9 +4925,7 @@ function fitHeader() {
 // (SPEC SESSION-17) is tinted, and an amber key ends the line of an account whose sign-in ends within
 // SIGN_IN_WARN_MS. One hover card for the whole display draws the same bars larger and names them, with
 // each account's address, when each window resets (how long until, and the local time), when its
-// sign-in ends and the usage-limit resets it has banked. While another account's week is used up
-// (SPEC UI-21), the 7-day share gone counts over the span this account must last, and the card names
-// that span.
+// sign-in ends and the usage-limit resets it has banked.
 const USAGE_STALE_MS = 30 * 60 * 1000;
 const SIGN_IN_WARN_MS = 3 * 86400e3;
 
@@ -4994,14 +4992,11 @@ function usageLine(account, starts) {
 // A window's two lines beside its label: the shares, then when it resets.
 function usageWindowLine(limit, reported) {
   if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
-  const at = (iso) => `${dayWords(new Date(iso))} at ${clock(iso)}`;
-  const paced = limit.paced && `Pace counted from ${at(limit.paced.from)} to ${at(limit.paced.until)}: ${limit.paced.account} is used up until ${at(limit.paced.account_resets_at)}`;
   return [
     h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
     h("span", { class: "uc-window" },
       h("span", { text: `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
-      h("span", { text: `Resets ${inAndAt(limit.resets_at)}` }),
-      paced && h("span", { class: "uc-dim", text: paced })),
+      h("span", { text: `Resets ${inAndAt(limit.resets_at)}` })),
   ];
 }
 
@@ -5390,7 +5385,13 @@ function checkedMark(step, state, ready) {
 // Update is an icon with a dot for how fresh the check of the top steps is; its hover is short: what it
 // does and where the check stands, how long a running one has run (SPEC SWEEP-6). The menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
+// Sweeps stopped while the user was away show as one button beside them, Restart sweeps (SPEC SWEEP-11):
+// in the rail's foot above Update, as an icon in the top bar on /classic. Writing on Cockpit starts them again too.
 function renderSweep(state) {
+  const resume = document.getElementById("resume-sweeps");
+  resume.hidden = !state.sweeps_paused;
+  resume.disabled = ui.busy.has("resume");
+  resume.title = state.sweeps_paused ? `Restart sweeps: they stopped at ${clock(state.sweeps_paused.at)} while you were away` : "";
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
   const blocked = updateBlocked(state);
@@ -5455,7 +5456,6 @@ function renderBanner(state) {
       disclosure(`account-problem:${problem.text}`, "more banner-detail", "Details",
         problem.detail.split("\n").map((line) => h("div", { class: "banner-paths", text: line })), false)));
   }
-  if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
@@ -5510,20 +5510,6 @@ function saveTeam(text) {
     toast(text.trim() ? "Team saved; the Briefing page shows your briefing each morning" : "No briefing; the Briefing page can name your team later");
     refresh();
   });
-}
-
-// Sweeps stopped while the user was away (SPEC SWEEP-11). Writing on Cockpit starts them again too.
-function pausedBanner(pause) {
-  return h("div", { class: "banner paused" },
-    icon("pause"),
-    h("span", { class: "banner-text" },
-      h("span", { text: `Sweeps stopped at ${clock(pause.at)}: nothing from you on Cockpit since ${clock(pause.away_since)}.` }),
-      " ",
-      h("span", { class: "banner-more", text: "Writing a message here starts them again." })),
-    h("button", {
-      class: "button small", type: "button", disabled: ui.busy.has("resume"),
-      onclick: resumeSweeps,
-    }, "Restart sweeps"));
 }
 
 function resumeSweeps() {
@@ -9403,7 +9389,7 @@ function pickControls() {
 document.addEventListener("click", (event) => {
   if (!ui.picking || event.target.closest(pickControls())) return;
   const keyboard = event.detail === 0;
-  const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, pickControls());
+  const first = keyboard ? Pick.of(event.target, PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, pickControls());
   if (!first) return;
   event.preventDefault();
   event.stopPropagation();
@@ -9644,6 +9630,7 @@ window.addEventListener("resize", () => {
 });
 
 document.getElementById("update").addEventListener("click", update);
+document.getElementById("resume-sweeps").addEventListener("click", resumeSweeps);
 // Update's arrow turns once when the user presses it, then rests (UI-23).
 document.getElementById("update").addEventListener("click", (event) => {
   if (event.currentTarget.disabled || matchMedia("(prefers-reduced-motion: reduce)").matches) return;

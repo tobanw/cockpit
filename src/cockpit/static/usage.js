@@ -287,8 +287,7 @@ function renderLimits(data) {
     ...weeks.map(({ account, week }) => meter({
       name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
       line: weekLine(week.used, week.elapsed, week.resets_at),
-      title: [`Reported ${moment(account.captured_at)}`,
-        week.paced && `Its pace runs to ${moment(week.paced.until)}, while ${week.paced.account} is used up`].filter(Boolean).join("\n"),
+      title: `Reported ${moment(account.captured_at)}`,
     })),
   ];
   const codexCards = [
