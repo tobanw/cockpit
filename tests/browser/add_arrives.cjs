@@ -59,7 +59,7 @@ async function up(work, server) {
       } else {
         await page.evaluate(() => window.scrollTo(0, 1100));
       }
-      await page.locator("#add").click();
+      await page.locator(".sidebar-add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').fill(title);
       // Watch every drawing of the list from the press on.
       await page.evaluate((title) => {
@@ -132,7 +132,7 @@ async function up(work, server) {
           }).observe(document.getElementById("sidebar"), { childList: true, subtree: true });
         }, twin);
         for (let i = 0; i < 2; i++) {
-          await page.locator("#add").click();
+          await page.locator(".sidebar-add").click();
           await page.locator('#add-box textarea[data-key="add:new"]').fill(twin);
           await page.keyboard.press("Enter");
         }
