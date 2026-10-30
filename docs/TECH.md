@@ -606,7 +606,7 @@ Redraw rules (UI-16):
 - Open sections and folds survive: `rememberOpen` saves a disclosure's state on the click, before the toggle event.
 - Drafts live in `ui.drafts` and `localStorage` `cockpit.drafts`; a send clears one only if it still holds the sent text.
 - Actions draw optimistically (`ui.pending`); a counter (`ui.tick`) drops the optimistic change once a state requested after the server's answer arrives. Undo and Take back queue behind the action they undo.
-- The message box on an item row and on a step card has an Ask while it works button beside Send while it writes to the item's Claude session and that session works (MSG-11); its tooltip says Send waits for the session's turn. The button calls `askSideChat`, which toasts at once. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
+- The message box on an item row and on a step card has Ask a fork in the menu of the arrow attached to Send (feedback 360) while it writes to the item's Claude session and that session works (MSG-11); its tooltip says Send waits for the session's turn. The entry calls `askSideChat`, which toasts at once. `sideChatBlock` draws the item's `side_chats` above that box, the last three exchanges open and the older ones under Earlier; Send to the session calls `/api/side-chats/{id}/send`.
 - Motion animates heights (240 ms), moves, entrances and exits, and holds the scroll on what the user looks at; not on first paint, after the tab was hidden, within 2 s of a key press, or past 80 moves. Changed words get a 1.2 s grey wash; Next up compares part by part (`data-parts`). Reduced motion keeps fades and the wash.
 
 ### Steps and items

@@ -3041,8 +3041,8 @@ function defaultCheckout(project, checkouts) {
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// While an item's Claude session works, the box also has Ask while it works beside Send (MSG-11, feedback
-// 274): it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
+// While an item's Claude session works, the menu of the arrow attached to Send has Ask a fork (MSG-11, feedback 274, 360):
+// it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
 // never hands off the step.
 // Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
 // `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
@@ -3108,15 +3108,23 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const sendKeeping = () => sendMessage(key, context, where(), name(), step, true);
   const comments = handOff ? stepPageComments(step, state) : [];
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
+  // The arrow attached to Send opens the other ways to send (feedback 360): Send and keep working on it
+  // (CONTROL-22) in a step's box, and Ask a fork while the item's session works.
+  const ways = h("details", { class: "menu send-ways" });
+  const waysKey = `menu:send:${key}`;
+  ways.open = ui.open.has(waysKey);
+  rememberOpen(ways, (open) => { if (open) ui.open.add(waysKey); else ui.open.delete(waysKey); });
+  const closeWays = () => { ui.open.delete(waysKey); ways.open = false; };
   const keepButton = handOff && h("button", {
-    class: "button small send-keep", type: "button", "data-key": "Ctrl+Shift+Enter", disabled: !area.value.trim(),
-    onclick: sendKeeping,
-  }, icon("send"), "Send, keep step");
+    class: "send-keep", type: "button", disabled: !area.value.trim(), onclick: () => { closeWays(); sendKeeping(); },
+  }, h("span", { class: "menu-label" }, icon("send"), "Send and keep working on it"), h("span", { class: "when", text: "Ctrl+Shift+Enter" }));
   const askButton = side && h("button", {
-    class: "button small side-ask", type: "button", disabled: !area.value.trim(),
-    title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
-    onclick: () => askSideChat(key, context.item_id, side.id, `while ${side.name} works`),
-  }, icon("chat"), "Ask while it works");
+    class: "side-ask", type: "button", disabled: !area.value.trim(),
+    title: `Ask a fork: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
+    onclick: () => { closeWays(); askSideChat(key, context.item_id, side.id, `while ${side.name} works`); },
+  }, h("span", { class: "menu-label" }, icon("chat"), "Ask a fork"), h("span", { class: "when", text: `${side.name} keeps working` }));
+  const waysSummary = h("summary", { class: "button send-more", "aria-label": "Other ways to send", title: "Other ways to send" }, icon("chevron"));
+  ways.append(waysSummary, h("div", { class: "menu-list" }, keepButton, askButton));
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
@@ -3130,7 +3138,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   area.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
-    if (event.shiftKey && keepButton) sendKeeping();
+    if (event.shiftKey && keepButton) { if (area.value.trim()) sendKeeping(); }
     else send();
   });
   // The hover texts say what Send does, for the target shown.
@@ -3138,8 +3146,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
-    // Ask while it works goes with the item's own session, so it shows while the box writes to that session.
+    // Ask a fork goes with the item's own session, so it shows while the box writes to that session; the arrow
+    // shows while the menu has a way to offer.
     if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
+    ways.hidden = !keepButton && (!askButton || askButton.hidden);
+    // An open menu holds back the page's keyboard shortcuts, so a menu that leaves the page closes.
+    if (ways.hidden) closeWays();
     const gets = fresh
       ? `Cockpit starts ${name()} with your message`
       : `${name()} gets your message as your own prompt once its current turn is over`;
@@ -3149,8 +3161,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     sendButton.title = words;
     sendButton.setAttribute("aria-label", "Send");
     if (keepButton) {
-      keepButton.title = `Send, keep step: ${name()} gets your message now and starts on it; the step stays open and in`
-        + " its place, so you can go on reading and answer it later (Ctrl+Shift+Enter).";
+      keepButton.title = `Send and keep working on it: ${name()} gets your message now and starts on it; the step stays`
+        + " open and in its place, so you can go on reading and answer it later (Ctrl+Shift+Enter).";
     }
   };
   select.addEventListener("change", explain);
@@ -3158,8 +3170,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
-    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? sendKeeping : null }) : area,
-    h("div", { class: "composer-foot" }, askButton, keepButton, sendButton));
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? () => area.value.trim() && sendKeeping() : null }) : area,
+    h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
 

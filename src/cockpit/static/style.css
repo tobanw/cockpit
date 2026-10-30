@@ -3334,12 +3334,27 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .side-a.failed { font-size: var(--fs-meta); }
 .side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
 .side-chat + .composer { margin-top: 8px; }
-/* Ask while it works, left of Send in an item's box while its session works. */
-.side-ask { display: inline-flex; align-items: center; gap: 4px; }
-.side-ask svg { width: 14px; height: 14px; }
-/* Send, keep step (CONTROL-22), left of Send in a step's reply box. */
-.send-keep { display: inline-flex; align-items: center; gap: 4px; }
-.send-keep svg { width: 14px; height: 14px; }
+/* Send with its arrow attached (feedback 360): the arrow opens Send and keep working on it (CONTROL-22) and Ask a
+   fork. The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+.send-split { display: inline-flex; align-items: stretch; }
+.send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.send-split > .send-ways > summary.send-more {
+  height: 100%; width: 22px; padding: 0; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0;
+}
+.send-split > .send-ways > summary.send-more .icon { width: 12px; height: 12px; }
+.send-split > .send-ways[open] > summary.send-more .icon { rotate: 180deg; }
+.send-split .menu-list {
+  top: auto; bottom: calc(100% + 6px); left: auto; right: 0; min-width: 260px; max-width: calc(100vw - 32px);
+}
+.send-split .menu-list button[hidden], .send-split > .send-ways[hidden] { display: none; }
+.send-split > .button.send:has(+ .send-ways[hidden]) { border-radius: var(--radius-sm); }
+/* The action stays on one line; a long session name in the hint beside it wraps, so the menu fits a phone. */
+.send-split .menu-list button { white-space: normal; }
+.send-split .menu-label { white-space: nowrap; flex: none; }
+.send-split .menu-label .icon { width: 14px; height: 14px; }
+.send-split .menu-list .when { text-align: right; overflow-wrap: anywhere; }
+/* A finger-sized arrow on a phone. */
+@media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
