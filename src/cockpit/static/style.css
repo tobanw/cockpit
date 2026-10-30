@@ -427,8 +427,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* Each number is right-aligned in a slot of two digits, so 9 turning 10 moves nothing beside it. */
 .count b { min-width: 2ch; color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; text-align: right; }
 .count .icon { width: 16px; height: 16px; }
-/* The header's one count: a blocked call or a failed message, in red. */
-.count.fail, .count.fail b { color: var(--lamp-red); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* The keys sit at the header's right edge on every tab; on the Cockpit page the usage meter stands left of them. */
@@ -2767,7 +2765,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   a:hover { text-decoration-color: currentColor; }
   .ask a:hover { text-decoration-thickness: 2px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--shield-text); }
-  .count.fail:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
+  .count.filter:not(.on):hover { background: var(--shield-well-hover); }
   .brand:hover { background: var(--shield-hover); }
   .blocked-line:hover, .waiting-card:not(.open):hover { background: var(--hover); }
   :is(.prose details, .detail) > summary:hover { color: var(--text); }
@@ -2804,10 +2802,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 @media (max-width: 640px) {
   :root { --header-h: 48px; }
 
-  /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
-  /* The Cockpit page's counts are the alert alone, at the second line's start, its own width. Spec's
-     filters keep the room left and scroll sideways (spec.css). */
-  .top-inner > #counts { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  /* The two header lines come from the 1000 px block; a phone has less side room. Spec's filters keep the
+     room left on the second line and scroll sideways (spec.css). */
   .top-right { gap: 4px; }
   .page-tabs a { padding: 0 8px; }
   /* The header's keys are 32 px (marks.css); each tap area reaches the header line's full height. */

@@ -1317,7 +1317,10 @@ def report(
                 now, now,
             ),
         )
-        patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
+        patterns.record(
+            conn, "permission.requested", actor, None, None, None,
+            {"kind": kind, "tool": tool_name, "request_id": cursor.lastrowid, "session_id": session_id},
+        )
     return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 

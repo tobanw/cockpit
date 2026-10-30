@@ -376,7 +376,7 @@
   :root :is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button) { height: 32px; }
   :root :is(.top-inner, .rail-foot) .key-tray .button.update { width: 32px; border-left: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
   :root :is(.top-inner, .rail-foot) .key-tray .sweep-summary { width: 28px; }
-  /* On the second line the alert, the timer and the usage stand 8 px apart. */
+  /* On the second line the timer and the usage stand 8 px apart. */
   :root .top-inner { column-gap: 8px; }
   :root .brand-menu { margin-right: 0; }
   /* The brand key is the menu's key on a phone: three lines on the quiet tile, amber while a step
@@ -401,7 +401,7 @@
 /* Hover */
 @media (hover: hover) and (pointer: fine) {
   :root .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
-  :root :is(.count.fail, .gcloud-chip):hover { background: var(--hover); }
+  :root .gcloud-chip:hover { background: var(--hover); }
     :root :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root :is(.top-inner, .rail-foot) .button.ghost:not(.on):hover:not(:disabled),
   :root :is(.top-inner, .rail-foot) .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }

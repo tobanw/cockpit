@@ -502,6 +502,42 @@ def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
     assert message(world, waiting["id"])["state"] == "queued"
 
 
+def test_stopping_waits_for_the_deliveries_under_way(world: World, monkeypatch) -> None:
+    """30 Oct (feedback 367, SPEC MSG-5): `cockpit deploy` restarts Cockpit 3 s after it ends, and the result of the
+    Run that started it, still on its way to the session, was marked failed at the next start. The app's shutdown
+    waits for a counted thread also before it reaches its send, as a Run's does while its command runs."""
+    world.cache.sessions = [live("working", "busy")]
+    run_sql(world, "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('cockpit', ?, 'x', 'queued', ?)",
+            (SESSION_A, db.now_iso()))
+    conn = db.connect(world.db_path)
+    try:
+        message_id = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    finally:
+        conn.close()
+    monkeypatch.setattr(world.deliverer, "_deliver", lambda message, text, restart, waited: delivery.Sent("resume", None, "resumed"))
+    monkeypatch.setattr(delivery, "DRAIN_SECONDS", 5)
+    working, release, stopped = threading.Event(), threading.Event(), threading.Event()
+
+    def run() -> None:  # a Run: its command first, then the result's send
+        working.set()
+        release.wait(5)
+        world.deliverer.send(message_id)
+
+    def stop() -> None:  # the app starts and stops, as for a deploy's restart
+        with TestClient(world.client.app):
+            pass
+        stopped.set()
+
+    world.deliverer.start("run", run)
+    assert working.wait(5)
+    assert world.deliverer.drain(0.1) == 1  # still under way when the wait ran out
+    threading.Thread(target=stop).start()
+    assert not stopped.wait(0.5)
+    release.set()
+    assert stopped.wait(5)
+    assert message(world, message_id)["state"] == "sent"
+
+
 def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Path, monkeypatch) -> None:
     stopped = make_session(SESSION_A, pid=None, cwd=str(tmp_path))
     world.cache.sessions = [stopped]

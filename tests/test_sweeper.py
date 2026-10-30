@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, store, sweeper
+from cockpit import db, delivery, store, sweeper
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
@@ -458,6 +458,48 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     again = wake(world, lambda session_id: False)
     assert again is not None and f"message {own['id']} from agent sweep on item {item['id']} failed" in again["text"]
+
+
+def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(world: World) -> None:
+    """30 Oct (feedback 367, SPEC MSG-5): a Run's result that a restart cut off showed only as the header's red
+    count, and a call auto mode refused only as a card; both reach the sweeper first now. Cockpit's sweep launch,
+    on no item, still waits its gap."""
+    from tests.test_permission_requests import report
+
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("algo-1"))
+    item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
+    started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
+    now = iso(datetime.now(UTC))
+    run_sql(
+        world,
+        "INSERT INTO messages (author, item_id, session_id, text, state, created_at)"
+        " VALUES ('cockpit', ?, ?, 'Run result', 'sending', ?)",
+        (item["id"], SESSION_A, now),
+    )
+    run_sql(
+        world,
+        "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
+        " VALUES ('cockpit', '/x', ?, 'wake', 'sending', ?)",
+        (store.SWEEP_SESSION_NAME, now),
+    )
+    conn = db.connect(world.db_path)
+    try:
+        assert delivery.mark_interrupted(conn) == 2
+        result, launch = (row["id"] for row in conn.execute("SELECT id FROM messages ORDER BY id DESC LIMIT 2").fetchall()[::-1])
+    finally:
+        conn.close()
+    refused = report(world, "denied", {"command": "gcloud secrets versions access latest"}, reason="[Credential Exploration]")
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert f"message {result} from Cockpit on item {item['id']} failed: Delivery uncertain" in message["text"]
+    assert f"message {launch} " not in message["text"]
+    assert (
+        f"auto mode refused a Bash call (request {refused['id']}, session {SESSION_A}). Get the session past it, or"
+        ' have it put a step, as sweep step 8 says ("Blocked calls").'
+    ) in message["text"]
 
 
 def test_user_item_edits_count_as_changes(world: World) -> None:
