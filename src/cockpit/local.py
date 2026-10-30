@@ -141,7 +141,9 @@ def _run(args: list[str], what: str) -> bytes:
 
 def _detach(args: list[str], lock: IO) -> None:
     """Start `args` in a new session, so it outlives this command and the server whose children may have run it.
-    It holds the deploy lock until it ends, so the next deploy waits for this restart."""
+    It holds the deploy lock until it ends, so the next deploy waits for this restart. Started by a Codex agent under
+    the server, it is stopped with the service it restarts, which frees the lock while the service starts; a deploy
+    that slips into that gap restarts the service again after it installs."""
     subprocess.Popen(args, start_new_session=True, pass_fds=(lock.fileno(),),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

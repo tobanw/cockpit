@@ -319,6 +319,7 @@ def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):
 
 def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {}))
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     config.setup.cache_clear()
     try:
         assert config.setup().deploy_branch == ""
