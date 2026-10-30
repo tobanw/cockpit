@@ -2,8 +2,8 @@
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
 // CODEX-86: a blocked call that may read production secrets offers no Send as you, since the user's words would let
-// the session make that read, and says why; a card for another call offers it, a secrets read from gcloud's configured
-// project too (PERM-13, 2026-10-30), and a card shows a long call whole once opened, a shell command or
+// the session make that read, and says why; so does a secrets read from gcloud's configured project, which can be
+// production's; a card for another call offers it (PERM-13, 2026-10-30), and a card shows a long call whole once opened, a shell command or
 // another tool's input (a Write's content too, which its summary leaves out, even when empty, an Edit's replace_all, a NotebookEdit's edit_mode), and a shell call's options, since Allow lets the whole call run, a short call too
 // when the heading is the call itself (the fix reviews of CODEX-86 and CODEX-87). Checked at desktop width in light mode and at phone
 // width in dark mode.
@@ -29,6 +29,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "secrets-test", "content-type": "application/json" };
 const NOTE = "It may read production secrets, which stay with you: Cockpit sends no request for it.";
+const UNPINNED = "It reads secrets without naming a dev or staging project in each gcloud command";
 let browser;
 
 // Ages a refusal past the hold (permissions.HOLD_SECONDS) and stores Claude's explanation, as explain_next would have.
@@ -107,7 +108,8 @@ function explained(id) {
     await other.getByRole("button", { name: "Send as you" }).waitFor();
     assert.equal(await other.getByText(NOTE).count(), 0, `${width}: another card has no note`);
     const configured = await open(unpinned);
-    await configured.getByRole("button", { name: "Send as you" }).waitFor();
+    await configured.getByText(UNPINNED).waitFor();
+    assert.equal(await configured.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: unpinned`);
     const longCard = await open(long);
     const call = longCard.locator("pre.call");
     assert.equal((await call.textContent()).includes(`end-of-call-${width}`), true, `${width}: the whole call is on the card`);
@@ -137,7 +139,7 @@ function explained(id) {
     assert.equal(fitsOptions, true, `${width}: the options fit the page`);
     await unboxedCard.screenshot({ path: path.join(work, `options-${width}-${colorScheme}.png`) });
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width} ${colorScheme}: a production secrets read offers no Send as you and says why;`
+    console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Send as you and says why;`
       + " a long call, shell or not, shows whole");
     await context.close();
   }

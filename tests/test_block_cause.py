@@ -571,8 +571,9 @@ def test_tell_is_users_alone_and_answers_only_a_block(world: World) -> None:
 
 def test_every_blocked_call_offers_send_as_you_but_one_reading_production_secrets(world: World) -> None:
     # The user, 2026-10-30, on step 806: "isn't asking as me more effective? then we don't need that option". Send as
-    # you replaces Allow this call on every blocked call: a credentials block, one without a label, and one whose cause
-    # Cockpit words gets its own message; a dialog and a call that may read production's secrets get none.
+    # you replaces Allow this call on every blocked call: a credentials block, one without a label, a staging secret
+    # read that names its project, and one whose cause Cockpit words gets its own message; a dialog and a secrets read
+    # that may reach production's get none.
     secret = {"command": "grep -r token ~/.config"}
     credentials = report(world, "denied", secret, reason="[Credential Exploration]")
     unlabelled = report(world, "denied", {"command": "ls build"}, reason="auto mode gave no explanation")
@@ -580,11 +581,19 @@ def test_every_blocked_call_offers_send_as_you_but_one_reading_production_secret
         world, "denied", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"},
         reason="[Credential Materialization]",
     )
+    unpinned = report(world, "denied", {"command": "gcloud secrets versions access latest --secret=db"}, reason="[Credential Exploration]")
+    staging = report(
+        world, "denied", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging"},
+        reason="[Credential Exploration]",
+    )
     dialog = report(world, "asked", PUSH)
     drafts = {request["id"]: request["ask_draft"] for request in state(world)["permission_requests"]}
+    # A secrets read that names no project reads gcloud's configured one, which can be production's.
+    assert drafts[unpinned["id"]] is None and drafts[staging["id"]] is not None
     assert drafts[credentials["id"]] == call_draft(credentials, "grep -r token ~/.config")
     assert drafts[unlabelled["id"]] == call_draft(unlabelled, "ls build")
     assert drafts[production["id"]] is None and drafts[dialog["id"]] is None
     # The server holds to it too: the user's words cannot ask for a read of production's secrets.
     assert answer(world, production["id"], "tell", {"text": "Go ahead."}).status_code == 400
+    assert answer(world, unpinned["id"], "tell", {"text": "Go ahead."}).status_code == 400
     assert answer(world, credentials["id"], "tell", {"text": drafts[credentials["id"]]}).status_code == 200

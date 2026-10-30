@@ -6049,7 +6049,9 @@ function ruleDraft(request, list) {
   if (ui.drafts.has(key)) return ui.drafts.get(key);
   const rules = request.suggested_rules;
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
-  return request.suggested_sentences[0] || "";
+  // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
+  // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
+  return request.suggested_sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || "";
 }
 
 function withoutRequest(state, id) {
@@ -6230,7 +6232,9 @@ function tellSession(request) {
   const note = takeNote(request);
   const shown = toast("Sent as your message");
   const putBack = () => { ui.drafts.set(key, sent); saveDrafts(); note.putBack(); };
-  answerRequest(request, "tell", { text: note.text ? `${text}\n\n${note.text}` : text }, putBack, { key, text: sent }).then((answered) => {
+  // After a reload the message box takes back the whole message, the note in it, so the note comes back once.
+  const words = { key, text: note.text ? `${sent}\n\n${note.text}` : sent };
+  answerRequest(request, "tell", { text: note.text ? `${text}\n\n${note.text}` : text }, putBack, words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
@@ -6520,10 +6524,10 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThe session is told to retry, at once.")
+        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThe session is told to retry, at once.")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThe session is told to retry, at once."),
+          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
@@ -6597,9 +6601,7 @@ function blockedCard(request, sessions, top) {
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
-    !asked && request.production_secrets && h("p", { class: "request-note" }, h("span", {
-      text: "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed.",
-    })),
+    !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),
