@@ -38,6 +38,7 @@ from cockpit import (
     db,
     delivery,
     emergency,
+    flashes,
     gcloud,
     history,
     logins,
@@ -677,6 +678,23 @@ class ControlUsesIn(Body):
     batch: Line
     page: Line
     uses: list[ControlUse] = Field(max_length=500)
+
+
+class FlashIn(Body):
+    kind: Literal["request", "session", "codex", "step"]
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
+    label: Line
+    page: Line
+    shown_at: Line
+    gone_at: Line
+
+    _times = field_validator("shown_at", "gone_at")(_past_time)
+
+    @model_validator(mode="after")
+    def _numbered(self) -> FlashIn:
+        if self.kind in ("request", "step") and not self.ref.isdigit():
+            raise ValueError(f"a {self.kind} is named by its number")
+        return self
 
 
 class PageErrorIn(Body):
@@ -2119,6 +2137,19 @@ def create_app(
     @app.get("/api/control-uses")
     def get_control_uses(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
         return control_uses.report(conn, days, datetime.now(UTC))
+
+    # Cards that left the user's page within a minute of showing (SPEC PERM-24).
+
+    @app.post("/api/flashes", dependencies=[Depends(user_only)])
+    def post_flash(body: FlashIn, conn: Conn) -> dict[str, Any]:
+        stored = flashes.record(
+            conn, body.kind, body.ref, body.label, body.page, body.shown_at, body.gone_at, datetime.now(UTC)
+        )
+        return {"id": stored["id"] if stored else None}
+
+    @app.get("/api/flashes")
+    def get_flashes(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
+        return {"flashes": flashes.listing(conn, days, datetime.now(UTC))}
 
     # Errors Cockpit's own pages met (SPEC CODE-2).
 

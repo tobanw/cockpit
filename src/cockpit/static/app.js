@@ -6775,7 +6775,7 @@ function codexRequestCard(request) {
     await refresh();
   });
   const title = request.method === "item/tool/requestUserInput" ? "Codex needs your answer" : "Codex requests permission";
-  const content = h("div", { class: "blocked-card" },
+  const content = h("div", { class: "blocked-card", "data-codex": request.id },
     h("h3", { text: title }), h("p", { text: session?.name || p.threadId }),
     p.reason && h("p", { text: p.reason }));
   if (request.method === "item/tool/requestUserInput") {

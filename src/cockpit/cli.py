@@ -522,6 +522,20 @@ def page_errors_text(listing: dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
+def flashes_text(found: list[dict[str, Any]]) -> str:
+    """One line per card that left the page soon after showing, newest first."""
+    if not found:
+        return f"No card left {user_name()}'s page within a minute of showing."
+    lines = []
+    for flash in found:
+        seconds = (datetime.fromisoformat(flash["gone_at"]) - datetime.fromisoformat(flash["shown_at"])).total_seconds()
+        lines.append(
+            f"{flash['gone_at']}  {flash['kind']} {flash['ref']}, gone after {seconds:.0f} s on {flash['page']}:"
+            f" {flash['outcome']}\n    {flash['label']}"
+        )
+    return "\n".join(lines)
+
+
 def transcript_path(session_id: str) -> str:
     """The session's Claude Code transcript on this machine, or "" when none is here."""
     found = sorted(Path.home().glob(f".claude/projects/*/{session_id}.jsonl"))
@@ -1145,6 +1159,11 @@ def main(argv: list[str] | None = None) -> int:
     uses.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
     uses.add_argument("--json", action="store_true")
 
+    flashed = commands.add_parser(
+        "flashes", help=f"cards that left {user_name()}'s page within a minute of showing, and what took them away"
+    )
+    flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
+
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1362,6 +1381,8 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "ui-usage":
         report = call("GET", f"/api/control-uses?days={args.days}", None, None)
         return report if args.json else control_uses_text(report)
+    if args.command == "flashes":
+        return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)

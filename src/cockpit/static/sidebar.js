@@ -241,8 +241,13 @@ function renderSidebar(state) {
     shown.add(itemId);
     return true;
   };
+  // Each row names its step, which flashes.js reads (SPEC PERM-24).
   const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
-    .map((step) => sidebarRow(items.get(step.item_id), mark, sessions));
+    .map((step) => {
+      const row = sidebarRow(items.get(step.item_id), mark, sessions);
+      row.dataset.step = step.id;
+      return row;
+    });
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
   // Every item shows once, in its first group: the queue, Ready next, Handed to agents, Snoozed, then by who moves
   // next. Snoozed takes its items before the groups by who moves next, and shows last.

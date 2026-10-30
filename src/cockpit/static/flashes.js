@@ -1,0 +1,86 @@
+"use strict";
+
+// Cards that leave the page within a minute of showing (SPEC PERM-24). The user saw cards in Blocked and waiting,
+// and steps, show and go again before they could read them (item 379). After each drawing, this reads which cards
+// the page shows: each request, waiting session and Codex question in Blocked and waiting, and each step of the
+// user's queue (Next up and the queue's rows, or the sidebar's queue group). A card is in view from when it is drawn
+// while the page is in view and not folded away, or from when the page comes into view or its group opens; one that
+// goes within a minute goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the
+// user pressed or typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show
+// fewer", folding a group, picking another item), since the user took it away. Cockpit leaves out a step the user's
+// own press took away.
+
+(() => {
+  const BRIEF_MS = 60e3;
+  // A card gone this soon after a press went by that press.
+  const PRESS_MS = 3e3;
+  const BLOCKED = "#blocked [data-request], #blocked .waiting-card[data-session], #blocked [data-codex]";
+  // Cards in view, by key ("step:12"): what each said, when it came into view (performance.now()), and whether
+  // the user pressed in it since.
+  let shown = new Map();
+  let pressedAt = -Infinity;
+
+  function blockedKey(el) {
+    if (el.dataset.request) return `request:${el.dataset.request}`;
+    if (el.dataset.codex) return `codex:${el.dataset.codex}`;
+    return `session:${el.dataset.session}`;
+  }
+
+  function drawn() {
+    const found = new Map();
+    const add = (key, el) => {
+      if (found.has(key) || el.closest(".motion-ghost") || (el.checkVisibility && !el.checkVisibility())) return;
+      found.set(key, el.textContent.replace(/\s+/g, " ").trim().slice(0, 300));
+    };
+    for (const el of document.querySelectorAll(BLOCKED)) add(blockedKey(el), el);
+    for (const el of document.querySelectorAll("#next [data-step], #queue > .list [data-step]")) add(`step:${el.dataset.step}`, el);
+    for (const el of document.querySelectorAll("#sidebar .sidebar-group.queue li[data-step]")) add(`step:${el.dataset.step}`, el);
+    return found;
+  }
+
+  function send(key, card, goneAt) {
+    // Both times from one reading of the server's clock, so a new reading cannot stretch or shrink the span.
+    const gone = Date.now() + ui.clockOffset;
+    const shownAt = gone - (goneAt - card.at);
+    const [kind, ref] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    window.fetchThroughRestart("/api/flashes", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind, ref, label: card.label, page: location.pathname,
+        shown_at: new Date(shownAt).toISOString(), gone_at: new Date(gone).toISOString() }),
+    }).then((response) => {
+      if (!response.ok) console.warn(`Cockpit did not note a card that went at once: it answered ${response.status}`);
+    }, (failure) => console.warn("Cockpit did not note a card that went at once:", failure));
+  }
+
+  function look() {
+    if (document.visibilityState !== "visible") { shown = new Map(); return; }
+    const now = performance.now();
+    const present = drawn();
+    for (const [key, card] of shown) {
+      if (present.has(key)) continue;
+      shown.delete(key);
+      if (now - card.at < BRIEF_MS && !card.pressed && now - pressedAt > PRESS_MS) send(key, card, now);
+    }
+    for (const [key, label] of present) if (!shown.has(key)) shown.set(key, { label, at: now, pressed: false });
+  }
+
+  document.addEventListener("cockpit:redraw", look);
+  document.addEventListener("visibilitychange", look);
+  // A group opening shows its cards; one folding hides them (`toggle` does not bubble).
+  document.addEventListener("toggle", look, true);
+  look();
+
+  function press(event) {
+    if (!event.target.closest) return;
+    const card = event.target.closest(BLOCKED);
+    const entry = card && shown.get(blockedKey(card));
+    if (entry) entry.pressed = true;
+    // Typing in a field takes no other card away.
+    if (event.type === "pointerdown" || !event.target.closest("input, textarea, [contenteditable]")) pressedAt = performance.now();
+  }
+  document.addEventListener("pointerdown", press, true);
+  document.addEventListener("keydown", press, true);
+})();

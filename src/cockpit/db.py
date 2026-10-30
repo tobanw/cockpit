@@ -1169,6 +1169,22 @@ MIGRATIONS: list[str] = [
     ALTER TABLE messages ADD COLUMN fork_of TEXT;
     ALTER TABLE messages DROP COLUMN keeps_step;
     """,
+    # Cards that left the user's page within a minute of showing, without the user's press (SPEC PERM-24, flashes.py):
+    # a request, waiting session or Codex question in Blocked and waiting, or a step in the user's queue. `ref` is
+    # its id, `label` what the card said, `outcome` what took it away as Cockpit's records tell.
+    """
+    CREATE TABLE flashes (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'session', 'codex', 'step')),
+        ref TEXT NOT NULL,
+        label TEXT NOT NULL,
+        page TEXT NOT NULL,
+        shown_at TEXT NOT NULL,
+        gone_at TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
