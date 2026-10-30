@@ -831,8 +831,10 @@ class SessionCache:
                       "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
         self._account_problems = problems
         failed: set[str] = set()
-        lists = dict(self._lists)
-        for account in accounts.in_use(self._accounts, warnings):
+        used = accounts.in_use(self._accounts, warnings)
+        # A failed listing keeps the account's last list; an account no longer in use (its sign-in gone) has none.
+        lists = {name: listed for name, listed in self._lists.items() if name in {account.name for account in used}}
+        for account in used:
             try:
                 lists[account.name] = list_account(account, warnings)
             except (OSError, subprocess.SubprocessError, ValueError) as exc:

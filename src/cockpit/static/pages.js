@@ -109,6 +109,7 @@ function renderList() {
   const term = document.getElementById("pages-find").value.trim();
   const found = matching(term);
   const list = document.getElementById("pages-list");
+  Loading.settle(list);
   // A redraw keeps the keyboard on the row it was on.
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.page : null;
   if (!pages.length) {
@@ -163,10 +164,12 @@ function renderPreview() {
     pane.querySelector(".pages-preview-head").replaceWith(previewHead(page));
     return;
   }
-  pane.replaceChildren(previewHead(page), h("iframe", {
+  const fresh = h("iframe", {
     class: "pages-frame", src, "data-src": src, "aria-label": page.title,
     sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
-  }));
+  });
+  Loading.frame(fresh);
+  pane.replaceChildren(previewHead(page), fresh);
 }
 
 // The page the address names, else on a wide screen the last one changed.
@@ -213,6 +216,7 @@ async function loadWaiting() {
 function refresh() {
   load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
     logError("loading the pages", error);
+    Loading.failed(document);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Cockpit could not load the pages: ${error.message}` }));
   });
 }
