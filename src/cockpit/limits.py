@@ -122,12 +122,11 @@ def usage_back(
     try:
         spent = [window for window in record["rate_limits"].values()
                  if window and float(window["used_percentage"]) >= 100]
+        reset = bool(spent) and all(float(window["resets_at"]) <= now.timestamp() for window in spent)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         log.error("reading Claude usage from a record failed: %r (%s)", exc, record)
         return None
-    if spent and all(window["resets_at"] <= now.timestamp() for window in spent):
-        return "the limit has reset"
-    return None
+    return "the limit has reset" if reset else None
 
 
 def waiting(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> list[tuple[Session, Stop]]:
