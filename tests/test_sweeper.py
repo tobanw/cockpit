@@ -502,6 +502,29 @@ def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(wor
     ) in message["text"]
 
 
+def test_the_same_call_refused_again_wakes_the_sweeper_again(world: World) -> None:
+    # CODEX-163: a repeat only counted up the open request, so the sweeper never heard the session was stuck again.
+    from tests.test_permission_requests import report
+
+    call = {"command": "gcloud secrets versions access latest"}
+    first = report(world, "denied", call, reason="[Credential Exploration]")
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            db.kv_set(conn, "sweep_seen_event", conn.execute("SELECT MAX(id) FROM events").fetchone()[0])
+        assert sweeper.unseen_changes(conn) == []
+    finally:
+        conn.close()
+    again = report(world, "denied", call, reason="[Credential Exploration]")
+    assert (again["id"], again["count"]) == (first["id"], 2)
+    conn = db.connect(world.db_path)
+    try:
+        [change] = sweeper.unseen_changes(conn)
+    finally:
+        conn.close()
+    assert (change["kind"], change["data"]["request_id"]) == ("permission.requested", first["id"])
+
+
 def test_user_item_edits_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()

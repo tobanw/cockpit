@@ -301,7 +301,13 @@ def _instruction(entry: Any) -> dict[str, str] | None:
         )
     if not isinstance(content, str):
         return None
-    text = content.removeprefix(PEER_PREFIX)
+    return instruction(content.removeprefix(PEER_PREFIX), _text(entry.get("timestamp"))[:19] + "Z", kind == "peer")
+
+
+def instruction(text: str, at: str, peer: bool) -> dict[str, str] | None:
+    """A prompt's words as an instruction (`_instruction`), for a Claude transcript and a Codex thread alike: who
+    gave it, by Cockpit's header, and its words without the header and Cockpit's context block. None for an empty
+    prompt or one Claude Code wrote in tags."""
     if not text.strip() or text.startswith("<"):
         return None
     header = COCKPIT_HEADER.match(text)
@@ -309,9 +315,9 @@ def _instruction(entry: Any) -> dict[str, str] | None:
         author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "user"
         text = text[header.end():]
     else:
-        author = "session" if kind == "peer" else "user"
+        author = "session" if peer else "user"
     words = text.split(COCKPIT_CONTEXT)[0].strip()
-    return {"author": author, "at": _text(entry.get("timestamp"))[:19] + "Z", "text": words[:INSTRUCTION_MAX]}
+    return {"author": author, "at": at, "text": words[:INSTRUCTION_MAX]}
 
 
 def last_instruction(session_id: str) -> dict[str, str] | None:
@@ -430,7 +436,7 @@ SESSION_LOG_RESULT_MAX = 1500
 def session_log(session_id: str) -> dict[str, Any]:
     """The end of the session's conversation as a classic session view shows it, oldest first: `parts`, each
     {at, kind, text}, where kind is `instruction` (with `author`, as in _instruction), `says` (the session's words,
-    Markdown) or `call` (with `tool_name`, `title`, its `result` and whether it was an `error`), and `total`, the parts
+    Markdown) or `call` (with its `id`, `tool_name`, `title`, its `result` and whether it was an `error`), and `total`, the parts
     read. The read widens from the transcript's end until it holds SESSION_LOG_PARTS parts."""
     size = TRANSCRIPT_TAIL_BYTES
     while True:
@@ -473,8 +479,8 @@ def _log_parts(entries: list[Any]) -> list[dict[str, Any]]:
                 title, text = _call_words(_text(block.get("name")), tool_input)
                 result, error = results.get(_text(block.get("id")), ("", False))
                 cut = result if len(result) <= SESSION_LOG_RESULT_MAX else result[:SESSION_LOG_RESULT_MAX] + " …"
-                parts.append({"at": at, "kind": "call", "tool_name": _text(block.get("name")), "title": title,
-                              "text": text[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error})
+                parts.append({"at": at, "kind": "call", "id": _text(block.get("id")), "tool_name": _text(block.get("name")),
+                              "title": title, "text": text[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error})
     return parts[::-1]
 
 

@@ -91,6 +91,28 @@ async function main() {
     await sleep(300);
     check("a bad name is refused on the page", posted === 0 && (await page.locator("#toast").textContent()).includes("letters, digits"), `posted ${posted}`);
 
+    // Picked for feedback, the masked value field shows neither its value nor a copy of it (CODEX-159): the
+    // feedback box's words and copy are what the feedback stores.
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.keyboard.press("f");
+    await box.locator(".secret-value").click();
+    await page.waitForSelector("#pick-box:not([hidden]) textarea");
+    const picked = await page.evaluate(() => {
+      const shown = document.getElementById("pick-box");
+      const fields = [...shown.querySelectorAll("input")].map((input) => `${input.value} ${input.getAttribute("value") || ""}`);
+      return [shown.innerText, shown.innerHTML, ...fields].join("\n");
+    });
+    check("picked for feedback, the value field gives no value", !picked.includes(VALUE), "the value shows in the feedback box");
+    // Picking goes on after a pick (a click guesses again): Escape ends it, then Close closes the box. Closing starts
+    // the step's timer again, and the card draws anew with the server's answer.
+    await page.keyboard.press("Escape");
+    const timer = page.waitForResponse((response) => response.url().includes(`/api/steps/${step.id}/timer`));
+    await page.locator("#pick-box").getByRole("button", { name: "Close" }).click();
+    await timer;
+    await sleep(1000);
+    await box.waitFor();
+    check("the box keeps its value after the pick", (await box.locator(".secret-value").inputValue()) === VALUE, "the value is gone");
+
     // Phone width, dark.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });

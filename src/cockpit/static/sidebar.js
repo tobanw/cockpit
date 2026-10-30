@@ -607,20 +607,19 @@ async function loadSessionLog() {
   const { id, turn } = sessionView;
   if (!id) return;
   const session = viewedSession();
-  if (session.provider !== "codex") {
-    try {
-      const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
-      if (sessionView.turn !== turn) return;
-      sessionView.log = log;
-      sessionView.error = "";
-    } catch (error) {
-      if (sessionView.turn !== turn) return;
-      console.error("a session's conversation did not load", error);
-      sessionView.error = error.message;
-    }
-    drawSessionHead();
-    drawSessionLog(false);
+  // A Codex session's conversation comes from Codex, a Claude session's from its transcript (CODEX-141).
+  try {
+    const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
+    if (sessionView.turn !== turn) return;
+    sessionView.log = log;
+    sessionView.error = "";
+  } catch (error) {
+    if (sessionView.turn !== turn) return;
+    console.error("a session's conversation did not load", error);
+    sessionView.error = error.message;
   }
+  drawSessionHead();
+  drawSessionLog(false);
   const wait = session.working_now ? SESSION_LOG_MS : SESSION_LOG_IDLE_MS;
   clearTimeout(sessionView.timer);
   sessionView.timer = setTimeout(function again() {
@@ -656,12 +655,11 @@ function drawSessionLog(first) {
   // A redraw replaces the tool calls; the one the keyboard was on takes the focus back.
   const focused = el.contains(document.activeElement) ? document.activeElement.closest("details[data-call]")?.dataset.call : null;
   const nodes = [];
-  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. The box below still writes to it." }));
-  else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
+  if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
   else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
   else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Send a message to start" }));
   else {
-    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Last ${log.parts.length} entries; open iTerm2 for earlier messages` }));
+    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Last ${log.parts.length} entries; ${session.provider === "codex" ? "Codex keeps the earlier ones" : "open iTerm2 for earlier messages"}` }));
     let calls = [];
     const flush = () => { if (calls.length) nodes.push(callRun(calls)); calls = []; };
     for (const part of log.parts) {
@@ -725,8 +723,9 @@ const CALL_KINDS = {
 // A call's line: its title, or the first line of its input (a command run without a description).
 const callTitle = (call) => call.title || (call.text || "").split("\n", 1)[0];
 
-// A tool call's key, so a redraw keeps the reader's open calls open.
-const callKey = (call) => `${call.at || ""}|${call.tool_name}|${call.title || ""}`;
+// A tool call's key, so a redraw keeps the reader's open calls open: its id, since two calls can share a second,
+// a tool and a title.
+const callKey = (call) => call.id;
 
 function keptOpen(key, el) {
   el.dataset.call = key;

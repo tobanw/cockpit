@@ -99,7 +99,7 @@ the window stay out.
 This is reading only: post, comment or change nothing on GitHub, Linear or Slack. The one write is storing the \
 briefing, with the Markdown on stdin:
 
-cockpit briefing put --as briefing <<'EOF'
+cockpit briefing put --day {day} --as briefing <<'EOF'
 <the briefing>
 EOF
 
@@ -168,18 +168,24 @@ def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, n
     return cursor.lastrowid
 
 
-def put(conn: sqlite3.Connection, actor: str, body: str) -> dict[str, Any]:
-    """Store the briefing for the day Cockpit last asked for one; a second put that day replaces it."""
+def put(conn: sqlite3.Connection, actor: str, day: str, body: str) -> dict[str, Any]:
+    """Store the briefing for `day`, the day Cockpit last asked for one; a second put that day replaces it. A put
+    for an earlier day is refused: a briefing finished after the next morning's request would otherwise replace
+    that day's (CODEX-166)."""
     text = body.strip()
     if not text:
         raise store.Invalid("the briefing is empty")
     if len(text) > BODY_LIMIT:
         raise store.Invalid(f"the briefing has {len(text)} characters; at most {BODY_LIMIT}")
-    record = db.kv_get(conn, "briefing_launch")
-    if record is None:
-        raise store.Invalid("Cockpit has not asked for a briefing yet; it asks the briefing session each morning")
     now = db.now_iso()
     with db.transaction(conn):
+        record = db.kv_get(conn, "briefing_launch")
+        if record is None:
+            raise store.Invalid("Cockpit has not asked for a briefing yet; it asks the briefing session each morning")
+        if record["day"] != day:
+            raise store.Conflict(
+                f"Cockpit now asks for the briefing for {record['day']}, so the one for {day} is not stored"
+            )
         conn.execute(
             "INSERT INTO briefings (day, since, until, body, created_by, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET since = excluded.since,"

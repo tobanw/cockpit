@@ -175,6 +175,28 @@ async function main() {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${width}: no sideways scroll`, overflow <= 0, `${overflow} px`);
 
+      // A refused Fork puts the words back, and the box's To where the user left it (CODEX-161). Fork forks the
+      // session the box writes to, so To stays on it; an item row's box shows its To, a step card's box shows none
+      // but records one all the same.
+      const refusedWords = `Fork refused (${width})`;
+      await row.locator(`textarea[data-key="${key}"]`).fill(refusedWords);
+      const to = row.locator(`select[data-key="${key}:to"]`);
+      const shown = (await to.count()) > 0;
+      const recorded = () => page.evaluate((k) => ui.choices.get(k) || null, key);
+      const picked = await recorded();
+      await page.route(`**/api/items/${itemId}/fork`, (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "refused for the test" }) }));
+      await row.locator(".composer summary.send-more").click({ noWaitAfter: true });
+      await row.locator(".composer button.fork-way").click();
+      await page.locator("#toast", { hasText: "Not forked" }).waitFor({ timeout: 15000 });
+      // The box draws the words again with the refresh after the refusal (`run`).
+      await page.waitForFunction(([k, words]) => document.querySelector(`textarea[data-key="${k}"]`)?.value === words,
+        [key, refusedWords], { timeout: 15000 }).catch(() => {});
+      const back = { words: await row.locator(`textarea[data-key="${key}"]`).inputValue(), to: await recorded(),
+        shown: shown ? await to.inputValue() : null };
+      check(`${width}: a refused Fork puts the words and the To back`, back.words === refusedWords && Boolean(picked)
+        && back.to === picked && (!shown || back.shown === picked), JSON.stringify({ ...back, picked }));
+      await page.unroute(`**/api/items/${itemId}/fork`);
+
       // Fork: the box empties and a new item holds the words.
       const forkWords = `Try it on staging as well (${width})`;
       await row.locator(`textarea[data-key="${key}"]`).fill(forkWords);

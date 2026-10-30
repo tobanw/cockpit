@@ -240,12 +240,12 @@ def answer(
 
 
 def handed_on(conn: sqlite3.Connection, chat: dict[str, Any], text: str) -> str:
-    """The message that takes the question and the copy's answer to the session. The answer is the copy's text, so a
-    sender header in it is marked (`store.defused`)."""
+    """The message that takes the question and the copy's answer to the session. The answer is the copy's text and
+    the step's ask an agent's, so a sender header in either is marked (`store.defused`)."""
     name = user_name()
     where = ""
     if chat["step_id"] is not None:
-        where = f' on step {chat["step_id"]} ("{store.get_step(conn, chat["step_id"])["ask"]}")'
+        where = f' on step {chat["step_id"]} ("{store.defused(store.get_step(conn, chat["step_id"])["ask"])}")'
     return "\n".join([
         (
             f"While you worked, {name} asked a quick question{where} with Cockpit's Ask, and a read-only copy of you"

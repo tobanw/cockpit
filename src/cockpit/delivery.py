@@ -800,7 +800,7 @@ class Deliverer:
 
     def _deliver(self, message: dict, text: str, restart: bool, waited: bool) -> Sent:
         if message["fork_of"] is not None and message["session_id"] is None:
-            return self._fork(message["fork_of"], message["new_name"], text)
+            return self._fork(message["id"], message["fork_of"], message["new_name"], text)
         if message["session_id"] is None:
             provider = message.get("provider") or self.default_provider
             if provider not in self.enabled_providers:
@@ -1029,11 +1029,13 @@ class Deliverer:
             time.sleep(RESUME_POLL_SECONDS)
         return False
 
-    def _fork(self, parent_id: str, name: str, text: str) -> Sent:
+    def _fork(self, message_id: int, parent_id: str, name: str, text: str) -> Sent:
         """Start a writable background session forked from session `parent_id` (SPEC MSG-11): `claude --bg --resume
         --fork-session` with `text` as its first prompt, in the parent's folder, on its account, model and effort.
         The parent runs on untouched. The fork's UUID is looked up in that account's list, as for a new session:
-        `claude --bg` names its own and ignores `--session-id`."""
+        `claude --bg` names its own and ignores `--session-id`. Message `message_id` records the model, effort and
+        account the fork starts on as its `new_options`, so the wrong-model warning and `chosen_effort` count the
+        fork as started on them, also for a parent Cockpit did not start (CODEX-162)."""
         parent = self.lookup(parent_id)
         if parent is None:
             raise DeliveryError(f"No Claude session {parent_id} on this machine to fork")
@@ -1045,6 +1047,12 @@ class Deliverer:
         args = ["claude", "--bg", "--resume", parent.session_id, "--fork-session", "--name", name]
         model = last_model(parent.session_id)
         args += [*(["--model", model] if model else []), *(["--effort", parent.effort] if parent.effort else [])]
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute("UPDATE messages SET new_options = ? WHERE id = ?",
+                         (json.dumps({"model": model or None, "effort": parent.effort or None, "account": account.name}), message_id))
+        finally:
+            conn.close()
         self.trust(account, Path(parent.cwd))
         output = _run_claude(self.run, account, [*args, text], Path(parent.cwd), "claude --bg --resume --fork-session")
         log.info("forked session %s on the %s account", parent.session_id, account.name)

@@ -15,11 +15,19 @@ import subprocess
 import sys
 import threading
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from cockpit import db
-from cockpit.sessions import Listing, Session
+from cockpit.sessions import (
+    SESSION_LOG_PARTS,
+    SESSION_LOG_RESULT_MAX,
+    SESSION_LOG_TEXT_MAX,
+    Listing,
+    Session,
+    instruction,
+)
 
 log = logging.getLogger(__name__)
 
@@ -152,6 +160,48 @@ def mark_interrupted(conn) -> int:
         ).rowcount
 
 
+# What send adds after the words of every prompt; the session view leaves it out.
+CONTROL_PLANE = "\n\nCockpit is your control plane."
+
+
+def _log_part(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """One thread item of thread/items/list as a part of sessions.session_log: a user message as an instruction, the
+    agent's message as its words, a command, file change or MCP call as a call. None for its reasoning and the rest."""
+    item = entry.get("item") or {}
+    started = entry.get("startedAtMs")
+    at = datetime.fromtimestamp(started / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(started, int) else ""
+    kind = item.get("type")
+    if kind == "userMessage":
+        text = "\n".join(part.get("text") or "" for part in item.get("content") or [] if part.get("type") == "text")
+        found = instruction(text.split(CONTROL_PLANE)[0], at, False)
+        return found and {**found, "kind": "instruction"}
+    if kind == "agentMessage":
+        text = item.get("text") or ""
+        return {"at": at, "kind": "says", "text": text[:SESSION_LOG_TEXT_MAX]} if text.strip() else None
+    if kind == "commandExecution":
+        name, title, text = "Bash", "", item.get("command") or ""
+        result = item.get("aggregatedOutput") or ""
+        error = item.get("exitCode") not in (0, None) or item.get("status") in ("failed", "declined")
+    elif kind == "fileChange":
+        changes = item.get("changes") or []
+        name, title, text = "Edit", ", ".join(change.get("path", "") for change in changes), ""
+        result, error = "\n".join(change.get("diff", "") for change in changes), item.get("status") in ("failed", "declined")
+    elif kind == "mcpToolCall":
+        name, title, text = f"{item.get('server')}.{item.get('tool')}", "", json.dumps(item.get("arguments"), ensure_ascii=False)
+        # A tool that reports its own failure comes back as status "failed" with its result and no error.
+        error = bool(item.get("error")) or item.get("status") == "failed"
+        result = json.dumps(item.get("error") or item.get("result"), ensure_ascii=False)
+    else:
+        return None
+    if item.get("status") == "declined":
+        # A command or change the user refused: its proposed command or diff, marked as never run.
+        result = "Declined; not run.\n\n" + result
+    home = str(Path.home())
+    cut = result if len(result) <= SESSION_LOG_RESULT_MAX else result[:SESSION_LOG_RESULT_MAX] + " …"
+    return {"at": at, "kind": "call", "id": item.get("id") or "", "tool_name": name, "title": title.replace(home, "~"),
+            "text": text.replace(home, "~")[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error}
+
+
 def _choices(model: str | None, effort: str | None) -> dict[str, Any]:
     """A thread's start or resume parameters for its model and effort; a thread Cockpit started before it recorded
     them (2026-10-29) resumes on the user's own Codex defaults."""
@@ -259,7 +309,7 @@ class CodexAgent:
             })
             with self._lock:
                 self._loaded.add(session_id)
-        prompt = (text + "\n\nCockpit is your control plane. Use the cockpit CLI to update items and put steps when you need"
+        prompt = (text + CONTROL_PLANE + " Use the cockpit CLI to update items and put steps when you need"
                   " the user. Run cockpit --help and cockpit send --help for its contract. Your session UUID is "
                   + session_id + ".")
         # Reserve the turn before writing. The response and turn/started notification
@@ -310,6 +360,22 @@ class CodexAgent:
             self.rpc.request("thread/unsubscribe", {"threadId": session_id})
             with self._lock:
                 self._loaded.discard(session_id)
+
+    def log(self, session_id: str) -> dict[str, Any]:
+        """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
+        VIEW-26, CODEX-141): Codex keeps the thread's items, read newest first a page at a time until the parts fill
+        SESSION_LOG_PARTS. `total` counts the parts read, more than shown when older items remain."""
+        if not self.owns(session_id):
+            raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
+        parts: list[dict[str, Any]] = []
+        cursor = None
+        while True:
+            page = self.rpc.request("thread/items/list", {"threadId": session_id, "limit": 100, "sortDirection": "desc",
+                                                          "cursor": cursor})
+            parts.extend(part for part in map(_log_part, page.get("data") or []) if part is not None)
+            cursor = page.get("nextCursor")
+            if len(parts) > SESSION_LOG_PARTS or not cursor:
+                return {"parts": parts[:SESSION_LOG_PARTS][::-1], "total": len(parts)}
 
     def requests(self) -> list[dict]:
         with self._lock:

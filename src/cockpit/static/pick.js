@@ -161,9 +161,13 @@ const Pick = (() => {
     return pieces.join(" ");
   }
 
+  // A password field, such as the secret box's (MSG-15): the feedback keeps neither its value nor a copy of it
+  // (CODEX-159), only its placeholder or label.
+  const secret = (el) => el.localName === "input" && el.type === "password";
+
   // What the part says: the words the user sees on it, else an input's value or placeholder, else its label.
   function words(el) {
-    const text = el.matches("input, textarea, select") ? (el.value || el.placeholder || "") : seenText(el);
+    const text = el.matches("input, textarea, select") ? ((!secret(el) && el.value) || el.placeholder || "") : seenText(el);
     return text || el.getAttribute("aria-label") || el.title || el.dataset.tip || "";
   }
 
@@ -206,7 +210,10 @@ const Pick = (() => {
       for (const name of style) if (!SKIP.test(name)) target.style.setProperty(name, style.getPropertyValue(name));
       for (const name of ["id", "data-key", "name", "for", "tabindex", "autofocus"]) target.removeAttribute(name);
       if (target.classList) target.classList.remove("pick-hover", "pick-chosen");
-      if ("value" in original && typeof original.value === "string") target.value = original.value;
+      if (secret(original)) {
+        target.removeAttribute("value");
+        target.value = "";
+      } else if ("value" in original && typeof original.value === "string") target.value = original.value;
       if (hidden.has(original)) target.style.setProperty("visibility", "hidden");
     });
     clone.style.setProperty("position", "static");

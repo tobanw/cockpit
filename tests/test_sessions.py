@@ -307,7 +307,7 @@ def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_res
     assert log["total"] == 5
     assert [part["kind"] for part in log["parts"]] == ["instruction", "says", "call", "call", "says"]
     assert log["parts"][0]["text"] == "Build the preview"
-    assert log["parts"][2] | {"at": None} == {"at": None, "kind": "call", "tool_name": "Bash", "title": "List the docs", "text": "ls docs",
+    assert log["parts"][2] | {"at": None} == {"at": None, "kind": "call", "id": "t1", "tool_name": "Bash", "title": "List the docs", "text": "ls docs",
                                               "result": "REDESIGN-PLAN.md", "error": False}
     assert (log["parts"][3]["title"], log["parts"][3]["result"], log["parts"][3]["error"]) == ("/x/missing.md", "File does not exist.", True)
     assert log["parts"][4]["text"] == "Done: the page is at /next."

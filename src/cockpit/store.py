@@ -855,8 +855,9 @@ def fork(
     """Fork (SPEC MSG-11): the user starts a new line of work from the conversation of item `item_id`'s session
     `session_id`, which works in `cwd`. The words become a to-do item, as Add makes one (`add_item`), on the same
     project; its session starts as a writable fork of that session (delivery.Deliverer._fork). Nothing goes back
-    to the first session, and the step the user wrote on stays as it was. Returns the item and the queued message
-    that starts the fork."""
+    to the first session, and the step the user wrote on stays as it was. The fork runs on the first session's
+    model and effort, which the delivery records on the message once it reads them (CODEX-162). Returns the item
+    and the queued message that starts the fork."""
     with db.transaction(conn):
         project = get_item(conn, item_id)["project"]
         item = add_item(conn, text, None, False, dict.fromkeys(("provider", *START_OPTION_KEYS)))

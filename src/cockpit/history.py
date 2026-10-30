@@ -22,6 +22,9 @@ An item with an open step and two exchanges or more also gets its story: one sho
 work, from how it started to where it stands, which a step card shows above the earlier exchanges. Claude writes it
 in the background from the whole history, again whenever the history changed; meanwhile the page shows the last one.
 Once the item has no open step, it keeps the last story written and Claude writes no new one.
+
+An install without Claude as a provider writes neither (server.py starts `history_forever` only with it): the page
+shows the texts' first words and no story, rather than a story it waits for for ever (CODEX-167).
 """
 
 from __future__ import annotations
@@ -226,10 +229,15 @@ def read_all_turns(conn: sqlite3.Connection) -> int:
 # --- Assembling the history -------------------------------------------------------------------------------------
 
 
+def claude_writes() -> bool:
+    """Whether Claude writes the summaries and stories on this install: it is one of its providers."""
+    return "claude" in config.setup().providers
+
+
 def _summary(conn: sqlite3.Connection, ref: str, at: str, text: str) -> str | None:
     """The summary of a long text, asking for one when there is none yet; None for a short text or until it
     is written."""
-    if len(text) <= SHORT_CHARS:
+    if len(text) <= SHORT_CHARS or not claude_writes():
         return None
     conn.execute("INSERT OR IGNORE INTO summaries (ref, at, text, asked_at) VALUES (?, ?, ?, ?)", (ref, at, text, db.now_iso()))
     record = conn.execute("SELECT summary FROM summaries WHERE ref = ?", (ref,)).fetchone()
@@ -576,8 +584,8 @@ def _story(
     """The item's story, asking for a new one when its history changed since the last: the newest written text,
     whether no newer one is on its way, and why the newest attempt failed. An item with no open step gets the last
     story written, if any, and no new one is asked for: one still waiting is dropped. None for an item with fewer
-    than two exchanges (nothing before the last to tell)."""
-    if len(entries) < 2:
+    than two exchanges (nothing before the last to tell), and on an install where Claude writes no story."""
+    if len(entries) < 2 or not claude_writes():
         return None
     prefix = f"story:{item['id']}:"
     if not any(step["status"] == "open" and step["withdrawn_at"] is None for step in steps.values()):

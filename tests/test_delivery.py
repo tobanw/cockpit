@@ -1218,6 +1218,34 @@ def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_p
     assert [entry["id"] for entry in state["queue"]] == [step["id"]]
 
 
+def test_a_fork_counts_as_started_on_its_first_sessions_model_and_effort(world: World, tmp_path: Path, transcripts) -> None:
+    # CODEX-162: the fork runs on the first session's model and effort; recorded with no options, it showed a false
+    # wrong-model warning, and an xhigh effort counted as retired, so a resume lowered it to high. The first session
+    # here started outside Cockpit, so Cockpit has no pick of its own to copy: the fork's message records what the
+    # fork started on.
+    project = transcripts / "-p"
+    project.mkdir(parents=True)
+    entry = {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-5-5", "content": []}}
+    (project / f"{SESSION_A}.jsonl").write_text(json.dumps(entry) + "\n")
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
+    world.cache.sessions = [replace(live("working", "busy", str(tmp_path)), effort="xhigh")]
+    world.runner.output = f"backgrounded · {FORKED[:8]} · fork\n"
+    world.deliverer.short_id_to_uuid = lambda account, short_id: FORKED if short_id == FORKED[:8] else None
+    response = world.client.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "Go"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    assert message(world, response.json()["message"]["id"])["session_id"] == FORKED
+    assert "claude-sonnet-5-5" in world.runner.calls[-1][0]
+    conn = db.connect(world.db_path)
+    try:
+        assert store.started_models(conn)[FORKED] == "claude-sonnet-5-5"
+        assert store.chosen_effort(conn, FORKED) == "xhigh"
+    finally:
+        conn.close()
+
+
 def test_fork_is_refused_for_a_codex_session(world: World) -> None:
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), provider="codex", account="")]
     agent = TestClient(world.client.app, base_url=ORIGIN)

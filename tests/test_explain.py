@@ -582,6 +582,26 @@ def test_a_missing_global_instructions_file_shows_on_the_card(world: World, tran
     assert str(tmp_path / "AGENTS.md") in error
 
 
+def test_global_instructions_that_lead_to_a_credential_file_are_not_read(
+    world: World, transcripts: Path, tmp_path: Path
+) -> None:
+    # CODEX-164: ~/AGENTS.md is a file put into Claude's prompt, so it passes permissions.showable like the call's.
+    session_transcript(transcripts)
+    (tmp_path / ".aws").mkdir()
+    (tmp_path / ".aws/credentials").write_text("aws_secret_access_key = hunter2\n")
+    (tmp_path / "AGENTS.md").symlink_to(tmp_path / ".aws/credentials")
+    report_refusal(world)
+    read: list[str] = []
+    conn = db.connect(world.db_path)
+    try:
+        explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: read.append(text) or ANSWER, soon(), {})
+    finally:
+        conn.close()
+    assert read == []
+    error = state(world)["permission_requests"][0]["explanation"]["error"]
+    assert error.startswith(f"Cockpit could not read what the call runs ({tmp_path / 'AGENTS.md'} leads to a file")
+
+
 def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcripts: Path) -> None:
     request = report_refusal(world)
     world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.user())

@@ -1828,20 +1828,23 @@ function askQuestion(key, itemId, stepId, sessionId, label) {
 
 // Fork (MSG-11): the words start a new item, whose session starts from this session's conversation and works on
 // its own; nothing goes back, and the step stays as it was. The box empties at once, and if the server refuses,
-// the words go back into it.
+// the words and the box's To and start picks go back into it, as Send's do (`putBack`, CODEX-161).
 function forkSession(key, itemId, sessionId, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
+  const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
   takeDraft(key);
   render(false);
   return run(`${key}:fork:${++ui.sendCount}`, async () => {
     try {
-      const forked = await apiWritten("POST", `/api/items/${itemId}/fork`, { session_id: sessionId, text }, { key, text: sent });
+      const forked = await apiWritten("POST", `/api/items/${itemId}/fork`, { session_id: sessionId, text },
+        { key, text: sent, choice, picks });
       toast(`Forked ${label}: the new session works on “${clip(forked.item.title, 60)}”`);
     } catch (error) {
-      restoreDraft(key, sent);
-      throw refused(`Not forked from ${label}`, error);
+      const back = putBack(key, sent, choice, picks);
+      throw keptInNotice(refused(`Not forked from ${label}`, error), back, text);
     }
   }, () => setTimeout(refresh, 2500));
 }

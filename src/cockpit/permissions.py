@@ -1296,32 +1296,37 @@ def report(
             )
         return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
     with db.transaction(conn):
+        existing = None
         if kind == "denied":
             existing = conn.execute(
                 "SELECT id FROM permission_requests WHERE kind = 'denied' AND state = 'open'"
                 " AND session_id = ? AND tool_name = ? AND tool_input = ?",
                 (session_id, tool_name, text),
             ).fetchone()
-            if existing is not None:
-                conn.execute(
-                    "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
-                    " asked_by = ?, earlier_call = ? WHERE id = ?",
-                    (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(earlier), existing["id"]),
-                )
-                return get_request(conn, existing["id"])
-        cursor = conn.execute(
-            "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
-            " asked_by, earlier_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-            (
-                kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), json.dumps(earlier),
-                now, now,
-            ),
-        )
+        if existing is not None:
+            conn.execute(
+                "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
+                " asked_by = ?, earlier_call = ? WHERE id = ?",
+                (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(earlier), existing["id"]),
+            )
+            request_id = existing["id"]
+        else:
+            cursor = conn.execute(
+                "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id,"
+                " reason, asked_by, earlier_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?,"
+                " 1, ?, ?)",
+                (
+                    kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by),
+                    json.dumps(earlier), now, now,
+                ),
+            )
+            request_id = cursor.lastrowid
+        # A repeat is recorded too: the same call refused again wakes the sweeper like the first (CODEX-163, MSG-5).
         patterns.record(
             conn, "permission.requested", actor, None, None, None,
-            {"kind": kind, "tool": tool_name, "request_id": cursor.lastrowid, "session_id": session_id},
+            {"kind": kind, "tool": tool_name, "request_id": request_id, "session_id": session_id},
         )
-    return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+    return get_request(conn, request_id)  # ty: ignore[invalid-argument-type]
 
 
 def label_of(reason: str) -> str | None:

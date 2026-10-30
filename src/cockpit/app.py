@@ -58,7 +58,7 @@ from cockpit import (
     timesheet,
     usage,
 )
-from cockpit.codex_agent import ProviderSessions
+from cockpit.codex_agent import CodexError, ProviderSessions
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running, session_log
 
@@ -762,6 +762,8 @@ class InProgressIn(Body):
 
 
 class BriefingIn(Body):
+    # The day Cockpit's request named (YYYY-MM-DD); briefing.put refuses an earlier one.
+    day: str
     # Markdown; briefing.put names the limit when it is too long.
     body: str
 
@@ -1802,8 +1804,6 @@ def create_app(
 
     @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
     def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:
-        from cockpit.codex_agent import CodexError
-
         if deliverer.codex is None:
             raise store.NotFound("Codex is not enabled")
         try:
@@ -1883,8 +1883,15 @@ def create_app(
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
     # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
-    def read_session_log(session_id: SessionId) -> dict[str, Any]:
-        log = session_log(session_id)
+    def read_session_log(session_id: SessionId) -> Any:
+        # A Codex thread's conversation is Codex's to give (CODEX-141); a Claude session's is its transcript.
+        if deliverer.codex is not None and deliverer.codex.owns(session_id):
+            try:
+                log = deliverer.codex.log(session_id)
+            except CodexError as exc:
+                return _error(502, str(exc))
+        else:
+            log = session_log(session_id)
         log["parts"] = [part | {"html": render.markdown_html(part["text"])} if part["kind"] == "says" else part for part in log["parts"]]
         return log
 
@@ -2008,7 +2015,7 @@ def create_app(
 
     @app.post("/api/briefings")
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
-        return briefing.put(conn, request.state.actor, body.body)
+        return briefing.put(conn, request.state.actor, body.day, body.body)
 
     # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
     @app.put("/api/team")
