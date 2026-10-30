@@ -3,7 +3,8 @@
 // Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
 // done on the last step (one press, feedback 265), Close item in its box, and Close in an expanded All work row:
 // - the key is solid plum (the page's --complete);
-// - a ring leaves the pressed key, the card or row breaks into four or more pieces, and no checkmark shows;
+// - a ring leaves the pressed key, a slash cuts the card or row into two halves, no checkmark shows, and the
+//   halves are gone within a second;
 // - the notice is plum and counts one more close each time, which the server's count confirms;
 // - Undo on the row's notice brings the item back to All work.
 // It also saves a screenshot of each close key and of the notice, at phone and desktop width, for the eye.
@@ -112,11 +113,12 @@ async function main() {
           return `${getComputedStyle(el).backgroundColor}; rules: ${rules.join(" || ")}`;
         }));
       await page.evaluate(() => {
-        window.__close = { ring: false, pieces: 0, seal: false };
+        window.__close = { ring: false, halves: 0, slash: false, seal: false };
         new MutationObserver(() => {
           const seen = window.__close;
           seen.ring ||= Boolean(document.querySelector("body > .press-ring"));
-          seen.pieces = Math.max(seen.pieces, document.querySelectorAll("body > .tear-shard").length);
+          seen.halves = Math.max(seen.halves, document.querySelectorAll("body > .close-cut > .close-half").length);
+          seen.slash ||= Boolean(document.querySelector("body > .close-cut > .close-slash"));
           seen.seal ||= Boolean(document.querySelector("body > .seal"));
         }).observe(document.body, { childList: true });
       });
@@ -130,8 +132,10 @@ async function main() {
       await sleep(120);
       const seen = await page.evaluate(() => window.__close);
       check(`${name}: a ring leaves the key`, seen.ring, JSON.stringify(seen));
-      check(`${name}: the card breaks into many pieces`, seen.pieces >= 4, JSON.stringify(seen));
+      check(`${name}: a slash cuts the card in two`, seen.halves === 2 && seen.slash, JSON.stringify(seen));
       check(`${name}: no checkmark`, !seen.seal, JSON.stringify(seen));
+      check(`${name}: the halves are gone within a second`,
+        await page.waitForFunction(() => !document.querySelector("body > .close-cut"), null, { timeout: 1000 }).then(() => true, () => false));
       const toast = page.locator("#toast");
       const want = `Closed! (${base + closes} in the last 24h)`;
       const shown = await page.waitForFunction((words) => {

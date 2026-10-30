@@ -1424,228 +1424,121 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays this one animation. The key
-// that closed it presses in, floods with light and springs back, and a ring leaves it, with sparks when the
-// task is done (`sparks`); then the card, or the All work row, tears from the key and breaks into many
-// pieces that spin and fall away. Copies
-// do the moving, so the page redraws underneath at once. The key goes down as the pointer does (its
-// `:active` look), so the press shows before the page redraws; the pieces are built a few a frame while the
-// key springs back, and only transform and opacity move, so the compositor runs it. `torn`: the step's card
-// or the row, or null; `pressed`: the key in it, or null. With reduced motion, the copy fades.
+// The close (CONTROL-15, CONTROL-17, feedback 242, the Slice from the lab of 29 Oct): every close of a task
+// plays this one animation. The key that closed it springs back from its press while light floods it, a ring
+// leaves it, with sparks when the task is done (`sparks`); at once a bright slash cuts the card, or the All
+// work row, in two along a line through the key, both halves hold still for a beat, then slide apart along
+// the cut and fall away. Copies do the moving, so the page redraws underneath at once: two copies of the card,
+// each clipped to its half, and only transform and opacity move, so the compositor runs it. The key goes
+// down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
+// step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
 function closeAnimation(torn, pressed, sparks) {
   const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
   const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
-  // How far down the key is now: the pointer's press, or none from the keyboard.
-  const down = key ? new DOMMatrixReadOnly(getComputedStyle(pressed).transform.replace("none", "matrix(1, 0, 0, 1, 0, 0)")).a : 1;
+  // Read before the copies go in, so the press forces no style work: how far down the key is now (the
+  // pointer's press, or none from the keyboard) and its corners, for the ring.
+  const look = key && getComputedStyle(pressed);
+  const down = key ? new DOMMatrixReadOnly(look.transform.replace("none", "matrix(1, 0, 0, 1, 0, 0)")).a : 1;
+  const corners = key && look.borderRadius;
+  const ground = Pick.ground(torn);
   if (key) pressed.dataset.pressed = "";
-  const sheet = tornCopy(torn, from);
+  const halves = (REDUCED.matches ? [null] : ["top", "bottom"]).map(() => closeCopy(torn, from, ground));
   if (key) delete pressed.dataset.pressed;
-  document.body.append(sheet);
+  const cut = h("div", { class: "close-cut", "aria-hidden": "true" });
+  cut.inert = true;
+  Object.assign(cut.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  const sides = halves.map((copy) => h("div", { class: "close-half" }, copy));
+  cut.append(...sides);
+  document.body.append(cut);
   if (REDUCED.matches) {
-    sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
+    cut.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => cut.remove());
     return;
   }
-  const copy = sheet.firstChild;
-  const keyCopy = copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]");
-  const tearAt = document.timeline.currentTime + (key && keyCopy ? pressKey(keyCopy, key, down, sparks) : 0);
-  const at = key ? { x: key.left + key.width / 2 - from.left, y: key.top + key.height / 2 - from.top } : { x: from.width / 2, y: from.height / 2 };
-  // The pieces wait, still, under the copy; once the last is built they all start together, and the copy goes.
-  const pieces = tearPieces(sheet, from, at);
-  const built = [];
-  const build = () => {
-    const batch = pieces.splice(0, 3).map((make) => make());
-    sheet.before(...batch.map(({ piece }) => piece));
-    built.push(...batch);
-    if (pieces.length) { requestAnimationFrame(build); return; }
-    const start = Math.max(tearAt, document.timeline.currentTime);
-    for (const { flight } of built) flight.startTime = start;
-    const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
-    gone.startTime = start;
-    gone.finished.catch(() => {}).then(() => sheet.remove());
-  };
-  requestAnimationFrame(build);
+  const keys = halves.map((copy) => (copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"))).filter(Boolean);
+  const pressIn = key && keys.length ? pressKey(keys, key, corners, down, sparks) : 0;
+  // The cut runs through the key at 14° off level, leaning towards the card's middle: a key low on the right
+  // cuts up to the left. A flat card or a row gets less, so that the cut drops at most half its height across
+  // it and runs its whole length.
+  const kx = key ? key.left + key.width / 2 - from.left : from.width / 2;
+  const ky = key ? key.top + key.height / 2 - from.top : from.height / 2;
+  const lean = (from.height / 2 - ky) * (from.width / 2 - kx) > 0 ? 1 : -1;
+  const slope = lean * Math.min(Math.tan((14 * Math.PI) / 180), from.height / 2 / from.width);
+  const angle = (Math.atan(slope) * 180) / Math.PI;
+  const yAt = (x) => ky + (x - kx) * slope;
+  sides[0].style.clipPath = `polygon(0 0, 100% 0, 100% ${yAt(from.width)}px, 0 ${yAt(0)}px)`;
+  sides[1].style.clipPath = `polygon(0 ${yAt(0)}px, 100% ${yAt(from.width)}px, 100% 100%, 0 100%)`;
+  // The slash is drawn across in `draw` ms, glows through the hold, and thins away; then the halves go.
+  const draw = 70;
+  const hold = 80;
+  const apart = 280;
+  const slash = h("div", { class: "close-slash" });
+  Object.assign(slash.style, { left: "-40px", top: `${yAt(-40) - 1.5}px`, width: `${(from.width + 80) * Math.hypot(1, slope)}px` });
+  cut.append(slash);
+  const turn = `rotate(${angle.toFixed(2)}deg)`;
+  slash.animate([
+    { transform: `${turn} scaleX(0)`, opacity: 1 },
+    { transform: `${turn} scaleX(1)`, opacity: 1, offset: 0.5 },
+    { transform: `${turn} scaleX(1) scaleY(0.3)`, opacity: 0 },
+  ], { duration: draw * 2 + hold, delay: pressIn, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)", fill: "both" });
+  // The cut jolts the card a few pixels as it lands.
+  const jolt = [3, 2.1, 1.4, 0.8, 0.4, 0.1].map((px) => ({ transform: `translate(${jitterOf(2 * px).toFixed(1)}px, ${jitterOf(2 * px).toFixed(1)}px)` }));
+  cut.animate([...jolt, { transform: "none" }], { duration: 140, delay: pressIn + draw, easing: "linear" });
+  // Each half eases a few pixels off the cut, then slides along it and drops as it fades.
+  const go = pressIn + draw + hold;
+  const along = [Math.cos(Math.atan(slope)), Math.sin(Math.atan(slope))];
+  const across = [-along[1], along[0]];
+  const flights = sides.map((side, n) => {
+    const away = n ? 1 : -1;
+    return side.animate([
+      { transform: "none", opacity: 1 },
+      { transform: `translate(${away * (across[0] * 6 + along[0] * 10)}px, ${away * (across[1] * 6 + along[1] * 10)}px)`, opacity: 1, offset: 0.15 },
+      { transform: `translate(${away * (along[0] * 70 + across[0] * 30)}px, ${away * (along[1] * 70 + across[1] * 30) + 90}px) rotate(${away * 4}deg)`, opacity: 0 },
+    ], { duration: apart, delay: go, easing: "cubic-bezier(0.3, 0.1, 0.7, 1)", fill: "both" }).finished;
+  });
+  Promise.all(flights).catch(() => {}).then(() => cut.remove());
 }
 
-// A copy of `el` where it stands (`from`), out of the page's reach: no ids, no step, no pointer.
-function tornCopy(el, from) {
+// A copy of `el` at its size (`from`), out of the page's reach: no ids, no step, no pointer. A row is
+// see-through on its list; its copy takes the colour it stands on (`ground`).
+function closeCopy(el, from, ground) {
   const copy = el.cloneNode(true);
   copy.removeAttribute("data-step");
   for (const inner of copy.querySelectorAll("[id]")) inner.removeAttribute("id");
-  copy.classList.add("tear-copy");
-  // A row is see-through on its list; its copy takes the colour it stands on.
-  Object.assign(copy.style, { width: `${from.width}px`, height: `${from.height}px`, background: Pick.ground(el) });
-  const sheet = h("div", { class: "tear-piece", "aria-hidden": "true" }, copy);
-  sheet.inert = true;
-  Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  return sheet;
+  copy.classList.add("close-copy");
+  Object.assign(copy.style, { width: `${from.width}px`, height: `${from.height}px`, background: ground });
+  return copy;
 }
 
-// The key springs back from its press while light floods it from the middle, and a ring leaves it. `down`:
-// the key's scale as it is now; pressed from the keyboard it is 1, and the key first goes down here.
-// Returns the milliseconds until the tear starts: as the key settles.
-function pressKey(button, at, down, sparks) {
-  const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
-  const reach = Math.hypot(at.width, at.height);
-  Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
-  button.classList.add("pressing");
-  button.append(flood);
+// The keys (`buttons`: the key in each copy) spring back from the press while light floods them from the
+// middle, and one ring with the key's `corners` leaves the key at `at`. `down`: the key's scale as it is now;
+// pressed from the keyboard it is 1, and the key first goes down here. Returns the milliseconds it takes to go
+// down.
+function pressKey(buttons, at, corners, down, sparks) {
   const pressIn = down < 0.99 ? 0 : 90;
   const spring = "cubic-bezier(0.2, 0.9, 0.3, 1.3)";
-  button.animate([
-    { transform: `scale(${down})`, easing: pressIn ? "cubic-bezier(0.3, 0, 0.2, 1)" : spring },
-    ...(pressIn ? [{ transform: "scale(0.93)", offset: pressIn / (pressIn + 250), easing: spring }] : []),
-    { transform: "scale(1.035)", offset: (pressIn + 150) / (pressIn + 250), easing: "ease-in-out" },
-    { transform: "scale(1)" },
-  ], { duration: pressIn + 250, fill: "both" });
-  flood.animate([{ transform: "scale(0)", opacity: 0.6 }, { transform: "scale(1)", opacity: 0.6, offset: 0.4 }, { transform: "scale(1)", opacity: 0 }],
-    { duration: 460, delay: pressIn * 0.6, easing: EASE_OUT, fill: "both" });
+  const reach = Math.hypot(at.width, at.height);
+  for (const button of buttons) {
+    const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
+    Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
+    button.classList.add("pressing");
+    button.append(flood);
+    button.animate([
+      { transform: `scale(${down})`, easing: pressIn ? "cubic-bezier(0.3, 0, 0.2, 1)" : spring },
+      ...(pressIn ? [{ transform: "scale(0.93)", offset: pressIn / (pressIn + 250), easing: spring }] : []),
+      { transform: "scale(1.035)", offset: (pressIn + 150) / (pressIn + 250), easing: "ease-in-out" },
+      { transform: "scale(1)" },
+    ], { duration: pressIn + 250, fill: "both" });
+    flood.animate([{ transform: "scale(0)", opacity: 0.6 }, { transform: "scale(1)", opacity: 0.6, offset: 0.4 }, { transform: "scale(1)", opacity: 0 }],
+      { duration: 460, delay: pressIn * 0.6, easing: EASE_OUT, fill: "both" });
+  }
   const ring = h("div", { class: "press-ring", "aria-hidden": "true" });
-  Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: getComputedStyle(button).borderRadius });
+  Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: corners });
   document.body.append(ring);
   ring.animate([{ transform: "scale(1)", opacity: 0.9 }, { transform: `scale(${1 + 28 / at.width}, ${1 + 28 / at.height})`, opacity: 0 }],
     { duration: 600, delay: pressIn + 20, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(() => ring.remove());
   if (sparks) burst(at.left + at.width / 2, at.top + at.height / 2, pressIn + 20);
-  return pressIn + 200;
-}
-
-// The pieces the copy in `sheet` (at `from`) tears into, as functions that each build one piece and return it
-// with its flight, paused. A jagged tear runs from top to foot through `at`, the key's middle in the copy's
-// own pixels; finer cracks cut each side into pieces about 130 px across, at most 3 by 4 a side. The two
-// sides tug and swing open round the foot of the tear, then each piece flies off on its own, the ones by the
-// key first, spinning as paper does, and falls away. The pieces share their edges exactly, so they make the
-// copy whole until they move. Each piece is a copy clipped to its shape, with a torn edge a shade off the
-// card on every side that was torn; its box is the shape's, so its layer stays small.
-function tearPieces(sheet, from, at) {
-  const w = from.width;
-  const tall = from.height;
-  const tearX = Math.min(Math.max(at.x, w * 0.25), w * 0.75);
-  const left = Math.min(3, Math.max(1, Math.round(tearX / 130)));
-  const right = Math.min(3, Math.max(1, Math.round((w - tearX) / 130)));
-  const xs = [...Array.from({ length: left }, (_, i) => (tearX * i) / left), tearX,
-    ...Array.from({ length: right }, (_, i) => tearX + ((w - tearX) * (i + 1)) / right)];
-  const rows = Math.min(4, Math.max(1, Math.round(tall / 130)));
-  const ys = Array.from({ length: rows + 1 }, (_, j) => (tall * j) / rows);
-  const cols = xs.length - 1;
-  // The corners where cracks meet move off the grid; the tear's own corners stay near its line.
-  const corner = xs.map((x, i) => ys.map((y, j) => [
-    i === 0 || i === cols ? x : x + jitterOf(i === left ? 10 : (xs[i + 1] - xs[i - 1]) * 0.22),
-    j === 0 || j === rows ? y : y + jitterOf((ys[j + 1] - ys[j - 1]) * 0.25),
-  ]));
-  // An edge from a to b: straight on the copy's border, otherwise teeth every few pixels.
-  const edge = (a, b, torn, rough, step) => {
-    if (!torn) return [a, b];
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const count = Math.max(1, Math.round(length / step));
-    const normal = [(a[1] - b[1]) / length, (b[0] - a[0]) / length];
-    const points = [a];
-    for (let k = 1; k < count; k += 1) {
-      const off = jitterOf(rough * 2);
-      points.push([a[0] + ((b[0] - a[0]) * k) / count + normal[0] * off, a[1] + ((b[1] - a[1]) * k) / count + normal[1] * off]);
-    }
-    points.push(b);
-    return points;
-  };
-  const across = xs.map((_, i) => ys.map((_, j) => i < cols && edge(corner[i][j], corner[i + 1][j], j > 0 && j < rows, 2.2, 11)));
-  const down = xs.map((_, i) => ys.map((_, j) => j < rows && edge(corner[i][j], corner[i][j + 1], i > 0 && i < cols, i === left ? 3.5 : 2.2, i === left ? 7 : 11)));
-  // The sides swing open round the foot of the tear by an angle that keeps a far corner within 40 px.
-  const foot = [corner[left][rows][0], tall];
-  const open = Math.min(9, (40 / Math.max(foot[0], w - foot[0])) * (180 / Math.PI));
-  const reachFromKey = Math.hypot(Math.max(tearX, w - tearX), Math.max(at.y, tall - at.y)) || 1;
-  // What moves inside the copy (the key's spring, its flood of light) goes on moving inside every piece.
-  const inside = [sheet.firstChild, ...sheet.firstChild.querySelectorAll("*")];
-  const moving = inside.flatMap((el, n) => el.getAnimations().map((anim) => ({ n, anim })));
-  const pieces = [];
-  for (let i = 0; i < cols; i += 1) {
-    for (let j = 0; j < rows; j += 1) pieces.push(() => {
-      const sides = [
-        { points: across[i][j], torn: j > 0 },
-        { points: down[i + 1][j], torn: i + 1 < cols },
-        { points: [...across[i][j + 1]].reverse(), torn: j + 1 < rows },
-        { points: [...down[i][j]].reverse(), torn: i > 0 },
-      ];
-      const outline = sides.flatMap((side, n) => (n ? side.points.slice(1) : side.points)).slice(0, -1);
-      const box = {
-        left: Math.floor(Math.min(...outline.map(([x]) => x))), top: Math.floor(Math.min(...outline.map(([, y]) => y))),
-        right: Math.ceil(Math.max(...outline.map(([x]) => x))), bottom: Math.ceil(Math.max(...outline.map(([, y]) => y))),
-      };
-      const pw = box.right - box.left;
-      const ph = box.bottom - box.top;
-      const local = ([x, y]) => `${(x - box.left).toFixed(1)}px ${(y - box.top).toFixed(1)}px`;
-      const copy = sheet.firstChild.cloneNode(true);
-      const twins = moving.length ? [copy, ...copy.querySelectorAll("*")] : [];
-      for (const { n, anim } of moving) {
-        const twin = twins[n].animate(anim.effect.getKeyframes(), anim.effect.getTiming());
-        if (anim.startTime === null) twin.currentTime = anim.currentTime;
-        else twin.startTime = anim.startTime;
-      }
-      Object.assign(copy.style, { left: `${-box.left}px`, top: `${-box.top}px` });
-      const piece = h("div", { class: "tear-piece tear-shard", "aria-hidden": "true" }, copy);
-      piece.inert = true;
-      const lines = sides.filter((side) => side.torn)
-        .map((side) => `<polyline points="${side.points.map(([x, y]) => `${(x - box.left).toFixed(1)},${(y - box.top).toFixed(1)}`).join(" ")}"/>`);
-      piece.insertAdjacentHTML("beforeend", `<svg class="tear-edge" viewBox="0 0 ${pw} ${ph}" width="${pw}" height="${ph}">${lines.join("")}</svg>`);
-      const middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
-      Object.assign(piece.style, {
-        left: `${from.left + box.left}px`, top: `${from.top + box.top}px`, width: `${pw}px`, height: `${ph}px`,
-        clipPath: `polygon(${outline.map(local).join(", ")})`, transformOrigin: `${middle[0] - box.left}px ${middle[1] - box.top}px`,
-      });
-      return { piece, flight: flyAway(piece, middle, i < left ? -1 : 1, { foot, open, at: [tearX, at.y], reach: reachFromKey }) };
-    });
-  }
-  return pieces;
-}
-
-// One piece's flight. `middle`: its middle in the copy's pixels; `dir`: its side of the tear. Until it goes,
-// it turns with its side round the foot of the tear (written as a turn round its own middle and a shift);
-// then it is thrown away from the key and up a little, falls under gravity, spins in three dimensions and
-// shrinks, and fades over the last part. The flight is sampled into keyframes run at an even pace. Returns
-// the flight paused at its start; setting its start time sets it off.
-function flyAway(piece, middle, dir, tear) {
-  const toFoot = [middle[0] - tear.foot[0], middle[1] - tear.foot[1]];
-  const swung = (dx, dy, deg) => {
-    const turn = (deg * Math.PI) / 180;
-    return {
-      x: dx + toFoot[0] * Math.cos(turn) - toFoot[1] * Math.sin(turn) - toFoot[0],
-      y: dy + toFoot[0] * Math.sin(turn) + toFoot[1] * Math.cos(turn) - toFoot[1],
-      z: deg, rx: 0, ry: 0, scale: 1, opacity: 1,
-    };
-  };
-  const away = [middle[0] - tear.at[0], middle[1] - tear.at[1]];
-  const distance = Math.hypot(away[0], away[1]) || 1;
-  const near = distance / tear.reach;
-  const launch = 250 + near * 170 + Math.random() * 50;
-  const flying = 820 + Math.random() * 220;
-  const total = launch + flying;
-  const open = swung(dir * 12, -4, dir * tear.open);
-  const speed = [dir * 70 + (away[0] / distance) * 190 + jitterOf(80), -(150 + Math.random() * 170) + (away[1] / distance) * 110];
-  const spin = { z: dir * (35 + Math.random() * 150), rx: jitterOf(300), ry: jitterOf(300) };
-  const frames = [
-    { at: 0, pose: swung(0, 0, 0), easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
-    { at: 90, pose: swung(dir * 2, -3, dir * tear.open * 0.12), easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
-    { at: 250, pose: open, easing: "linear" },
-  ];
-  if (launch > 251) frames.push({ at: launch, pose: open, easing: "linear" });
-  const samples = 10;
-  for (let k = 1; k <= samples; k += 1) {
-    const s = k / samples;
-    const t = (s * flying) / 1000;
-    const turned = 1 - (1 - s) ** 1.6;
-    frames.push({ at: launch + s * flying, easing: "linear", pose: {
-      x: open.x + speed[0] * t, y: open.y + speed[1] * t + 1000 * t * t,
-      z: open.z + spin.z * turned, rx: spin.rx * turned, ry: spin.ry * turned,
-      scale: 1 - 0.2 * s, opacity: s < 0.55 ? 1 : 1 - (s - 0.55) / 0.45,
-    } });
-  }
-  const flight = piece.animate(frames.map(({ at, pose, easing }) => ({
-    offset: at / total,
-    easing,
-    opacity: pose.opacity,
-    transform: `perspective(700px) translate(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px) rotate(${pose.z.toFixed(2)}deg) rotateX(${pose.rx.toFixed(1)}deg) rotateY(${pose.ry.toFixed(1)}deg) scale(${pose.scale.toFixed(3)})`,
-  })), { duration: total, fill: "both" });
-  flight.pause();
-  flight.finished.catch(() => {}).then(() => piece.remove());
-  return flight;
+  return pressIn;
 }
 
 function jitterOf(size) {
