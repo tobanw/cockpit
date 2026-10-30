@@ -112,7 +112,7 @@ async function main() {
         probe.remove();
         return colour;
       });
-      const look = async (item) => {
+      const plateLook = async (item) => {
         const group = groupOf(item);
         await group.hover();
         if (width < 641) await group.click();
@@ -122,8 +122,8 @@ async function main() {
         await page.mouse.move(0, 0);
         return seen;
       };
-      const highEntryLook = await look(high);
-      const normalEntryLook = await look(normal);
+      const highEntryLook = await plateLook(high);
+      const normalEntryLook = await plateLook(normal);
       check(`${width} px: the high item's plate lamp is red`, highEntryLook.stalled && highEntryLook.lamp === red, `${JSON.stringify(highEntryLook)}, red is ${red}`);
       check(`${width} px: the high item's entry says it stalled`, /^stalled \S/.test(highEntryLook.words), highEntryLook.words);
       check(`${width} px: the normal item's plate lamp is not red`, !normalEntryLook.stalled && normalEntryLook.lamp !== red, JSON.stringify(normalEntryLook));
