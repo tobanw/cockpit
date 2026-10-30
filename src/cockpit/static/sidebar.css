@@ -333,3 +333,18 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .session-composer { padding: 10px 12px 12px; }
   .log-instruction { max-width: 100%; }
 }
+
+/* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
+   holds it, then fades over four seconds; its mark pulses once. `--arrived-delay` picks the light up where the last
+   drawing of the row left it. */
+.sidebar-group.added > summary { color: var(--accent-text); }
+.sidebar-list > li.arrived > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
+.sidebar-list > li.arrived .sidebar-mark { animation: mark-pulse 900ms var(--ease-out) var(--arrived-delay, 0ms) backwards; }
+@keyframes arrived {
+  0%, 60% { background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent), 0 0 0 1px var(--accent-line); }
+  100% { background: transparent; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+  .sidebar-list > li.arrived .sidebar-mark { animation: none; }
+}
