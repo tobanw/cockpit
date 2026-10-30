@@ -1077,9 +1077,9 @@ def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
         return "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed."
     if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
         return (
-            "It reads secrets without naming a dev or staging project in each gcloud command, so it may read"
-            " production's: Cockpit sends no request for it. The session can name each project with --project, or"
-            " you can run it yourself."
+            "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project, so it"
+            " may read production's: Cockpit sends no request for it. The session can name each project with a plain"
+            " --project and no quotes, or you can run it yourself."
         )
     return None
 

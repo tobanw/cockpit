@@ -29,7 +29,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "secrets-test", "content-type": "application/json" };
 const NOTE = "It may read production secrets, which stay with you: Cockpit sends no request for it.";
-const UNPINNED = "It reads secrets without naming a dev or staging project in each gcloud command";
+const UNPINNED = "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project";
 let browser;
 
 // Ages a refusal past the hold (permissions.HOLD_SECONDS) and stores Claude's explanation, as explain_next would have.

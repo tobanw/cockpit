@@ -6051,7 +6051,8 @@ function ruleDraft(request, list) {
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
   // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
   // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
-  return request.suggested_sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || "";
+  const sentences = request.suggested_sentences;
+  return sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || sentences[0] || "";
 }
 
 function withoutRequest(state, id) {
