@@ -2575,7 +2575,8 @@ function markWriting(body, words, reopen) {
 // Good writing or Hard to understand pressed on a step card (FEEDBACK-8, feedback 358): the key shows pressed at once,
 // settles once Cockpit keeps the mark (the step's `writing_verdict` in the next state), and comes back up with a
 // short error when it refuses. A mark replaces the one the step's text had. The other key pressed while the first is
-// on its way shows at once too, and is sent once the first has its answer.
+// on its way shows at once too, and is sent once the first has its answer. The settled key is the whole confirmation:
+// no notice, since pressing again changes the mark (feedback 366).
 function markStepWriting(step, verdict) {
   const name = WRITING_WORDS[verdict];
   const body = { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null };
@@ -2586,7 +2587,6 @@ function markStepWriting(step, verdict) {
     } catch (error) {
       throw new Error(`Not saved as ${name}: ${error.message}`, { cause: error });
     }
-    toast(`Saved as ${name}`, false, { label: "See all", run: () => { location.href = "/writing"; } });
   });
 }
 
