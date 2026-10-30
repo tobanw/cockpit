@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -277,8 +277,8 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW) == request["id"]
-        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW) is None
+        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW, {}) == request["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW, {}) is None
     finally:
         conn.close()
     assert len(asked) == 1
@@ -290,15 +290,102 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
     }, headers=world.agent("permission-hook")).json()
 
     def fail(text: str) -> dict[str, str]:
-        raise explain.ExplainError("claude exited with 1: limit reached")
+        raise explain.ExplainError("the work Claude account is signed out", "work: claude exited with 1: {...}")
 
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, home, world.claude_settings, fail, NOW) == other["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, fail, NOW, {}) == other["id"]
+        # PERM-17: the card says why in one sentence, and Cockpit asks again RETRY_MINUTES later, not before.
+        later = NOW + timedelta(minutes=explain.RETRY_MINUTES)
+        assert explain.explain_next(conn, home, world.claude_settings, ask, later - timedelta(seconds=1), {}) is None
+        cards = {card["id"]: card for card in state(world)["permission_requests"]}
+        assert cards[other["id"]]["explanation"] == {
+            "error": "No explanation yet: the work Claude account is signed out. Cockpit tries again every 10 minutes.",
+            "failed_at": "2026-10-10T17:19:00Z",
+        }
+        assert explain.explain_next(conn, home, world.claude_settings, ask, later, {}) == other["id"]
     finally:
         conn.close()
     cards = {card["id"]: card for card in state(world)["permission_requests"]}
-    assert cards[other["id"]]["explanation"] == {"error": "claude exited with 1: limit reached"}
+    assert cards[other["id"]]["explanation"] == ANSWER
+    assert len(asked) == 2
+
+
+def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
+    world: World, transcripts: Path, tmp_path: Path
+) -> None:
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    session_transcript(transcripts)
+    old = report_refusal(world)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "UPDATE permission_requests SET explanation = ? WHERE id = ?",
+            (json.dumps({"error": "claude exited with 1: {\"type\":\"result\"}"}), old["id"]),
+        )
+        newer = agent_client(world).post("/api/permissions/requests", json={
+            "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
+            "tool_input": {"command": "make deploy"}, "tool_use_id": "toolu_2", "reason": "[Production Deploy]",
+        }, headers=world.agent("permission-hook")).json()
+        # A call never tried comes first; the old error is tried next.
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == newer["id"]
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == old["id"]
+    finally:
+        conn.close()
+    assert all(card["explanation"] == ANSWER for card in state(world)["permission_requests"])
+
+
+def test_a_dialog_whose_hook_gave_up_is_tried_again_while_its_session_waits_at_it(world: World, tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    request = agent_client(world).post("/api/permissions/requests", json={
+        "kind": "asked", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
+        "tool_input": {"command": "git push --tags"}, "tool_use_id": "toolu_1", "reason": "",
+    }, headers=world.agent("permission-hook")).json()
+    agent_client(world).post(
+        f"/api/permissions/requests/{request['id']}/settle", json={"state": "expired"}, headers=world.agent()
+    )
+    opened = datetime.fromisoformat(request["created_at"])
+    later = opened + timedelta(hours=25)
+    conn = db.connect(world.db_path)
+    try:
+        explain.save(conn, request["id"], explain._failure("No explanation yet: Claude's run failed", opened))
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, later, {}) is None
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, later, {SESSION_A: opened}) == request["id"]
+        assert db.row(conn.execute(
+            "SELECT explanation FROM permission_requests WHERE id = ?", (request["id"],)
+        ).fetchone())["explanation"] == ANSWER
+    finally:
+        conn.close()
+
+
+def test_each_account_is_tried_and_the_card_names_each_cause_once(monkeypatch) -> None:
+    tried: list[str] = []
+
+    def ask(account: config.Account, text: str) -> dict[str, str]:
+        tried.append(account.name)
+        if account.name == "work":
+            raise explain.ExplainError(explain._why_failed(account, "Failed to authenticate: OAuth session expired"), "raw")
+        return ANSWER
+
+    monkeypatch.setattr(explain, "ask_claude", ask)
+    assert explain.ask_accounts([config.ACCOUNTS[1], config.ACCOUNTS[0]], "the material") == ANSWER
+    assert tried == ["work", config.ACCOUNTS[0].name]
+
+    with pytest.raises(explain.ExplainError) as failed:
+        explain.ask_accounts([config.ACCOUNTS[1], config.ACCOUNTS[1]], "the material")
+    assert failed.value.plain == "the work Claude account is signed out"
+    assert str(failed.value) == "raw; raw"
+
+
+def test_with_every_account_signed_out_the_card_says_so_and_waits_to_try_again(monkeypatch) -> None:
+    """CODEX-58: the account pick's SignedOut went past explain_next, so the card kept saying Claude reads it and the
+    worker tried again every few seconds."""
+    from cockpit import server
+
+    monkeypatch.setattr(server.accounts, "usable", lambda accounts, now: [])
+    with pytest.raises(explain.ExplainError) as failed:
+        server.explain_ask("the material")
+    assert failed.value.plain == "every Claude account is signed out"
 
 
 def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retrying_for_ever(
@@ -312,12 +399,13 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
     monkeypatch.setattr(explain, "material", broken)
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) == request["id"]
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) == request["id"]
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) is None
     finally:
         conn.close()
     assert state(world)["permission_requests"][0]["explanation"] == {
-        "error": "Cockpit could not gather what the call runs: bad timestamp",
+        "error": "Cockpit could not read what the call runs (bad timestamp). Cockpit tries again every 10 minutes.",
+        "failed_at": "2026-10-10T17:19:00Z",
     }
 
 
@@ -326,11 +414,11 @@ def test_a_missing_global_instructions_file_shows_on_the_card(world: World, tran
     request = report_refusal(world)
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW) == request["id"]
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == request["id"]
     finally:
         conn.close()
     error = state(world)["permission_requests"][0]["explanation"]["error"]
-    assert error.startswith("Cockpit could not gather what the call runs: [Errno 2] No such file or directory")
+    assert error.startswith("Cockpit could not read what the call runs ([Errno 2] No such file or directory")
     assert str(tmp_path / "AGENTS.md") in error
 
 
@@ -339,7 +427,7 @@ def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcrip
     world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.user())
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) is None
     finally:
         conn.close()
 
@@ -363,11 +451,32 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
     assert explain.ask_claude(config.ACCOUNTS[1], "the material") == ANSWER
 
     monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps({"is_error": False, "result": "no form"})))
-    with pytest.raises(explain.ExplainError, match="wrong form"):
+    with pytest.raises(explain.ExplainError, match="wrong form") as failed:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert failed.value.plain == "Claude's answer came back garbled"
+    monkeypatch.setattr(explain.subprocess, "run", fake_run("[]"))
+    with pytest.raises(explain.ExplainError, match="no JSON object") as failed:
         explain.ask_claude(config.ACCOUNTS[1], "the material")
     monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
-    with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached"):
+    with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached") as failed:
         explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert failed.value.plain == "the work Claude account is at its usage limit"
+    # 23 Oct 2026: the work account's sign-in had ended, and the card showed this output raw (feedback 303, 308).
+    expired = {"type": "result", "is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed"}
+    monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(expired), returncode=1))
+    with pytest.raises(explain.ExplainError, match="OAuth session expired") as failed:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert failed.value.plain == "the work Claude account is signed out"
+    # The cause comes from the run's message, not from counters around it such as depth_limit.
+    other = {"type": "result", "is_error": True, "refused": {"depth_limit": 0}, "result": "API Error: 500"}
+    monkeypatch.setattr(explain.subprocess, "run", fake_run(json.dumps(other), returncode=1))
+    with pytest.raises(explain.ExplainError) as failed:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert failed.value.plain == "Claude's run on the work account failed"
+    monkeypatch.setattr(explain.subprocess, "run", fake_run("Not logged in · Please run /login", returncode=1))
+    with pytest.raises(explain.ExplainError) as failed:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
+    assert failed.value.plain == "the work Claude account is signed out"
 
 
 # Request 183 of 2026-10-18 (feedback 232): a session amends its unpushed commit in its job folder to fix the author

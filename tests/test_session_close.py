@@ -76,11 +76,38 @@ def test_only_the_sweeper_closes_sessions(world: World, tmp_path: Path) -> None:
     assert world.runner.calls == []
 
 
-def test_a_stopped_session_is_left_as_it_is(world: World, tmp_path: Path) -> None:
+def test_a_stopped_session_is_left_as_it_is_and_its_close_recorded(world: World, tmp_path: Path) -> None:
+    """The recorded close keeps the usage limit's reset from waking a session the sweeper judged done
+    (limits.ended_on_purpose)."""
     stops(world, idle(tmp_path, pid=None, status=""))
     response = close(world)
     assert response.json() == {"session_id": SESSION_A, "closed": False, "detail": f"session {SESSION_A[:8]} was already stopped"}
-    assert world.runner.calls == [] and events(world) == []
+    assert world.runner.calls == []
+    [event] = events(world)
+    assert (event["actor"], event["data"]["session_id"], event["data"]["reason"]) == (
+        "agent:sweep", SESSION_A, REASON["reason"]
+    )
+
+
+def test_a_stopped_session_is_closed_whatever_its_listing_last_said_ran_in_it(world: World, tmp_path: Path) -> None:
+    """A session the usage limit stopped can still list an old subagent, or no background job: neither runs any
+    more, so the close is recorded and the reset leaves the session stopped."""
+    for changes in ({"in_flight": ["local_agent"]}, {"job_state": ""}):
+        stops(world, idle(tmp_path, pid=None, status="", **changes))
+        assert close(world).json()["closed"] is False
+    assert len(events(world)) == 2
+
+
+def test_a_stopped_session_with_an_open_step_keeps_its_wake_up(world: World, tmp_path: Path) -> None:
+    """The user's answer resumes it, and the usage limit's reset still wakes it (SESSION-13)."""
+    stops(world, idle(tmp_path, pid=None, status=""))
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:x", "title": "X", "sessions": [SESSION_A]}, headers=world.agent())
+    agent.post("/api/steps", json={"item_key": "note:x", "need": "decide", "ask": "A or B?"}, headers=world.agent())
+    response = close(world)
+    assert response.status_code == 409
+    assert response.json()["detail"] == f"Cockpit keeps session {SESSION_A[:8]} open: 1 open step on Cockpit goes to it"
+    assert events(world) == []
 
 
 def test_cockpit_keeps_a_session_running_while_something_in_it_runs_or_waits(world: World, tmp_path: Path) -> None:

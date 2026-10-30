@@ -478,18 +478,21 @@ class Deliverer:
         """Stop a live session the sweeper judged done, unless something in it still runs or waits
         (close_refusal), and record why. Claude keeps its conversation, so a later message resumes it.
         The user, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
-        they should be closed"."""
+        they should be closed". A session already stopped stays so, and the close is recorded all the same: it
+        ended on purpose, so the usage limit's reset does not wake it (limits.ended_on_purpose). One with an open
+        step is refused, as a live one is."""
         conn = db.connect(self.db_path)
         try:
             with self._lock(session_id):
                 session = self.lookup(session_id)
                 if session is None:
                     raise NotFound(f"no Claude session {session_id} on this machine")
-                if not session.alive:
-                    return {"session_id": session_id, "closed": False, "detail": f"session {session.id} was already stopped"}
                 refusal = close_refusal(conn, session)
                 if refusal is not None:
-                    raise Conflict(f"Cockpit keeps session {session.id} running: {refusal}")
+                    raise Conflict(f"Cockpit keeps session {session.id} {'running' if session.alive else 'open'}: {refusal}")
+                if not session.alive:
+                    self._record_closed(conn, session, reason, actor)
+                    return {"session_id": session_id, "closed": False, "detail": f"session {session.id} was already stopped"}
                 return self._stop_closed(conn, session, reason, actor)
         finally:
             conn.close()
@@ -514,6 +517,10 @@ class Deliverer:
         """Stop `session`, which the caller judged done under its lock, and record why."""
         # No resume follows, so the stop runs where it can even when the session's directory is gone.
         self._halt(session, Path.home())
+        self._record_closed(conn, session, reason, actor)
+        return {"session_id": session.session_id, "closed": True, "detail": f"stopped session {session.id}"}
+
+    def _record_closed(self, conn, session: Session, reason: str, actor: str) -> None:
         with db.transaction(conn):
             patterns.record(
                 conn, "session.closed", actor, None, None, None,
@@ -521,7 +528,6 @@ class Deliverer:
                  "in_flight": session.in_flight},
             )
         log.info("%s closed session %s: %s", actor, session.id, reason)
-        return {"session_id": session.session_id, "closed": True, "detail": f"stopped session {session.id}"}
 
     def move(
         self, session_id: str, account_name: str, actor: str, checkouts_dir: Path, waited_since: str | None
@@ -574,7 +580,7 @@ class Deliverer:
                                 "detail": f"session {session.id} still has {held}; Cockpit moves it to the"
                                           f" {account.name} account once that is over"}
                     self._halt(session, Path.home())
-                stopped_on_limit = bool(limits.waiting(conn, [session]))
+                stopped_on_limit = bool(limits.waiting(conn, [session], datetime.now(UTC)))
                 with db.transaction(conn):
                     moves.record(conn, session_id, account.name)
                     moves.end_wait(conn, session_id, None)

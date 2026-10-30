@@ -129,7 +129,7 @@ def sync(
     """Close the move steps that no longer hold, then put one for each limit-stopped session on an urgent or
     high-priority item while another account has room."""
     wanted: dict[str, tuple[Session, str, limits.Stop, dict[str, Any]]] = {}
-    for session, stop in limits.waiting(conn, sessions):
+    for session, stop in limits.waiting(conn, sessions, now):
         others = [account.name for account in in_use if account.name != session.account]
         roomy = [name for name in others if has_room(readings.get(name), now)]
         item = _urgent_item(conn, session.session_id)

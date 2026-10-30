@@ -220,7 +220,11 @@ def _tail_entries(session_id: str, size: int) -> list[Any]:
     paths = list(PROJECTS_DIR.glob(f"*/{session_id}.jsonl"))
     if not paths:
         return []
-    path = max(paths, key=lambda candidate: candidate.stat().st_mtime)
+    return _read_tail(max(paths, key=lambda candidate: candidate.stat().st_mtime), size) or []
+
+
+def _read_tail(path: Path, size: int) -> list[Any] | None:
+    """The entries in the last `size` bytes of the transcript at `path`, newest first; None when it cannot be read."""
     try:
         with path.open("rb") as handle:
             handle.seek(0, 2)
@@ -228,7 +232,7 @@ def _tail_entries(session_id: str, size: int) -> list[Any]:
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError as exc:
         log.error("could not read %s: %s", path, exc)
-        return []
+        return None
     entries = []
     for line in reversed(tail.splitlines()):
         try:
@@ -531,13 +535,64 @@ RESETS = re.compile(
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
+# The model Claude Code names on an assistant entry it wrote itself, without a call: an error such as the usage
+# limit, or a note.
+SYNTHETIC_MODEL = "<synthetic>"
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What the end of a transcript says about Claude's usage."""
+    stop: LimitStop | None  # the last turn, when it ended on the usage limit
+    answer: tuple[datetime, bool] | None  # Claude's last answer and whether it went through
+
+
+# transcript_usage's answer for each session: (transcript, its size, its modification time in ns, answer). Every
+# poll asks it of every stopped session, and most transcripts do not change between polls.
+_usages: dict[str, tuple[str, int, int, Usage]] = {}
+
+
+def transcript_usage(session_id: str) -> Usage:
+    """What the end of the session's transcript says about usage. The answer is kept while the transcript stays the
+    same size and age; one that could not be read is read again on the next ask."""
+    try:
+        found = [(path, path.stat()) for path in PROJECTS_DIR.glob(f"*/{session_id}.jsonl")]
+    except OSError as exc:
+        log.error("could not read the transcript of session %s: %s", session_id, exc)
+        return Usage(stop=None, answer=None)
+    if not found:
+        return Usage(stop=None, answer=None)
+    path, stat = max(found, key=lambda pair: pair[1].st_mtime_ns)
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    kept = _usages.get(session_id)
+    if kept is not None and kept[:3] == key:
+        return kept[3]
+    entries = _read_tail(path, TRANSCRIPT_TAIL_BYTES)
+    if entries is None:
+        return Usage(stop=None, answer=None)
+    found_usage = Usage(stop=_limit_stop_of(entries), answer=_answer_of(entries))
+    _usages[session_id] = (*key, found_usage)
+    return found_usage
+
+
 def limit_stop(session_id: str) -> LimitStop | None:
     """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
     the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
     """
-    for entry in _tail_entries(session_id, TRANSCRIPT_TAIL_BYTES):
+    return transcript_usage(session_id).stop
+
+
+def last_answer(session_id: str, since: datetime) -> tuple[datetime, bool] | None:
+    """When Claude last answered the session and whether that answer went through (an answer that ended on an error,
+    such as the usage limit, did not), when it came after `since`; None otherwise."""
+    answer = transcript_usage(session_id).answer
+    return answer if answer is not None and answer[0] > since else None
+
+
+def _limit_stop_of(entries: list[Any]) -> LimitStop | None:
+    for entry in entries:
         if isinstance(entry, dict) and entry.get("type") == "assistant":
             if entry.get("error") != "rate_limit":
                 return None
@@ -548,6 +603,19 @@ def limit_stop(session_id: str) -> LimitStop | None:
             ) else ""
             stopped = _parse_iso(at)
             return LimitStop(at=at, resets=limit_resets(words, stopped) if stopped else None)
+    return None
+
+
+def _answer_of(entries: list[Any]) -> tuple[datetime, bool] | None:
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("type") != "assistant":
+            continue
+        message = entry.get("message")
+        # Claude Code writes some notes itself, with no call ("No response requested."): they say nothing of usage.
+        if entry.get("error") is None and isinstance(message, dict) and message.get("model") == SYNTHETIC_MODEL:
+            continue
+        at = _parse_iso(_text(entry.get("timestamp")))
+        return (at, entry.get("error") is None) if at is not None else None
     return None
 
 
@@ -572,15 +640,19 @@ def limit_resets(words: str, stopped: datetime) -> datetime | None:
         return None
     hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
     local = stopped.astimezone(zone)
-    if found["month"]:
-        when = local.replace(
-            month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
-            minute=int(found["minute"] or 0), second=0, microsecond=0,
-        )
-        if when < local - timedelta(days=1):
-            when = when.replace(year=when.year + 1)
-        return when
-    when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    try:
+        if found["month"]:
+            when = local.replace(
+                month=MONTHS.index(found["month"]) + 1, day=int(found["day"]), hour=hour,
+                minute=int(found["minute"] or 0), second=0, microsecond=0,
+            )
+            if when < local - timedelta(days=1):
+                when = when.replace(year=when.year + 1)
+            return when
+        when = local.replace(hour=hour, minute=int(found["minute"] or 0), second=0, microsecond=0)
+    except ValueError:
+        log.error("a usage-limit stop names a reset time that does not exist: %r", words)
+        return None
     return when if when > local else when + timedelta(days=1)
 
 
@@ -775,6 +847,12 @@ class SessionCache:
 
     def get(self) -> list[Session]:
         return self.snapshot(wait=False).sessions
+
+    def last(self) -> list[Session]:
+        """The last finished listing's sessions, however old, without starting a listing: for a loop that runs more
+        often than sessions should be listed. The sweeper's wake loop lists every WAKE_POLL_SECONDS."""
+        with self._lock:
+            return self._last.sessions
 
     def snapshot(self, wait: bool) -> Listing:
         with self._lock:

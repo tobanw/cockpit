@@ -227,10 +227,11 @@ def other_open_steps(conn: sqlite3.Connection, session_id: str, step_id: int) ->
 
 
 def close_refusal(conn: sqlite3.Connection, session: Session) -> str | None:
-    """Why Cockpit keeps a live session running when the sweeper closes it (delivery.Deliverer.close), or None. A turn under way, a dialog,
-    a subagent, an open step or a message on its way means the session is not done; background commands and
-    scheduled prompts end with the stop, and the sweeper weighs them when it judges."""
-    refusal = stop_refusal(conn, session)
+    """Why Cockpit keeps a session when the sweeper closes it (delivery.Deliverer.close), or None. A turn under way, a dialog,
+    a subagent, an open step or a message on its way means a live session is not done; background commands and
+    scheduled prompts end with the stop, and the sweeper weighs them when it judges. A stopped session with an open
+    step is not done either: closing it would keep the usage limit's reset from waking it (limits.ended_on_purpose)."""
+    refusal = stop_refusal(conn, session) if session.alive else None
     if refusal is not None:
         return refusal
     steps = other_open_steps(conn, session.session_id, 0)

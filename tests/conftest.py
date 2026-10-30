@@ -158,6 +158,7 @@ def transcripts(monkeypatch, tmp_path: Path) -> Path:
     """Session transcripts come from a folder of the test's own, never from this machine's sessions."""
     folder = tmp_path / "projects"
     monkeypatch.setattr(sessions, "PROJECTS_DIR", folder)
+    monkeypatch.setattr(sessions, "_usages", {})
     return folder
 
 

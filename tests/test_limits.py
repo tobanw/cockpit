@@ -28,6 +28,16 @@ def stopped(monkeypatch: pytest.MonkeyPatch) -> dict[str, LimitStop]:
     return stops
 
 
+@pytest.fixture(autouse=True)
+def answers(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[datetime, bool]]:
+    """Claude's newest answer to each session, and whether it went through (sessions.last_answer)."""
+    found: dict[str, tuple[datetime, bool]] = {}
+    monkeypatch.setattr(
+        limits, "last_answer", lambda session_id, since: answer if (answer := found.get(session_id)) and answer[0] > since else None
+    )
+    return found
+
+
 def usage(world: World, captured: datetime, week: float, resets: datetime) -> None:
     world.claude_rate_limits.write_text(json.dumps({"accounts": {"a@example.test": {
         "account": {},
@@ -77,11 +87,14 @@ def test_sessions_the_limit_stopped_wait_without_a_step_while_usage_is_spent(wor
     assert messages(world) == []
 
 
-def test_once_a_call_goes_through_each_stopped_session_is_told_to_continue_once(world: World) -> None:
-    world.cache.sessions = [make_session(SESSION_A, pid=None), make_session(SESSION_B, pid=101)]
+def test_once_a_call_goes_through_each_stopped_session_is_told_to_continue_once(world: World, answers: dict) -> None:
+    other = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [
+        make_session(SESSION_A, pid=None), make_session(SESSION_B, pid=101), make_session(other, pid=102, state="working")
+    ]
     spent(world)
     sync(world)
-    usage(world, NOW - timedelta(minutes=2), 6, NOW + timedelta(days=6))
+    answers[other] = (NOW - timedelta(minutes=2), True)
     sent = sync(world)
     assert len(sent) == 2
     told = messages(world)
@@ -94,10 +107,98 @@ def test_once_a_call_goes_through_each_stopped_session_is_told_to_continue_once(
     assert steps(world) == []
 
 
-def test_sessions_that_did_not_stop_on_the_limit_are_not_told(world: World, stopped: dict) -> None:
+def test_sessions_that_did_not_stop_on_the_limit_are_not_told(world: World, stopped: dict, answers: dict) -> None:
     del stopped[SESSION_B]
     world.cache.sessions = [make_session(SESSION_B, pid=None), make_session(SESSION_A, pid=101, state="working")]
-    usage(world, NOW - timedelta(minutes=2), 6, NOW + timedelta(days=6))
+    answers[SESSION_A] = (NOW - timedelta(minutes=2), True)
+    assert sync(world) == []
+
+
+def test_a_session_cockpit_closed_after_its_stop_is_told_too(world: World, answers: dict) -> None:
+    """2026-10-24: five sessions Cockpit closed for being idle after their weekly limit waited past its reset."""
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped"), make_session(SESSION_B, pid=None, state="done")]
+    answers[SESSION_B] = (NOW - timedelta(minutes=2), True)
+    assert len(sync(world)) == 1
+    assert [message["session_id"] for message in messages(world)] == [SESSION_A]
+
+
+def test_a_stopped_session_the_user_archived_or_an_agent_closed_is_left(world: World, answers: dict) -> None:
+    other = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [
+        make_session(SESSION_A, pid=None, state="stopped"), make_session(SESSION_B, pid=None, state="stopped"),
+        make_session(other, pid=102, state="working"),
+    ]
+    answers[other] = (NOW - timedelta(minutes=2), True)
+    conn = db.connect(world.db_path)
+    try:
+        item = store.upsert_item(conn, {"key": "note:limits", "title": "Limits"}, "test")["id"]
+        step = store.upsert_step(conn, {"item_id": item, "need": "x", "ask": "Do x?"}, "test")["step"]["id"]
+        conn.execute(
+            "INSERT INTO session_archives (session_id, step_id, asked_at) VALUES (?, ?, ?)",
+            (SESSION_A, step, db.now_iso()),
+        )
+        conn.execute(
+            "INSERT INTO events (at, actor, kind, data) VALUES (?, 'sweep', 'session.closed', ?)",
+            (db.now_iso(), json.dumps({"session_id": SESSION_B})),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert sync(world) == []
+
+
+def test_an_archive_from_before_the_stop_does_not_keep_the_session_waiting(world: World, answers: dict) -> None:
+    """The session took up work again after it was archived, then stopped on the limit."""
+    other = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped"), make_session(other, pid=102, state="working")]
+    answers[other] = (NOW - timedelta(minutes=2), True)
+    conn = db.connect(world.db_path)
+    try:
+        item = store.upsert_item(conn, {"key": "note:limits", "title": "Limits"}, "test")["id"]
+        step = store.upsert_step(conn, {"item_id": item, "need": "x", "ask": "Do x?"}, "test")["step"]["id"]
+        conn.execute(
+            "INSERT INTO session_archives (session_id, step_id, asked_at, failure) VALUES (?, ?, ?, 'stop failed')",
+            (SESSION_A, step, (NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert len(sync(world)) == 1
+
+
+def test_an_answer_from_before_a_move_says_nothing_of_the_new_account(world: World, answers: dict) -> None:
+    other = "33333333-3333-4333-8333-333333333333"
+    world.cache.sessions = [make_session(SESSION_A, pid=None), make_session(other, pid=102, state="working")]
+    answers[other] = (NOW - timedelta(minutes=2), True)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO session_moves (session_id, account, at) VALUES (?, 'personal', ?)",
+            (other, (NOW - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert sync(world) == []
+    answers[other] = (NOW, True)
+    assert len(sync(world)) == 1
+
+
+def test_a_stop_more_than_a_week_old_is_left(world: World, stopped: dict) -> None:
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    old = (NOW - timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    stopped[SESSION_A] = LimitStop(at=old, resets=NOW - timedelta(days=7))
+    assert sync(world) == []
+
+
+def test_a_fresh_record_with_room_is_no_sign_that_a_call_went_through(world: World, answers: dict) -> None:
+    """The status line writes the record again at the time it runs, with the numbers of the last answer before the
+    limit: on 2026-10-24 that told three sessions to continue four times in eight minutes."""
+    world.cache.sessions = [make_session(SESSION_A, pid=101), make_session(SESSION_B, pid=102)]
+    usage(world, NOW - timedelta(minutes=1), 97, NOW + timedelta(days=3))
+    assert sync(world) == []
+    # An answer that ended on the limit again is no sign either.
+    answers[SESSION_B] = (NOW - timedelta(minutes=1), False)
     assert sync(world) == []
 
 
@@ -115,7 +216,7 @@ def test_a_record_from_before_the_first_stop_is_no_sign_of_usage(world: World) -
     assert sync(world) == []
 
 
-def test_a_message_after_the_stop_means_the_session_no_longer_waits(world: World) -> None:
+def test_a_message_after_the_stop_means_the_session_no_longer_waits(world: World, answers: dict) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=None), make_session(SESSION_B, pid=101)]
     spent(world)
     conn = db.connect(world.db_path)
@@ -123,7 +224,7 @@ def test_a_message_after_the_stop_means_the_session_no_longer_waits(world: World
         store.create_message(conn, "user", "should work again now", {"session_id": SESSION_A}, world.checkout.parent)
     finally:
         conn.close()
-    usage(world, NOW - timedelta(minutes=1), 3, NOW + timedelta(days=6))
+    answers[SESSION_A] = (NOW - timedelta(minutes=1), True)
     assert len(sync(world)) == 1
     assert [message["session_id"] for message in messages(world)] == [SESSION_A, SESSION_B]
 
@@ -144,3 +245,13 @@ def test_a_session_wakes_at_the_reset_its_stop_names_without_a_new_record(world:
     stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW - timedelta(minutes=1))
     assert len(sync(world)) == 1
     assert "the limit it stopped on ended at" in messages(world)[0]["text"]
+
+
+@pytest.mark.parametrize("resets_at", [None, "soon", {}])
+def test_a_used_up_window_without_a_readable_reset_is_no_sign(resets_at, caplog) -> None:
+    """The status line writes the record; a bad window is logged and the stop waits for another sign."""
+    now = datetime(2026, 10, 24, 12, 30, tzinfo=UTC)
+    window = {"used_percentage": 100} | ({} if resets_at is None else {"resets_at": resets_at})
+    record = {"rate_limits": {"seven_day": window}}
+    assert limits.usage_back(record, now - timedelta(hours=1), now, None) is None
+    assert "reading Claude usage from a record failed" in caplog.text
