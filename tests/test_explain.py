@@ -377,6 +377,17 @@ def test_each_account_is_tried_and_the_card_names_each_cause_once(monkeypatch) -
     assert str(failed.value) == "raw; raw"
 
 
+def test_with_every_account_signed_out_the_card_says_so_and_waits_to_try_again(monkeypatch) -> None:
+    """CODEX-58: the account pick's SignedOut went past explain_next, so the card kept saying Claude reads it and the
+    worker tried again every few seconds."""
+    from cockpit import server
+
+    monkeypatch.setattr(server.accounts, "usable", lambda accounts, now: [])
+    with pytest.raises(explain.ExplainError) as failed:
+        server.explain_ask("the material")
+    assert failed.value.plain == "every Claude account is signed out"
+
+
 def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retrying_for_ever(
     world: World, transcripts: Path, monkeypatch
 ) -> None:
