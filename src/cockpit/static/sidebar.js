@@ -47,12 +47,16 @@ function buildRail() {
     div("rail-top", document.querySelector(".brand-menu"), tabs),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
-    div("rail-foot", byId("usage"), byId("resume-sweeps"),
-      div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id)))));
+    div("rail-foot", byId("resume-sweeps"),
+      div("rail-line", byId("usage"),
+        div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.
   byId("add").hidden = true;
+  // Feedback leaves the foot for the list's head, beside Add, so the foot is one line (feedback 365); renderSidebar
+  // moves the key there on each drawing.
+  byId("feedback-mode").classList.add("small", "ghost");
   byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
@@ -264,19 +268,24 @@ function renderSidebar(state) {
   });
   const groups = [...mine, ...byBall, snoozed];
   const starting = ui.expanded.has("msg:new-session");
+  // Feedback moves into each new head, which takes its focus; the page's own focus keeping passes over it, since it
+  // stays on the page.
+  const feedback = document.getElementById("feedback-mode");
+  const feedbackFocused = document.activeElement === feedback;
   const head = h("div", { class: "sidebar-head" },
     h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
       onclick: () => selectItem(null) },
     icon("arrow"), h("span", { text: "Next up" })),
-    // Add makes a tracked item; the chat starts a session with no item (feedback on item 369, 30 Oct: "no reason
-    // to have two different plusses ... next to + there can be a chat icon").
+    // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
+    // different plusses", and feedback 365: "this should replace the feedback button in the bottom"). A session on
+    // no item starts from Search; while its message box is open, an x here closes it.
     h("button", { class: "button small ghost icon-only sidebar-add", type: "button", "aria-label": "Add to your work",
       title: "Add to your work: a tracked item a session starts on", "aria-keyshortcuts": "C",
       onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus")),
-    h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": String(starting),
-      "aria-label": starting ? "Close the new session's message box" : "Start a new session",
-      title: starting ? "Close the new session's message box" : "New session, not tracked as an item",
-      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "chat")));
+    feedback,
+    starting && h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": "true",
+      "aria-label": "Close the new session's message box", title: "Close the new session's message box",
+      onclick: () => toggle("msg:new-session") }, icon("x")));
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
@@ -286,6 +295,7 @@ function renderSidebar(state) {
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
   })));
+  if (feedbackFocused) refocus(feedback);
   showArrived();
 }
 

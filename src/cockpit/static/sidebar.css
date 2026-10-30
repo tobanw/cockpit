@@ -47,6 +47,8 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 /* The rail has room for every page's icon at every width, so none moves into the brand menu. */
 :root .rail .page-tabs a[href] { display: inline-flex; }
 :root .rail .brand-menu .menu-list > a.phone-only { display: none; }
+/* Feedback's key sits in the list's head once the list is drawn; until then the menu keeps its entry on a phone. */
+:root body:has(.sidebar-head > #feedback-mode) .rail .brand-menu .menu-list > #feedback-menu { display: none; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
@@ -74,18 +76,19 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   padding: 0 0 8px;
 }
 
-/* The foot: both accounts' use across the rail and gcloud as its cloud alone, then the light, the counts, Feedback
-   and the sweep. */
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light, the counts and the sweep.
+   Restart sweeps takes a line above it while sweeps are stopped, and the keys wrap below usage when alerts or
+   unsent messages leave the gauges too little room. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
-.rail-foot > #usage { display: flex; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
-.rail-foot > #usage > .usage { flex: 1 1 0; min-width: 0; }
-.rail-foot > #usage > .usage.accts { display: grid; }
+.rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; min-width: 0; margin: 0; background: none; box-shadow: none; }
+.rail-line > #usage > .usage { flex: 1 1 0; min-width: 0; }
+.rail-line > #usage > .usage.accts { display: grid; }
 .rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
-.rail-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-keys > #counts { flex: none; margin: 0; padding: 0; }
 .rail-keys > #counts:empty { display: none; }
-.rail-keys > .key-tray { margin-left: auto; }
 .rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
 .rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
@@ -103,6 +106,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .timer-chip.away > .timer-item { color: var(--on-accent); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
+.sidebar-head > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
 .sidebar-top {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px;
   border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
@@ -323,8 +327,11 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   body[data-layout="sidebar"] .next-card { padding: 16px 16px 8px; }
   body[data-layout="sidebar"] .next-card > .composer { --ring: 8px; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
-  .rail-foot > #usage, .rail-keys > * { order: 0; }
-  .rail-foot > #usage { flex: none; margin: 0; }
+  .rail-line > #usage, .rail-keys > * { order: 0; }
+  .rail-line > #usage { flex: 1 1 140px; margin: 0; }
+  /* The top bar's phone rules hide Feedback and give it a header key's width; beside Add it shows as a small key. */
+  .sidebar-head > #feedback-mode { display: inline-flex; width: 32px; }
+  .sidebar-head > #feedback-mode.counted { width: auto; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
