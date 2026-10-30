@@ -244,6 +244,9 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
+  // Per step id, the last whole-step Good writing or Hard to understand mark sent, from its card or the pick box: the
+  // next goes after it, so the server keeps the verdict pressed last.
+  writingSent: new Map(),
   // The last timer press on its way to the server: the next press goes once it went through or failed. It
   // resolves to {stepId, press} when the last start since a pause that went through was a start (`press`: its
   // id), else null.
@@ -875,6 +878,13 @@ function taken(step) {
 }
 
 // The state with the step, changed by `fields`, back in the queue or ready next.
+// The state with one step's fields changed where it stands, in whichever list holds it.
+function withStepFields(state, id, fields) {
+  const shown = { ...state };
+  for (const name of STEP_LISTS) shown[name] = state[name].map((step) => (step.id === id ? { ...step, ...fields } : step));
+  return shown;
+}
+
 function withStep(state, step, fields) {
   const changed = { ...step, ...fields };
   const shown = withoutStep(state, step.id);
@@ -2478,14 +2488,51 @@ const WRITING_WORDS = { good: "good writing", bad: "hard to understand" };
 function markWriting(body, words, reopen) {
   const name = WRITING_WORDS[body.verdict];
   return run(`writing:${++ui.sendCount}`, async () => {
+    const send = () => (words ? apiWritten("POST", "/api/writing", body, words) : api("POST", "/api/writing", body));
     try {
-      await (words ? apiWritten("POST", "/api/writing", body, words) : api("POST", "/api/writing", body));
+      await (body.kind === "step" ? inStepWritingOrder(body.step_id, send) : send());
     } catch (error) {
       const kept = reopen ? reopen(error) : "";
       throw new Error(`Not saved as ${name}: ${error.message}${kept}`, { cause: error });
     }
     toast(`Saved as ${name}`, false, { label: "See all", run: () => { location.href = "/writing"; } });
   });
+}
+
+// Good writing or Hard to understand pressed on a step card (FEEDBACK-8, feedback 358): the key shows pressed at once,
+// settles once Cockpit keeps the mark (the step's `writing_verdict` in the next state), and comes back up with a
+// short error when it refuses. A mark replaces the one the step's text had. The other key pressed while the first is
+// on its way shows at once too, and is sent once the first has its answer.
+function markStepWriting(step, verdict) {
+  const name = WRITING_WORDS[verdict];
+  const body = { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null };
+  return run(`writing:step:${step.id}:${++ui.sendCount}`, async () => {
+    try {
+      await optimistic((state) => withStepFields(state, step.id, { writing_verdict: verdict, writing_pending: true }),
+        () => inStepWritingOrder(step.id, () => api("POST", "/api/writing", body)));
+    } catch (error) {
+      throw new Error(`Not saved as ${name}: ${error.message}`, { cause: error });
+    }
+    toast(`Saved as ${name}`, false, { label: "See all", run: () => { location.href = "/writing"; } });
+  });
+}
+
+// Whole-step marks on one step, from its card or the pick box, go to Cockpit one at a time in press order, so the
+// last press is the one kept (FEEDBACK-8, feedback 358). `send` starts once the step's mark before it has its
+// answer; held back meanwhile, the mark is not yet kept in the browser, so leaving the page asks first.
+async function inStepWritingOrder(stepId, send) {
+  const before = ui.writingSent.get(stepId);
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
+  ui.writingSent.set(stepId, sent);
+  if (before) holdLeave(sent);
+  try {
+    await before;
+    return await send();
+  } finally {
+    answered();
+    if (ui.writingSent.get(stepId) === sent) ui.writingSent.delete(stepId);
+  }
 }
 
 function renderPick() {
@@ -3619,12 +3666,19 @@ function stepBody(step, state, group) {
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
   ], "more");
   // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
-  // own after the step's keys, which wraps to the next row where the two do not fit beside them.
-  const markStep = (verdict) => markWriting(
-    { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null }, null, null);
+  // own after the step's keys, which wraps to the next row where the two do not fit beside them. The verdict the
+  // step's text holds shows pressed; pressing it again keeps it, and the other replaces it (feedback 358).
+  const writingKey = (verdict, name, words) => {
+    const on = step.writing_verdict === verdict;
+    return iconButton(name, words, {
+      class: `button writing-${verdict}${on ? " on" : ""}${on && step.writing_pending ? " writing-pending" : ""}`,
+      "aria-pressed": String(on),
+      onclick: () => { if (!on) markStepWriting(step, verdict); },
+    });
+  };
   const writingMarks = [
-    iconButton("writing-good", "Good writing", { class: "button", onclick: () => markStep("good") }),
-    iconButton("writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid", { class: "button", onclick: () => markStep("bad") }),
+    writingKey("good", "writing-good", "Good writing"),
+    writingKey("bad", "writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid"),
   ];
   labelSummary(more, "More", true);
   let snooze;

@@ -1683,6 +1683,12 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
 /* Good writing and Hard to understand (FEEDBACK-8) are a second toolbar of two keys at the row's end. */
 .step-keys.writing-keys { margin-right: 0; }
+/* The verdict a step's text holds shows pressed in its colour: faintly while Cockpit has not yet kept the press, with
+   its colour's ring once it has (FEEDBACK-8, feedback 358). */
+.writing-keys > .writing-good { --verdict: var(--ok); }
+.writing-keys > .writing-bad { --verdict: var(--fail); }
+.writing-keys > .button.on, .writing-keys > .button.on:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 16%, transparent); box-shadow: inset 0 0 0 1px var(--verdict); }
+.writing-keys > .button.on.writing-pending, .writing-keys > .button.on.writing-pending:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 8%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .answers .button { min-width: 0; max-width: 100%; height: auto; min-height: var(--bar-key); padding: 8px 12px; white-space: normal; text-align: left; line-height: 20px; border-radius: var(--radius-sm); }
 .answer-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
