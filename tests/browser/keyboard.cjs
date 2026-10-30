@@ -123,6 +123,7 @@ let page;
     const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
     state.sessions.push(copy("2222"), copy("3333"), ...extra);
     for (const item of state.items) {
+      if (item.title === "Alpha release review") item.priority = "urgent";
       if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
       if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
     }
@@ -136,10 +137,14 @@ let page;
     "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
     "command-work Beta model evaluation", "command-session under session 2222",
   ]);
-  // Found work carries the mark the list at the left gives it, so a task looks the same in both (feedback 362).
+  // Found work looks as its mark in the list at the left does (feedback 362): the same fill, ring and red edge of
+  // urgent work (Alpha), compared as drawn.
   await page.goto(origin + "/");
   await page.locator("#sidebar .side-item").first().waitFor();
-  const markBy = (rows, [title, mark]) => Object.fromEntries(rows.map((row) => [row.querySelector(title).textContent, row.querySelector(mark).className]));
+  const markBy = (rows, [title, mark]) => Object.fromEntries(rows.map((row) => {
+    const style = getComputedStyle(row.querySelector(mark));
+    return [row.querySelector(title).textContent, `${style.backgroundColor} ${style.boxShadow} ${style.opacity}`];
+  }));
   const listMarks = await page.locator("#sidebar .side-item").evaluateAll(markBy, [".sidebar-title", ".sidebar-mark"]);
   await press(`${mod}+k`);
   await search.fill("skill");
@@ -150,6 +155,7 @@ let page;
     assert.ok(listMarks[title], `${title} is in the list`);
     assert.equal(menuMarks[title], listMarks[title], title);
   }
+  assert.match(listMarks["Alpha release review"], / 0px 0px 0px 2px /, `urgent Alpha has its red edge: ${listMarks["Alpha release review"]}`);
   await page.goto(origin + "/classic");
   many = true;
   await page.reload();

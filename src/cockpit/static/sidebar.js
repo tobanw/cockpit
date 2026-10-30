@@ -404,14 +404,14 @@ async function closeEmergency(session) {
 }
 
 // The mark the list gives an item, which the search menu draws too (feedback 362): its first group in buildRail's
-// order, else who moves next, and "working" while one of its sessions works.
+// order, else who moves next, "working" while one of its sessions works, and "urgent" for the red edge.
 function railMark(item, state) {
   const holds = (steps) => steps.some((step) => step.item_id === item.id && !step.left);
   const group = [["queue", state.queue], ["ready", state.ready_next], ["handed", state.with_agents], ["snoozed", state.snoozed]]
     .find(([, steps]) => holds(steps));
   const linked = item.step_sessions ? itemSessions(item) : [];
   const working = state.sessions.some((session) => session.working_now && linked.includes(session.session_id));
-  return `${group ? group[0] : item.ball}${working ? " working" : ""}`;
+  return `${group ? group[0] : item.ball}${working ? " working" : ""}${item.priority === "urgent" ? " urgent" : ""}`;
 }
 
 // An item's line: its mark, its title and how long ago it last changed, which keeps the list clean (feedback 355, and

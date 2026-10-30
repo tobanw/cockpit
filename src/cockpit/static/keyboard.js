@@ -187,6 +187,7 @@
     const openWork = liveItems.filter((item) => item.stage !== "done");
     // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
+    const markOf = bridge.itemMarks?.();
     return [
       ...destinations.map(([id, title, url, key, words, mark]) => ({
         id, title, subtitle: "Go to", mark, words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
@@ -195,7 +196,7 @@
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
         id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
-        railMark: bridge.itemMark?.(item),
+        railMark: markOf?.(item),
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
