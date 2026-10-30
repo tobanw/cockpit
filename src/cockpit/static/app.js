@@ -6051,10 +6051,12 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
+// when there are any.
 function ruleListOf(request) {
   const chosen = ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
-  return request.suggested_rules.length ? "allow" : "auto";
+  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -6067,7 +6069,10 @@ function ruleDraft(request, list) {
   if (ui.drafts.has(key)) return ui.drafts.get(key);
   const rules = request.suggested_rules;
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
-  return request.suggested_sentences[0] || "";
+  // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
+  // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
+  const sentences = request.suggested_sentences;
+  return sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || sentences[0] || "";
 }
 
 function withoutRequest(state, id) {
@@ -6182,19 +6187,7 @@ function allowWithRule(request) {
   });
 }
 
-// PERM-7: this one call runs. Cockpit adds allow rules for exactly this call's commands for 15 minutes
-// (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
-function allowOnce(request) {
-  const shown = toast("Allowed for 15 minutes");
-  const note = takeNote(request);
-  answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
-    const late = withdrawnLine(answered);
-    if (late) retoast(shown, late, request.summary);
-    else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
-  });
-}
-
-// PERM-7: a short note the user adds to an Allow of a blocked call. It goes with the retry, which then comes as
+// PERM-7: a short note the user adds to a rule for a blocked call. It goes with the retry, which then comes as
 // the user's own message, so the note can say what to do or watch for.
 function noteKey(request) {
   return `perm:req:${request.id}:note`;
@@ -6218,7 +6211,7 @@ function noteBox(request) {
   const key = noteKey(request);
   const field = h("input", {
     type: "text", class: "field", maxlength: 300, "data-key": key, "aria-label": "Note for the session",
-    placeholder: "A note for the session, sent with the retry",
+    placeholder: "A note for the session, sent with your answer",
   });
   field.value = ui.drafts.get(key) || "";
   field.addEventListener("input", () => {
@@ -6240,15 +6233,15 @@ function toggleNote(request) {
   if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
-// PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
-// asks for it; Send as you delivers it as the user's own prompt, and the card closes.
+// PERM-13: the user asks for a blocked call in their own words, which auto mode counts as a request. The card's
+// box holds a message that asks for it; Send as you delivers it as the user's own prompt, and the card closes.
 function tellKey(request) {
   return `perm:req:${request.id}:tell`;
 }
 
 function tellSession(request) {
   const key = tellKey(request);
-  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.cause.draft;
+  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.ask_draft;
   const text = sent.trim();
   if (!text) {
     showRequestError(request, "Write the message first.");
@@ -6256,15 +6249,20 @@ function tellSession(request) {
     return;
   }
   clearDraft(key, sent);
+  // A note the user wrote beside it goes at the message's end, so nothing they wrote is lost.
+  const note = takeNote(request);
   const shown = toast("Sent as your message");
-  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
+  const putBack = () => { ui.drafts.set(key, sent); saveDrafts(); note.putBack(); };
+  // After a reload the message box takes back the whole message, the note in it, so the note comes back once.
+  const words = { key, text: note.text ? `${sent}\n\n${note.text}` : sent };
+  answerRequest(request, "tell", { text: note.text ? `${text}\n\n${note.text}` : text }, putBack, words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
 }
 
 function tellBox(request) {
-  const area = draftArea(tellKey(request), "Your message to the session", 4, request.cause.draft);
+  const area = draftArea(tellKey(request), "Your message to the session", 4, request.ask_draft);
   area.classList.add("field");
   area.setAttribute("aria-label", "Your message to the session");
   return h("div", { class: "tell" },
@@ -6514,10 +6512,11 @@ function blockedLine(request, sessions) {
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
-// that message instead, with Send as you as its first answer and the rule editor closed.
+// that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
+// but one that may read production's secrets.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
-  const tell = !asked && Boolean(request.cause && request.cause.draft);
+  const tell = !asked && Boolean(request.ask_draft);
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
@@ -6546,10 +6545,10 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
+        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
@@ -6569,32 +6568,26 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: ended
-            ? "Allow once: Cockpit restarts the session, which makes the call again, and allows that call at once"
-            : "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
+            ? "Allow: only this call runs; nothing is saved.\nCockpit restarts the session, which makes the call again."
+            : "Allow: only this call runs; nothing is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
-        iconButton("ban", ended ? "Deny: Cockpit restarts the session and tells it you refused the call" : "Deny: the session is told you refused the call",
+        iconButton("ban", ended
+          ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
+          : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
           { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
         tell && h("button", { class: "button primary", type: "button",
-          title: "Send the message above to the session as your own words, which auto mode counts as your request",
+          title: "Send as you: your settings stay the same.\nThe session gets the message above as yours, when its task ends.",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
-        // PERM-7: where exact allow rules cannot cover the call, auto mode may still judge the retry. No other
-        // button does better then, so the tooltip says it rather than the card. A call that may read production
-        // secrets is never allowed from Cockpit, not even once (CODEX-86); the card says why.
-        !request.once_refused && h("button", { class: tell ? "button" : "button primary", type: "button",
-          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
-            + (request.once_reason ? `.\nIt may fall short: the call ${request.once_reason.replaceAll("`", "")}.` : ""),
-          onclick: () => allowOnce(request) },
-          icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
-        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note",
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note: a line sent with your answer.\nAfter Add rule, the retry then waits until the session's task ends.",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
-        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
+        iconButton("x", "Dismiss: nothing changes and the session is not told.\nThe call stays blocked and leaves this list.", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
   // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
@@ -6612,7 +6605,9 @@ function blockedCard(request, sessions, top) {
   const error = ui.requestErrors.get(request.id);
   // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
   // feedback numbers and times. The session's line stays in the tooltip.
-  const what = h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary });
+  const heading = request.explanation?.heading || request.description;
+  // A heading in words is set in the serif; the call itself, when it is the heading, stays in the sans (look.css).
+  const what = h("b", { class: `what${heading ? " words" : ""}`, title: request.description || request.summary, text: heading || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
     requestIcon(request),
     top ? what : opens(what, `req:${request.id}`),
@@ -6627,7 +6622,7 @@ function blockedCard(request, sessions, top) {
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
-    !asked && request.once_refused && h("p", { class: "request-note" }, h("span", { text: request.once_refused })),
+    !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),

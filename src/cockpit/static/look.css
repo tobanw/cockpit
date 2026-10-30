@@ -13,7 +13,9 @@
 
 /* 1. The page */
 
-:root :is(.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1) {
+/* The serif also names things: a permission card's heading and a step's or item's title in a list (the user,
+   2026-10-30: "I love the font you used there for the sections, can we use that font more?"). */
+:root :is(.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1, .blocked-head .what.words, .row-title) {
   font-family: var(--serif);
   letter-spacing: -.005em;
   text-transform: none;

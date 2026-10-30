@@ -1068,6 +1068,22 @@ def once_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
     return None
 
 
+def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
+    """Why the card offers no Send as you for a blocked call, as the user reads it; None when it does (SPEC PERM-13).
+    The user's own words let the session make the call, so a secrets read gets them only when each of its secrets
+    commands names its own dev or staging project, as with exact rules (`once_refusal`): one that names none reads
+    from gcloud's configured project, which a session can switch to production's (from the review of this change)."""
+    if may_read_production_secrets(tool_name, tool_input):
+        return "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed."
+    if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
+        return (
+            "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project, so it"
+            " may read production's: Cockpit sends no request for it. The session can name each project with a plain"
+            " --project and no quotes, or you can run it yourself."
+        )
+    return None
+
+
 def _pinned(command: str) -> bool:
     """Whether the call is plain enough to read word by word (PLAIN_CALL) and each gcloud command in it names its
     project in its own words: a `--project` word, or CLOUDSDK_CORE_PROJECT set in front of it, and no flags file,
@@ -1832,6 +1848,8 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
     rules = suggest_rules(tool_name, tool_input, cwd, home)
     covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
+    cause = block_cause(conn, request, credentials, bool(covered_by), rules)
+    ask_refused = ask_refusal(tool_name, tool_input) if request["kind"] == "denied" else None
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
@@ -1841,12 +1859,22 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
         "action_sentence": action,
         "covered_by": covered_by,
-        "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
+        "cause": cause,
+        # Send as you, on every blocked call but a secrets read that may reach production's (SPEC PERM-13): the
+        # cause's own message when Cockpit words one for it, else the ask for the call itself.
+        "ask_draft": (cause and cause["draft"]) or ask_for_call(request) if request["kind"] == "denied" and ask_refused is None else None,
+        "ask_refused": ask_refused,
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
         "production_secrets": production_secrets,
         # Why the page offers no Allow this call for it, as `allow_once` refuses it; None when it does.
         "once_refused": once_refusal(tool_name, tool_input),
     }
+
+
+def ask_for_call(request: dict[str, Any]) -> str:
+    """The message in the user's own words that asks a blocked call's session to make the call (SPEC PERM-13)."""
+    summary = call_summary(request["tool_name"], request["tool_input"])
+    return f"I want this done: go ahead with this call, which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\n{summary}\n```"
 
 
 def author_words(author: str) -> str:
@@ -1892,13 +1920,14 @@ def block_cause(
 ) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message the user can send the session in their own words
-    when the work is what auto mode wants the user to ask for (REQUEST_LABELS), else None; `help`, for a call an
+    when Cockpit words one for this cause (the work someone else asked for, under REQUEST_LABELS, or the retry of a
+    call allowed once), else None, and the card's Send as you then asks for the call itself (`ask_for_call`); `help`, for a call an
     auto-mode sentence already allows (`covered`), what changes which button the user should press: an earlier block
     to answer first, an instruction to hold off, or that no tool rule of `rules` (suggest_rules) fits; else None.
     The rule editor shows the tool rule that would help and the commands it leaves to auto mode, and Claude's
     reading of the call (explain.py) says the cause, so the card shows `text` only until that reading is in.
-    None for a dialog and for a block without a label. A covered call gets no draft
-    unless someone else's message explains the block, as its card offers exact tool rules (SPEC PERM-11).
+    None for a dialog and for a block without a label. A covered call gets no draft of its own unless someone
+    else's message explains the block.
 
     A credentials block (CREDENTIAL_LABELS) names the `credentials` the call reaches for (credentials_in), or
     else the session's earlier call that did (`earlier_call`), which auto mode judged this one with. For another
@@ -1916,7 +1945,7 @@ def block_cause(
     stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
     summary = call_summary(request["tool_name"], request["tool_input"])
     blocked_at = request["last_at"][11:16]
-    call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
+    call_draft = ask_for_call(request)
     retried = _allowed_once_before(conn, request)
     # A retry whose message carried the user's note (SPEC PERM-7) followed words of theirs; the reading below fits it.
     if retried is not None and _message_author(conn, retried["message_id"]) != "user":
@@ -2651,6 +2680,9 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("a dialog waits for its answer in the session; allow or deny it")
+    refused = ask_refusal(request["tool_name"], request["tool_input"])
+    if refused is not None:
+        raise store.Invalid(refused)
     with db.transaction(conn):
         if taken_back(request):
             _close_taken_back(conn, request_id, None, None)
