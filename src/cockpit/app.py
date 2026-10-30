@@ -589,7 +589,15 @@ class MessageIn(Body):
     from_session: SessionId | None = None
 
 
-class SideChatIn(Body):
+class AskIn(Body):
+    nullable: ClassVar[frozenset[str]] = frozenset({"step_id"})
+    session_id: SessionId
+    # The step whose box the user asked from, or null for the item's own box.
+    step_id: int | None
+    text: Text
+
+
+class ForkIn(Body):
     session_id: SessionId
     text: Text
 
@@ -1410,17 +1418,6 @@ def create_app(
                   "model": body.model, "effort": body.effort, "account": body.account}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
-    # Send, keep step (SPEC CONTROL-22): the session starts on the user's message; the step stays with the user.
-    @app.post("/api/steps/{step_id}/send-keep", dependencies=[Depends(user_only)])
-    def send_keeping_step(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "wrote a message")
-        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
-                  "model": body.model, "effort": body.effort, "account": body.account}
-        message = store.send_keeping_step(conn, step_id, body.text, target, settings.checkouts_dir)
-        # Delivered at once, as Send now: a busy session stops its turn to start on it (SPEC CONTROL-22).
-        background.add_task(deliverer.restart, message["id"])
-        return message
-
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
@@ -1707,29 +1704,36 @@ def create_app(
         background.add_task(deliverer.send, message["id"])
         return message
 
-    # A question about an item's work to a read-only copy of its session, which keeps working (SPEC MSG-11).
-    @app.post("/api/items/{item_id}/side-chat", dependencies=[Depends(user_only)])
-    def side_chat(item_id: int, body: SideChatIn, conn: Conn) -> dict[str, Any]:
-        listed = session_cache.snapshot(wait=True).sessions
-        session = next((entry for entry in listed if entry.session_id == body.session_id), None)
-        if session is None:
-            raise store.NotFound(f"session {body.session_id[:8]} is not on this machine")
-        chat = sidechat.ask(conn, item_id, session, body.text)
+    def listed_session(session_id: str) -> Session:
+        found = next((entry for entry in session_cache.snapshot(wait=True).sessions if entry.session_id == session_id), None)
+        if found is None:
+            raise store.NotFound(f"session {session_id[:8]} is not on this machine")
+        return found
+
+    # Ask: a quick question about an item's work to a read-only copy of its session, which keeps working; the
+    # question and answer then go to the session (SPEC MSG-11).
+    @app.post("/api/items/{item_id}/ask", dependencies=[Depends(user_only)])
+    def ask(item_id: int, body: AskIn, conn: Conn) -> dict[str, Any]:
+        session = listed_session(body.session_id)
+        chat = sidechat.ask(conn, item_id, body.step_id, session, body.text)
         threading.Thread(
             target=sidechat.answer,
-            args=(settings.db_path, chat["id"], session, sidechat.ask_copy),
-            name=f"side-chat-{chat['id']}",
+            args=(settings.db_path, chat["id"], session, sidechat.ask_copy, settings.checkouts_dir, deliverer.send),
+            name=f"ask-{chat['id']}",
             daemon=True,
         ).start()
         return chat
 
-    # The side chat's question goes to the session itself, as a normal message from the user (SPEC MSG-11).
-    @app.post("/api/side-chats/{side_chat_id}/send", dependencies=[Depends(user_only)])
-    def send_side_chat(side_chat_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "wrote a message")
-        chat, message = sidechat.send_on(conn, side_chat_id, "user", settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
-        return {"side_chat": chat, "message": message}
+    # Fork: a new line of work as a new item, its session forked from this item's session (SPEC MSG-11).
+    @app.post("/api/items/{item_id}/fork", dependencies=[Depends(user_only)])
+    def fork(item_id: int, body: ForkIn, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "forked a session")
+        session = listed_session(body.session_id)
+        if session.provider != "claude":
+            raise store.Invalid("Fork copies a Claude session; this one runs on Codex")
+        forked = store.fork(conn, item_id, session.session_id, session.cwd, body.text, settings.checkouts_dir)
+        background.add_task(deliverer.send, forked["message"]["id"])
+        return forked
 
     @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
     def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:

@@ -481,18 +481,6 @@ def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World,
     )
 
 
-def test_a_merge_does_not_close_a_finish_step_the_user_keeps(world: World, merged_pulls: set[str]) -> None:
-    """SPEC CONTROL-22: the user sent a head start on the finish step with Send, keep step and answers it in full
-    later, so the merge leaves the item to them (daily Sol review 2026-10-29)."""
-    item_id = _item(world)
-    finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
-    kept = world.client.post(f"/api/steps/{finish['id']}/send-keep", json={"text": "Check prod first", "session_id": SESSION_A},
-                             headers=world.user())
-    assert kept.status_code == 200, kept.text
-    merged_pulls.add("Keeper-Dating/algo#9")
-    put = _put(world, stage="done", note="algo#9 merged")
-    assert put["merged"] is None and _step_state(world, finish["id"])["status"] == "open"
-    assert _item_state(world, item_id)["stage"] == "review"
 
 
 def test_the_merge_line_shows_each_item_once_and_goes_on_a_take(world: World, merged_pulls: set[str]) -> None:

@@ -92,11 +92,11 @@ def _weigh(conn: sqlite3.Connection, read: dict[str, Any], by_id: dict[str, Sess
         if asks_again and _handed_to(conn, session) is None and _ask_in_place(conn, step, session):
             log.info("step %s asks the new question of session %s", step["id"], session_id)
             return
-        if _kept(conn, step):
-            return  # Send, keep step (SPEC CONTROL-22): the session works on the head start, the user still answers.
         handed_back, answered = _spoken_on(conn, step)
         if (
-            session is None or not (asks(session) or stopped_asking(session)) or asks_again
+            session is None
+            or not (asks(session) or stopped_asking(session) or _only_asks_since(conn, step, session_id))
+            or asks_again
             or (_named_elsewhere(conn, step, session_id) and not handed_back)
         ):
             _close(conn, step, answered)
@@ -169,15 +169,21 @@ def _spoken_on(conn: sqlite3.Connection, step: dict[str, Any]) -> tuple[bool, bo
     return before, since
 
 
-def _kept(conn: sqlite3.Connection, step: dict[str, Any]) -> bool:
-    """The user sent a head start on the question step since its session stopped to ask, and keeps the step to
-    answer in full; a new question of the session asks in place and is answered afresh."""
-    stopped_at = _stopped_at(step)
-    for (sent_at,) in conn.execute("SELECT sent_at FROM messages WHERE step_id = ? AND keeps_step = 1", (step["id"],)):
-        sent = rank.parse_time(sent_at)
-        if stopped_at is None or sent is None or sent > stopped_at:
-            return True
-    return False
+def _only_asks_since(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
+    """Since the session stopped to ask, it got Ask's questions and answers and nothing else (SPEC MSG-11): they
+    leave its question open for the user, whatever it said after them. What counts is when a message reached the
+    session, not when it was written: an answer may wait for the question that followed it. `sent_at` holds whole
+    seconds, so the stop's second counts whole too."""
+    since = (_stopped_at(step) or rank.parse_time(step["created_at"])).replace(microsecond=0)
+    got = [
+        bool(from_ask) for sent_at, from_ask in conn.execute(
+            "SELECT sent_at, id IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)"
+            " FROM messages WHERE session_id = ? AND state IN ('sending', 'sent')",
+            (session_id,),
+        )
+        if sent_at is None or rank.parse_time(sent_at) >= since
+    ]
+    return bool(got) and all(got)
 
 
 def _close(conn: sqlite3.Connection, step: dict[str, Any], answered: bool) -> None:
