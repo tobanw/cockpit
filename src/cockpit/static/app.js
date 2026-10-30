@@ -286,6 +286,14 @@ const ui = {
   addPinned: false,
   // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
   addTo: null,
+  // The to-dos sent with Add in the last JUST_ADDED_MS, or all while one is on its way, oldest first: {added, title,
+  // known, at}, `added.id` the local id until the server answers, `known` the ids the page listed before the Add
+  // (addedItemIn).
+  addsSent: [],
+  // The to-do the user just added, which lights up in the list at the left (sidebar.js), or null:
+  // {sent, local, at, id, scrolled, timer}, `sent` its entry in addsSent, `local` its local id, `at` when its row was
+  // first drawn, `id` the id its row has in the last drawing, `timer` the timeout that takes the light off.
+  arrived: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
   uploading: new Map(),
@@ -7476,7 +7484,26 @@ document.addEventListener("focusin", (event) => {
   if (area) area.focus();
 });
 
-// The new to-do shows at once under All work; the server's item replaces it. If the server refuses,
+// The server's item for an Add in `state`, or null: the item it answered with or, while that answer is on the way, a
+// to-do the page did not list before the Add, with the same title, which a poll can bring first. Adds of the same text
+// on their way each take the oldest such to-do left, in the order they were sent, so each draws as one row.
+function addedItemIn(state, sent) {
+  if (typeof sent.added.id === "number") return state.items.find((one) => one.id === sent.added.id) || null;
+  const taken = new Set(ui.addsSent.map((one) => one.added.id));
+  const fresh = state.items
+    .filter((one) => /^todo-\d+$/.test(one.key) && one.title.slice(0, 200) === sent.title)
+    .sort((a, b) => a.id - b.id);
+  for (const add of ui.addsSent) {
+    if (typeof add.added.id === "number" || add.title !== sent.title) continue;
+    const item = fresh.find((one) => !add.known.has(one.id) && !taken.has(one.id));
+    if (add === sent) return item || null;
+    if (item) taken.add(item.id);
+  }
+  return null;
+}
+
+// The new to-do shows at once under All work, and on the page with the list at the left under Just added, lit up;
+// the server's item replaces it. If the server refuses,
 // the words, images and part go back into the box. Once the images are up, a new session starts on it
 // with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
 // item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
@@ -7505,16 +7532,26 @@ function addItem() {
   closeAddBox();
   // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
   const added = { id: local.id, title: local.title };
+  const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
+  // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
+  // ids of the others keep it from taking theirs (addedItemIn).
+  const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
+  ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
+  ui.arrived = { sent: outgoing, local: local.id, at: null, id: local.id, scrolled: false };
   const shown = toast(`Added: ${clip(local.title, 60)}. A session starts on it.`, false,
     { label: "Open", run: () => whenAdded(added, openAdded) });
   offerAddMore(shown, added);
   const adding = run(`add:${local.id}`, async () => {
     let item;
     try {
-      item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
+      // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
+      // local one.
+      item = await optimistic((state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] }),
         () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }, { key: ADD_KEY, text: sent }),
         () => {
           ui.uploading.delete(local.id);
+          ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
+          if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
