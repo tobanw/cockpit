@@ -567,3 +567,24 @@ def test_tell_is_users_alone_and_answers_only_a_block(world: World) -> None:
     assert answer(world, blocked["id"], "tell", {}).status_code == 400
     assert answer(world, 999, "tell", {"text": "Go ahead."}).status_code == 404
     assert [request["state"] for request in state(world)["permission_requests"]] == ["open", "open"]
+
+
+def test_every_blocked_call_offers_send_as_you_but_one_reading_production_secrets(world: World) -> None:
+    # The user, 2026-10-30, on step 806: "isn't asking as me more effective? then we don't need that option". Send as
+    # you replaces Allow this call on every blocked call: a credentials block, one without a label, and one whose cause
+    # Cockpit words gets its own message; a dialog and a call that may read production's secrets get none.
+    secret = {"command": "grep -r token ~/.config"}
+    credentials = report(world, "denied", secret, reason="[Credential Exploration]")
+    unlabelled = report(world, "denied", {"command": "ls build"}, reason="auto mode gave no explanation")
+    production = report(
+        world, "denied", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"},
+        reason="[Credential Materialization]",
+    )
+    dialog = report(world, "asked", PUSH)
+    drafts = {request["id"]: request["ask_draft"] for request in state(world)["permission_requests"]}
+    assert drafts[credentials["id"]] == call_draft(credentials, "grep -r token ~/.config")
+    assert drafts[unlabelled["id"]] == call_draft(unlabelled, "ls build")
+    assert drafts[production["id"]] is None and drafts[dialog["id"]] is None
+    # The server holds to it too: the user's words cannot ask for a read of production's secrets.
+    assert answer(world, production["id"], "tell", {"text": "Go ahead."}).status_code == 400
+    assert answer(world, credentials["id"], "tell", {"text": drafts[credentials["id"]]}).status_code == 200
