@@ -1,8 +1,9 @@
 // Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves,
-// at its right, and "Next up" leads the item's line below, so a crowded set (Updated, the size bar, a timer
-// running over an hour, the check and the info mark) never covers the label. Checks, for the step in Next up:
-// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, which
-//   "Next up" leads;
+// at its right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and
+// the info mark sit under More) never covers that line. The card has no "Next up" label (item 350). Checks, for
+// the step in Next up:
+// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no
+//   label before it;
 // - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap
 //   neither the label nor the item's line (priority, chips, title), stay in the card, their 44 px tap areas
 //   (read from the page's ::after boxes) reach no higher than its top and stay apart and clear of the
@@ -96,7 +97,7 @@ async function main() {
       render(false);
     }, [stepId, crowded, timer]);
 
-    // The label is the head's ::before, which leads the item's line: the room from the head's left edge to
+    // A label would be the head's ::before, leading the item's line: the room from the head's left edge to
     // the line's first part, as tall as that part. A tap area is the mark's box grown to 44 px.
     const measure = () => card.evaluate((el) => {
       const head = el.querySelector(".step-context");
@@ -137,7 +138,7 @@ async function main() {
         tapHits,
         inside: rects.every((rect) => rect.left >= cardBox.left && rect.right <= cardBox.right && rect.top >= cardBox.top)
           && taps.every((tap) => tap.top >= cardBox.top - 0.5),
-        labelLeads: style.content === '"Next up"' && label.right - label.left >= 40,
+        noLabel: ["none", "normal", '""'].includes(style.content),
         atRight: rects.length > 0 && Math.abs(Math.max(...rects.map((rect) => rect.right)) - strip.right) <= 1,
         lineBelow: lineParts.every((part) => part.top >= strip.bottom - 1),
       };
@@ -152,13 +153,13 @@ async function main() {
       await page.setViewportSize({ width, height: 800 });
       await show(false, "running");
       const plain = await measure();
-      check(`${width} px: with its usual marks, they sit at the card's right above the item's line, which Next up leads`,
-        plain.count >= 1 && plain.labelLeads && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
+      check(`${width} px: with its usual marks, they sit at the card's right above the item's line, with no label`,
+        plain.count >= 1 && plain.noLabel && plain.atRight && plain.lineBelow && plain.onLabel === 0, JSON.stringify(plain));
 
       await show(true, "running");
       const crowded = await measure();
       check(`${width} px: with every mark showing, none covers the label or the item's line`,
-        crowded.count >= 5 && crowded.onLabel === 0 && crowded.onLine === 0, JSON.stringify(crowded));
+        crowded.count >= 2 && crowded.onLabel === 0 && crowded.onLine === 0, JSON.stringify(crowded));
       check(`${width} px: the marks stay in the card, their tap areas no higher than its top`, crowded.inside, JSON.stringify(crowded));
       check(`${width} px: the marks' tap areas stay apart and clear of the item's line's`,
         crowded.tapHits === 0, JSON.stringify(crowded));
@@ -173,6 +174,7 @@ async function main() {
       await show(true, "running");
       await sleep(300);
       const shot = path.join(work, `next-strip-${width}.png`);
+      await card.waitFor({ timeout: 30e3 });
       const box = await card.boundingBox();
       await page.screenshot({ path: shot, clip: { x: box.x, y: box.y, width: box.width, height: 160 }, timeout: 30e3 });
       console.error(`  screenshot: ${shot}`);

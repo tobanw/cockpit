@@ -573,19 +573,18 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _task_lines(item: dict[str, Any]) -> list[str]:
-    """What the task was and where it stands, the lines a finish step Cockpit writes opens with, so the user recalls
-    the task without opening its history (SPEC CONTROL-15, feedback 290)."""
-    lines = [f"**The task:** {_clip(item['title'], 300)}"]
+    """Where the task stands, the line a finish step Cockpit writes opens with, so the user recalls the task without
+    opening its history (SPEC CONTROL-15, feedback 290). The task's title heads every step already."""
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
     stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
     if stands and stands != item["title"]:
-        lines.append(f"**Where it stands:** {_clip(stands, 300)}")
-    return lines
+        return [f"**Where it stands:** {_clip(stands, 300)}"]
+    return []
 
 
 def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> dict[str, str]:
     """The ask, why and body of the finish step Cockpit puts for shipped work left with no next move (SPEC STATE-5):
-    the task, where it stands and the item's last closed step, its status, closer and note each on a line."""
+    where it stands and the item's last closed step, its status, closer and note each on a line."""
     lines = _task_lines(item)
     # Who closed a step last is its latest close event; only an agent's close records a closure with a note.
     closed = conn.execute(
@@ -613,18 +612,20 @@ def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> d
 
 def _returned_finish_text(item: dict[str, Any], who: str, note: str, asked: dict[str, Any]) -> dict[str, str]:
     """The ask, why and body of a finish step the user handed an agent, which the agent gives back with its reply
-    (`note`): the user's message and the reply first, then the task and where it stands, so the user finds the
+    (`note`): the user's message and the reply first, then where the task stands, so the user finds the
     answer on the step they asked on (SPEC NEXT-37). The ask is the reply's
     first sentence, what was done ("PR renamed"), and the why the rest of it. The user, 2026-10-26 (feedback 329),
     on finish step 676, whose reply sat only in its check note while its body still named the person the user had
     just ruled out: "the answer is totally in the wrong place"."""
     sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
     rest = sentences[1] if len(sentences) > 1 else ""
-    return {
-        "ask": _clip(sentences[0].removesuffix("."), TEXT_LIMITS["ask"]),
-        "why": _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who),
-        "body": "\n\n".join([*_reply_lines(asked, who, note), *_task_lines(item)]),
-    }
+    ask = _clip(sentences[0].removesuffix("."), TEXT_LIMITS["ask"])
+    why = _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who)
+    # The reply shows whole in the body only when the ask and why had to cut it; otherwise the step would say it
+    # twice (item 350).
+    whole = ask == sentences[0].removesuffix(".") and (not rest or why == f"{who}: {rest}")
+    lines = _reply_lines(asked, who, note)
+    return {"ask": ask, "why": why, "body": "\n\n".join([*(lines[:-1] if whole else lines), *_task_lines(item)])}
 
 
 def _reply_lines(asked: dict[str, Any], who: str, note: str) -> list[str]:

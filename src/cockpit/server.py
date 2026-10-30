@@ -502,6 +502,7 @@ def main() -> None:
         claude=["claude"],
         attach=setup.attach,
         exchange=auth.exchange_code,
+        secrets_dir=config.SECRETS_DIR,
         auth_mode=setup.auth_mode,
         local_login_token=auth.read_or_create_secret(config.LOCAL_LOGIN_PATH) if setup.auth_mode == "local" else "",
         providers=setup.providers,

@@ -469,7 +469,7 @@ SECRET_PLACES = (
     ".keeper", ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
     *SECRET_NAMES,
     *(str(path.relative_to(config.HOME)) for path in (
-        config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH,
+        config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH, config.SECRETS_DIR,
         *(home / "auth.json" for home in config.CODEX_HOMES),
     )),
     *(f"{account.folder.name}/.credentials.json" for account in config.ACCOUNTS),

@@ -2,10 +2,9 @@
 // page's state responses, one high and one normal, then checks, at desktop and phone width:
 // - in All work, both rows carry a "Stalled" chip; the high one's chip is red and its row has the red edge, the
 //   normal one's chip is grey and its row has no edge;
-// - on Board, the high item's lamp on the top strip is red, the normal one's stays the agents' colour; in the
-//   agents' card, which opens on hover, both entries say "stalled" and the group counts both; the legend
-//   explains the red lamp.
-// Saves a screenshot of each row and of the agents' plate per width in the work dir.
+// - on the classic page, in the plate of each item's stage at the top, which opens on hover (a tap on a phone),
+//   both entries say "stalled"; the high one's lamp is red, the normal one's is not.
+// Saves a screenshot of each row and of the page with a plate open per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -97,8 +96,9 @@ async function main() {
       await normalRow.screenshot({ path: path.join(work, `stalled-normal-row-${width}.png`) });
 
       await page.goto(`${info.origin}/classic`);
-      const stripLamp = (item) => page.locator(`#overview .lights.holders .lamps .lamp[data-item="${item.id}"]`).first();
-      await stripLamp(high).waitFor({ state: "attached" });
+      // The plate of the stage that holds the item opens on hover, and on a tap on a phone.
+      const groupOf = (item) => page.locator("#overview .light-group").filter({ has: page.locator(".light-item", { hasText: item.title }) }).first();
+      await groupOf(high).waitFor({ state: "attached" });
       const entry = (locator) => locator.evaluate((el) => ({
         stalled: el.classList.contains("stalled"),
         words: el.querySelector(".light-stalled")?.textContent || "",
@@ -112,26 +112,24 @@ async function main() {
         probe.remove();
         return colour;
       });
-      const lampColour = (item) => stripLamp(item).evaluate((el) => getComputedStyle(el).backgroundColor);
-      const highLamp = await lampColour(high);
-      const normalLamp = await lampColour(normal);
-      check(`${width} px: the high item's strip lamp is red`, highLamp === red, `${highLamp}, red is ${red}`);
-      check(`${width} px: the normal item's strip lamp is not red`, normalLamp !== red, normalLamp);
-      const group = page.locator("#overview .lights.holders .light-group.agents").first();
-      await group.hover();
-      if (width < 641) await group.click();
-      const highEntry = group.locator(".light-item", { hasText: high.title }).first();
-      await highEntry.waitFor();
-      const highEntryLook = await entry(highEntry);
-      const normalEntryLook = await entry(group.locator(".light-item", { hasText: normal.title }).first());
-      check(`${width} px: the high item's card lamp is red`, highEntryLook.stalled && highEntryLook.lamp === red, JSON.stringify(highEntryLook));
+      const plateLook = async (item) => {
+        const group = groupOf(item);
+        await group.hover();
+        if (width < 641) await group.click();
+        const found = group.locator(".light-item", { hasText: item.title }).first();
+        await found.waitFor();
+        const seen = await entry(found);
+        await page.mouse.move(0, 0);
+        return seen;
+      };
+      const highEntryLook = await plateLook(high);
+      const normalEntryLook = await plateLook(normal);
+      check(`${width} px: the high item's plate lamp is red`, highEntryLook.stalled && highEntryLook.lamp === red, `${JSON.stringify(highEntryLook)}, red is ${red}`);
       check(`${width} px: the high item's entry says it stalled`, /^stalled \S/.test(highEntryLook.words), highEntryLook.words);
-      check(`${width} px: the normal item's card lamp is not red`, !normalEntryLook.stalled && normalEntryLook.lamp !== red, JSON.stringify(normalEntryLook));
+      check(`${width} px: the normal item's plate lamp is not red`, !normalEntryLook.stalled && normalEntryLook.lamp !== red, JSON.stringify(normalEntryLook));
       check(`${width} px: the normal item's entry says it stalled`, /^stalled \S/.test(normalEntryLook.words), normalEntryLook.words);
-      const plate = await page.evaluate(() => document.body.textContent.match(/\d+ stalled/)?.[0] || "");
-      check(`${width} px: the agents' plate counts both stalled items`, plate === "2 stalled", plate);
-      const legend = await page.evaluate(() => document.body.textContent.includes("Red: urgent or high work none of whose sessions has worked for 30 minutes"));
-      check(`${width} px: the legend explains the red lamp`, legend, "no legend row");
+      await groupOf(high).hover();
+      if (width < 641) await groupOf(high).click();
       await page.screenshot({ path: path.join(work, `stalled-board-${width}.png`) });
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await page.unrouteAll({ behavior: "ignoreErrors" });

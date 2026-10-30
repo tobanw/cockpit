@@ -29,6 +29,8 @@ LOCAL_LOGIN_PATH = CONFIG_DIR / "local-login-token"
 COOKIE_KEY_PATH = CONFIG_DIR / "cookie-key"
 GOOGLE_CLIENT_PATH = CONFIG_DIR / "google-oauth-client.json"
 SETUP_PATH = CONFIG_DIR / "setup.toml"
+# The secrets the user hands sessions from a step (SPEC MSG-15), a file each, readable only by this user.
+SECRETS_DIR = CONFIG_DIR / "secrets"
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 8790
 API_BASE = f"http://{LISTEN_HOST}:{LISTEN_PORT}"

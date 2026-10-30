@@ -204,8 +204,9 @@ body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-l
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }
 body[data-layout="sidebar"] .next-card > * { flex: none; }
+/* The row sits in the flow, not stuck to the screen's bottom; its menus open as a sheet across it on a phone. */
 body[data-layout="sidebar"] .next-card > .actions {
-  position: static; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
+  position: relative; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
 }
 body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
 /* The reply box: the free space in the card (at least 12 px) goes above it, so it ends the card, and it holds at
@@ -218,14 +219,12 @@ body[data-layout="sidebar"] .next-card > .composer::before {
   content: ""; position: absolute; inset: calc(-1 * var(--ring)); z-index: -1;
   border: var(--ring) solid var(--surface); pointer-events: none;
 }
-body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
 body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
 body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bottom: 0; }
 
-/* An item with no step for the user, laid out as a step: no "Next up" label, as nothing in it asks the user; its
+/* An item with no step for the user, laid out as a step: its
    controls end the card in place of a step's keys and stay where they are. */
-.item-card > .step-context::before { content: none; }
 .item-card > .step-context > .context-marks { gap: 6px; }
 .item-card > .item-note { margin: 0 0 12px; }
 .item-card > .item-actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }

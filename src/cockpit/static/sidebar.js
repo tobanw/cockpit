@@ -184,11 +184,11 @@ function itemCard(item, state, handed) {
     handed && handedNote(handed, state),
     own && h("p", { class: "item-note", text: own }),
     thumbs(shownImages(item), "small"),
-    historyBlock(item, state, null),
+    historyBlock(item, state, null, false),
     linkList(`item:${item.id}`, itemLinks(item, null), ""),
     sessionList(linked, item, null, state),
     h("div", { class: "actions item-actions" }, itemControls(item, state, `${item.id}`), h("button", {
-      class: "button close-item", type: "button", title: "Close: archives it with its steps; Finished this week, in the list, keeps it with Unarchive",
+      class: "button close-item", type: "button",
       onclick: (event) => closeItemRow(item, event.currentTarget),
     }, icon("archive"), h("span", { class: "label", text: "Close" }))),
     askBlock(item.id, null, state),
