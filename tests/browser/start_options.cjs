@@ -136,7 +136,7 @@ async function main() {
       JSON.stringify(reset && reset.body));
 
     // The Add dialog.
-    await page.locator("#add").click();
+    await page.locator(".sidebar-add").click();
     const addArea = page.locator('#add-box textarea[data-key="add:new"]');
     await addArea.waitFor();
     const addSummary = page.locator("#add-box .start-summary");
@@ -159,7 +159,7 @@ async function main() {
     // A refused Add keeps its picks with its words, also after a reload.
     await page.route("**/api/items/add", (route) => route.fulfill({ status: 400, contentType: "application/json",
       body: JSON.stringify({ detail: "refused for the check" }) }));
-    await page.locator("#add").click();
+    await page.locator(".sidebar-add").click();
     await addSummary.click();
     await page.locator('#add-box select[data-key="add:new:model"]').selectOption("claude-sonnet-5-5");
     await page.locator('#add-box select[data-key="add:new:effort"]').selectOption("low");
