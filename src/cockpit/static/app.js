@@ -472,11 +472,14 @@ function drawStartLine(holder) {
   if (again) (holder.querySelector(again) || holder.querySelector(".start-button"))?.focus();
 }
 
-// An open list holds back the page's keyboard shortcuts, so the lists of a line that hides close (their toggle
-// takes them out of ui.open). Whether one was open, so Escape closes it before the box around it.
+// An open list holds back the page's keyboard shortcuts, so the lists of a line that hides close, also in ui.open
+// so the next box drawn does not open them again. Whether one was open, so Escape closes it before the box around it.
 function closeStartPicks(holder) {
   const open = [...holder.querySelectorAll(".start-pick[open]")];
-  for (const each of open) each.open = false;
+  for (const each of open) {
+    ui.open.delete(each.dataset.menu);
+    each.open = false;
+  }
   return open.length > 0;
 }
 
@@ -3309,6 +3312,7 @@ function startOptions(key, saved) {
     const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
     const effortIcon = (name) => icon(`effort-${EFFORTS.indexOf(name) + 1}`);
     const set = (field, value) => {
+      if (field === "provider" && value === provider) return;
       const next = field === "provider"
         ? { provider: value, model: null, effort: null, account: null }
         : { ...picks, [field]: value };
@@ -3322,7 +3326,7 @@ function startOptions(key, saved) {
     // per line of the list, the value null for the default where the pick is stored as null (Automatic).
     const pick = (field, label, shown, current, entries) => {
       const menuKey = `start:${key}:${field}`;
-      const el = h("details", { class: "menu start-pick" });
+      const el = h("details", { class: "menu start-pick", "data-menu": menuKey });
       el.open = ui.open.has(menuKey);
       rememberOpen(el, (isOpen) => { if (isOpen) ui.open.add(menuKey); else ui.open.delete(menuKey); });
       // Escape closes the open list alone, back on its button; in Add it leaves the dialog open.
@@ -3478,7 +3482,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
     starting.hidden = !fresh;
-    if (!fresh) closeStartPicks(starting);
+    // The buttons show only for a new session and once the box has words (an empty box drawn after Send too).
+    if (!fresh || !area.value.trim()) closeStartPicks(starting);
     // Ask and Fork go with the item's own session, so the arrow shows while the box writes to that session.
     ways.hidden = !side || select.value !== `session:${side.id}`;
     // An open menu holds back the page's keyboard shortcuts, so a menu that leaves the page closes.

@@ -3329,10 +3329,13 @@ details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); 
 }
 @media (prefers-reduced-motion: reduce) { .start-button > .icon-chevron { transition: none; } }
 @media (max-width: 640px), (pointer: coarse), (hover: none) { .start-button { min-height: 32px; padding: 4px 8px; } }
+/* The last button's list opens leftwards from its right edge, so it stays inside a narrow box or dialog. */
+.start-pick:last-child > .menu-list { left: auto; right: 0; }
 /* On a phone a list opens from the start of its line, so the last button's list stays on screen; in Add the
    buttons take a row of their own above the others. */
 @media (max-width: 640px) {
   details.menu.start-pick { position: static; }
+  .start-pick:last-child > .menu-list { left: 0; right: auto; }
   .add-foot:has(.start-pick) { flex-wrap: wrap; }
   .add-starts { order: -1; flex-basis: 100%; }
   :is(.composer-target, .add-starts):has(.start-pick) { position: relative; }

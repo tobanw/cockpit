@@ -110,6 +110,9 @@ async function main() {
     await box.locator('.start-pick:has(> [data-key="msg:new-session:account"]) .menu-list button[data-value="work"]').click();
     check("a picked account shows its letter", (await line(page, "#work")) === "Claude | Opus 5.5 | high | K", await line(page, "#work"));
     check("the list closes on a pick", await page.evaluate(() => !document.querySelector("#work .start-pick[open]")), "still open");
+    await choose(page, "#work", "msg:new-session:provider", "claude");
+    check("picking the agent already picked keeps the other picks", (await line(page, "#work")) === "Claude | Opus 5.5 | high | K",
+      await line(page, "#work"));
     await choose(page, "#work", "msg:new-session:account", "");
 
     await choose(page, "#work", "msg:new-session:provider", "codex");
@@ -379,6 +382,9 @@ async function main() {
     check("a list whose buttons hide closes, so the page's shortcuts work again",
       await page.evaluate(() => !document.querySelector("details.menu[open]") && ![...ui.open].some((each) => each.startsWith("start:"))),
       "a list stayed open");
+    await page.evaluate(() => { ui.open.add("start:msg:new-session:effort"); render(); });
+    check("an empty box drawn again, as after Send, opens no list left open before",
+      await page.evaluate(() => !document.querySelector("details.menu[open]") && !ui.open.has("start:msg:new-session:effort")), "a list opened");
     await page.evaluate(() => openAddBox());
     await page.locator('#add-box .start-button[data-key="add:new:account"]').click();
     await sleep(200);
@@ -386,6 +392,14 @@ async function main() {
       .every((each) => each.getBoundingClientRect().left >= 0 && each.getBoundingClientRect().right <= window.innerWidth));
     check("at 390 px Add's buttons and its open Account list fit", addFits && (await wide(page)) <= 0, `${await wide(page)} px`);
     if (shots) await page.screenshot({ path: path.join(shots, "add-390-dark.png"), fullPage: false });
+    await page.setViewportSize({ width: 660, height: 844 });
+    await sleep(200);
+    const addFitsWider = await page.evaluate(() => {
+      const list = document.querySelector("#add-box .start-pick[open] > .menu-list");
+      const panel = document.querySelector("#add-box .add-foot").getBoundingClientRect();
+      return list && list.getBoundingClientRect().left >= panel.left && list.getBoundingClientRect().right <= panel.right;
+    });
+    check("at 660 px Add's open Account list stays inside the dialog", addFitsWider && (await wide(page)) <= 0, `${await wide(page)} px`);
     await context.close();
 
     check("no page errors", errors.length === 0, errors.join(" | "));
