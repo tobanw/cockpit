@@ -9,7 +9,7 @@ The deployment and Claude-specific sections below describe the original Google/H
 
 - One Python 3.12 process, `cockpit-server` (`server.main`): FastAPI + uvicorn on `127.0.0.1:8790`, behind Caddy at the setup's `origin` (see 13). At start it tells sessions whose step commands the restart stopped (`commands.interrupted`) and starts eight daemon threads (see 4).
 - One SQLite file, `~/.local/share/cockpit/cockpit.db` (see 3).
-- The page is static files in `static/`, without build step or framework. `/` serves `index.html`; `/spec`, `/skills`, `/skills/<name>` and `/writing` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
+- The page is static files in `static/`, without build step or framework. `/` serves `index.html` with the list of items at the left, `/classic` the same file as the page was before it; `/spec`, `/skills`, `/skills/<name>` and `/writing` serve `spec.html`; `/briefing` and `/usage` have their own pages (see 11).
 - The CLI `cockpit` (`cli.main`) calls the API with the agent token (see 10). Two more console scripts: `cockpit-attribution-hook` and `cockpit-standing-rules` (see 6).
 - The server is the only writer of `docs/SPEC.md` in `spec_repo` and of `<skills_repo>/<skills_folder>/<name>/SKILL.md`; `spec.py` commits each edit and pushes a skill's (see 11); spec commits reach GitHub through the post-commit hook (see 13).
 - The `cockpit` skill (user's skills repo) teaches agents the CLI and the sweep.
@@ -128,7 +128,7 @@ One SQLite file, `~/.local/share/cockpit/cockpit.db` (`config.DB_PATH`). Schema,
 | details | at most 3 `{title, body}` sections (`DETAILS_LIMIT`), body ≤ 2,500 (`DETAIL_CHARS`) |
 | draft | Markdown draft reply or comment |
 | answers | up to 4 one-click replies `{text, closes}`, text ≤ 80 characters; a closing answer (`closes` true) completes the item (CONTROL-15); a put may send plain strings. A step whose need starts with `merge` or `approve` (`ACTION_NEED`) needs at least one answer that does not close, the action itself ("Merge it"): a put that creates it, brings it back from withdrawn or sends `answers` is refused without one (NEXT-21). A step whose need starts with `merge` (`MERGE_NEED`) has no closing answer: the session follows the merged change through dev, staging and prod, so "I merged it on GitHub" hands the step to it; a put that sends a closing answer on one is refused (feedback 243) |
-| command | `{run, cwd}` only the user may run (Run), or null |
+| command | `{run, cwd, explain}` only the user may run (Run), or null; `explain` (required, at most `COMMAND_EXPLAIN_CHARS`, 1200 characters) says what the command does, above Run |
 | permission | `{list: allow\|auto, rule}` the session needs (Allow), or null |
 | score, reasons | 0–100 (default 50) and chip labels, set by the sweeper |
 | size, progress | `small, medium, large` (the user's part) and 0–100 (the item's work done), or null (NEXT-35); the step's session sets both, the sweeper fills in what is missing; the page draws a bar only when both are set |
@@ -294,7 +294,7 @@ Cockpit never resends on its own.
 ### Dialogs, questions, limits
 
 - A session at a dialog reads socket messages only once it is answered (`behind_dialog`). Restart (`/api/sessions/{uuid}/restart`, SPEC PERM-8) queues `store.restart_message` (the reason plus messages sent behind the dialog) and runs `deliverer.restart`. For `ANSWER_SETTLE_SECONDS` (120) after the user answers a dialog, `permissions.just_answered` keeps the session out of `waiting_sessions` while the listing still shows it at that dialog; a Restart refused because no dialog waits (409) drops the card on the page.
-- `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks the user. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; score 70. It closes when the session stops asking or another open step names it: done if the user messaged on it, else withdrawn unless pinned, snoozed or the user is on it. There is no stop hook; the listing is the source.
+- `questions.sync`: a blocked session not at a dialog, not the sweep's, whose last prose line ends in `?` or that says `needs input:` asks the user. With no open step covering it (by `session_id` or its item), it gets a step by `cockpit`: on its item, else a new `session:<uuid>` item; need `question:<uuid>:<updated_at>`; ask from `needs` (120 chars); body = its last message quoted; the default score, 50, until the sweeper scores it. It closes when the session stops asking or another open step names it: done if the user messaged on it, else withdrawn unless pinned, snoozed or the user is on it. There is no stop hook; the listing is the source.
 - `limits.sync` (SPEC SESSION-8): sessions `blocked` on, or `stopped` after, a `limit_stop` from the last week (`LONGEST_WAIT`) that no message followed get one Cockpit message to continue once `usage_back` finds Claude's newest answer to a session on the same account after the stop went through (`sessions.last_answer`), every used-up window in `~/.claude/rate-limits.json` reset, or the reset time the stop names passed. A record's `captured_at` alone is no sign: the status line writes it again with the last numbers whenever it runs, also after the limit stopped the turn. Cockpit closing an idle session leaves it `stopped`, and it still waits (2026-10-24: five sessions waited past their reset that way); a `stopped` session the user archived, or an agent closed, after the stop does not (`ended_on_purpose`). An agent's close of a session that is already stopped records `session.closed` too (`Deliverer.close`, `_record_closed`), so that close counts; it is refused (409) while a step open on Cockpit goes to the session, as for a live one (`store.close_refusal`). Claude Code's own `<synthetic>` notes are no answer, and an answer from before the user moved a session to the account says nothing of it (`moved_at`). `limit_stop` and `last_answer` share `sessions.transcript_usage`, which keeps its answer while a transcript keeps its size and modification time, since every poll asks it of every stopped session; a failed read is not kept.
 
 ### Archive and step commands
@@ -548,7 +548,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | `item get KEY` | GET `/api/items?key=` |
 | `item put` (stdin) | PUT `/api/items` |
 | `step put` (stdin) | POST `/api/steps` |
-| `step done\|dismiss\|withdraw\|yield\|return ID [--note]` | POST `/api/steps/{id}/{action}`; `--note` only on done and dismiss |
+| `step done\|dismiss\|withdraw\|yield\|return ID [--note]` | POST `/api/steps/{id}/{action}`; `--note` on done, dismiss and return (an agent's return of a step the user handed it needs one, or a rewrite of the step, `_answer_on_step`) |
 | `step checked ID --note` | POST `/api/steps/{id}/checked` |
 | `goals` | GET `/api/goals`, printed most important first; a paused goal has no place |
 | `image get ID --out PATH` | GET `/api/item-images/{id}`, written to PATH |
@@ -579,7 +579,7 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 
 ## 11. The page
 
-Six routes serve static HTML from `src/cockpit/static/` with `Cache-Control: no-cache`: `/` (`index.html`, `app.js`, `views.js`), `/spec`, `/skills`, `/skills/<name>` (all `spec.html`, `spec.js`), `/briefing` (`briefing.*`), `/usage` (`usage.*`). All share the header with the tabs Cockpit, Board, Briefing, Usage, Spec, Skills, and load:
+Seven routes serve static HTML from `src/cockpit/static/` with `Cache-Control: no-cache`: `/` (`index.html`, `app.js`, `views.js`, with `<body data-layout="sidebar">`: `sidebar.js` moves the header's keys into a rail at the left, with the list of items, and shows the step or item picked there, styled by `sidebar.css`; SPEC VIEW-26), `/classic` (the same files with `data-layout="classic"`: the page from before the list, kept while the list grows to hold what only it has), `/spec`, `/skills`, `/skills/<name>` (all `spec.html`, `spec.js`), `/briefing` (`briefing.*`), `/usage` (`usage.*`). All share the header with the tabs Cockpit, Board, Briefing, Usage, Spec, Skills, and load:
 
 | File | Role |
 |---|---|

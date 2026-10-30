@@ -4,12 +4,12 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-keys-"));
+const work = workFolder("cockpit-keys-");
 const server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
   cwd: root, stdio: ["ignore", "pipe", "pipe"],
 });

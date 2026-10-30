@@ -284,10 +284,10 @@ def summary(state: dict[str, Any]) -> str:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]
     for wrong in state["wrong_models"]:
-        now_on = f"It is back on {state['main_model']}" if wrong["back"] else f"`/model {state['main_model']}` moves it back"
+        now_on = f"It is back on {wrong['intended']}" if wrong["back"] else f"`/model {wrong['intended']}` moves it back"
         lines.append(
             f"WARNING: session {wrong['session_id']} ({wrong['name'][:60]}) ran on {wrong['model']} instead of"
-            f" {state['main_model']}. It made {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'} there, the"
+            f" {wrong['intended']}. It made {wrong['calls']} call{'' if wrong['calls'] == 1 else 's'} there, the"
             f" last at {wrong['last']}. {now_on}."
         )
     failed = [message for message in state["messages"] if message["state"] == "failed" and not message["dismissed_at"]]
@@ -626,6 +626,8 @@ def _edit_outcome(result: dict[str, Any]) -> str:
         raise CockpitError(
             f"the spec is saved (version {result['version']}) but not committed and pushed: {result['commit_error']}"
         )
+    if not result["pushed"]:
+        return f"saved and committed; no deploy branch is set, so nothing was pushed; version {result['version']}"
     return f"saved, committed and pushed to the deploy branch; version {result['version']}"
 
 
@@ -1074,8 +1076,9 @@ def main(argv: list[str] | None = None) -> int:
         "move", parents=[agent],
         help=(
             f"move a Claude session to another Claude account, only when {user_name()} asked for that move. The"
-            " sweeper never moves one. Cockpit refuses while the session's turn runs. A session the usage limit"
-            " stopped continues on the new account"
+            " sweeper never moves one. A move asked while the session's turn runs waits, exits 0 and says so;"
+            " Cockpit moves the session once its turn is over. A session the usage limit stopped continues on the"
+            " new account"
         ),
     )
     move.add_argument("session_id", metavar="UUID")

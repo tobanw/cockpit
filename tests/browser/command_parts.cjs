@@ -14,8 +14,8 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { lines } = require("../../src/cockpit/static/shell.js");
@@ -86,7 +86,7 @@ const COMMAND = `cd ~/dev/keeper && git add -A src && ${COMMIT} && ${PUSH} 2>&1 
 // The session's own line names a spec row, a feedback number and a time; Claude's heading does not (PERM-3).
 const DESCRIPTION = "Commit the PERM-22 change (feedback 314, 2026-10-23 09:44 UTC)";
 const HEADING = "Commit and push the card colours";
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-command-parts-"));
+const work = workFolder("cockpit-command-parts-");
 const python = path.join(root, ".venv/bin/python");
 const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
   cwd: root, stdio: ["ignore", "pipe", "pipe"],

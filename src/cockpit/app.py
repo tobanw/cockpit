@@ -174,6 +174,8 @@ SessionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-
 Url = Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=2000)]
 Text = Annotated[str, StringConstraints(max_length=20000)]
 Line = Annotated[str, StringConstraints(max_length=300)]
+# A model, effort or account name as config.SESSION_OPTIONS and config.ACCOUNTS spell them.
+OptionName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
 
 
 class Body(BaseModel):
@@ -356,13 +358,17 @@ class StepAllow(StepPermission):
 
 
 class HandOff(Body):
-    nullable = frozenset({"session_id", "new_cwd"})
+    nullable = frozenset({"session_id", "new_cwd", "provider", "model", "effort", "account"})
 
     text: Text
     # Both left out: the step's own session.
     session_id: SessionId | None = None
     new_cwd: str | None = None
+    # A new session's options (SPEC SESSION-22), each null for the default; store.start_options checks them.
     provider: Literal["claude", "codex"] | None = None
+    model: OptionName | None = None
+    effort: OptionName | None = None
+    account: OptionName | None = None
 
 
 class FollowUp(Body):
@@ -480,7 +486,7 @@ class PageCommentsSend(Body):
 
 
 class ItemAdd(Body):
-    nullable = frozenset({"part"})
+    nullable = frozenset({"part", "provider", "model", "effort", "account"})
 
     # What the user wants done, in the user's words; the first line is the title.
     text: Annotated[str, StringConstraints(min_length=1, max_length=store.ADD_MAX_CHARS)]
@@ -488,6 +494,12 @@ class ItemAdd(Body):
     part: PickedPart | None
     # Whether the to-do starts in the Pinned list (SPEC CONTROL-13).
     pinned: bool
+    # What its session starts with (SPEC SESSION-22), each null or left out for the default; a page loaded before
+    # these options sends none.
+    provider: Literal["claude", "codex"] | None = None
+    model: OptionName | None = None
+    effort: OptionName | None = None
+    account: OptionName | None = None
 
 
 class ItemAddMore(Body):
@@ -557,13 +569,17 @@ class PermissionPropose(Body):
 
 
 class Target(Body):
-    nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd"})
+    nullable = frozenset({"item_id", "step_id", "session_id", "new_cwd", "provider", "model", "effort", "account"})
 
     item_id: int | None = None
     step_id: int | None = None
     session_id: SessionId | None = None
     new_cwd: str | None = None
+    # A new session's options (SPEC SESSION-22), each null for the default; store.start_options checks them.
     provider: Literal["claude", "codex"] | None = None
+    model: OptionName | None = None
+    effort: OptionName | None = None
+    account: OptionName | None = None
 
 
 class MessageIn(Body):
@@ -713,8 +729,14 @@ class TeamIn(Body):
 
 
 class EmergencyIn(Body):
+    # A Codex turn names no account (SPEC SESSION-22). An emergency page loaded before SESSION-22 sends no provider,
+    # model or effort: its turn runs Claude at the defaults, so a tab left open across a deploy keeps working.
+    nullable: ClassVar[frozenset[str]] = frozenset({"account"})
     text: Annotated[str, StringConstraints(min_length=1, max_length=100_000)]
-    account: str
+    account: str | None
+    provider: OptionName | None = None
+    model: OptionName | None = None
+    effort: OptionName | None = None
 
 
 class EmergencySeen(Body):
@@ -1086,12 +1108,19 @@ def create_app(
 
     @app.post("/api/emergency/send", dependencies=[Depends(user_only)])
     def emergency_send(body: EmergencyIn) -> Response:
+        picks = (body.provider, body.model, body.effort)
+        if picks == (None, None, None):
+            claude = config.SESSION_OPTIONS["claude"]
+            picks = ("claude", claude["models"][0][0], claude["effort"])
+        elif None in picks:
+            return _error(400, "provider, model and effort go together")
+        provider, model, effort = picks
         try:
-            emergency.send(body.text, body.account, settings.checkouts_dir)
+            emergency.send(body.text, provider, body.account, model, effort, settings.checkouts_dir)
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
-        except emergency.Busy as exc:
+        except (emergency.Busy, emergency.Changed) as exc:
             return _error(409, str(exc))
         except emergency.Unreachable as exc:
             return emergency_unreachable(exc)
@@ -1151,6 +1180,17 @@ def create_app(
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
+        # What a new session may start with (SPEC SESSION-22): each enabled provider's models and efforts, its
+        # defaults, and the Claude accounts to pick from.
+        result["session_options"] = {
+            provider: {
+                "models": [{"name": name, "label": label} for name, label in config.SESSION_OPTIONS[provider]["models"]],
+                "efforts": config.SESSION_OPTIONS[provider]["efforts"],
+                "effort": config.SESSION_OPTIONS[provider]["effort"],
+            }
+            for provider in settings.providers
+        }
+        result["session_accounts"] = [account.name for account in accounts.in_use(settings.claude_accounts, [])]
         result["codex_requests"] = deliverer.codex.requests() if deliverer.codex is not None else []
         # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
         # Codex approvals and questions show under Blocked from codex_requests.
@@ -1178,10 +1218,9 @@ def create_app(
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
         names = {session.session_id: session.name for session in sessions if session.name}
-        result["main_model"] = config.MAIN_MODEL
         result["wrong_models"] = [
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
-            for row in spend_index.wrong_models(now)
+            for row in spend_index.wrong_models(now, store.chosen_models(conn))
         ]
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         waiting = claude_sign_in.waiting()
@@ -1233,7 +1272,8 @@ def create_app(
     @app.post("/api/items/add", dependencies=[Depends(user_only)])
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
-        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None, body.pinned)
+        start = {"provider": body.provider, "model": body.model, "effort": body.effort, "account": body.account}
+        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None, body.pinned, start)
 
     # More words for a to-do the user added (SPEC CONTROL-18): they join its text and go to its session. A session
     # still starting gets them once it is known, as a follow-up does.
@@ -1366,16 +1406,19 @@ def create_app(
     @app.post("/api/steps/{step_id}/hand-off", dependencies=[Depends(user_only)])
     def hand_off(step_id: int, body: HandOff, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "handed off a step")
-        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider}
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
+                  "model": body.model, "effort": body.effort, "account": body.account}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
     # Send, keep step (SPEC CONTROL-22): the session starts on the user's message; the step stays with the user.
     @app.post("/api/steps/{step_id}/send-keep", dependencies=[Depends(user_only)])
     def send_keeping_step(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "wrote a message")
-        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider}
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
+                  "model": body.model, "effort": body.effort, "account": body.account}
         message = store.send_keeping_step(conn, step_id, body.text, target, settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
+        # Delivered at once, as Send now: a busy session stops its turn to start on it (SPEC CONTROL-22).
+        background.add_task(deliverer.restart, message["id"])
         return message
 
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
