@@ -107,11 +107,15 @@ async function main() {
     check("the arrow opens Send and keep working on it", await keep.isEnabled() && /Send and keep working on it/.test(await keep.innerText()), await keep.innerText());
     const title = (await keep.getAttribute("data-tip")) || (await keep.getAttribute("title"));
     check("its hover text says the step stays open", /step stays\s+open/.test(title || ""), title);
+    // The menu sits on the page, and the shortcut beside Send and keep working on it stays on one line.
     const fitsPage = () => card.evaluate((el) => {
       const list = el.querySelector(".send-ways .menu-list").getBoundingClientRect();
-      return list.left >= 0 && list.right <= window.innerWidth && list.top >= 0;
+      const when = el.querySelector("button.send-keep .when");
+      const box = when.getBoundingClientRect();
+      const oneLine = box.height < 2 * parseFloat(getComputedStyle(when).fontSize) && box.right <= list.right;
+      return list.left >= 0 && list.right <= window.innerWidth && list.top >= 0 && oneLine;
     });
-    check("the menu fits on the page", await fitsPage(), "it runs off the page");
+    check("the menu fits on the page, its shortcut on one line inside it", await fitsPage(), "it runs off the page or the shortcut wraps");
     if (shots) await page.screenshot({ path: path.join(shots, "button.png"), clip: await card.evaluate((el) => {
       const box = el.getBoundingClientRect();
       return { x: box.left, y: Math.max(0, box.bottom - 260), width: box.width, height: Math.min(260, box.bottom) };
@@ -149,7 +153,7 @@ async function main() {
       await reply.focus();
       await reply.fill("x");
       await openWays();
-      check(`at 390 px in ${scheme} the menu fits on the page`, await fitsPage(), "it runs off the page");
+      check(`at 390 px in ${scheme} the menu fits on the page, its shortcut on one line inside it`, await fitsPage(), "it runs off the page or the shortcut wraps");
       const fits = await card.evaluate((el) => {
         const box = el.getBoundingClientRect();
         const key = el.querySelector("summary.send-more").getBoundingClientRect();

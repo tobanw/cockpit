@@ -3346,15 +3346,16 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .send-split > .send-ways > summary.send-more .icon { width: 12px; height: 12px; }
 .send-split > .send-ways[open] > summary.send-more .icon { rotate: 180deg; }
 .send-split .menu-list {
-  top: auto; bottom: calc(100% + 6px); left: auto; right: 0; min-width: 260px; max-width: calc(100vw - 32px);
+  top: auto; bottom: calc(100% + 6px); left: auto; right: 0; width: max-content; min-width: 260px; max-width: calc(100vw - 32px);
 }
 .send-split .menu-list button[hidden], .send-split > .send-ways[hidden] { display: none; }
 .send-split > .button.send:has(+ .send-ways[hidden]) { border-radius: var(--radius-sm); }
-/* The action stays on one line; a long session name in the hint beside it wraps, so the menu fits a phone. */
-.send-split .menu-list button { white-space: normal; }
+/* The action stays on one line; the hint beside it moves under it when the two do not fit, and a long session
+   name in it wraps, so the menu fits a phone. */
+.send-split .menu-list button { white-space: normal; flex-wrap: wrap; row-gap: 2px; }
 .send-split .menu-label { white-space: nowrap; flex: none; }
 .send-split .menu-label .icon { width: 14px; height: 14px; }
-.send-split .menu-list .when { text-align: right; overflow-wrap: anywhere; }
+.send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
 /* A finger-sized arrow on a phone. */
 @media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
