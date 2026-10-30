@@ -93,6 +93,9 @@ STOP_SETTLE_SECONDS = 30
 # Claude's daemon can still count a stopped session as running a moment after the
 # listing shows no process, and a resume then starts a copy; the resume waits this long.
 STOP_GRACE_SECONDS = 5
+# When Cockpit stops, such as for a deploy's restart, it waits this long at most for the deliveries under way, so a
+# Run's result or an agent's message is not cut off mid-send (SPEC MSG-5). Below systemd's 90 s stop timeout.
+DRAIN_SECONDS = 75
 RESUME_POLL_SECONDS = 1.0
 # A new session can take a moment to appear in `claude agents`; Cockpit looks for
 # it this long, as long as it waits for a resumed process. A session not found by
@@ -191,7 +194,7 @@ def prefixed(author: str, text: str) -> str:
 
 
 def reply_line(message: dict[str, Any]) -> str:
-    """How to answer an agent's message (SPEC MSG-12): Claude Code's SendMessage only reaches sessions on its own
+    """How to answer an agent's message (SPEC MSG-5): Claude Code's SendMessage only reaches sessions on its own
     account, and the sender's --as name is no session name, so the receiver gets the command that reaches it."""
     about = f" --item {message['item_id']}" if message["item_id"] is not None else ""
     return (f"To reply, run `cockpit send --session {message['from_session']}{about} --as <your name>` with your reply"
@@ -443,6 +446,8 @@ class Deliverer:
     def __post_init__(self) -> None:
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        self._sending = 0
+        self._sends_done = threading.Condition()
 
     def _lock(self, key: str) -> threading.Lock:
         with self._locks_guard:
@@ -463,6 +468,35 @@ class Deliverer:
     def send(self, message_id: int) -> None:
         """Deliver one queued message and record the outcome; safe to run in a thread."""
         self._send(message_id, restart=False)
+
+    def start(self, name: str, target: Callable[..., None], *args: Any) -> None:
+        """Run `target(*args)` on a thread of its own that `drain` waits for: a send, or work that ends in one, such
+        as a Run, whose thread delivers its start message, waits for the command and then delivers its result. The
+        thread counts from before it starts, so no send slips past a drain between two counted parts."""
+        with self._sends_done:
+            self._sending += 1
+
+        def counted() -> None:
+            try:
+                target(*args)
+            finally:
+                self._sent()
+
+        try:
+            threading.Thread(target=counted, name=name, daemon=True).start()
+        except BaseException:
+            self._sent()
+            raise
+
+    def drain(self, seconds: float) -> int:
+        """Wait until no delivery is under way, `seconds` at most; returns how many still were. Cockpit calls it when
+        it stops, so a restart does not cut a message off mid-send (SPEC MSG-5): `cockpit deploy` restarts Cockpit
+        3 s after it ends, while the Run that started it is still delivering its start message or its result."""
+        deadline = time.monotonic() + seconds
+        with self._sends_done:
+            while self._sending and (left := deadline - time.monotonic()) > 0:
+                self._sends_done.wait(left)
+            return self._sending
 
     def restart(self, message_id: int) -> None:
         """Stop the live session the message goes to, then deliver the message, which resumes it. For a
@@ -683,6 +717,19 @@ class Deliverer:
             conn.close()
 
     def _send(self, message_id: int, restart: bool) -> None:
+        with self._sends_done:
+            self._sending += 1
+        try:
+            self._send_counted(message_id, restart)
+        finally:
+            self._sent()
+
+    def _sent(self) -> None:
+        with self._sends_done:
+            self._sending -= 1
+            self._sends_done.notify_all()
+
+    def _send_counted(self, message_id: int, restart: bool) -> None:
         conn = db.connect(self.db_path)
         try:
             message = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone())

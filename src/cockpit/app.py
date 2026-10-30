@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import hmac
 import html
@@ -12,7 +14,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -882,7 +884,16 @@ def create_app(
     finally:
         setup.close()
 
-    app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None)
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        # Stopping, such as for a deploy's restart: the deliveries under way finish first (SPEC MSG-5). Here, since
+        # uvicorn raises the stop signal again once it has stopped, so nothing after `uvicorn.run` runs.
+        cut = await asyncio.to_thread(deliverer.drain, delivery.DRAIN_SECONDS)
+        if cut:
+            log.error("%d delivery(ies) still ran after %d s; the restart cuts them off", cut, delivery.DRAIN_SECONDS)
+
+    app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db_path = settings.db_path
     key = settings.cookie_key
     # The page compares this with the version it loaded with and offers Reload when they differ.
@@ -1478,12 +1489,10 @@ def create_app(
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
         run, message = commands.start(conn, step_id, body.command, body.cwd, body.session_id, settings.checkouts_dir)
-        threading.Thread(
-            target=commands.execute,
-            args=(settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send),
-            name=f"command-run-{run['id']}",
-            daemon=True,
-        ).start()
+        deliverer.start(
+            f"command-run-{run['id']}",
+            commands.execute, settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send,
+        )
         return {"run": run, "message": message}
 
     @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(user_only)])

@@ -1476,14 +1476,12 @@
   }
 
   // What a poll changed. After a poll's redraw, each step, item and session whose words or
-  // state dots differ from before it, or that is new, and each header count whose number
-  // changed, gets the class `changed`: a grey wash that fades (motion.css). Next up is left
-  // out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
+  // state dots differ from before it, or that is new, gets the class `changed`: a grey wash that
+  // fades (motion.css). Next up is left out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
   // says what an agent changed. Times ("just now", "3 min ago", "08:15"), a running timer's
   // clock ("1:02:09"), the rank and the fields leave the comparison, so a clock ticking, a rank
   // drifting or the user's own typing tints nothing. It moves nothing, so it also runs with reduced
   // motion.
-  const COUNTS = "#counts > .count";
   const UNCOMPARED = "input, textarea, select, .prompt-field, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
   const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
@@ -1503,7 +1501,7 @@
     return parts.join("").replace(TIMES, "#").replace(/\s+/g, " ").trim();
   }
 
-  // Each keyed element's and header count's words, by key; a key drawn twice is left out.
+  // Each keyed element's words, by key; a key drawn twice is left out.
   function contents() {
     const seen = new Map();
     const twice = new Set();
@@ -1514,14 +1512,6 @@
     for (const el of document.querySelectorAll(KEYED)) {
       if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost, #next")) continue;
       add(keyOf(el), el, wordsOf(el));
-    }
-    // A count by its kind (you, allow, fail, minor) and its mark; its number alone counts.
-    for (const el of document.querySelectorAll(COUNTS)) {
-      const mark = el.firstElementChild;
-      const key = `count ${el.classList[1] || ""} ${mark ? mark.getAttribute("class") || mark.tagName : ""}`;
-      const number = el.querySelector("b");
-      if (seen.has(key)) twice.add(key);
-      else seen.set(key, { el, words: (number || el).textContent.trim() });
     }
     for (const key of twice) seen.delete(key);
     return seen;

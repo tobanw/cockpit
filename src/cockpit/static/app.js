@@ -4937,9 +4937,9 @@ function showMessages() {
 }
 
 // The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and
-// who works. It keeps one red alert, only while something failed: a call auto mode blocked or a message
-// that did not arrive, one number for both. A click opens the failed messages when there are any, else
-// Blocked; the tooltip names both counts.
+// who works. A failed message or a blocked call goes to the sweeper first, and what needs the user comes
+// as a step (MSG-5, feedback 367), so the header has no alert either. What it marks: a step waiting for the
+// user, an unread briefing and feedback no sweep has picked up.
 function renderCounts(state) {
   const counts = state.counts;
   // The brand key lights amber while a step waits for the user (style.css); the spec and skills pages set it too.
@@ -4960,43 +4960,27 @@ function renderCounts(state) {
   document.getElementById("feedback-mode").title = feedback > 0
     ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
     : "Feedback on a part of the page";
-  const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
-  const denied = counts.blocked - asked;
-  const failed = counts.failed_messages;
-  const chips = [];
-  if (denied + failed) {
-    chips.push(h("span", {
-      class: "count fail",
-      title: [
-        denied && plural(denied, "blocked call", "blocked calls"),
-        failed && plural(failed, "failed message", "failed messages"),
-      ].filter(Boolean).join(" · "),
-      onclick: failed ? openFailures : () => scrollToId("blocked"),
-    }, icon("alert"), h("b", { text: denied + failed })));
-  }
-  fill("counts", chips);
 }
 
-// Above 1000 px the counts share one line with the tabs, the timer and the usage. When they do not fit
-// there, the header makes room in steps until they do (style.css, "tight-"): the usage wells shorten,
-// then four tabs move into the brand menu. At 1000 px and below the brand, the tabs and the keys share the
-// first line; when the keys would wrap to a line of their own (a zoomed-in screen, UI-5), the four tabs move
-// into the brand menu instead.
-// Each fit starts from the full header, so a wider window or fewer counts give the room back.
+// Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
+// header makes room in steps until they do (style.css, "tight-"): the usage wells shorten, then four tabs
+// move into the brand menu. At 1000 px and below the brand, the tabs and the keys share the first line; when
+// the keys would wrap to a line of their own (a zoomed-in screen, UI-5), the four tabs move into the brand
+// menu instead.
+// Each fit starts from the full header, so a wider window gives the room back.
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
 const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
 function fitHeader() {
   // The page with the rail has no top bar (sidebar.js).
   if (SIDEBAR) return;
   const inner = document.querySelector(".top-inner");
-  const counts = document.getElementById("counts");
   inner.classList.remove(...TIGHT_STEPS);
   if (!WIDE_HEADER.matches) {
     if (inner.querySelector(".top-right").offsetTop > inner.querySelector(".brand-menu").offsetTop) inner.classList.add("tight-tabs");
     return;
   }
   for (const step of TIGHT_STEPS) {
-    if (counts.scrollWidth <= counts.clientWidth) return;
+    if (inner.scrollWidth <= inner.clientWidth) return;
     inner.classList.add(step);
   }
 }
@@ -8633,15 +8617,14 @@ function sendNow(message) {
 }
 
 // A failed message set aside (MSG-5): its work was done another way or is no longer needed.
-// It turns quiet at once and leaves the failure count; Undo restores it first, because the
-// server refuses a retry of a dismissed message.
+// It turns quiet at once; Undo restores it first, because the server refuses a retry of a dismissed
+// message.
 function dismissMessage(message) {
   const dismissing = run(`message:dismiss:${message.id}`, async () => {
     try {
       await optimistic((shown) => ({
         ...shown,
         messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: new Date().toISOString(), dismissed_by: "user" } : other),
-        counts: { ...shown.counts, failed_messages: Math.max(0, shown.counts.failed_messages - 1) },
       }), () => api("POST", `/api/messages/${message.id}/dismiss`, { reason: null }), null);
     } catch (error) {
       throw refused("Not dismissed", error);
@@ -8656,7 +8639,6 @@ function restoreMessage(message) {
       await optimistic((shown) => ({
         ...shown,
         messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: null, dismissed_by: null, dismiss_reason: null } : other),
-        counts: { ...shown.counts, failed_messages: shown.counts.failed_messages + 1 },
       }), () => api("POST", `/api/messages/${message.id}/restore`), null);
     } catch (error) {
       throw refused("Not restored", error);
@@ -9541,12 +9523,11 @@ markScrolled();
 // The header's height as --top-h: it wraps to two lines on a narrow screen and grows with the Add box, and
 // a section scrolled into view, the pick bar and toasts placed under the header use it (UI-20).
 new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${header.offsetHeight}px`)).observe(header);
-// The counts fit again when the window or a font changes the room beside them; in the next
-// frame, as a fit resizes the counts it observes.
+// The header fits again when the window or a font changes its room; in the next frame, as a fit resizes
+// what it observes.
 let fitFrame = 0;
 const headerRoom = new ResizeObserver(() => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitHeader); });
 headerRoom.observe(document.querySelector(".top-inner"));
-headerRoom.observe(document.getElementById("counts"));
 // On a phone the gauges stretch to fill the header's second line, so their fill is placed again
 // whenever the timer beside them comes or goes or the screen turns.
 

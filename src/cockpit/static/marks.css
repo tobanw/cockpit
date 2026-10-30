@@ -403,8 +403,8 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
   .top-inner .key-tray :is(.button, summary.button) { height: 32px; min-width: 0; }
   .top-inner .key-tray .button.update { width: 28px; }
   .top-inner .key-tray .sweep-summary { width: 24px; }
-  /* The second line is as wide as the first, from the jet's left edge to Add's right edge: the alert,
-     the timer and the usage (look.css sets them 8 px apart). */
+  /* The second line is as wide as the first, from the jet's left edge to Add's right edge: the timer
+     and the usage (look.css sets them 8 px apart); on Spec, its filters first. */
   .top-inner { column-gap: 0; }
   .brand-menu { margin-right: 8px; }
   .top-inner > :is(.counts, #timer, #usage) { margin: 0 0 8px; padding: 0; }

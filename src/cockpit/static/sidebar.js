@@ -49,7 +49,7 @@ function buildRail() {
     byId("goals"), byId("pinned"), byId("sidebar"),
     div("rail-foot", byId("resume-sweeps"),
       div("rail-line", byId("usage"),
-        div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
+        div("rail-keys", byId("live"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
   // Warnings head the card's column, so the rail keeps the top of the page.
