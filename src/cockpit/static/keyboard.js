@@ -195,6 +195,7 @@
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
         id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
+        railMark: bridge.itemMark?.(item),
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
@@ -386,7 +387,9 @@
         class: `command-${kind}${under ? " under" : ""}`, "aria-label": `${command.subtitle}: ${command.title}`,
       });
       const label = el("span", { class: "command-label" });
+      // Pages without the list (Spec, Skills) draw work with a plain grey mark.
       const mark = kind === "session" ? el("span", { class: `dot ${command.state}` })
+        : kind === "work" && command.railMark ? el("span", { class: `sidebar-mark ${command.railMark}` })
         : kind === "other" && command.mark ? Icons.icon(command.mark) : el("span", { class: "command-mark" });
       mark.setAttribute("aria-hidden", "true");
       label.append(mark, el("span", { class: "command-title" }, command.title));

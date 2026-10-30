@@ -136,6 +136,21 @@ let page;
     "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
     "command-work Beta model evaluation", "command-session under session 2222",
   ]);
+  // Found work carries the mark the list at the left gives it, so a task looks the same in both (feedback 362).
+  await page.goto(origin + "/");
+  await page.locator("#sidebar .side-item").first().waitFor();
+  const markBy = (rows, [title, mark]) => Object.fromEntries(rows.map((row) => [row.querySelector(title).textContent, row.querySelector(mark).className]));
+  const listMarks = await page.locator("#sidebar .side-item").evaluateAll(markBy, [".sidebar-title", ".sidebar-mark"]);
+  await press(`${mod}+k`);
+  await search.fill("skill");
+  await palette.getByRole("option").first().waitFor();
+  const menuMarks = await palette.locator(".command-work").evaluateAll(markBy, [".command-title", ".command-label > :first-child"]);
+  await press("Escape");
+  for (const title of ["Alpha release review", "Beta model evaluation"]) {
+    assert.ok(listMarks[title], `${title} is in the list`);
+    assert.equal(menuMarks[title], listMarks[title], title);
+  }
+  await page.goto(origin + "/classic");
   many = true;
   await page.reload();
   await page.locator("#next [data-step]").waitFor();

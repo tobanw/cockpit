@@ -9902,6 +9902,8 @@ window.CockpitKeys?.connect({
   openItem: openKeyboardItem,
   openSession: openKeyboardSession,
   find: (text, closed, target) => setFind(text, closed, target, true),
+  // The menu draws found work with the list's mark.
+  itemMark: (item) => railMark(item, ui.state),
   // What the filter would show for the words, for the menu's "Show matches on the page".
   findCount: (text) => {
     const words = wordsOf(text);
