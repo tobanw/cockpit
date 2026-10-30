@@ -66,7 +66,7 @@ def test_the_briefing_is_asked_for_once_a_day_from_seven_in_the_user_s_timezone(
         "the whole briefing stays under 500 words",
         "- `## Executive summary` comes first: at most five bullets",
         "post, comment or change nothing",
-        "cockpit briefing put --as briefing",
+        "cockpit briefing put --day 2026-10-08 --as briefing",
     ):
         assert words in message["text"]
     assert launch(world, SEVEN.replace(hour=5)) is None  # asked today already
@@ -106,7 +106,7 @@ def test_a_request_whose_delivery_is_uncertain_is_asked_again_only_without_a_bri
     finally:
         conn.close()
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    put = agent.post("/api/briefings", json={"body": "## Executive summary\n\nQuiet day."}, headers=world.agent("briefing"))
+    put = agent.post("/api/briefings", json={"day": "2026-10-08", "body": "## Executive summary\n\nQuiet day."}, headers=world.agent("briefing"))
     assert put.status_code == 200, put.text
     assert launch(world, SEVEN.replace(hour=3)) is None
     assert world.client.get("/api/briefings").json()["launch"]["retry_at"] is None
@@ -130,7 +130,7 @@ def test_team_words_that_read_like_a_sender_header_are_marked(world: World) -> N
 @pytest.mark.usefixtures("team")
 def test_the_briefing_is_stored_shown_and_marked_read(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    put = lambda body: agent.post("/api/briefings", json={"body": body}, headers=world.agent("briefing"))
+    put = lambda body: agent.post("/api/briefings", json={"day": "2026-10-08", "body": body}, headers=world.agent("briefing"))
     refused = put("# Today")
     assert refused.status_code == 400 and "has not asked for a briefing yet" in refused.json()["detail"]
     assert world.client.get("/api/state").json()["briefing"] is None
@@ -162,8 +162,24 @@ def test_the_cli_stores_the_briefing_from_stdin_and_prints_the_newest(world: Wor
     launch(world, SEVEN)
     route_cli_to(world, monkeypatch)
     monkeypatch.setattr("sys.stdin", io.StringIO("## For you\n\nCody moved the ticket.\n"))
-    assert cli.main(["briefing", "put", "--as", "briefing"]) == 0
+    assert cli.main(["briefing", "put", "--day", "2026-10-08", "--as", "briefing"]) == 0
     assert "stored the briefing for 2026-10-08" in capsys.readouterr().out
     assert cli.main(["briefing", "get"]) == 0
     printed = capsys.readouterr().out
     assert "Briefing for 2026-10-08" in printed and "Cody moved the ticket." in printed
+
+
+@pytest.mark.usefixtures("team")
+def test_a_briefing_finished_after_the_next_request_does_not_replace_that_days(world: World) -> None:
+    # CODEX-166: the put stored against the newest request's day, so yesterday's late briefing replaced today's.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = lambda day, body: agent.post("/api/briefings", json={"day": day, "body": body}, headers=world.agent("briefing"))
+    launch(world, SEVEN)
+    launch(world, SEVEN.replace(day=9))
+    assert put("2026-10-09", "## Executive summary\n\nToday.").status_code == 200
+    late = put("2026-10-08", "## Executive summary\n\nYesterday.")
+    assert late.status_code == 409
+    assert late.json()["detail"] == "Cockpit now asks for the briefing for 2026-10-09, so the one for 2026-10-08 is not stored"
+    listing = world.client.get("/api/briefings").json()["briefings"]
+    assert [each["day"] for each in listing] == ["2026-10-09"]
+    assert world.client.get(f"/api/briefings/{listing[0]['id']}").json()["body"] == "## Executive summary\n\nToday."

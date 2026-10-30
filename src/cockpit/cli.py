@@ -1087,10 +1087,11 @@ def main(argv: list[str] | None = None) -> int:
 
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
-    briefing_commands.add_parser(
+    briefing_put = briefing_commands.add_parser(
         "put", parents=[agent],
         help="store the briefing Cockpit asked for today, Markdown on stdin; a second put that day replaces it",
     )
+    briefing_put.add_argument("--day", required=True, help="the day Cockpit's request names, YYYY-MM-DD")
     briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
 
     progress = commands.add_parser(
@@ -1321,7 +1322,7 @@ def run(args: argparse.Namespace) -> Any:
 
 def briefing_command(args: argparse.Namespace) -> str:
     if args.action == "put":
-        stored = call("POST", "/api/briefings", {"body": sys.stdin.read()}, args.agent)
+        stored = call("POST", "/api/briefings", {"day": args.day, "body": sys.stdin.read()}, args.agent)
         return (
             f"stored the briefing for {stored['day']} ({len(stored['body'])} characters);"
             f" {user_name()} reads it on Cockpit's Briefing tab"

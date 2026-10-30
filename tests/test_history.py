@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, history, store
+from cockpit import config, db, history, store
 from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import put_item, put_step
 
@@ -322,6 +323,22 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
     # Once its last step closes, no card shows the item, so it gets no story.
     conn.execute("UPDATE steps SET status = 'done' WHERE id = ?", (step["id"],))
     assert history.item_history(conn, item["id"], NOW, set())["story"] is None
+
+
+def test_an_install_without_claude_asks_for_no_story_or_summary(world: World, monkeypatch) -> None:
+    # CODEX-167: on a Codex-only install nothing writes them, so the card waited on "Writing the history…" for ever.
+    setup = config.setup()
+    monkeypatch.setattr(config, "setup", lambda: dataclasses.replace(setup, providers=("codex",)))
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    message(conn, item["id"], step["id"], "Why is this needed? " * 40, "2026-10-14T09:00:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
+    found = history.item_history(conn, item["id"], NOW, set())
+    assert found["story"] is None
+    assert [entry["you"]["summary"] for entry in found["entries"]] == [None, None]
+    assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
 
 
 def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:

@@ -609,6 +609,8 @@ class InProgressIn(Body):
 
 
 class BriefingIn(Body):
+    # The day Cockpit's request named (YYYY-MM-DD); briefing.put refuses an earlier one.
+    day: str
     # Markdown; briefing.put names the limit when it is too long.
     body: str
 
@@ -1592,7 +1594,7 @@ def create_app(
 
     @app.post("/api/briefings")
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
-        return briefing.put(conn, request.state.actor, body.body)
+        return briefing.put(conn, request.state.actor, body.day, body.body)
 
     # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
     @app.put("/api/team")
