@@ -14,10 +14,33 @@ const Pick = (() => {
       && Math.abs(r.right - s.right) <= 3 && Math.abs(r.bottom - s.bottom) <= 3;
   }
 
+  // Whether the user sees an element as a part of its own (feedback 364): one the page names in `pickable`, or a
+  // block that holds words of its own or draws its own box (a border, a fill, a shadow). A word set inside a
+  // line, such as bold or code, belongs to its line, and what a button or link holds belongs to it unless the page
+  // names it: a session's state dot or a chip in a row stays a part of its own, as before.
+  function isPart(el, pickable) {
+    if (el.matches(pickable)) return true;
+    if (el instanceof SVGElement || el.parentElement?.closest("button, a, summary")) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "inline" || style.display === "contents") return false;
+    const ownWords = [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim());
+    const border = ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(style[`border${side}Width`]) > 0);
+    const fill = style.backgroundColor !== "rgba(0, 0, 0, 0)" || style.backgroundImage !== "none";
+    return ownWords || border || fill || style.boxShadow !== "none";
+  }
+
+  // The nearest part around `el`, short of the page itself.
+  function outer(el, pickable) {
+    for (let part = el.parentElement; part && part !== document.body; part = part.parentElement) {
+      if (isPart(part, pickable)) return part;
+    }
+    return null;
+  }
+
   // The part around `el` with a box of its own; the whole page past the last one.
   function around(el, pickable) {
     let part = el;
-    do part = (part.parentElement && part.parentElement.closest(pickable)) || document.body;
+    do part = outer(part, pickable) || document.body;
     while (part !== document.body && sameBox(part, el));
     return part;
   }
@@ -33,10 +56,11 @@ const Pick = (() => {
     return stack.length > 0 ? of(stack[0], pickable) : null;
   }
 
-  // The part an element is in: the nearest pickable one around it, else the element itself, or the HTML
+  // The part an element is in: the element itself or the nearest part around it, else the element, or the HTML
   // element an icon's drawing sits in. Null for the page itself.
   function of(el, pickable) {
-    const part = el.closest(pickable) || (el instanceof SVGElement ? (el.ownerSVGElement || el).parentElement : el);
+    const part = (isPart(el, pickable) ? el : outer(el, pickable))
+      || (el instanceof SVGElement ? (el.ownerSVGElement || el).parentElement : el);
     return part && part !== document.body && part !== document.documentElement ? part : null;
   }
 
@@ -77,9 +101,17 @@ const Pick = (() => {
   // The nearest sibling on one side that is or holds a part with a box to see.
   function neighbour(el, side, pickable) {
     for (let next = el[side]; next; next = next[side]) {
-      const part = next.matches(pickable) ? next : next.querySelector(pickable);
+      const part = firstPart(next, pickable);
       if (part && part.getClientRects().length) return part;
     }
+    return null;
+  }
+
+  // The element itself when it is a part, else the first part inside it, in the page's order.
+  function firstPart(el, pickable) {
+    if (isPart(el, pickable)) return el;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (isPart(node, pickable)) return node;
     return null;
   }
 

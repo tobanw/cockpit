@@ -339,7 +339,24 @@
       entry.score = best >= 0 ? Math.min(full, best - 0.5) : full;
     }
     const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
-    results = found.slice(0, 60).map((entry) => entry.command);
+    // A session lists right under the found work it is on, the best-ranked one when it is on several, as the rail
+    // lists an item's sessions (feedback 362); the group takes the place of its best-ranked member.
+    const ranked = found.map((entry) => entry.command);
+    const workAt = new Map(ranked.map((command, at) => [command.id, at]).filter(([, at]) => ranked[at].subtitle === "Work"));
+    const parent = new Map();
+    for (const command of ranked) {
+      const ats = (command.items || []).filter((id) => workAt.has(id)).map((id) => workAt.get(id));
+      if (command.subtitle === "Session" && ats.length) parent.set(command, ranked[Math.min(...ats)]);
+    }
+    const grouped = new Set();
+    for (const command of ranked) {
+      const work = parent.get(command) || (command.subtitle === "Work" ? command : null);
+      if (!work) { grouped.add(command); continue; }
+      grouped.add(work);
+      for (const session of ranked) if (parent.get(session) === work) grouped.add(session);
+    }
+    const listed = [...grouped];
+    results = listed.slice(0, 60);
     const term = query.trim().toLowerCase();
     // Showing the matches on the page is there when the words find work or sessions, here or in the page's filter,
     // which counts them. It comes first, after a page or action the words name, or the one task or session they find.
@@ -348,21 +365,22 @@
     if (term && (work || (counts && counts.tasks + counts.sessions > 0))) {
       const top = results[0]?.subtitle;
       const named = ["Go to", "Action"].includes(top) && results[0].title.toLowerCase().startsWith(term);
-      const onlyOne = ["Work", "Session"].includes(top) && results.filter((command) => command.subtitle === top).length === 1;
+      // Counted before the first 60 are cut, so a task with many sessions does not hide the other tasks found.
+      const onlyOne = ["Work", "Session"].includes(top) && listed.filter((command) => command.subtitle === top).length === 1;
       // After the one task found, below its sessions, which stay right under it.
       let at = named || onlyOne ? 1 : 0;
-      while (onlyOne && results[at]?.items?.includes(results[0].id)) at += 1;
+      while (onlyOne && parent.get(results[at]) === results[0]) at += 1;
       results.splice(at, 0, findCommand(query, counts));
     }
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
       // One line per result (feedback 362): a mark that says what it is, as the rail draws it, then its title.
-      // Work leads with the rail's round mark and a session with its state's dot; a session right below work it
-      // is on sits indented under it, as the rail lists an item's sessions. Places and actions lead with their
-      // icon and end with their keys; the other kinds end with a short word only where the mark leaves it open.
+      // Work leads with the rail's round mark and a session with its state's dot, indented under the work it is
+      // on. Places and actions lead with their icon and end with their keys; the other kinds end with a short word
+      // only where the mark leaves it open.
       const kind = command.subtitle === "Work" ? "work" : command.subtitle === "Session" ? "session" : ["Closed", "Done"].includes(command.subtitle) ? "closed" : "other";
-      const under = kind === "session" && at > 0 && command.items.includes(results[at - 1].id);
+      const under = parent.has(command);
       const option = el("li", {
         role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index),
         class: `command-${kind}${under ? " under" : ""}`, "aria-label": `${command.subtitle}: ${command.title}`,

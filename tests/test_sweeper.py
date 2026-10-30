@@ -558,7 +558,7 @@ def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_
     world.client.get("/api/state")
     assert wake(world, lambda session_id: True) is None
     assert check(world, lambda session_id: True) is None
-    # Input alone leaves them stopped; the banner offers Restart.
+    # Input alone leaves them stopped; the page offers Restart sweeps.
     assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"]["away_since"] == away
 
     # The user writes on Cockpit: sweeps run again, and the restart is a change that wakes the sweeper.

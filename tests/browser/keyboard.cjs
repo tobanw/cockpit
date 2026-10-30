@@ -110,6 +110,43 @@ let page;
   assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
+  // Two found items, one with two sessions: every session lists indented under the best-ranked found item it is
+  // on (feedback 362), not after both items, and showing the matches on the page comes right after the Skills page
+  // the word names, as two tasks were found. The state gains a session on Beta, one more on Alpha, and words on Beta; with `many`, 60 more on Alpha,
+  // which push Beta past the 60 results listed while the matches on the page keep their place.
+  let many = false;
+  await page.route("**/api/state**", async (route) => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const first = state.sessions.find((session) => session.session_id.startsWith("11111111"));
+    const copy = (digits) => ({ ...first, session_id: `${digits}${first.session_id.slice(digits.length)}`, name: `session ${digits}` });
+    const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
+    state.sessions.push(copy("2222"), copy("3333"), ...extra);
+    for (const item of state.items) {
+      if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
+      if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
+    }
+    await route.fulfill({ response, json: state });
+  });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const grouped = await options("skill");
+  assert.deepEqual(grouped.slice(0, 2).map((text) => text.split(" ").slice(0, 3).join(" ")), ["command-other Skills G", "command-other Show matches"]);
+  assert.deepEqual(grouped.filter((text) => /^command-(work|session)/.test(text)), [
+    "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
+    "command-work Beta model evaluation", "command-session under session 2222",
+  ]);
+  many = true;
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const crowded = await options("skill");
+  assert.match(crowded[1], /^command-other Show matches on the page/, crowded.slice(0, 3).join(" | "));
+  assert.ok(!crowded.some((text) => /Beta model evaluation/.test(text)), "Beta is past the first 60");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  console.log("PASS Each found session lists under the found item it is on");
+
   await press("g");
   await page.locator(".go-hint").waitFor();
   await press("h");
@@ -134,7 +171,12 @@ let page;
       "Content-Type": "application/json" }, body: JSON.stringify({ summary: "Updated while navigating" }),
   });
   assert.equal(changed.ok, true);
-  await page.waitForFunction((node) => !node.isConnected, original);
+  // Polled through the handle: a page-side wait on it compiles its check in the page, which the page's content
+  // policy refuses once the first check comes back false.
+  for (let at = 0; await original.evaluate((node) => node.isConnected); at++) {
+    if (at > 80) throw new Error("The current row was not redrawn after the item changed");
+    await delay(100);
+  }
   await page.locator(".keyboard-current").waitFor();
   assert.equal(await page.locator(".keyboard-current").getAttribute("data-step"), selected);
   await press("Enter");

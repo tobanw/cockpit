@@ -17,7 +17,8 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped on 2026-10-30), as the status line script counts it.
+used up (SPEC UI-21, dropped on 2026-10-30). The status line script keeps UI-21's rule until the user
+changes it there too.
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
 the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it

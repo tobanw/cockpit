@@ -35,7 +35,8 @@
 #cockpit-command-results .command-session.under { margin-left: 18px; }
 .command-label > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
 .command-label > .chip.cockpit > .chip-words { display: none; }
-.command-kind { flex-shrink: 0; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+/* The kind gives way first on a narrow screen, so the title stays readable; the option's label holds both. */
+.command-kind { flex: 0 4 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; white-space: nowrap; }
 .command-keys { display: flex; gap: 4px; flex-shrink: 0; }
 .command-dialog kbd, .command-trigger kbd, .go-hint kbd { font-family: var(--mono, monospace); font-size: 11px; line-height: 1.6; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); white-space: nowrap; }
 .command-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 11px; }

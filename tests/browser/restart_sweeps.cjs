@@ -46,7 +46,7 @@ async function main() {
     await context.route("**/api/state**", async (route) => {
       const response = await route.fetch();
       const state = await response.json();
-      if (paused) state.sweeps_paused = { at: "2026-10-30T03:10:00Z", away_since: "2026-10-30T01:10:00Z" };
+      state.sweeps_paused = paused ? { at: "2026-10-30T03:10:00Z", away_since: "2026-10-30T01:10:00Z" } : null;
       state.warnings = ["A warning the server sends"];
       await route.fulfill({ response, json: state });
     });
@@ -94,20 +94,37 @@ async function main() {
     await button.click();
     check("a click on Restart sweeps picks it", await waitFor(chosen, (value) => value === "resume-sweeps"), await chosen());
     await page.keyboard.press("Escape");
+    // A line of words in a boxed wrapper in a section, as a chart's title sits on Usage: the line itself, then
+    // a click on the same spot steps out to the box around it, then to the section.
     await page.evaluate(() => {
-      const loose = document.createElement("div");
-      loose.className = "loose-words";
-      loose.textContent = "Words in no pickable part";
-      Object.assign(loose.style, { position: "fixed", left: "600px", top: "400px", padding: "12px", background: "white", zIndex: 5 });
-      document.body.append(loose);
+      const section = document.createElement("section");
+      section.className = "loose-section";
+      Object.assign(section.style, { position: "fixed", left: "560px", top: "360px", padding: "24px", zIndex: 5 });
+      const box = document.createElement("div");
+      box.className = "loose-box";
+      // Through the style object: the page's content policy drops style attributes.
+      Object.assign(box.style, { padding: "12px", background: "white" });
+      const line = document.createElement("div");
+      line.className = "loose-words";
+      line.textContent = "Words in no pickable part";
+      box.append(line);
+      section.append(box);
+      document.body.append(section);
     });
     await page.locator("#feedback-mode").click();
     await page.waitForFunction(() => document.body.classList.contains("picking"));
-    await page.mouse.click(620, 412);
-    check("a click on an element no pickable part holds picks that element", await waitFor(chosen, (value) => value === "loose-words"), await chosen());
+    const spot = await page.locator(".loose-words").boundingBox();
+    const steps = [];
+    for (let at = 0; at < 3; at++) {
+      await page.mouse.click(spot.x + 8, spot.y + spot.height / 2);
+      await waitFor(chosen, (value) => value && value !== steps[steps.length - 1]);
+      steps.push(await chosen());
+    }
+    check("a click on words no pickable part names picks their own line, then the box around it, then the section",
+      steps.join(" > ") === "loose-words > loose-box > loose-section", steps.join(" > "));
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
-    await page.evaluate(() => document.querySelector(".loose-words").remove());
+    await page.evaluate(() => document.querySelector(".loose-section").remove());
 
     await page.waitForFunction(() => !document.body.classList.contains("picking"));
     await button.click();
