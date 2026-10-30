@@ -74,7 +74,8 @@ const MEASURES = {
 // The measure the user picked last, shared with the Sessions list on the Cockpit page (app.js).
 const MEASURE_KEY = "cockpit:usage-measure";
 const ui = {
-  // `shownPeriod` is the period `data` covers, while another period's data loads.
+  // `period` is the one the buttons chose; `shownPeriod` the one `data` covers, whose words label it until the
+  // chosen period's data is in.
   period: periodFromUrl(), shownPeriod: null, measure: measureChosen(), data: null, loads: 0,
   // Whether the load line runs for a period switch; the latest load ends it.
   lineOn: false,
@@ -371,7 +372,7 @@ function periodNote(data, use) {
   const accounts = data.limits.accounts.length;
   if (ui.measure !== "week" || !accounts) return null;
   const estimate = MEASURES.week.of(use.usd, data);
-  if (ui.period === "week") {
+  if (ui.shownPeriod === "week") {
     const meters = data.limits.accounts.map((account) => account.windows.find((window) => window.key === "seven_day").used);
     if (meters.some((used) => used === null)) return null;
     const sum = meters.reduce((total, used) => total + used, 0);
@@ -394,7 +395,7 @@ function periodNote(data, use) {
 function available(data) {
   const accounts = data.limits.accounts.length;
   if (!accounts) return null;
-  return (accounts + (ui.period === "week" ? 0 : resetsIn(data).length)) * 100;
+  return (accounts + (ui.shownPeriod === "week" ? 0 : resetsIn(data).length)) * 100;
 }
 
 // The total's label. In the share of a week it says what the accounts allowed, so the share reads against it:
@@ -402,9 +403,9 @@ function available(data) {
 function totalLabel(data) {
   const allowed = ui.measure === "week" && available(data)?.toLocaleString("en-US");
   if (!allowed) return MEASURES[ui.measure].words;
-  return ui.period === "week"
+  return ui.shownPeriod === "week"
     ? `Claude, of the ${allowed} % the accounts allow this week`
-    : `Claude, of the ${allowed} % the accounts allowed in these ${PERIOD_WORDS[ui.period]}`;
+    : `Claude, of the ${allowed} % the accounts allowed in these ${PERIOD_WORDS[ui.shownPeriod]}`;
 }
 
 // One tile of the period's core numbers: a large figure, what it is, and a line that says more.
@@ -874,11 +875,11 @@ function renderCodex(data) {
 
 function lede(data) {
   const updated = `Updated ${clock(data.ready_at)}.`;
-  if (ui.period === "week") {
+  if (ui.shownPeriod === "week") {
     return `Claude Code's and Codex's calls since ${moment(data.since)}, when the earlier of the Claude accounts' current weeks began, `
       + `read from their session files on the devbox. ${updated}`;
   }
-  return `Claude Code's and Codex's calls in the last ${PERIOD_WORDS[ui.period]}, since ${moment(data.since)}, read from their session files on the devbox. ${updated}`;
+  return `Claude Code's and Codex's calls in the last ${PERIOD_WORDS[ui.shownPeriod]}, since ${moment(data.since)}, read from their session files on the devbox. ${updated}`;
 }
 
 function render() {
@@ -920,9 +921,10 @@ async function load() {
   clearTimeout(timer);
   const mine = ++ui.loads;
   let wait = POLL_MS;
+  const period = ui.period;
   // Another period's figures fade back while this one's load, with the load line running (UI-48).
   const layout = document.querySelector(".spend-layout");
-  const switching = ui.data !== null && ui.period !== ui.shownPeriod;
+  const switching = ui.data !== null && period !== ui.shownPeriod;
   layout.classList.toggle("switching", switching);
   if (switching && !ui.lineOn) {
     ui.lineOn = true;
@@ -935,12 +937,12 @@ async function load() {
     ui.lineOn = false;
   };
   try {
-    const data = await api(`/api/spend?period=${ui.period}`);
+    const data = await api(`/api/spend?period=${period}`);
     if (mine !== ui.loads) return;
     done();
     if (data.ready_at) {
       ui.data = data;
-      ui.shownPeriod = ui.period;
+      ui.shownPeriod = period;
       render();
     } else {
       fill("spend-lede", "Reading the session transcripts. Cockpit does this once after it starts, in about half a minute.");

@@ -319,6 +319,28 @@ def test_a_release_reads_a_held_change_again_when_another_release_applied_it_and
     conn.close()
 
 
+def test_a_put_between_a_pause_and_its_release_waits_behind_the_held_change(world: World) -> None:
+    # CODEX-103: the pause has committed and its release has not run yet when the agent puts again. The newer put
+    # waits behind the held one, so the release applies both in the order they were made.
+    first, _second = _steps(world, "review@a1", "reply:b")
+    _start(world, first)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = agent.post("/api/steps", json={"item_key": ITEM, "need": "review@a1", "ask": "Review A"}, headers=world.agent())
+    assert put.json()["held"]
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE time_spans SET ended_at = started_at, ended_by = 'pause'")
+    conn.commit()
+    put = agent.post("/api/steps", json={"item_key": ITEM, "need": "review@a1", "ask": "Review B"}, headers=world.agent())
+    assert put.json()["held"] == f"An earlier change to step {first} waits to apply. This change applies right after it."
+    done = agent.post(f"/api/steps/{first}/withdraw", json={}, headers=world.agent())
+    assert done.json()["held"]
+    assert store.release_held(conn) == 3
+    step = db.row(conn.execute("SELECT ask, withdrawn_at FROM steps WHERE id = ?", (first,)).fetchone())
+    assert step["ask"] == "Review B" and step["withdrawn_at"] is not None
+    assert conn.execute("SELECT COUNT(*) FROM held_changes").fetchone()[0] == 0
+    conn.close()
+
+
 def test_play_on_a_step_of_a_closed_item_is_refused(world: World) -> None:
     (step,) = _steps(world, "review@a1")
     item = next(entry for entry in _state(world)["items"] if entry["key"] == ITEM)

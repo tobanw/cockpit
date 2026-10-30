@@ -48,8 +48,17 @@ function check(ok, words) {
   check(await page.locator(".team-ask textarea").inputValue() === "Ana Ruiz (GitHub ana-r), engineer on search", "a redraw keeps the words");
   check(await page.evaluate(() => document.activeElement.dataset.key === "team-ask"), "a redraw keeps the focus in the box");
   await page.keyboard.type("\nBo Lin: design");
+  // While the save is on its way the box takes no words, which would go with the question once it is saved
+  // (CODEX-117).
+  // The save is held until the check has read the box, so a slow browser cannot see it land first.
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await page.route("**/api/team", async (route) => { await held; await route.continue(); });
   await page.locator(".team-ask").getByRole("button", { name: "Save" }).click();
+  check(await page.locator(".team-ask textarea").evaluate((area) => area.readOnly), "the box takes no words while its save is on its way");
+  release();
   await page.waitForSelector(".team-ask", { state: "detached", timeout: 5000 });
+  await page.unroute("**/api/team");
   check(true, "Save stores the team and the question goes away");
   const state = await page.evaluate(() => fetch("/api/state").then((r) => r.json()));
   check(state.team === "Ana Ruiz (GitHub ana-r), engineer on search\nBo Lin: design", "the state holds the team as typed");

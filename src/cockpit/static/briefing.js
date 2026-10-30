@@ -186,8 +186,9 @@ async function load() {
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);
-  shownListing = key;
+  // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again.
   if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
+  shownListing = key;
 }
 
 // The brand key lights amber while a step waits for the user, as on the other pages. The page reads the
