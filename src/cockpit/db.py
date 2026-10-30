@@ -1158,6 +1158,17 @@ MIGRATIONS: list[str] = [
             = writing_examples.text
     ) WHERE kind = 'step';
     """,
+    # Send, Ask and Fork (SPEC MSG-11, 2026-10-30, step 793 of item 220). Ask: a side chat's question and answer go
+    # to the session (`sent_message_id` now names that message) and show above the box they were asked from, a
+    # step's (`step_id`) or the item's (null), placed among the messages by `after_message_id`, the newest message
+    # when it was asked (for a failed ask, when it failed). Fork: a message that starts a session forked from another (`fork_of`). Send, keep step
+    # (CONTROL-22) is gone with its column.
+    """
+    ALTER TABLE side_chats ADD COLUMN step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL;
+    ALTER TABLE side_chats ADD COLUMN after_message_id INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE messages ADD COLUMN fork_of TEXT;
+    ALTER TABLE messages DROP COLUMN keeps_step;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
