@@ -200,8 +200,9 @@ body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-l
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }
 body[data-layout="sidebar"] .next-card > * { flex: none; }
+/* The row sits in the flow, not stuck to the screen's bottom; its menus open as a sheet across it on a phone. */
 body[data-layout="sidebar"] .next-card > .actions {
-  position: static; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
+  position: relative; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
 }
 body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
 /* The reply box: the free space in the card (at least 12 px) goes above it, so it ends the card, and it holds at

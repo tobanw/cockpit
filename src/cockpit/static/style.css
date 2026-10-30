@@ -1761,9 +1761,9 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
   background: linear-gradient(color-mix(in oklab, var(--surface) 0%, transparent), var(--surface));
   pointer-events: none;
 }
-/* Its menus open upwards, away from the screen's bottom edge; a long one (More with long notes) scrolls inside
-   rather than reaching past the screen's top. */
-.next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); max-height: 70vh; overflow-y: auto; }
+/* Its menus open upwards, away from the screen's bottom edge; one taller than the room above (More with long
+   notes) is cut to that room and scrolls inside. */
+.next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); overflow-y: auto; }
 
 .meta { font-size: var(--fs-meta); color: var(--text-3); }
 

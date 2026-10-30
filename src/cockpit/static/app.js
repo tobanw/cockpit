@@ -3093,6 +3093,15 @@ function menu(key, label, entries, cls) {
         onclick: () => { ui.open.delete(key); el.open = false; onclick(); },
       }, h("span", { class: "menu-label" }, text), hint && h("span", { class: "when", text: hint })))),
   );
+  // A menu that opens upward (Next up's keys) with more lines than the room above its button is cut to that room
+  // and scrolls inside, so its first lines stay on screen.
+  el.addEventListener("toggle", () => {
+    if (!el.open) return;
+    const list = el.querySelector(".menu-list");
+    list.style.maxHeight = "";
+    const box = list.getBoundingClientRect();
+    if (box.top < 8) list.style.maxHeight = `${box.height + box.top - 8}px`;
+  });
   return el;
 }
 

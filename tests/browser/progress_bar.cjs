@@ -92,6 +92,8 @@ async function main() {
           check(`${width} px: Your time explains the check against your timer`, /your timer time on the task/.test(note), note);
         }
         check(`${width} px, ${name}: no page errors`, errors.length === 0, errors.join(" | "));
+        // The state route may still be fetching; it lets go before the context closes.
+        await page.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
     }
