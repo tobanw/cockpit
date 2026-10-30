@@ -38,6 +38,9 @@
   display: flex; flex-direction: column; gap: 3px; padding: 8px 12px;
   background: var(--shield-well); box-shadow: var(--shield-well-in); cursor: help;
 }
+/* A tile with a breakdown is a button: a press opens its figures under its line. */
+button.spend-readout { border: 0; margin: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.spend-readout > .breakdown { display: block; margin-bottom: 0; }
 .spend-figure { font: 400 32px/1 var(--sans); font-synthesis: none; font-variant-numeric: tabular-nums; color: var(--shield-lit); }
 :is(.spend-label, .meter-line) { font-size: var(--fs-meta); line-height: 16px; color: var(--lamp-grey); }
 .meter-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-meta); line-height: 16px; color: var(--shield-text); }

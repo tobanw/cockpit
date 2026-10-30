@@ -3563,8 +3563,11 @@ function stepBody(step, state, group) {
   const ready = readyParagraph ? labelText(readyParagraph) : "";
   if (readyParagraph) readyParagraph.remove();
   // A step an agent gave back opens with "You wrote …:", the user's message, so the history leaves it out.
-  const quoted = Boolean(body) && [...body.querySelectorAll(":scope > p > strong:first-child")]
-    .some((label) => label.textContent.startsWith("You wrote"));
+  // The user's message the body quotes in full ("You wrote …:"), which the history then leaves out; a quote cut
+  // short leaves the history's line, which holds the whole message.
+  const quoteLabel = body && [...body.querySelectorAll(":scope > p > strong:first-child")]
+    .find((label) => label.textContent.startsWith("You wrote"));
+  const quoted = quoteLabel ? quoteLabel.parentElement.textContent.slice(quoteLabel.textContent.length).trim() : null;
   const tags = [
     earlyChip(step),
     cockpitChip(item.project),
@@ -6726,12 +6729,11 @@ function taskFold(item, step, state) {
   const sessions = sessionMap(state);
   const key = `task:${step.id}`;
   return h("div", { class: "details task-details" }, disclosure(key, "detail", "Task details",
-    // The task's project and where it stands show in More and the history above, so the fold keeps what shows
-    // nowhere else on the card (item 350): on an item the user added, the user's own words, which the session's
-    // status replaced as its summary.
+    // The task's project shows in More, so the fold leaves it out (item 350).
     h("div", { class: "task-body" },
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
-      item.agent_summary && item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
+      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
+      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       sessionList(itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
@@ -6965,7 +6967,7 @@ function storyEntry(story) {
 // previous exchange in quiet lines and the current one. `stepId`: on a step card, the current exchange is the
 // user's last action on that step (or on the item as a whole), and the step below is its full answer; on the item
 // row (null), it is the item's last exchange, with its answer.
-// `quoted`: the step's body already gives the user's latest message on it.
+// `quoted`: the user's message the step's body quotes in full, or null.
 function historyBlock(item, state, stepId, quoted) {
   const known = historyOf(item.id, historyVersion(item.id, state));
   // The item row keeps its own folds, so an Earlier opened on a step card leaves the row compact.
@@ -7009,7 +7011,7 @@ function historyDrawn(item, data, stepId, key, quoted) {
     histWhen(now.at),
     // On the step card the ask stands above, so the entry does not tag it with the step again (item 350).
     h("div", { class: "hist-body" }, now.step_id === stepId ? null : stepTag(now, data),
-      quoted && now.step_id === stepId ? null : youLine(`${key}:${current}`, now, current === latest),
+      now.step_id === stepId && now.you.kind === "message" && quoted === now.you.text.split(/\s+/).join(" ").trim() ? null : youLine(`${key}:${current}`, now, current === latest),
       now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data, true),
       now.notes.map((note) => h("div", { class: "hist-note", text: note })))));
   rows.push(timeBar(`${key}:${current}`, now.after, current === entries.length - 1 ? "since" : null));
@@ -7022,13 +7024,11 @@ function itemRow(item, state, sessions, line) {
   const open = ui.expanded.has(key);
   const linked = itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]);
   const primary = linked[0];
-  // A review names whom it waits on in its stage chip; other items name people and bots here. A closed
-  // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
-  // whom it waits on.
   const phoneRow = PHONE.matches && !open;
   // A closed row keeps the Cockpit tag (UI-43), whom the item waits on and the user's own marks (goal, what it
-  // blocks); To-do and the stage show once it opens (item 350).
-  const tags = [cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  // blocks); To-do and the stage show once it opens (item 350). An open review names whom it waits on in its
+  // stage chip.
+  const tags = [cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
@@ -7066,7 +7066,7 @@ function itemRow(item, state, sessions, line) {
       item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
       item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
       thumbs(shownImages(item), "small"),
-      historyBlock(item, state, null, false),
+      historyBlock(item, state, null, null),
       linkList(key, itemLinks(item, null), ""),
       sessionList(linked, item, null, state),
       h("div", { class: "item-controls-row" }, itemControls(item, state, `${item.id}`), h("button", {

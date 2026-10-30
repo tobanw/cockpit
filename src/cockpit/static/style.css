@@ -811,9 +811,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
    nothing before the first check. Words and time in its tooltip. No frame, so it reads as a mark, not a key. */
 .checked { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; flex-shrink: 0; align-self: center; color: var(--text-3); cursor: help; }
 .checked .icon { width: 12px; height: 12px; }
-/* In Next up's 24 px line the mark takes a 16 px box. */
-.context-marks > .checked { width: 16px; height: 16px; }
-.context-marks > .checked .icon { width: 12px; height: 12px; padding: 0; }
 .checked.stale { color: var(--text-2); }
 .checked.checking::before { content: ""; width: 6px; height: 6px; }
 
@@ -1288,7 +1285,6 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .row-line2 .chip.cockpit { display: inline-flex; padding: 0 6px 0 3px; min-width: 0; max-width: none; }
 .closed-list .chip.cockpit { flex: none; }
-.light-item > .chip.cockpit { height: 20px; }
 /* On a phone, a one-line row (the handed and closed steps, the overview's work) keeps the key alone, so its ask
    keeps its room; the tag's tooltip still names it. */
 @media (max-width: 640px) {
@@ -1308,8 +1304,6 @@ summary.button::-webkit-details-marker { display: none; }
    text. */
 .stage-review.yours { color: var(--accent-text); --dot: var(--accent); }
 .stage-review.unnamed { color: var(--text-3); }
-.img-count { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; cursor: help; }
-.img-count .icon { width: 12px; height: 12px; }
 .dots { display: inline-flex; align-items: center; gap: 4px; }
 .dots:empty { display: none; }
 
@@ -1767,8 +1761,9 @@ body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
   background: linear-gradient(color-mix(in oklab, var(--surface) 0%, transparent), var(--surface));
   pointer-events: none;
 }
-/* Its menus open upwards, away from the screen's bottom edge. */
-.next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); }
+/* Its menus open upwards, away from the screen's bottom edge; a long one (More with long notes) scrolls inside
+   rather than reaching past the screen's top. */
+.next-card > .actions .menu-list { top: auto; bottom: calc(100% + 6px); max-height: 70vh; overflow-y: auto; }
 
 .meta { font-size: var(--fs-meta); color: var(--text-3); }
 

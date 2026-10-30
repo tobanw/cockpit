@@ -426,11 +426,15 @@ function totalLabel(data) {
     : `Claude, of the ${allowed} % the accounts allowed in these ${PERIOD_WORDS[ui.shownPeriod]}`;
 }
 
-// One tile of the period's core numbers: a large figure, what it is, and a line that says more.
-function tile(figure, label, line, title) {
-  return h("div", { class: "spend-readout", title },
-    h("span", { class: "spend-figure", text: figure }), h("span", { class: "spend-label", text: label }),
-    h("span", { class: "tile-line", text: line }));
+// One tile of the period's core numbers: a large figure, what it is, and a line that says more. A tile with a
+// breakdown (`more`, else null) is a button that opens it under its line, as the ranked rows do; `key` names it.
+function tile(figure, label, line, more, key) {
+  const parts = [h("span", { class: "spend-figure", text: figure }), h("span", { class: "spend-label", text: label }),
+    h("span", { class: "tile-line", text: line })];
+  if (!more) return h("div", { class: "spend-readout" }, parts);
+  const open = ui.opened.has(key);
+  return h("button", { type: "button", class: "spend-readout", "aria-expanded": String(open), "data-focus": key, onclick: () => toggle(key) },
+    parts, open && h("span", { class: "breakdown", text: more }));
 }
 
 // Codex's use in the period as a share of its own weekly limit, which it often resets early, so a period can pass
@@ -448,7 +452,7 @@ function codexTile(codex) {
   const readout = tile(percent(codex.week_percent), label, line, [
     CODEX_SHARE, "",
     ...CODEX_KINDS.map(([kind, label]) => `${label}: ${tokens(codex.total[kind])} tokens`),
-  ].join("\n"));
+  ].join("\n"), "tile:codex");
   readout.classList.add("codex");
   return readout;
 }
@@ -468,13 +472,13 @@ function renderTotals(data) {
       tile(measured(use.usd), totalLabel(data),
         `${use.calls.toLocaleString("en-US")} calls in ${turns.toLocaleString("en-US")} turns of ${data.sessions.length} sessions. `
         + `Subagents ${shareOf(use.subagent_usd, use.usd)} of it, work after background tasks ${shareOf(use.woken_usd, use.usd)}.`,
-        useTitle(use)),
+        useTitle(use), "tile:claude"),
       tile(measured(use.miss_usd), "lost to cache misses",
         `${use.misses.toLocaleString("en-US")} misses, ${shareOf(use.miss_usd, use.usd)} of all use; `
         + `${shareOf(use.paused_miss_usd, use.miss_usd)} of it after a pause of 5 minutes or more.`,
-        `${tokens(use.miss_tokens)} tokens written to the cache again\n${dollars(use.miss_usd)} at API list prices over reading them back`),
+        `${tokens(use.miss_tokens)} tokens written to the cache again\n${dollars(use.miss_usd)} at API list prices over reading them back`, "tile:misses"),
       tile(shareOf(use.tokens.cache_read, input), "of the input read from the cache",
-        `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`),
+        `${tokens(use.tokens.cache_read)} tokens read back, ${tokens(use.tokens.cache_write)} written to it, ${tokens(use.tokens.fresh)} uncached.`, null, null),
       codexTile(data.codex)),
     note && h("p", { class: "spend-note", text: note }),
     h("div", { class: "kinds" },
@@ -510,7 +514,7 @@ function rankList(rows, empty) {
     fillBar.style.width = `${most ? (row.value / most) * 100 : 0}%`;
     const open = ui.opened.has(row.key);
     return h("li", {},
-      h("button", { type: "button", class: "rank-row", "aria-expanded": String(open), onclick: () => toggle(row.key) },
+      h("button", { type: "button", class: "rank-row", "aria-expanded": String(open), "data-focus": row.key, onclick: () => toggle(row.key) },
         h("span", { class: "rank-name", text: row.name }),
         h("span", { class: "rank-figure", text: row.figure }),
         h("span", { class: "rank-bar", "aria-hidden": "true" }, fillBar),
@@ -652,7 +656,7 @@ function renderDaily(data) {
           const bar = h("span", { class: "daily-bar" });
           bar.style.height = `${(valueOf(day) / top) * 100}%`;
           const column = h("button", {
-            type: "button", class: at === days.length - 1 ? "daily-day today" : "daily-day", "data-day": at,
+            type: "button", class: at === days.length - 1 ? "daily-day today" : "daily-day", "data-day": at, "data-focus": `${kind}:${at}`,
             "aria-label": day.start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
             "aria-pressed": String(day === chosen), onpointerenter: () => light(at), onclick: () => choose(day),
           }, bar);
@@ -740,7 +744,7 @@ function openRow(key, width, more, name, cells) {
   const cell = h("td", { colspan: width }, breakdown(more));
   return [
     h("tr", {}, h("th", { scope: "row", class: "name-col" },
-      h("button", { type: "button", class: "row-open", "aria-expanded": String(open), onclick: () => toggle(key) }, name)), cells),
+      h("button", { type: "button", class: "row-open", "aria-expanded": String(open), "data-focus": key, onclick: () => toggle(key) }, name)), cells),
     open && h("tr", { class: "breakdown-row" }, cell),
   ];
 }
@@ -928,7 +932,16 @@ function lede(data) {
   return `The last ${PERIOD_WORDS[ui.shownPeriod]}, since ${moment(data.since)}. ${updated}`;
 }
 
+// A redraw replaces the page's buttons; the one that had focus (by its `data-focus`) gets it back, so a key press
+// can open a breakdown and close it again.
 function render() {
+  const focused = document.activeElement?.dataset?.focus;
+  draw();
+  const again = focused && [...document.querySelectorAll("[data-focus]")].find((el) => el.dataset.focus === focused);
+  if (again) again.focus();
+}
+
+function draw() {
   const data = ui.data;
   for (const button of document.querySelectorAll(".spend-periods button")) {
     button.setAttribute("aria-pressed", String(button.dataset.period === ui.period));

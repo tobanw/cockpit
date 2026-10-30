@@ -43,8 +43,9 @@ async function main() {
     const info = await harnessUp(work, server);
     const headers = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const state = await fetch(`${info.origin}/api/state`, { headers }).then((response) => response.json());
-    const step = state.queue[0];
-    if (!step) throw new Error("the copied database has no step in the queue");
+    // The bar shows on queue rows; Next up's card, the first step, has none (item 350).
+    const step = state.queue[1];
+    if (!step) throw new Error("the copied database has fewer than two steps in the queue");
     const put = await fetch(`${info.origin}/api/steps`, { method: "POST", headers,
       body: JSON.stringify({ item_id: step.item_id, need: step.need, size: "medium", progress: 60 }) });
     check("the step takes a size and progress", put.ok, `HTTP ${put.status}: ${await put.text()}`);
