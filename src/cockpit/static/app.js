@@ -3250,7 +3250,7 @@ function startOptions(key, saved) {
         pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
         pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
         accounts.length > 1 && pick("account", "Account",
-          [["", "Most room (automatic)"], ...accounts.map((name) => [name, name])], picks.account || "")));
+          [["", "Automatic: week ending soonest first"], ...accounts.map((name) => [name, name])], picks.account || "")));
   };
   holder.draw = draw;
   draw();

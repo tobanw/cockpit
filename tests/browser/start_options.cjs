@@ -80,7 +80,7 @@ async function main() {
       JSON.stringify(labels));
     const marked = await box.locator(".start-pick select").evaluateAll((selects) =>
       selects.map((select) => select.selectedOptions[0].textContent));
-    check("each starts on its default", JSON.stringify(marked) === '["Claude (default)","Opus 5.5 (default)","high (default)","Most room (automatic)"]',
+    check("each starts on its default", JSON.stringify(marked) === '["Claude (default)","Opus 5.5 (default)","high (default)","Automatic: week ending soonest first"]',
       JSON.stringify(marked));
     if (shots) await page.screenshot({ path: path.join(shots, "new-session-claude-1440-light.png") });
 
