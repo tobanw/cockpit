@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import plistlib
 import subprocess
 from pathlib import Path
@@ -113,6 +114,7 @@ def deploy_world(tmp_path, monkeypatch, *, imports=True):
     (repo / "app.txt").write_text("not committed\n")
     monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {"spec_repo": str(repo), "deploy_branch": "me-main"}))
     config.setup.cache_clear()
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(local.sys, "platform", "darwin")
     plist = tmp_path / "agent.plist"
     plist.write_bytes(local.launch_agent(Path("/service/venv/bin/python"), tmp_path, "/usr/bin:/bin"))
@@ -133,7 +135,7 @@ def deploy_world(tmp_path, monkeypatch, *, imports=True):
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(local.subprocess, "run", run)
-    monkeypatch.setattr(local, "_detach", lambda args: calls.append(("restart", args)))
+    monkeypatch.setattr(local, "_detach", lambda args, lock: calls.append(("restart", args)))
     return calls
 
 
@@ -179,8 +181,145 @@ def test_deploy_leaves_the_service_alone_when_the_commit_does_not_import(tmp_pat
     assert [call[0] for call in calls] == ["venv", "install", "import"]
 
 
+COMMIT = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m"]
+
+
+def git_in(folder, *args):
+    return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def with_origin(tmp_path, *, merged=True, own=False, pushed=True):
+    """Give deploy_world's checkout, made clean, an origin. `merged`: origin has a commit from another worktree that
+    changes app.txt. `own`: the checkout has a commit of its own. `pushed`: origin has the branch at all.
+    Returns origin's folder."""
+    repo, origin, other = tmp_path / "cockpit", tmp_path / "origin.git", tmp_path / "other"
+    git_in(repo, "checkout", "--", "app.txt")
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, capture_output=True)
+    git_in(repo, "remote", "add", "origin", str(origin))
+    if pushed:
+        git_in(repo, "push", "-q", "origin", "me-main")
+    if merged:
+        subprocess.run(["git", "clone", "-q", "-b", "me-main", str(origin), str(other)], check=True, capture_output=True)
+        (other / "app.txt").write_text("merged from a worktree\n")
+        git_in(other, *COMMIT, "merged", "-a")
+        git_in(other, "push", "-q", "origin", "me-main")
+    if own:
+        (repo / "own.txt").write_text("only here\n")
+        git_in(repo, "add", "own.txt")
+        git_in(repo, *COMMIT, "own")
+    (repo / "tmp").mkdir()
+    (repo / "tmp" / "old-worktree.txt").write_text("untracked\n")  # untracked files block nothing (CODE-8)
+    return origin
+
+
+def deployed(calls):
+    """The app.txt installed into the scratch venv and into the service's venv."""
+    return [call[2] for call in calls if call[0] == "install"]
+
+
+def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
+    """CODE-10: a session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path)
+    try:
+        said = local.deploy()
+    finally:
+        config.setup.cache_clear()
+    merged = git_in(origin, "rev-parse", "me-main")
+    assert said.startswith(f"Deployed me-main at {merged[:12]}.")
+    assert deployed(calls) == ["merged from a worktree\n"] * 2
+    assert git_in(tmp_path / "cockpit", "rev-parse", "HEAD") == merged
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+
+
+def test_deploy_refuses_a_branch_that_split_from_origin(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path, own=True)
+    try:
+        with pytest.raises(ValueError, match=r"bringing me-main up to origin/me-main \(nothing was deployed\) failed"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert calls == []
+
+
+def test_deploy_refuses_uncommitted_changes_in_the_deploy_checkout(tmp_path, monkeypatch):
+    """CODE-8: the deploy checkout holds only its branch; a pull there would carry half-done work along."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path)
+    (tmp_path / "cockpit" / "docs" / "SPEC.md").write_text("half done\n")
+    try:
+        with pytest.raises(ValueError, match=r"uncommitted changes \(docs/SPEC.md\)"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert calls == []
+
+
+def test_deploy_refuses_uncommitted_changes_when_origin_lacks_the_branch(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path, merged=False, pushed=False)
+    (tmp_path / "cockpit" / "docs" / "SPEC.md").write_text("half done\n")
+    try:
+        with pytest.raises(ValueError, match=r"uncommitted changes \(docs/SPEC.md\)"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert calls == []
+
+
+def test_deploy_refuses_an_off_branch_checkout_behind_origin(tmp_path, monkeypatch):
+    """Off its branch the checkout is not caught up, so a branch behind origin's would install old code."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path)
+    git_in(tmp_path / "cockpit", "checkout", "-q", "-b", "elsewhere")
+    try:
+        with pytest.raises(ValueError, match=r"pushing me-main at \w+ to origin \(nothing was deployed\) failed"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert [call[0] for call in calls] == ["venv", "install", "import"]
+
+
+def test_the_restart_holds_the_deploy_lock_until_it_ends(tmp_path, monkeypatch):
+    """A second deploy waits for the first one's restart, which runs after the first deploy returns."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    tmp_path.joinpath("deploy.lock").touch()
+    with open(tmp_path / "deploy.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        local._detach(["/bin/sh", "-c", "sleep 1"], lock)
+    with open(tmp_path / "deploy.lock", "a") as other:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(other, fcntl.LOCK_EX)
+
+
+def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):
+    """A commit only in the checkout (a spec edit whose push failed) still deploys, and reaches origin first."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False, own=True)
+    try:
+        local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+
+
+def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False, pushed=False)
+    try:
+        local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert deployed(calls) == ["committed\n"] * 2
+
+
 def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {}))
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     config.setup.cache_clear()
     try:
         assert config.setup().deploy_branch == ""

@@ -133,10 +133,10 @@ async function main() {
         // Each width leaves the step marked Good writing, where the press checks start.
         if ((await user("GET", "/api/state")).queue.find((step) => step.id === stepId).writing_verdict !== "bad") {
           await bad.click();
-          await page.getByText("Saved as hard to understand").first().waitFor();
+          await card.locator('.step-keys button[aria-label="Hard to understand"][aria-pressed="true"]:not(.writing-pending)').waitFor();
         }
         await good.click();
-        await page.getByText("Saved as good writing").first().waitFor();
+        await card.locator('.step-keys button[aria-label="Good writing"][aria-pressed="true"]:not(.writing-pending)').waitFor();
         const kept = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId && example.kind === "step");
         check(`${at}: a press on each keeps one example of the step, with the last verdict`,
           kept.length === 1 && kept[0].verdict === "good", JSON.stringify(kept.map((example) => example.verdict)));
@@ -212,12 +212,14 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   await card.screenshot({ path: path.join(work, `press-pending-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
   await until(async () => held.length > 0);
   releaseHeld();
-  await page.getByText("Saved as hard to understand").first().waitFor();
   const settled = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && !shown.pending; });
   const settledLook = await look(bad);
   check(`${at}: it settles once Cockpit kept it, tinted`, settled && settledLook.background !== "rgba(0, 0, 0, 0)", JSON.stringify(settledLook));
   await card.screenshot({ path: path.join(work, `press-settled-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
   check(`${at}: Good writing stays up`, (await look(good)).pressed === "false", JSON.stringify(await look(good)));
+  // The settled key is the confirmation (feedback 366): no notice.
+  const notice = await page.locator("#toast").evaluate((el) => (el.hidden ? "" : el.innerText));
+  check(`${at}: a kept mark shows no notice`, !/Saved as/.test(notice), notice);
 
   const sent = posts;
   await bad.click();
@@ -230,7 +232,6 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   check(`${at}: Good writing replaces it on the card at once`, swapped, `${JSON.stringify(await look(good))} ${JSON.stringify(await look(bad))}`);
   await until(async () => held.length > 0);
   releaseHeld();
-  await page.getByText("Saved as good writing").first().waitFor();
   await until(async () => !(await look(good)).pending, 120e3);
   const after = (await kept()).map((example) => example.verdict);
   check(`${at}: Cockpit keeps one example of the step's text, with the last verdict`,
