@@ -79,6 +79,8 @@ def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path
     ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-10T12:00:00+00:00"),
     ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T13:36:00+00:00", "2027-01-02T00:00:00+00:00"),
     ("You've hit your limit", "2026-10-06T13:36:00+00:00", None),
+    ("You've hit your weekly limit · resets Feb 30, 12pm (UTC)", "2026-10-06T13:36:00+00:00", None),
+    ("You've hit your session limit · resets 3:75pm (UTC)", "2026-10-06T13:36:00+00:00", None),
 ])
 def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, resets: str | None) -> None:
     found = sessions.limit_resets(words, datetime.fromisoformat(stopped))

@@ -50,9 +50,13 @@ function check(ok, words) {
   await page.keyboard.type("\nBo Lin: design");
   // While the save is on its way the box takes no words, which would go with the question once it is saved
   // (CODEX-117).
-  await page.route("**/api/team", async (route) => { await new Promise((done) => setTimeout(done, 800)); await route.continue(); });
+  // The save is held until the check has read the box, so a slow browser cannot see it land first.
+  let release;
+  const held = new Promise((done) => { release = done; });
+  await page.route("**/api/team", async (route) => { await held; await route.continue(); });
   await page.locator(".team-ask").getByRole("button", { name: "Save" }).click();
   check(await page.locator(".team-ask textarea").evaluate((area) => area.readOnly), "the box takes no words while its save is on its way");
+  release();
   await page.waitForSelector(".team-ask", { state: "detached", timeout: 5000 });
   await page.unroute("**/api/team");
   check(true, "Save stores the team and the question goes away");
