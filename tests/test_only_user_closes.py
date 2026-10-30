@@ -91,7 +91,6 @@ def test_a_shipped_finish_step_says_what_the_task_was(world: World) -> None:
     closed = rank.parse_time(finish["created_at"])
     today = f"{closed.day} {closed:%b}"
     assert finish["body"].split("\n\n") == [
-        "**The task:** PR 9",
         "**Where it stands:** Merged and live on prod",
         f"**Last step:** Is the reply out?\n- Status: closed as done\n- Closed by: sweep on {today}\n- Last note: posted in the thread",
     ]
@@ -248,8 +247,6 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     assert (shown["ask"], shown["why"]) == ("Nothing sits with Jake now", "sweep: His two tickets went to Michał, with a comment.")
     assert shown["body"].split("\n\n") == [
         f"**You wrote on {handed.day} {handed:%b}:** Don't hand them to Jake, he is not technical",
-        "**sweep's reply:** Nothing sits with Jake now. His two tickets went to Michał, with a comment.",
-        "**The task:** PR 9",
         "**Where it stands:** Every ticket is with Dawid, Michał or Nameer",
     ]
     assert (shown["status"], shown["handoff_message_id"]) == ("open", None)
@@ -268,8 +265,21 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     assert (shown["ask"], shown["why"]) == (
         "Dawid has WEB-13196 and knows it", "sweep replied to your message here. Your press closes the task."
     )
-    assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** And Dawid?\n\n**sweep's reply:** Dawid")
+    assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** And Dawid?\n\n**Where it stands:**")
     assert _item_state(world, item_id)["stage"] == "review"
+
+
+def test_a_returned_finish_step_shows_a_reply_too_long_for_its_why_whole(world: World) -> None:
+    """Item 350: a reply that fits in the ask and why is not said again in the body; one that the why cuts is."""
+    _item(world)
+    finish = _write_finish(world)
+    hand_off(world, finish, text="What is left?")
+    note = "Nothing is left. " + "Every ticket moved to its new owner with a comment on what it needs. " * 4
+    returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": note}, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    shown = _step_state(world, finish)
+    assert shown["ask"] == "Nothing is left" and shown["why"].endswith("…")
+    assert f"**sweep's reply:** {note.strip()}" in shown["body"].split("\n\n")
 
 
 def test_a_returned_finish_step_drops_what_was_left_while_it_was_handed(world: World) -> None:
@@ -283,7 +293,7 @@ def test_a_returned_finish_step_drops_what_was_left_while_it_was_handed(world: W
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
     assert (shown["ask"], shown["why"]) == ("algo#9 is on prod", "sweep replied to your message here. Your press closes the task.")
-    assert "**sweep's reply:** algo#9 is on prod." in shown["body"] and "waits on" not in shown["body"]
+    assert "algo#9 is on prod" not in shown["body"] and "waits on" not in shown["body"]
 
 
 def test_another_handed_step_comes_back_only_with_its_answer_on_it(world: World) -> None:

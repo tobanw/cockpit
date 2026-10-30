@@ -96,7 +96,7 @@ step starts with its timer running, as a step the user is on. The run presses:
   header chip's pause;
 - Start this step on a step never played (the overlay goes and its body shows);
 - the priority tag;
-- a one-click answer; its hand-off waits for the working fake session's turn, so Send now under
+- a one-click answer; its hand-off waits for the working fake session's turn, so Interrupt and send under
   "Agents on it"; then Take back there;
 - Send from a step's reply box, then the toast's Take back while the hand-off is still on its way;
   then a check that the server has the step back within 8 s, since Take back's request goes once

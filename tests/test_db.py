@@ -802,3 +802,42 @@ def test_the_migration_gives_a_saved_account_choice_the_shortest_length_that_cov
         assert db.kv_get(conn, "account_preference")["minutes"] == 120
     finally:
         conn.close()
+
+
+def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_it_holds(tmp_path: Path) -> None:
+    """A rewrite can land between the copy of a step's text and the example's insert (SPEC FEEDBACK-8, feedback 358):
+    the example is on the version its text is, not the last one before it."""
+    migration = next(n for n, script in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version_id" in script)
+    old = database_at(tmp_path / "old.db", migration)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
+    )
+    versions = (
+        (1, "2026-10-26T10:00:00Z", "Old text", [{"title": "Numbers", "body": "7 in 100"}], "A draft"),
+        (2, "2026-10-26T10:00:01Z", "New unread text", [], ""),
+    )
+    for version, at, ask, details, draft in versions:
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, ?, 'agent:a', ?, 'Why', '', ?, ?, '[]', 'null', 'null')",
+            (version, at, ask, json.dumps(details), draft),
+        )
+    old_text = store._step_markdown({"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft"})
+    for example, text in ((5, old_text), (6, "# Marked before step history")):
+        old.execute(
+            "INSERT INTO writing_examples (id, kind, title, target, text, format, note, step_id, session_name, written_by,"
+            " created_at, verdict) VALUES (?, 'step', 'Ask', 'step:4', ?, 'markdown', '', 4, '', 'agent:a',"
+            " '2026-10-26T10:00:02Z', 'bad')",
+            (example, text),
+        )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [tuple(row) for row in conn.execute("SELECT id, step_version_id FROM writing_examples ORDER BY id")] == [
+            (5, 1), (6, None),
+        ]
+    finally:
+        conn.close()

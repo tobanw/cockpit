@@ -104,8 +104,7 @@ async function main() {
       await page.keyboard.type("A call per pair would be 2 M calls");
       check(`${at}: typing shows Unsent draft in the head at once`,
         await mark.isVisible() && (await mark.textContent()).includes("Unsent draft"), "hidden");
-      // The "Next up" label is the head's ::before, leading the item's line: the room from the head's left edge
-      // to the line's first part, as tall as that part.
+      // Clear of the head's left edge up to the item's line's first part, where a label before it would be.
       const clearOfLabel = () => mark.evaluate((el) => {
         const head = el.closest(".step-context");
         const box = head.getBoundingClientRect();
@@ -113,7 +112,7 @@ async function main() {
         const own = el.getBoundingClientRect();
         return own.right <= box.left || own.left >= first.left || own.bottom <= first.top || own.top >= first.bottom;
       });
-      check(`${at}: the mark stays clear of the Next up label`, await clearOfLabel(), "overlaps it");
+      check(`${at}: the mark stays clear of the item's line's start`, await clearOfLabel(), "overlaps it");
       // A crowded head: Updated and a running timer beside the draft (the page's own state, drawn once).
       await page.evaluate((id) => {
         const step = ui.state.queue.find((one) => one.id === id);

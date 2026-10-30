@@ -141,8 +141,7 @@
 
 /* Finishing a task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
    last step's Done key, on Task done in its panel, on a closing answer and in the completion: a ring draws itself round a check over
-   the card and bursts, sparks fly, the card lifts away, and the item's lamp flares and leaves the status
-   lights. app.js moves copies, so the page redraws underneath at once. */
+   the card and bursts, sparks fly and the card lifts away. app.js moves copies, so the page redraws underneath at once. */
 :root {
   --complete: oklch(0.5 0.16 318);
   --complete-hover: oklch(0.46 0.155 318);
@@ -278,11 +277,3 @@
   pointer-events: none;
 }
 .press-spark.warm { background: var(--accent); }
-.lamp-leaving {
-  position: fixed;
-  z-index: 41;
-  --lamp: var(--complete);
-  background: var(--complete);
-  box-shadow: 0 0 0 2px var(--complete-bg), 0 0 10px var(--complete);
-  pointer-events: none;
-}

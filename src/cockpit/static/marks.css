@@ -14,8 +14,6 @@
 .row:is(.high, .urgent) > .row-head::before,
 li.paused > .goal-place::before,
 #goals > .quick-box::before,
-.light-mark,
-.light-head-mark,
 .chip.goal > :is(.goal-sprite, .goal-paused),
 a:is(.src-github, .src-linear)::before {
   -webkit-mask: var(--glyph) 0 0 / 100% 100% no-repeat;
@@ -138,10 +136,9 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
 #blocked > .blocked-list > :first-child { padding-top: 28px; }
 #blocked > .blocked-list > .more-row { justify-self: stretch; padding: 8px 12px; text-align: left; }
 
-/* A step that left: its words fade; the "Next up" label stays solid and goes grey. */
+/* A step that left: its words fade. */
 .next-card.left > .step-context { opacity: 1; }
 .next-card.left > .step-context > :not(.context-marks, .context-tags), .next-card.left > .step-context > :is(.context-marks, .context-tags) > * { opacity: .55; }
-.next-card.left > .step-context::before { color: var(--shield-label); }
 /* Keys and chips sized by their words round their width up to a whole pixel. At no weight, so a key
    with a set width (an icon-only key) keeps it. */
 :where(:is(.actions, .step-keys, .answers) > .button, :is(.actions, .step-keys) > details > summary.button, .context-marks > .reorder, .chips > .chip, .context-tags > .chip, .row-line2 .chip, .row-side .chip) {

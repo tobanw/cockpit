@@ -47,6 +47,8 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 /* The rail has room for every page's icon at every width, so none moves into the brand menu. */
 :root .rail .page-tabs a[href] { display: inline-flex; }
 :root .rail .brand-menu .menu-list > a.phone-only { display: none; }
+/* Feedback's key sits in the list's head once the list is drawn; until then the menu keeps its entry on a phone. */
+:root body:has(.sidebar-head > #feedback-mode) .rail .brand-menu .menu-list > #feedback-menu { display: none; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
@@ -74,18 +76,19 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   padding: 0 0 8px;
 }
 
-/* The foot: both accounts' use across the rail and gcloud as its cloud alone, then the light, the counts, Feedback
-   and the sweep. */
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light, the counts and the sweep.
+   Restart sweeps takes a line above it while sweeps are stopped, and the keys wrap below usage when alerts or
+   unsent messages leave the gauges too little room. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
-.rail-foot > #usage { display: flex; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
-.rail-foot > #usage > .usage { flex: 1 1 0; min-width: 0; }
-.rail-foot > #usage > .usage.accts { display: grid; }
+.rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; min-width: 0; margin: 0; background: none; box-shadow: none; }
+.rail-line > #usage > .usage { flex: 1 1 0; min-width: 0; }
+.rail-line > #usage > .usage.accts { display: grid; }
 .rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
-.rail-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-keys > #counts { flex: none; margin: 0; padding: 0; }
 .rail-keys > #counts:empty { display: none; }
-.rail-keys > .key-tray { margin-left: auto; }
 .rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
 .rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
@@ -103,6 +106,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .timer-chip.away > .timer-item { color: var(--on-accent); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
+.sidebar-head > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
 .sidebar-top {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px;
   border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
@@ -165,7 +169,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-mark.done { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
 /* A working mark has no ring of any kind, its state's or an urgent row's: it fades slowly down and back (UI-49). */
 .sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: none; animation: lamp-pulse 2.4s ease-in-out infinite; }
-.sidebar-list li.urgent .sidebar-mark:not(.working) { box-shadow: 0 0 0 2px var(--fail); }
+.sidebar-list li.urgent .sidebar-mark:not(.working), .sidebar-mark.urgent:not(.working) { box-shadow: 0 0 0 2px var(--fail); }
 
 /* The emergency session (SESSION-21) stands apart in red, so it is found at once when it is needed. */
 .sidebar-group.emergency > summary, .sidebar-group.emergency > summary:hover { color: var(--fail); }
@@ -200,8 +204,9 @@ body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-l
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }
 body[data-layout="sidebar"] .next-card > * { flex: none; }
+/* The row sits in the flow, not stuck to the screen's bottom; its menus open as a sheet across it on a phone. */
 body[data-layout="sidebar"] .next-card > .actions {
-  position: static; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
+  position: relative; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
 }
 body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
 /* The reply box: the free space in the card (at least 12 px) goes above it, so it ends the card, and it holds at
@@ -214,14 +219,12 @@ body[data-layout="sidebar"] .next-card > .composer::before {
   content: ""; position: absolute; inset: calc(-1 * var(--ring)); z-index: -1;
   border: var(--ring) solid var(--surface); pointer-events: none;
 }
-body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
 body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
 body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bottom: 0; }
 
-/* An item with no step for the user, laid out as a step: no "Next up" label, as nothing in it asks the user; its
+/* An item with no step for the user, laid out as a step: its
    controls end the card in place of a step's keys and stay where they are. */
-.item-card > .step-context::before { content: none; }
 .item-card > .step-context > .context-marks { gap: 6px; }
 .item-card > .item-note { margin: 0 0 12px; }
 .item-card > .item-actions { position: static; margin: 16px 0 0; padding: 0; box-shadow: none; }
@@ -324,12 +327,30 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   body[data-layout="sidebar"] .next-card { padding: 16px 16px 8px; }
   body[data-layout="sidebar"] .next-card > .composer { --ring: 8px; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
-  .rail-foot > #usage, .rail-keys > * { order: 0; }
-  .rail-foot > #usage { flex: none; margin: 0; }
+  .rail-line > #usage, .rail-keys > * { order: 0; }
+  .rail-line > #usage { flex: 1 1 140px; margin: 0; }
+  /* The top bar's phone rules hide Feedback and give it a header key's width; beside Add it shows as a small key. */
+  .sidebar-head > #feedback-mode { display: inline-flex; width: 32px; }
+  .sidebar-head > #feedback-mode.counted { width: auto; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
   .session-meta { flex-basis: 100%; padding-left: 16px; }
   .session-composer { padding: 10px 12px 12px; }
   .log-instruction { max-width: 100%; }
+}
+
+/* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
+   holds it, then fades over four seconds; its mark pulses once. `--arrived-delay` picks the light up where the last
+   drawing of the row left it. */
+.sidebar-group.added > summary { color: var(--accent-text); }
+.sidebar-list > li.arrived > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
+.sidebar-list > li.arrived .sidebar-mark { animation: mark-pulse 900ms var(--ease-out) var(--arrived-delay, 0ms) backwards; }
+@keyframes arrived {
+  0%, 60% { background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent), 0 0 0 1px var(--accent-line); }
+  100% { background: transparent; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+  .sidebar-list > li.arrived .sidebar-mark { animation: none; }
 }

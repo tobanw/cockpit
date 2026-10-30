@@ -72,10 +72,12 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The one item the words find, then showing the matches on the page (VIEW-21), then the session that works on it.
+  // The one item the words find, the session that works on it right under it (feedback 362), then showing the
+  // matches on the page (VIEW-21).
   assert.equal(await palette.getByRole("option").count(), 3);
   assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
-  assert.match(await palette.getByRole("option").nth(1).innerText(), /Show matches on the page/);
+  assert.match(await palette.getByRole("option").nth(1).innerText(), /session 1111/);
+  assert.match(await palette.getByRole("option").nth(2).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
@@ -88,23 +90,83 @@ let page;
     await press(`${mod}+k`);
     await search.fill(words);
     await palette.getByRole("option").first().waitFor();
-    const found = await palette.getByRole("option").allInnerTexts();
+    // Each result is one line (feedback 362): its class says what it is, so the text leads with that class.
+    const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));
   };
   for (const words of ["skill", "skill session"]) {
-    const found = (await options(words)).filter((text) => !text.startsWith("Show matches on the page"));
-    const at = found.findIndex((text) => /Alpha release review.*Work/.test(text));
+    const found = await options(words);
+    const at = found.findIndex((text) => /^command-work .*Alpha release review/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
-    assert.match(found[at + 1] || "", /session 1111.*Session/, `${words}: ${found.join(" | ")}`);
+    // The session sits indented under the work it is on, as the rail lists it.
+    assert.match(found[at + 1] || "", /^command-session under session 1111$/, `${words}: ${found.join(" | ")}`);
   }
   const zebra = await options("zebra");
   assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
   const walrus = await options("walrus");
   assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
-  assert.ok(!walrus.some((text) => /Session/.test(text)), walrus.join(" | "));
+  assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
+
+  // Two found items, one with two sessions: every session lists indented under the best-ranked found item it is
+  // on (feedback 362), not after both items, and showing the matches on the page comes right after the Skills page
+  // the word names, as two tasks were found. The state gains a session on Beta, one more on Alpha, and words on Beta; with `many`, 60 more on Alpha,
+  // which push Beta past the 60 results listed while the matches on the page keep their place.
+  let many = false;
+  await page.route("**/api/state**", async (route) => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const first = state.sessions.find((session) => session.session_id.startsWith("11111111"));
+    const copy = (digits) => ({ ...first, session_id: `${digits}${first.session_id.slice(digits.length)}`, name: `session ${digits}` });
+    const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
+    state.sessions.push(copy("2222"), copy("3333"), ...extra);
+    for (const item of state.items) {
+      if (item.title === "Alpha release review") item.priority = "urgent";
+      if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
+      if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
+    }
+    await route.fulfill({ response, json: state });
+  });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const grouped = await options("skill");
+  assert.deepEqual(grouped.slice(0, 2).map((text) => text.split(" ").slice(0, 3).join(" ")), ["command-other Skills G", "command-other Show matches"]);
+  assert.deepEqual(grouped.filter((text) => /^command-(work|session)/.test(text)), [
+    "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
+    "command-work Beta model evaluation", "command-session under session 2222",
+  ]);
+  // Found work looks as its mark in the list at the left does (feedback 362): the same fill, ring and red edge of
+  // urgent work (Alpha), compared as drawn.
+  await page.goto(origin + "/");
+  await page.locator("#sidebar .side-item").first().waitFor();
+  const markBy = (rows, [title, mark]) => Object.fromEntries(rows.map((row) => {
+    const style = getComputedStyle(row.querySelector(mark));
+    return [row.querySelector(title).textContent, `${style.backgroundColor} ${style.boxShadow} ${style.opacity}`];
+  }));
+  const listMarks = await page.locator("#sidebar .side-item").evaluateAll(markBy, [".sidebar-title", ".sidebar-mark"]);
+  await press(`${mod}+k`);
+  await search.fill("skill");
+  await palette.getByRole("option").first().waitFor();
+  const menuMarks = await palette.locator(".command-work").evaluateAll(markBy, [".command-title", ".command-label > :first-child"]);
+  await press("Escape");
+  for (const title of ["Alpha release review", "Beta model evaluation"]) {
+    assert.ok(listMarks[title], `${title} is in the list`);
+    assert.equal(menuMarks[title], listMarks[title], title);
+  }
+  assert.match(listMarks["Alpha release review"], / 0px 0px 0px 2px /, `urgent Alpha has its red edge: ${listMarks["Alpha release review"]}`);
+  await page.goto(origin + "/classic");
+  many = true;
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const crowded = await options("skill");
+  assert.match(crowded[1], /^command-other Show matches on the page/, crowded.slice(0, 3).join(" | "));
+  assert.ok(!crowded.some((text) => /Beta model evaluation/.test(text)), "Beta is past the first 60");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  console.log("PASS Each found session lists under the found item it is on");
 
   await press("g");
   await page.locator(".go-hint").waitFor();
@@ -130,7 +192,12 @@ let page;
       "Content-Type": "application/json" }, body: JSON.stringify({ summary: "Updated while navigating" }),
   });
   assert.equal(changed.ok, true);
-  await page.waitForFunction((node) => !node.isConnected, original);
+  // Polled through the handle: a page-side wait on it compiles its check in the page, which the page's content
+  // policy refuses once the first check comes back false.
+  for (let at = 0; await original.evaluate((node) => node.isConnected); at++) {
+    if (at > 80) throw new Error("The current row was not redrawn after the item changed");
+    await delay(100);
+  }
   await page.locator(".keyboard-current").waitFor();
   assert.equal(await page.locator(".keyboard-current").getAttribute("data-step"), selected);
   await press("Enter");

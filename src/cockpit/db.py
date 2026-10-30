@@ -1140,6 +1140,24 @@ MIGRATIONS: list[str] = [
     ALTER TABLE codex_threads ADD COLUMN model TEXT;
     ALTER TABLE codex_threads ADD COLUMN effort TEXT;
     """,
+    # The step text a whole-step writing example was marked on (SPEC FEEDBACK-8, 2026-10-29, feedback 358): a second
+    # press on the same text replaces the first, and the step card shows the verdict its current text holds. An
+    # example from before is on the last version up to its time whose Markdown (store._step_markdown, rebuilt here)
+    # is its text: a rewrite can land between the copy and the insert. One whose text no version holds (marked before
+    # step history) is on none.
+    """
+    ALTER TABLE writing_examples ADD COLUMN step_version_id INTEGER REFERENCES step_versions(id) ON DELETE SET NULL;
+    UPDATE writing_examples SET step_version_id = (
+        SELECT MAX(v.id) FROM step_versions v WHERE v.step_id = writing_examples.step_id AND v.at <= writing_examples.created_at
+        AND '# ' || v.ask
+            || CASE WHEN v.why != '' THEN char(10, 10) || v.why ELSE '' END
+            || CASE WHEN v.body != '' THEN char(10, 10) || v.body ELSE '' END
+            || COALESCE((SELECT group_concat(char(10, 10) || '## ' || json_extract(d.value, '$.title') || char(10, 10)
+                || json_extract(d.value, '$.body'), '') FROM (SELECT value FROM json_each(v.details) ORDER BY key) d), '')
+            || CASE WHEN v.draft != '' THEN char(10, 10) || '## Draft' || char(10, 10) || v.draft ELSE '' END
+            = writing_examples.text
+    ) WHERE kind = 'step';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
