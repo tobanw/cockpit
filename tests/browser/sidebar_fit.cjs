@@ -5,7 +5,8 @@
 //   Usage answers it;
 // - an item of Cockpit's own work carries the Cockpit tag, its key alone, in the sidebar list, and the row's age
 //   still shows (UI-43);
-// - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26);
+// - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26), the foot is
+//   one line and Feedback sits beside Add in the list's head (UI-50);
 // - pressing a session's key and a session row counts a control named by place, without the session's name
 //   (UI-45).
 //
@@ -255,6 +256,16 @@ async function main() {
         });
         check(`${width}: with Reload showing, the rail's keys stay inside the rail`, keys.out.length === 0, JSON.stringify(keys.out));
         check(`${width}: Reload shows as its icon in the rail, named Reload`, keys.label === "none" && keys.name === "Reload", JSON.stringify(keys));
+        const foot = await page.evaluate(() => {
+          const line = document.querySelector(".rail-line");
+          const tops = [...line.querySelectorAll("#usage, .rail-keys > *")].filter((el) => el.getClientRects().length)
+            .map((el) => el.getBoundingClientRect()).map((r) => r.top + r.height / 2);
+          const feedback = document.getElementById("feedback-mode");
+          return { height: line.getBoundingClientRect().height, spread: Math.max(...tops) - Math.min(...tops),
+            feedback: feedback.parentElement.className, shown: Boolean(feedback.getClientRects().length) };
+        });
+        check(`${width}: the rail's foot is one line`, foot.height <= 48 && foot.spread < 12, JSON.stringify(foot));
+        check(`${width}: Feedback sits beside Add in the list's head`, foot.feedback === "sidebar-head" && foot.shown, JSON.stringify(foot));
       }
 
       // The item's card lists its session with a key that opens the conversation; the sidebar lists it under the row.

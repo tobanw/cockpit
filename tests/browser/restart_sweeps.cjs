@@ -72,8 +72,8 @@ async function main() {
       words: el.innerText.trim(),
       icon: Boolean(el.querySelector("svg.icon-play")),
     }));
-    check("on the Cockpit page Restart sweeps sits in the rail's foot, between usage and Update",
-      place.parent === "rail-foot" && place.before === "usage" && place.after === "rail-keys", JSON.stringify(place));
+    check("on the Cockpit page Restart sweeps sits in the rail's foot, on a line above usage and the keys",
+      place.parent === "rail-foot" && place.before === undefined && place.after === "rail-line", JSON.stringify(place));
     check("it says only Restart sweeps, with a play icon", place.words === "Restart sweeps" && place.icon, JSON.stringify(place));
     check("no banner says sweeps stopped", await page.locator(".banner", { hasText: "Sweeps stopped" }).count() === 0, "a banner remains");
     await page.screenshot({ path: path.join(work, "rail-foot.png"), clip: await footClip(page) });
