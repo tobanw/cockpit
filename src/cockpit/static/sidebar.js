@@ -61,15 +61,15 @@ function buildRail() {
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
 
-// The timer above the card shows only while the card shows another step than the one it times, or while the question
-// about time counted away waits on its caution mark (TRACK-4); the timed step's own card has its clock and Pause
-// (feedback on item 369, 30 Oct: "the timing doesn't need to be here can be in the main content only").
+// The timer above the card shows only while the card shows another step than the one it times; the timed step's own
+// card has its clock and Pause (feedback on item 369, 30 Oct: "the timing doesn't need to be here can be in the main
+// content only").
 function placeTimer() {
   const timer = document.getElementById("timer");
   const chip = timer.firstElementChild;
   const step = chip?.dataset.timedStep;
   const onCard = !sessionView.id && Boolean(step && document.querySelector(`#next .next-card[data-step="${CSS.escape(step)}"]`));
-  timer.hidden = !step || (onCard && !chip.classList.contains("away"));
+  timer.hidden = !step || onCard;
 }
 if (document.body.dataset.layout === "sidebar") document.addEventListener("cockpit:redraw", placeTimer);
 

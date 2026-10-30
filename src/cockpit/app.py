@@ -398,8 +398,14 @@ class ItemFinish(Body):
 
 
 class AwayAnswer(Body):
-    # The page's question named when the user left the running timer (`since`, from the state's timer).
-    answer: Literal["remove", "keep"]
+    # When the timer stopped, as the state's `away` names the question.
+    since: str
+    # Add: the time without activity counts too; otherwise Return.
+    add: bool
+
+
+class AwayStop(Body):
+    # The end of the user's last activity the page saw before the stretch without any.
     since: str
 
     _since = field_validator("since")(_utc_time)
@@ -1488,10 +1494,14 @@ def create_app(
     def hold_step(step_id: int, conn: Conn) -> dict[str, Any]:
         return store.hold_step(conn, step_id)
 
-    # Taking back time a timer counted by mistake (SPEC TRACK-4).
+    # The page saw no activity while the step's timer ran: it stops at the last activity (SPEC TRACK-5).
     @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(user_only)])
+    def stop_away(step_id: int, body: AwayStop, conn: Conn) -> dict[str, Any]:
+        return store.stop_away(conn, step_id, body.since)
+
+    @app.post("/api/steps/{step_id}/timer/answer", dependencies=[Depends(user_only)])
     def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
-        return store.answer_away(conn, step_id, body.answer, body.since)
+        return store.answer_away(conn, step_id, body.since, body.add)
 
     @app.post("/api/items/{item_id}/time", dependencies=[Depends(user_only)])
     def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:

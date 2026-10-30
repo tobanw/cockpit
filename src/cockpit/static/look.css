@@ -85,7 +85,6 @@
 :root #timer > .timer-chip > .timer-button { margin-left: auto; }
 @media (max-width: 640px) { :root #timer { --timer-slot: 96px; } }
 /* The time added while away drops just below the timer, so its pop moves nothing in the header. */
-:root #timer .time-added { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; }
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }
@@ -99,17 +98,13 @@
 :root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
 :root .timer-chip:is(.paused, .held) { background: var(--chip); }
 :root .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
-:root .time-added { border-radius: var(--radius-sm); font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
 :root .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
 :root .timer-dot { border-radius: 50%; }
 :root .timer-chip .timer-button { border-radius: var(--radius); box-shadow: none; }
 :root .timer-chip.held > .icon { color: var(--text-3); }
 :root .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
-:root .timer-chip.away { background: var(--accent); color: var(--on-accent); }
-:root .timer-chip.away :is(.timer-edit > .icon, .timer-button) { color: var(--on-accent); }
 /* Taking back time (TRACK-4): a raised panel of the page; the readout's well is a soft amber pill. */
 :root .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
-:root .time-lamp { border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-bg); color: var(--surface-pop); background: var(--accent); }
 :root .time-well { border-radius: var(--radius-sm); background: var(--accent-bg); box-shadow: none; }
 :root .time-readout, :root .time-panel .time-field { font-family: var(--sans); font-weight: 600; letter-spacing: -.01em; }
 :root .time-panel .button:not(.primary, .ghost) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
@@ -150,7 +145,7 @@
 }
 :root .next-card > .actions .step-keys > details[open] > summary.button { background: var(--hover); box-shadow: var(--shadow-button); }
 :root .answers .button { border-radius: var(--radius); }
-:root :is(.button, .veil-play):active:not(:disabled) { transform: none; }
+:root .button:active:not(:disabled) { transform: none; }
 :root .side { box-shadow: none; }
 
 /* The stage counts: a white strip, hairlines between the stages; the plates' lamps are round. */
@@ -222,14 +217,11 @@
 :root .next-card { padding-top: 26px; box-shadow: var(--shadow-next); }
 :root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
 :root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
-:root .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-float); color: var(--text-2); font-size: 24px; font-weight: 600; }
 :root .ask { font-weight: 600; line-height: 34px; letter-spacing: -.012em; }
 :root .ask a { text-decoration-thickness: 1.5px; }
 :root .step-full .ask { line-height: 26px; }
 :root .next-card > .composer { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
 :root .step-timer.held { border-color: transparent; color: var(--text-3); }
-:root .veil-play { box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), var(--shadow-pop); }
-:root .veil-play .label { letter-spacing: 0; text-transform: none; font-weight: 500; }
 
 /* Nothing waits for the user: a plain flat card. */
 :root .empty-card { padding: 16px 20px; border-radius: var(--radius); box-shadow: var(--shadow-flat); }

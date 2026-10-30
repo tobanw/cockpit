@@ -1,0 +1,293 @@
+// A step's timer starts when it opens, and stops when the user is away (UI-19, TRACK-5; item 364, the user on
+// 2026-10-30: "it should autodetect inactivity and just hide the whole site with an overlay asking two options one
+// to return and one to add the time"; "start slowly so one can just move the mouse to undo as it's slowly becoming
+// blurred"). Checks, at laptop and phone width:
+// - Next up shows the step's whole content, and the first move of the mouse on the page starts its timer;
+// - after two and a half minutes without activity a veil covers the page, half faded in, and the timer runs;
+// - a move of the mouse clears the veil and the timer runs on;
+// - after three minutes without activity the timer stops and a box asks "No activity for …" with Return and Add;
+// - Add runs the stopped timer on, so the time without activity counts;
+// - a page that slept and wakes to an input asks about the gap before the input counts;
+// - a reload asks the same question again;
+// - with two tabs, both ask; Add pressed in both counts the time once and closes both;
+// - Return pressed while the stop is on its way waits for it, then runs the timer on from now.
+//
+// The page's clock is Playwright's fake one, moved forward; the server's runs as usual, so the page's clock runs
+// ahead of it after a jump, which the server takes as now. So the time without activity is a few real seconds on
+// the server, and Add is checked by the span it runs on.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/idle_veil.cjs [screenshot folder]
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { workFolder } = require("./work.cjs");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// The harness's agent token and second fake session (tests/conftest.py).
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "idle-veil-test", "content-type": "application/json" };
+const BODY = "Idle veil test body: the whole step shows at once.";
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const shots = process.argv[2] || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const work = workFolder("cockpit-idle-veil-");
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
+    const user = (method, url, body) => call(info.origin, cookie, method, url, body);
+    const itemSeconds = async (key) => (await user("GET", "/api/state")).items.find((item) => item.key === key).time_spent.seconds;
+    // The server's timer, polled until `done` holds or five seconds pass.
+    const timerUntil = async (done) => {
+      let state = null;
+      for (let n = 0; n < 25; n += 1) {
+        state = await user("GET", "/api/state");
+        if (done(state.timer)) break;
+        await sleep(200);
+      }
+      return state.timer;
+    };
+
+    // The copied database's open steps are snoozed, so this run's step is Next up.
+    const copied = await user("GET", "/api/state");
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+
+    for (const width of [1440, 390]) {
+      const key = `note:idle-veil-${width}-${Date.now()}`;
+      await agent("PUT", "/api/items", { key, title: "Idle veil test", priority: "urgent" });
+      const answer = await agent("POST", "/api/steps", {
+        item_key: key, need: `review:idle-veil-${width}`, ask: "Idle veil test", score: 100, session_id: SESSION_B, body: BODY,
+      });
+      const id = answer.step.id;
+      const open = async () => {
+        const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
+        await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+        const page = await context.newPage();
+        page.setDefaultTimeout(30000);
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+        await page.clock.install();
+        await page.goto(`${info.origin}/classic`);
+        await page.locator(`#next [data-step="${id}"]`).waitFor({ timeout: 60000 });
+        return { context, page, errors };
+      };
+      // One more tab in the same browser, sharing its storage and its clock.
+      const another = async (context, errors) => {
+        const page = await context.newPage();
+        page.setDefaultTimeout(30000);
+        page.on("pageerror", (error) => errors.push(error.message));
+        await page.goto(`${info.origin}/classic`);
+        await page.locator(`#next [data-step="${id}"]`).waitFor({ timeout: 60000 });
+        return page;
+      };
+      const veil = (page) => page.evaluate(() => {
+        const el = document.getElementById("idle-veil");
+        return { hidden: el.hidden, opacity: Number(getComputedStyle(el).opacity) };
+      });
+      const box = (page) => page.locator("dialog#idle[open]");
+
+      const first = await open();
+      const page = first.page;
+      const card = page.locator(`#next [data-step="${id}"]`);
+      check(`${width}: Next up shows the whole step at once`, (await card.innerText()).includes(BODY), await card.innerText());
+      await page.mouse.move(40, 300);
+      await page.mouse.move(80, 320);
+      const started = await timerUntil((timer) => timer && timer.step_id === id);
+      check(`${width}: the first move on the page starts the step's timer`, started && started.step_id === id, JSON.stringify(started));
+
+      await page.clock.fastForward("02:30");
+      await page.waitForFunction(() => !document.getElementById("idle-veil").hidden);
+      await sleep(300);
+      const fading = await veil(page);
+      check(`${width}: two and a half minutes without activity bring the veil, part way in`,
+        !fading.hidden && fading.opacity > 0.05 && fading.opacity < 0.95, JSON.stringify(fading));
+      const stillRuns = await user("GET", "/api/state");
+      check(`${width}: the timer runs under the fading veil`, stillRuns.timer && stillRuns.timer.step_id === id, JSON.stringify(stillRuns.timer));
+      if (shots) await page.screenshot({ path: path.join(shots, `fading-${width}.png`) });
+
+      await page.mouse.move(200, 400);
+      await page.waitForFunction(() => document.getElementById("idle-veil").hidden);
+      check(`${width}: a move of the mouse clears the veil`, (await veil(page)).hidden, "still shown");
+      const after = await user("GET", "/api/state");
+      check(`${width}: the timer runs on after the move`, after.timer && after.timer.step_id === id, JSON.stringify(after.timer));
+
+      await page.clock.fastForward("03:10");
+      await box(page).waitFor();
+      const title = (await box(page).locator("h2").innerText()).trim();
+      check(`${width}: three minutes without activity ask "No activity for …"`, /^No activity for \S/.test(title), title);
+      const keys = await box(page).locator("button").allInnerTexts();
+      check(`${width}: the box offers Return and Add`, keys.length === 2 && keys[0].trim() === "Return" && /^Add \+\S/.test(keys[1].trim()), JSON.stringify(keys));
+      const stopped = await timerUntil((timer) => timer === null);
+      check(`${width}: the timer stopped`, stopped === null, JSON.stringify(stopped));
+      const covered = await veil(page);
+      check(`${width}: the veil covers the page in full`, !covered.hidden && covered.opacity > 0.95, JSON.stringify(covered));
+      if (shots) await page.screenshot({ path: path.join(shots, `asked-${width}.png`) });
+
+      await box(page).getByRole("button", { name: /^Add/ }).click();
+      const added = await timerUntil((timer) => timer && timer.step_id === id);
+      check(`${width}: Add closes the box`, !(await box(page).count()), "still open");
+      check(`${width}: Add runs the stopped timer on, so the time without activity counts`,
+        added && added.started_at === started.started_at, `${JSON.stringify(added)} after ${started.started_at}`);
+
+      // The page sleeps ten minutes with no check run, and wakes to a move of the mouse.
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(now + 1000);
+      await page.clock.setSystemTime(now + 10 * 60 * 1000);
+      await page.mouse.move(120, 500);
+      await page.clock.resume();
+      const woke = await box(page).waitFor().then(() => true, () => false);
+      check(`${width}: an input after a gap asks about the gap`, woke, "no box");
+      await timerUntil((timer) => timer === null);
+      await page.reload();
+      const reloaded = await box(page).waitFor({ timeout: 60000 }).then(() => true, () => false);
+      check(`${width}: a reload asks the same question again`, reloaded, "no box after the reload");
+      await box(page).getByRole("button", { name: "Return" }).click();
+      const back = await timerUntil((timer) => timer && timer.step_id === id);
+      check(`${width}: Return after the reload runs the timer on`, back && back.step_id === id, JSON.stringify(back));
+      check(`${width}: no page errors`, first.errors.length === 0, first.errors.join(" | "));
+      await first.context.close();
+
+      // A page opens on the timer left running, its clock ten minutes on, and gets an input before Cockpit's state came.
+      const late = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
+      await late.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const latePage = await late.newPage();
+      latePage.setDefaultTimeout(30000);
+      await latePage.clock.install({ time: Date.now() + 10 * 60 * 1000 });
+      await late.route("**/api/state", async (route) => {
+        await sleep(3000);
+        await route.continue();
+      });
+      await latePage.goto(`${info.origin}/classic`, { waitUntil: "domcontentloaded" });
+      await latePage.mouse.move(60, 200);
+      await latePage.mouse.move(90, 240);
+      const lateAsked = await box(latePage).waitFor().then(() => true, () => false);
+      check(`${width}: an input before the page's first state still asks about the time before it`, lateAsked, "no box");
+      await late.unroute("**/api/state");
+      if (lateAsked) await box(latePage).getByRole("button", { name: "Return" }).click();
+      await timerUntil((timer) => timer && timer.step_id === id);
+      await late.close();
+
+      // A new browser with two tabs, so its clock starts with the server's again.
+      const second = await open();
+      const other = await another(second.context, second.errors);
+      await second.page.bringToFront();
+      await second.page.mouse.move(40, 300);
+      await second.page.mouse.move(80, 320);
+      const secondStart = await timerUntil((timer) => timer && timer.step_id === id);
+      await second.page.clock.fastForward("03:10");
+      await box(second.page).waitFor();
+      await other.bringToFront();
+      const both = await box(other).waitFor().then(() => true, () => false);
+      check(`${width}: the other tab asks too`, both, "no box in the other tab");
+      const answers = [second.page, other].map((tab) => tab.waitForResponse((response) => response.url().endsWith("/timer/answer"))
+        .then((response) => response.json()));
+      await Promise.all([second.page, other].map((tab) => box(tab).getByRole("button", { name: /^Add/ }).click()));
+      const taken = (await Promise.all(answers)).map((answer) => answer.answered);
+      check(`${width}: Add in both tabs counts the time once`, taken.length === 2 && taken.filter(Boolean).length === 1, JSON.stringify(taken));
+      const closed = await Promise.all([second.page, other].map((tab) => tab.waitForFunction(() => !document.querySelector("dialog#idle[open]"))
+        .then(() => true, () => false)));
+      check(`${width}: Add closes the question in both tabs`, closed.every(Boolean), JSON.stringify(closed));
+
+      // Cockpit takes the next stops (one from each tab) only once the test lets them through, and the test notes what
+      // reaches it.
+      let release = null;
+      const held = new Promise((resolve) => { release = resolve; });
+      const sent = [];
+      await second.context.route("**/timer/away", async (route) => {
+        sent.push("away");
+        await held;
+        await route.continue();
+      });
+      await second.context.route(/\/timer\/(answer|start)$/, async (route) => {
+        sent.push(route.request().url().split("/").pop());
+        await route.continue();
+      });
+      await second.page.bringToFront();
+      await second.page.clock.fastForward("03:10");
+      await box(second.page).waitFor();
+      if (shots) await second.page.screenshot({ path: path.join(shots, `asked-again-${width}.png`) });
+      const beforeReturn = await itemSeconds(key);
+      const returnedAt = Date.now();
+      await box(second.page).getByRole("button", { name: "Return" }).click();
+      await sleep(1000);
+      check(`${width}: Return waits for the stop on its way`, sent.length > 0 && sent.every((name) => name === "away"), JSON.stringify(sent));
+      release();
+      const returned = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== secondStart.started_at);
+      check(`${width}: then Return runs the timer on from now`, returned && returned.step_id === id && returned.started_at !== secondStart.started_at,
+        JSON.stringify(returned));
+      check(`${width}: the stop reached Cockpit before the answer`, sent.at(-1) === "answer" && sent.slice(0, -1).every((name) => name === "away"),
+        JSON.stringify(sent));
+      // The test's clock moved 3:10 in the page only, so the server's timer ran just the real seconds that passed.
+      const returnedSeconds = (await itemSeconds(key)) - beforeReturn;
+      const passed = (Date.now() - returnedAt) / 1000;
+      check(`${width}: Return counts only the time that passed`, returnedSeconds <= passed + 2, `${Math.round(returnedSeconds)} s in ${Math.round(passed)} s`);
+      check(`${width}: no page errors on the second browser`, second.errors.length === 0, second.errors.join(" | "));
+      await second.context.close();
+
+      await user("POST", `/api/steps/${id}/timer/pause`);
+      // Snoozed, it leaves Next up to the next width's step.
+      await user("POST", `/api/steps/${id}/snooze`, { until: "2099-01-01T08:00:00Z" });
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failedChecks = results.filter((result) => !result.ok);
+  console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failedChecks.length ? 1 : 0;
+}
+
+async function call(origin, headers, method, url, body) {
+  const response = await fetch(`${origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// The harness's cookie file, once it is written and the server answers.
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -145,9 +145,9 @@ def serve(work: Path) -> None:
     if sweep is not None and not sweep.get("finished_at"):
         db.kv_set(copy, "last_sweep", sweep | {"finished_at": db.now_iso()})
         copy.commit()
-    # A timer the user left running on the live page would open "Forgot to pause the timer?" over the copy's page
-    # and catch every click; in the copy the user kept its time until now.
-    copy.execute("UPDATE time_spans SET away_kept_until = ? WHERE ended_at IS NULL", (db.now_iso(),))
+    # A timer running on the live page would start the copy's page counting toward "No activity" from its start,
+    # which covers the page and catches every click; in the copy the user paused it now.
+    copy.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'pause' WHERE ended_at IS NULL", (db.now_iso(),))
     copy.commit()
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")

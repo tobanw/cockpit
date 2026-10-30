@@ -84,11 +84,10 @@ async function main() {
       window.__plum = (el) => getComputedStyle(el).backgroundColor === getComputedStyle(probe).backgroundColor;
     });
 
-    // The step's card, Next up or opened in the queue; its timer runs, so nothing veils its keys.
+    // The step's card, Next up or opened in the queue, with its timer running.
     async function card(id) {
       await user("POST", `/api/steps/${id}/timer/start`);
-      await page.waitForFunction((step) => document.querySelector(`#next [data-step="${step}"], #queue .row[data-step="${step}"]`)
-        && !document.querySelector(`[data-step="${step}"] .veiled`), id);
+      await page.waitForFunction((step) => document.querySelector(`#next [data-step="${step}"], #queue .row[data-step="${step}"]`), id);
       if (await page.locator(`#next [data-step="${id}"]`).count()) return page.locator(`#next [data-step="${id}"]`).first();
       const queued = page.locator(`#queue .row[data-step="${id}"]`).first();
       if (!(await queued.evaluate((el) => el.classList.contains("open")))) await queued.locator(".row-head .row-age").click();

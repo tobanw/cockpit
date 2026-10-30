@@ -70,11 +70,8 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`[data-step="${STEP}"]:visible`).first();
       await card.waitFor();
-      // Next up veils the body until the user presses play (its timer starts, and stays running for the next
-      // width); a queue row opens on its title.
-      if (await card.locator(".veil-play").count()) await card.locator(".veil-play").click();
-      else if (!(await card.locator(".prose.body").count())) await card.locator(".row-title").first().click();
-      await card.locator(".veiled").waitFor({ state: "detached" });
+      // Next up shows the body; a queue row opens on its title.
+      if (!(await card.locator(".prose.body").count())) await card.locator(".row-title").first().click();
       const body = card.locator(".prose.body").first();
       await body.locator(`a[href="${DEV_LINK}"]`).waitFor();
       const links = await body.evaluate((el) => [...el.querySelectorAll("a[href^='http']")].map((a) => ({

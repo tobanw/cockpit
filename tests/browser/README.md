@@ -92,9 +92,8 @@ requests through the agent API, so it does not depend on what the copied databas
 step starts with its timer running, as a step the user is on. The run presses:
 
 - Resorted on that step, once an agent lowered its item's priority (the step keeps Next up until then);
-- the step timer's play on the overlay and its pause on the card (the overlay comes back), and the
+- the step timer's play and pause on the card, and the
   header chip's pause;
-- Start this step on a step never played (the overlay goes and its body shows);
 - the priority tag;
 - a one-click answer; its hand-off waits for the working fake session's turn, so Interrupt and send under
   "Agents on it"; then Take back there;

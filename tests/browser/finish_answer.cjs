@@ -101,8 +101,6 @@ async function main() {
       if (await card.locator(".row-head .row-title").count()) {
         if (!(await card.evaluate((el) => el.classList.contains("open")))) await card.locator(".row-head .row-title").click();
       }
-      // The step's text shows once the user starts it.
-      await card.getByText("Start this step").click();
       await sleep(500);
       const text = await card.innerText();
       const body = text.slice(text.indexOf("You wrote on"));

@@ -89,11 +89,6 @@ async function main() {
       const card = page.locator(`#next [data-step="${first}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
-      const uncover = async () => {
-        const cover = card.locator(".veiled").first();
-        if (await cover.count()) await cover.click();
-      };
-      await uncover();
       const mark = card.locator(".step-context .draft-mark");
       const box = card.locator(`textarea[data-key="msg:step:${first}"]`);
 
@@ -226,7 +221,6 @@ async function main() {
       await page.unroute("**/hand-off");
       if (await row.locator(".row-body").count()) await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
 
-      await uncover();
       await box.click();
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Delete");

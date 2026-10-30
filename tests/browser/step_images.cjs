@@ -84,9 +84,6 @@ async function main() {
       const card = page.locator(`[data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
-      // A press on the overlay starts the timer and shows the content.
-      const cover = card.locator(".veiled").first();
-      if (await cover.count()) await cover.click();
       const src = (image) => `/api/item-images/${image.id}`;
       const strip = card.locator(".thumbs").first();
 

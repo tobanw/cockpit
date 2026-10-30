@@ -3,7 +3,7 @@
 // about seconds it was I don't want the time displayed"). Checks, at laptop and phone width:
 // - while a step's timer runs, the header chip holds Pause and no time, and names the item in its tooltip;
 //   the step's own clock on Next up shows the time ("20:03") and ticks;
-// - while the step is paused, the header's grey chip holds play and no time, and the step's overlay clock
+// - while the step is paused, the header's grey chip holds play and no time, and the step's own clock
 //   shows the time;
 // - the running and the paused chip still look plainly different (TRACK-6), and the header fits the page.
 //
@@ -109,12 +109,12 @@ async function main() {
       await chip.locator(".timer-button").click();
       const pausedChip = page.locator("#timer .timer-chip.paused");
       await pausedChip.waitFor();
-      const veilClock = page.locator(".veil-clock");
-      await veilClock.waitFor();
+      const stepClock = page.locator(`#next [data-step="${answer.step.id}"] .step-timer:not(.running)`);
+      await stepClock.waitFor();
       const pausedText = (await pausedChip.textContent()).trim();
-      const veilText = (await veilClock.textContent()).trim();
+      const clockText = (await stepClock.textContent()).trim();
       check(`${width}: the paused chip shows no time`, !/\d/.test(pausedText), pausedText);
-      check(`${width}: the step's paused clock shows the time`, CLOCK.test(veilText), veilText);
+      check(`${width}: the step's paused clock shows the time`, CLOCK.test(clockText), clockText);
       const paused = await pausedChip.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor }));
       check(`${width}: the paused chip looks different from the running one`, paused.bg !== running.bg, `${paused.bg} vs ${running.bg}`);
       if (shots) await page.screenshot({ path: path.join(shots, `paused-${width}.png`) });

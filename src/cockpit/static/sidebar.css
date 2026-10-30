@@ -103,7 +103,6 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
 .timer-item:hover { text-decoration: underline; }
-.timer-chip.away > .timer-item { color: var(--on-accent); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-head > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }

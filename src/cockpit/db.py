@@ -1158,6 +1158,11 @@ MIGRATIONS: list[str] = [
             = writing_examples.text
     ) WHERE kind = 'step';
     """,
+    # The page stops a timer itself once it sees no activity for three minutes (SPEC TRACK-5, 2026-10-30, item 364),
+    # so "Forgot to pause the timer?" and its "No, keep it", which `away_kept_until` held, are gone.
+    """
+    ALTER TABLE time_spans DROP COLUMN away_kept_until;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

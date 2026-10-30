@@ -101,12 +101,12 @@ async function main() {
     await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     await card(steps.one).waitFor();
-    // A step below Next up is a folded row: its title opens it, and its play is the overlay over its body.
+    // A step below Next up is a folded row: its title opens it, and its play is on the step's clock.
     const play = async (id) => {
-      const veil = card(id).locator(".veiled .veil-play");
+      const start = card(id).locator('.step-timer .timer-button[aria-label="Start the timer"]');
       const folded = card(id).locator('.row-title[aria-expanded="false"]');
       if (await folded.count()) await folded.click();
-      await veil.click();
+      await start.click();
     };
     // Answers Cockpit gave to timer presses, and a wait for their count to reach `count`.
     let answered = 0;

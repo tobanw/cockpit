@@ -66,7 +66,6 @@ async function main() {
     const card = page.locator(`#next [data-step="${step.id}"]`).first();
     // The first load reads the whole copied database; on a busy devbox that takes a while.
     await card.waitFor({ timeout: 90000 });
-    await page.waitForFunction((id) => !document.querySelector(`[data-step="${id}"] .veiled`), step.id);
 
     // More → Give a secret… opens the box with the cursor in its name.
     await card.locator("details.menu.more > summary").first().click();

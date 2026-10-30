@@ -647,8 +647,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .timer-edit > .icon { width: 16px; height: 16px; }
 /* The question about time counted after the user left waits unanswered: the timer lights amber, with
    the caution mark before the clock. It stays still (UI-23). */
-.timer-chip.away { box-shadow: inset 0 0 0 1px var(--lamp-amber), var(--shield-well-in); }
-.timer-chip.away .timer-edit > .icon { color: var(--lamp-amber); }
 /* On a step's card and an All work row: the item's time in quiet text, amber while it runs; a press on
    it opens its correction. */
 .step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; }
@@ -1624,7 +1622,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-keys > :first-child:is(.button), .step-keys > details:first-child > summary.button { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
 .step-keys > :last-child:is(.button), .step-keys > details:last-child > summary.button { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
 .step-keys > :is(.button.primary, .button.on, details[open]) { position: relative; z-index: 1; }
-/* An open menu's list lies over the veil's Start key (z-index 2), which a phone's upward menu crossed. */
+/* An open menu's list lies over the keys beside it, which a phone's upward menu crossed. */
 .step-keys > details.menu[open] { z-index: 3; }
 /* The session's key carries its dot, in its state's colour. */
 .session-key > .session-mark { margin: 0; }
@@ -1640,65 +1638,16 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links-more > summary.button { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 .links-more > .menu-list a > span { white-space: normal; }
 
-/* UI-19: until the user first presses play, a step's content lies dimmed and blurred, at most 168 px of it,
-   under the play button; a press anywhere on it plays. */
-.veiled { position: relative; max-height: 168px; overflow: hidden; margin: 4px 0 16px; cursor: pointer; }
-.veiled-content {
-  filter: blur(5px); opacity: .5; user-select: none;
-  mask-image: linear-gradient(to bottom, #000 55%, transparent);
-}
-/* The keys over the veil: a step that ran shows its stopped clock above the play key (TRACK-6). */
-.veil-keys { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
-.veiled:has(.veil-clock) { min-height: 140px; }
-.veil-play { box-shadow: var(--shadow-pop); }
-.veil-clock {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
-  color: var(--lamp-grey);
-  font: var(--readout);
-  font-size: 22px;
-  line-height: 32px;
-  font-variant-numeric: tabular-nums;
-  font-synthesis: none;
-}
-.veil-clock > .icon { width: 16px; height: 16px; }
-
 /* Time on a step runs or stands, and the page says which at a glance (TRACK-6). Running: the step's clock
    is lit, everything else on the page steps back, and a press there pauses. Paused: the stopped clock
    breathes slowly with the seconds (the page's pulse-dim class, toggled each second), on the card and in the
    header. */
 .paused-time { transition: opacity 900ms ease-in-out; }
 body.pulse-dim .paused-time { opacity: .5; }
-/* The card's stopped clock keeps its box; its pause mark and digits breathe. */
-.veil-clock > * { transition: opacity 900ms ease-in-out; }
-body.pulse-dim .veil-clock.paused-time { opacity: 1; }
-body.pulse-dim .veil-clock.paused-time > * { opacity: .5; }
 /* Under reduced motion a paused clock stands still at full strength: its pause mark says it is paused. */
 @media (prefers-reduced-motion: reduce) {
-  .paused-time, .veil-clock > * { transition: none; }
-  body.pulse-dim .paused-time, body.pulse-dim .veil-clock.paused-time > * { opacity: 1; }
-}
-/* The time a timer added while the user was away (TRACK-5): it pops in beside the header's clock, glows three
-   times, then stays lit until the user answers. */
-.time-added {
-  flex: none; height: 22px; padding: 0 8px; border: 0; border-radius: 4px;
-  background: var(--key-accent); color: var(--on-accent);
-  font: var(--readout); line-height: 22px; font-synthesis: none; font-variant-numeric: tabular-nums; cursor: pointer;
-  animation: time-added-pop 300ms ease-out both, time-added-glow 800ms ease-in-out 300ms 3;
-}
-.time-added:hover { filter: brightness(1.08); }
-.time-added:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@keyframes time-added-pop { from { transform: scale(1.15); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-@keyframes time-added-glow {
-  0%, 100% { box-shadow: 0 0 0 0 transparent; }
-  50% { box-shadow: 0 0 0 4px var(--accent-bg), 0 0 14px 2px var(--accent); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .time-added { animation: none; }
+  .paused-time { transition: none; }
+  body.pulse-dim .paused-time { opacity: 1; }
 }
 /* The step the user is on carries an orange stripe down its left edge, inside the card and following its
    corners; the rest of the page stays as it is. The stripe sits over the sticky actions bar. */
@@ -3073,6 +3022,25 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   overflow: visible;
 }
 .time-dialog::backdrop { background: oklch(0.14 0.012 258 / .6); }
+/* A stretch without activity while a timer runs (TRACK-5): a veil over the whole page, blurring it and taking its
+   colour away, fades in slowly over a minute, gentle at first, so a move of the mouse clears it while it barely
+   shows; whole, it holds the question in the time dialog's panel. The question's own backdrop adds nothing. */
+.idle-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  pointer-events: none;
+  background: oklch(0.14 0.012 258 / .55);
+  backdrop-filter: blur(10px) grayscale(1);
+  animation: idle-fade 60s cubic-bezier(.6, 0, .9, .5) both;
+}
+.idle-veil[hidden] { display: none; }
+@keyframes idle-fade {
+  from { opacity: 0; backdrop-filter: blur(0) grayscale(0); }
+  to { opacity: 1; backdrop-filter: blur(10px) grayscale(1); }
+}
+.idle-dialog::backdrop { background: transparent; }
+.idle-dialog .time-actions .button { min-width: 112px; justify-content: center; }
 .time-panel {
   --focus: var(--shield-text);
   position: relative;
@@ -3083,21 +3051,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 }
 .time-panel:focus { outline: 0; }
 .time-panel h2 { margin: 0; color: var(--shield-lit); font: 600 17px/24px var(--sans); }
-.time-panel.away h2 { padding-right: 40px; }
 .time-item { margin: 2px 0 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--shield-label); }
-.time-lamp {
-  position: absolute;
-  top: 18px;
-  right: 20px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  background: var(--lamp-amber);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lamp-amber) 70%, black), 0 0 14px color-mix(in oklab, var(--lamp-amber) 40%, transparent);
-  color: var(--on-accent);
-}
-.time-lamp > .icon { width: 16px; height: 16px; }
 .time-well {
   display: flex;
   align-items: baseline;

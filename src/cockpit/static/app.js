@@ -134,6 +134,8 @@ const ui = {
   // Whether the last report had a second account, so a failed read keeps the account mark's room.
   renderedAt: 0,
   lastOk: null,
+  // When the page asked for the state it holds (ms; 0 before the first), which may be well before it came.
+  stateAskedAt: 0,
   error: "",
   // The queue order the last redraw drew (step ids).
   order: [],
@@ -217,13 +219,17 @@ const ui = {
   refocusing: false,
   // The step the user last paused on this page, which the header shows as paused (TRACK-6).
   pausedStepId: null,
-  // Time added while the user was away (TRACK-5): when they left the page (ms), their last input on it (ms),
-  // the pending check after they came back, and the time the running timer counted meanwhile,
-  // {itemId, title, seconds, at}, while it shows.
-  leftAt: null,
-  lastInput: Date.now(),
-  backCheck: null,
-  added: null,
+  // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the step
+  // the page last started on its own as the user opened it; the question after a stretch without activity (the
+  // state's `away`) while it shows; the stretch the page saw, until it read a state asked after (`idleGap`); the
+  // page's last stop of the timer for the stretch, which an answer waits for; and the first input before the page's
+  // first state (ms, 0 for none).
+  earlyInput: 0,
+  lastInput: 0,
+  autoStarted: null,
+  idle: null,
+  gap: null,
+  idleStop: null,
   patterns: null,
   patternsError: "",
   time: null,
@@ -238,9 +244,6 @@ const ui = {
   guess: null,
   // While the user writes feedback (TRACK-2): {since, stepId}, the step whose timer waits, or null.
   feedbackHold: null,
-  // The running timer's `away_since` the page last asked about (TRACK-4): closed unanswered, it waits on
-  // the header's timer until the user opens it there, and asks by itself again only on a new page load.
-  awayAsked: null,
   // The user's changes the page shows before the server confirms them (see `optimistic`).
   pending: new Map(),
   pendingCount: 0,
@@ -719,6 +722,7 @@ async function refresh() {
   const okBefore = ui.lastOk;
   try {
     const asked = ++ui.tick;
+    const askedAt = Date.now();
     const state = await bootOr("state", "/api/state");
     // A pending change that adds to what the state holds (time added, TRACK-7) may already be in a state
     // asked before the server confirmed it, and would then count twice: such a state is skipped. The
@@ -744,6 +748,7 @@ async function refresh() {
     const usagePrint = JSON.stringify(usage);
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
+    ui.stateAskedAt = askedAt;
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
@@ -2328,7 +2333,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, iframe, .veiled, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -3802,16 +3807,7 @@ function stepBody(step, state, group) {
   // feedback 265), in place of Done and Archive; the chevron beside it opens the finish panel with the other
   // endings.
   const completes = finishesItem(step, state);
-  // While its timer does not run, a step shows its ask, why and buttons; its content lies dimmed and
-  // blurred under the overlay, whose play is the step's only play: a press anywhere on it starts the
-  // timer and shows the content, and a pause covers it again (UI-19, TRACK-2). Answers, Run and Allow
-  // show without play, with the command or rule they act on. On a snoozed step the play wakes it first, as
-  // Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
-  const running = Boolean(step.timer && step.timer.started_at) || Boolean(step.left) || heldForFeedback(step);
-  const snoozed = group === "snoozed";
-  const playWords = snoozed ? "Unsnooze and start" : step.timer ? "Continue this step" : "Start this step";
-  const play = () => snoozed ? wakeAndStart(step) : setTimer(step.id, true);
-  const spent = (full && full.time_spent) || { seconds: 0, started_at: null };
+  // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
   const content = [
     historyBlock(item, state, step.id, quoted),
@@ -3822,16 +3818,6 @@ function stepBody(step, state, group) {
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
-  // A step that ran before shows its stopped clock above the key, pulsing while it stands (TRACK-6).
-  const shownContent = running ? content : content.length > 0 && h("div", { class: "veiled", onclick: play },
-    h("div", { class: "veiled-content", inert: true }, content),
-    h("div", { class: "veil-keys" },
-      step.timer && h("span", { class: "veil-clock paused-time", title: "Paused" },
-        icon("pause"), h("span", { text: timerClock(timerSeconds(spent)) })),
-      h("button", {
-        class: "button veil-play", type: "button",
-        title: `${playWords}: ${snoozed ? "bring the step back into your queue, " : ""}show What changes, What you decide and the rest of it, and start its timer.\nPause stops the timer and covers the step again.`,
-      }, icon("play"), h("span", { class: "label", text: playWords }))));
   const finishOpen = ui.expanded.has(finishKey(step));
   const doneKey = readAsksNext(step) ? null : completes
     ? [h("button", {
@@ -3856,12 +3842,12 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full))),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
-    shownContent,
+    content,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
     !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
@@ -4346,10 +4332,7 @@ function tickTimers() {
   // A paused clock pulses with the seconds (TRACK-6); one class on the page keeps every paused clock in
   // step, and a redraw does not restart it.
   document.body.classList.toggle("pulse-dim");
-  if (ui.added && Date.now() - ui.added.at >= ADDED_SHOWS_MS) {
-    ui.added = null;
-    for (const el of document.querySelectorAll(".time-added")) el.remove();
-  }
+  checkIdle();
   for (const el of document.querySelectorAll("[data-timer-start]")) {
     el.textContent = timerClock(timerSeconds({ seconds: Number(el.dataset.timerSeconds), started_at: el.dataset.timerStart }));
   }
@@ -4362,12 +4345,10 @@ function tickTimers() {
 
 // The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
 // clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
-// step while one waits. While the question about time counted after the user left waits unanswered, the chip
-// lights amber and its caution mark asks it again (TRACK-4). With the sidebar, the chip sits above the card and shows
-// only while the card shows another step, or while its caution mark waits (sidebar.js placeTimer): it names the
-// timed item, which opens it with focus on its card, and a paused step shows nothing, as its own card plays (UI-50).
+// step while one waits. With the sidebar, the chip sits above the card and shows only while the card shows another
+// step (sidebar.js placeTimer): it names the timed item, which opens it with focus on its card, and a paused step
+// shows nothing, as its own card plays (UI-50).
 function renderTimer(state) {
-  askAway(state);
   const hold = ui.feedbackHold;
   const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
     title: `Open ${title}`, onclick: () => {
@@ -4395,26 +4376,19 @@ function renderTimer(state) {
     fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}` },
       icon("pause"),
       h("span", { class: "timer-word", text: "Paused" }),
-      addedBadge(item.id),
       iconButton("play", "Resume step", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
     return;
   }
-  const waiting = Boolean(timer.away_since) && !timeDialog().open;
-  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`, "data-timed-step": timer.step_id,
+  fill("timer", h("span", { class: "timer-chip", "data-timed-step": timer.step_id,
     title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
-    waiting && h("button", {
-      class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
-      title: "Review time counted while away",
-    }, icon("alert")),
     named(timer.item_id, timer.item_title),
-    addedBadge(timer.item_id),
     iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
 // The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
-// time so far otherwise; the time opens its correction (TRACK-4). A paused step has no play here: the
-// overlay over its content plays (TRACK-2).
-function stepTimer(step, item) {
+// time so far with play otherwise; the time opens its correction (TRACK-4). On a snoozed step the play wakes
+// it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
+function stepTimer(step, item, snoozed) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
   const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
@@ -4431,8 +4405,14 @@ function stepTimer(step, item) {
       correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."),
       iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
   }
-  return spent.seconds > 0 ? h("span", { class: "step-timer" },
-    correct(h("span", { text: timerTotal(timerSeconds(spent)) }), "Edit tracked time")) : null;
+  // A step that ran before shows its stopped clock, pulsing while it stands (TRACK-6).
+  return h("span", { class: "step-timer" },
+    spent.seconds > 0 && correct(timer
+      ? h("span", { class: "paused-time", title: "Paused", text: timerClock(timerSeconds(spent)) })
+      : h("span", { text: timerTotal(timerSeconds(spent)) }), "Edit tracked time"),
+    iconButton("play", snoozed ? "Unsnooze and start the timer" : "Start the timer", {
+      class: "timer-button", onclick: () => snoozed ? wakeAndStart(step) : setTimer(step.id, true),
+    }));
 }
 
 // An item's time on its All work row, ticking while one of its steps' timers runs; it opens the time's
@@ -4447,11 +4427,9 @@ function timeChip(item) {
   }, spent.started_at ? h("span", { class: "timer-dot" }) : icon("clock"), timerClockEl(spent));
 }
 
-// Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections, in one of two
-// modes. Away: the running timer counted on through half an hour without the user's input on Cockpit, and
-// the page asks by itself whether to remove the time since their last input (which pauses the timer
-// then) or keep it. Correct: the user sets an item's time by hand, from any of its time readouts: lower to
-// take back time (TRACK-4), higher or "+20m" to add time the timers missed (TRACK-7).
+// Taking back time (TRACK-4). One dialog over the page, outside the redrawn sections: the user sets an item's
+// time by hand, from any of its time readouts: lower to take back time (TRACK-4), higher or "+20m" to add time
+// the timers missed (TRACK-7).
 
 function timeDialog() {
   return document.getElementById("time-dialog");
@@ -4486,58 +4464,6 @@ function showTimeDialog(mode, content, focus) {
   // Focus goes to the panel or the field, never straight to a button: keys the user was typing elsewhere
   // when the question opened press nothing.
   (focus || dialog.querySelector(".time-panel")).focus();
-}
-
-// Asks once per stretch away while the page is open; a stretch the server no longer reports (answered
-// on another page, the timer paused) closes the question.
-function askAway(state) {
-  const dialog = timeDialog();
-  const since = state.timer ? state.timer.away_since : null;
-  if (dialog.open && dialog.dataset.mode === "away" && dialog.dataset.since !== since) dialog.close();
-  if (!since || ui.awayAsked === since || dialog.open || document.hidden) return;
-  ui.awayAsked = since;
-  openAway(state.timer);
-}
-
-function openAway(timer) {
-  ui.awayAsked = timer.away_since;
-  timeDialog().dataset.since = timer.away_since;
-  const before = Date.parse(timer.away_since) - Date.parse(timer.started_at);
-  showTimeDialog("away", [
-    h("div", { class: "time-lamp", "aria-hidden": "true" }, icon("alert")),
-    h("h2", { id: "time-dialog-title", text: "Forgot to pause the timer?" }),
-    h("p", { class: "time-item", text: timer.item_title }),
-    h("div", { class: "time-well" },
-      h("span", { class: "time-readout", "data-timer-start": timer.away_since, "data-timer-seconds": 0,
-        text: timerClock(timerSeconds({ seconds: 0, started_at: timer.away_since })) }),
-      h("span", { class: "time-well-label", text: `since your last input on Cockpit, at ${clock(timer.away_since)}` })),
-    h("p", { class: "time-note", text: `Remove keeps ${durationWords(timer.seconds + before / 1000)} and pauses the timer` }),
-    h("div", { class: "time-actions" },
-      h("button", { class: "button primary", type: "button", onclick: () => answerAway(timer, "remove") },
-        "Remove", totalSince(timer.away_since)),
-      h("button", { class: "button", type: "button", onclick: () => answerAway(timer, "keep") }, "No, keep it"),
-      h("button", { class: "button ghost", type: "button",
-        onclick: () => openCorrect(timer.item_id, timer.item_title, timer) }, icon("pencil"), "Set time")),
-  ]);
-}
-
-function answerAway(timer, answer) {
-  timeDialog().close();
-  const at = Date.parse(timer.away_since);
-  const removed = durationWords((Date.now() - at) / 1000);
-  return run(`away:${timer.step_id}`, async () => {
-    try {
-      await optimistic(
-        (state) => answer === "remove" ? timedState(state, timer.step_id, false, at) : awayKept(state, timer.step_id),
-        () => api("POST", `/api/steps/${timer.step_id}/timer/away`, { answer, since: timer.away_since }));
-    } catch (error) {
-      throw refused(answer === "remove" ? "Time not removed" : "Time not kept", error);
-    }
-  }, answer === "remove" ? () => toast(`Removed ${removed}; the timer is paused`) : null);
-}
-
-function awayKept(state, stepId) {
-  return state.timer && state.timer.step_id === stepId ? { ...state, timer: { ...state.timer, away_since: null } } : state;
 }
 
 // `spent`: the item's time as {seconds, started_at} when the dialog opened. Each check reads the item's time as
@@ -4642,130 +4568,201 @@ function timeCorrected(state, itemId, seconds, at) {
   const now = new Date(at).toISOString();
   const set = (spent) => spent && { ...spent, seconds, started_at: spent.started_at ? now : null };
   const shown = { ...state, items: state.items.map((item) => item.id === itemId ? { ...item, time_spent: set(item.time_spent) } : item) };
-  if (state.timer && state.timer.item_id === itemId) shown.timer = { ...state.timer, seconds, started_at: now, away_since: null };
+  if (state.timer && state.timer.item_id === itemId) shown.timer = { ...state.timer, seconds, started_at: now };
   return shown;
 }
 
-// Time added while away (TRACK-5). The page notes when the user left it: the window lost focus or was hidden,
-// or a minute went by without input on it. When they come back while a timer runs, the time it counted
-// meanwhile lights up beside the header's clock and a toast offers Undo; pressing the lit time asks "Undo
-// adding 4m?". Undo takes that much off the item's newest time, and a running timer runs on. Half an hour or
-// more away is TRACK-4's question instead, which the server asks.
-// Reading a step without touching the page is work on it, so only IDLE_MS without input counts as away. The
-// press that brings the user back often answers the step on the clock, which then leaves the queue: the page
-// offers Undo only once that press settled (BACK_SETTLE_MS) and the same step's timer still runs. The user,
-// 2026-10-16 (feedback 213): "the added time shouldn't jump as much especially not if the relevant step just got
-// an answer and so is not even there yet".
-const IDLE_MS = 3 * 60 * 1000;
-const BACK_SETTLE_MS = 1500;
-const ADDED_MIN_SECONDS = 30;
-// Long enough to see and press after the toast went, short enough not to linger (feedback 250).
-const ADDED_SHOWS_MS = 15 * 1000;
-const AWAY_MS = 30 * 60 * 1000;
+// Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a Cockpit page that has focus: a key, a
+// press, the wheel or the pointer moving (presence.js). It counts from this page, from another Cockpit tab
+// (ACTIVITY_KEY) and from another device (the timer's `last_input`, which pages report at most once a minute); time
+// in another window or app counts as none. A step opens with its timer running (`startOpened`). While a timer runs
+// and FADE_AFTER_MS pass without activity, a veil fades in slowly over the whole page through FADE_MS, and any
+// activity clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page
+// asks (the state's `away`, which Cockpit keeps until the user answers): Return runs the timer on from now, and Add
+// also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
+// hide the whole site with an overlay asking two options one to return and one to add the time"; "start slowly so
+// one can just move the mouse to undo as it's slowly becoming blurred".
+const FADE_AFTER_MS = 2 * 60 * 1000;
+const FADE_MS = 60 * 1000;
+const ACTIVITY_KEY = "cockpit.activity";
 
-// "45s", "4m 10s", "1h 12m".
-function addedWords(seconds) {
-  const whole = Math.round(seconds);
-  if (whole < 60) return `${whole}s`;
-  return whole < 600 ? `${Math.floor(whole / 60)}m ${whole % 60}s` : durationWords(whole);
+function lastActivity(timer) {
+  const times = [ui.lastInput, readStored(ACTIVITY_KEY, 0), Date.parse(timer.started_at)];
+  if (timer.last_input) times.push(Date.parse(timer.last_input));
+  return Math.max(...times);
 }
 
-// Leaving again before the check after a return ran: the time away counts from the first leave.
-function leftPage(at) {
-  if (ui.backCheck) {
-    clearTimeout(ui.backCheck.timer);
-    at = Math.min(at, ui.backCheck.left);
-    ui.backCheck = null;
+// The stretch without activity the page saw at `at`, taken before anything that ends it counts: `since` its start,
+// on the step whose timer ran.
+function idleGap(timer, at) {
+  return { stepId: timer.step_id, since: lastActivity(timer), at };
+}
+
+// Each second: the question shows while Cockpit holds one, the veil follows the time without activity, and the step
+// on the card starts.
+function checkIdle() {
+  const shown = ui.state && drawn(ui.state);
+  if (!shown) return;
+  if (ui.earlyInput) {
+    // Input before the first state: the stretch before it is measured now.
+    const timer = !shown.away && shown.timer;
+    if (timer && ui.earlyInput - lastActivity(timer) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, ui.earlyInput);
+    ui.lastInput = Math.max(ui.lastInput, ui.earlyInput);
+    ui.earlyInput = 0;
   }
-  if (ui.leftAt === null) ui.leftAt = at;
-}
-
-// The user is back on the page after leaving it at `left` (ms).
-function cameBack(left) {
-  const back = Date.now();
-  ui.leftAt = null;
-  ui.lastInput = back;
-  const timer = ui.state && !ui.feedbackHold && drawn(ui.state).timer;
-  if (!timer) return;
-  const ms = back - Math.max(left, Date.parse(timer.started_at));
-  if (ms < ADDED_MIN_SECONDS * 1000 || ms >= AWAY_MS || timer.away_since) return;
-  if (ui.backCheck) clearTimeout(ui.backCheck.timer);
-  const stepId = timer.step_id;
-  ui.backCheck = { left, timer: setTimeout(() => { ui.backCheck = null; offerUndoAdded(stepId, left, back); }, BACK_SETTLE_MS) };
-}
-
-// After the press that brought the user back at `back` settled: the step `stepId`, still on the clock and still
-// the user's, gets the lit time and the toast with Undo for what its timer counted between `left` and `back`. A
-// step the user just answered has left their lists on the page before the server's timer stop arrives, and a
-// time correction meanwhile restarted the count.
-function offerUndoAdded(stepId, left, back) {
-  // A press under way waits, so the notice that comes does not take the place of the button pressed.
-  // It stays the pending check, so leaving again meanwhile cancels it and keeps the first leave.
-  if (ui.pressedAt !== null && performance.now() - ui.pressedAt < PRESS_HOLD_MS) {
-    ui.backCheck = { left, timer: setTimeout(() => { ui.backCheck = null; offerUndoAdded(stepId, left, back); }, PRESS_HOLD_MS) };
+  if (shown.away) {
+    showIdle(shown.away);
+    // A tab in the background polls nothing: it still learns when the question was answered elsewhere.
+    if (document.hidden && !ui.refreshing && Date.now() - ui.stateAskedAt >= POLL_MS) refresh();
     return;
   }
-  const shown = ui.state && !ui.feedbackHold && drawn(ui.state);
-  const timer = shown && shown.timer;
-  if (!timer || timer.step_id !== stepId || timer.away_since) return;
-  const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === stepId);
-  if (!step || step.handoff_message_id) return;
-  const from = Math.max(left, Date.parse(timer.started_at));
-  const ms = back - from;
-  if (ms < ADDED_MIN_SECONDS * 1000) return;
-  const added = { itemId: timer.item_id, title: timer.item_title, seconds: Math.round(ms / 1000), at: Date.now() };
-  ui.added = added;
-  // Through the guarded redraw, which waits while a press is under way so its click lands.
-  safeRender();
-  // A notice with Take back stays: replacing it would send its message at once. The badge offers Undo then.
-  if (ui.toastGone) return;
-  toast(`The timer added ${addedWords(added.seconds)} while you were away`, false, { label: "Undo", run: () => undoAdded(added) },
-    `${added.title}\nYou left Cockpit at ${clock(new Date(from).toISOString())}. Undo takes that time off the item.`);
+  // Answered here or on another page, or a timer started.
+  if (ui.idle) closeIdle();
+  const timer = shown.timer;
+  const quiet = timer ? Date.now() - lastActivity(timer) : 0;
+  if (timer && !ui.gap && quiet >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, Date.now());
+  if (ui.gap) askIdle();
+  else if (quiet >= FADE_AFTER_MS) fadeIdle(quiet - FADE_AFTER_MS);
+  else clearIdleVeil();
+  if (!ui.feedbackHold) startOpened(shown);
 }
 
-// The added time beside the header's clock, for the item `itemId`; it pops in and glows three times, then
-// stays lit until answered or ADDED_SHOWS_MS pass. A redraw carries the animation on where it was.
-function addedBadge(itemId) {
-  const added = ui.added;
-  if (!added || added.itemId !== itemId) return null;
-  const age = Date.now() - added.at;
-  if (age >= ADDED_SHOWS_MS) return null;
-  const badge = h("button", {
-    class: "time-added", type: "button",
-    title: `Undo ${addedWords(added.seconds)} added while away`,
-    onclick: () => askUndoAdded(added),
-  }, `+${addedWords(added.seconds)}`);
-  // Set through the style object: the page's Content Security Policy drops a style attribute, and without the
-  // delay every redraw (each poll) popped the badge in again.
-  badge.style.animationDelay = `-${age}ms`;
-  return badge;
+// The veil fades in from where the time without activity has got to, so a page that comes back to the front late
+// shows it as far along as it is. Set through the style object: the page's Content Security Policy drops a style
+// attribute.
+function fadeIdle(elapsed) {
+  const veil = document.getElementById("idle-veil");
+  if (!veil.hidden) return;
+  veil.style.animationDelay = `-${elapsed}ms`;
+  veil.hidden = false;
 }
 
-function askUndoAdded(added) {
-  showTimeDialog("undo", [
-    h("h2", { id: "time-dialog-title", text: `Undo adding ${addedWords(added.seconds)}?` }),
-    h("p", { class: "time-item", text: added.title }),
-    h("p", { class: "time-note", text: "Counted while you were away" }),
+function clearIdleVeil() {
+  document.getElementById("idle-veil").hidden = true;
+}
+
+// The timer stops at the start of the stretch (`ui.gap`) and the page asks how to go on. A page in the background
+// polls nothing, so it first needs a state asked after it saw the stretch, for input another page reported in it
+// (`last_input`; this page reports none while the stretch waits): the user may have been working there. Until one
+// came, each check asks for it; a refresh already on its way was asked too early, and one that fails leaves the
+// stretch waiting.
+function askIdle() {
+  const gap = ui.gap;
+  if (ui.stateAskedAt < gap.at) {
+    if (!ui.refreshing) refresh();
+    return;
+  }
+  ui.gap = null;
+  const shown = drawn(ui.state);
+  const timer = shown.timer;
+  // A timer started in the stretch (Return on another page) has activity in it.
+  if (shown.away || !timer || timer.step_id !== gap.stepId || Date.parse(timer.started_at) > gap.since) return;
+  const since = Math.max(gap.since, timer.last_input ? Date.parse(timer.last_input) : 0);
+  if (gap.at - since < FADE_AFTER_MS + FADE_MS) return;
+  ui.idleStop = stopIdle(timer, since);
+}
+
+// The timer stops at `since` (ms), and the question shows at once; a refused stop takes it away again.
+function stopIdle(timer, since) {
+  const at = isoUtc(new Date(since));
+  const seconds = timer.seconds + Math.max(0, since - Date.parse(timer.started_at)) / 1000;
+  const away = { step_id: timer.step_id, item_id: timer.item_id, item_title: timer.item_title, since: at, seconds };
+  return run(`away:${timer.step_id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...timedState(state, timer.step_id, false, since), away }),
+        () => api("POST", `/api/steps/${timer.step_id}/timer/away`, { since: at }));
+    } catch (error) {
+      throw refused("Timer not stopped", error);
+    }
+  });
+}
+
+// The question Cockpit holds (`away`), drawn again only when it is another one.
+function showIdle(away) {
+  const shownAway = ui.idle;
+  ui.idle = away;
+  if (shownAway && shownAway.step_id === away.step_id && shownAway.since === away.since) return;
+  const veil = document.getElementById("idle-veil");
+  veil.style.animationDelay = `-${FADE_MS}ms`;
+  veil.hidden = false;
+  const { item_title: title, since, seconds } = away;
+  const dialog = document.getElementById("idle");
+  dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
+    h("h2", { id: "idle-title" }, "No activity for ", totalSince(since)),
+    h("p", { class: "time-item", text: title }),
+    h("p", { class: "time-note", text: `The timer stopped at ${clock(since)}, when your activity on Cockpit stopped. Time on this item: ${durationWords(seconds)}.` }),
     h("div", { class: "time-actions" },
-      h("button", { class: "button primary", type: "button", onclick: () => { timeDialog().close(); undoAdded(added); } },
-        `Undo ${addedWords(added.seconds)}`),
-      h("button", { class: "button", type: "button", onclick: () => { timeDialog().close(); keepAdded(added); } }, "Keep it")),
-  ]);
+      h("button", { class: "button primary", type: "button", title: "Run the timer on from now, without the time away",
+        onclick: () => answerIdle(false) }, icon("play"), "Return"),
+      h("button", { class: "button", type: "button", title: "Count the time without activity too, and run the timer on",
+        onclick: () => answerIdle(true) }, icon("plus"), h("span", {}, "Add +", totalSince(since))))));
+  if (!dialog.open) dialog.showModal();
+  // Focus goes to the panel, never straight to a button: a key the user presses on coming back presses nothing.
+  dialog.querySelector(".time-panel").focus();
 }
 
-function keepAdded(added) {
-  if (ui.added === added) ui.added = null;
-  render(false);
+function closeIdle() {
+  ui.idle = null;
+  document.getElementById("idle").close();
+  clearIdleVeil();
 }
 
-function undoAdded(added) {
-  keepAdded(added);
-  const item = drawn(ui.state).items.find((other) => other.id === added.itemId);
-  if (!item || !item.time_spent) return;
-  const seconds = Math.max(0, Math.floor(timerSeconds(item.time_spent) - added.seconds));
-  setItemTime(added.itemId, seconds,
-    `Removed ${addedWords(added.seconds)}${item.time_spent.started_at ? "; the timer runs on" : ""}`);
+// Return or Add. Cockpit takes the first answer to the question from any page and runs the step's timer on: from
+// now for Return, from where it stopped for Add, so the time without activity counts once. A later answer, from
+// another page or after a timer started, does nothing. The answer waits for this page's stop, so it cannot arrive
+// first, and then names the question as Cockpit has it; a refused answer (Add after more than a day) keeps the
+// question, with Cockpit's reason in the toast.
+async function answerIdle(add) {
+  await ui.idleStop;
+  const away = drawn(ui.state).away;
+  if (!away) return;
+  const answered = await run(`away:${away.step_id}`, async () => {
+    try {
+      await optimistic((state) => state.away && state.away.step_id === away.step_id
+        ? { ...timedState(state, away.step_id, true, add ? Date.parse(away.since) : Date.now()), away: null } : state,
+      () => api("POST", `/api/steps/${away.step_id}/timer/answer`, { since: away.since, add }));
+    } catch (error) {
+      throw refused(add ? "Time not added" : "Timer not started", error);
+    }
+  });
+  if (answered) ui.lastInput = Date.now();
 }
+
+// Opening a step starts its timer (UI-19, TRACK-2): the step on the card, once the user is active on the page and no
+// timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
+// so a start Cockpit refused is not sent again each second.
+function startOpened(shown) {
+  if (shown.timer || ui.picking || document.hidden || !document.hasFocus()) return;
+  if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
+  const card = document.querySelector("#next .next-card[data-step]");
+  if (!card || !card.checkVisibility()) return;
+  const id = Number(card.dataset.step);
+  if (id === ui.pausedStepId || id === ui.autoStarted) return;
+  const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === id);
+  if (!step || step.left || step.handoff_message_id || heldForFeedback(step)) return;
+  ui.autoStarted = id;
+  setTimer(id, true);
+}
+
+// An input first takes the stretch without activity before it, so a page that slept or reloaded stops the timer at
+// the stretch's start and asks, however long its check of Cockpit's state takes. Until that check, and before the
+// page's first state, the input is cancelled for presence.js: it does not count for other tabs or the server.
+addEventListener("cockpit:input", (event) => {
+  if (!ui.state) {
+    ui.earlyInput = ui.earlyInput || Date.now();
+    event.preventDefault();
+    return;
+  }
+  const shown = drawn(ui.state);
+  const timer = !shown.away && shown.timer;
+  if (timer && !ui.gap && Date.now() - lastActivity(timer) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, Date.now());
+  ui.lastInput = Date.now();
+  if (ui.gap) {
+    event.preventDefault();
+    askIdle();
+  } else if (!ui.idle) clearIdleVeil();
+});
+document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 
 // The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.
 // Per step: where it is.
@@ -9511,7 +9508,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // leave it running. The pause waits for the press to land, so a redraw does not take the pressed key from
 // under it.
 const KEEPS_TIMER = [
-  "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#toast", "#lightbox", "#pick-bar", "#pick-box",
+  "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
   ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
@@ -9674,26 +9671,10 @@ document.addEventListener("pointerup", () => releasePress(PRESS_CLICK_WAIT_MS), 
 document.addEventListener("pointercancel", () => releasePress(0), true);
 document.addEventListener("click", () => releasePress(0), true);
 
-// Leaving the page and coming back (TRACK-5).
-window.addEventListener("blur", () => leftPage(Date.now()));
-window.addEventListener("focus", () => { if (ui.leftAt !== null) cameBack(ui.leftAt); });
-for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) {
-  document.addEventListener(type, () => {
-    if (ui.leftAt !== null) {
-      if (document.hasFocus() && !document.hidden) cameBack(ui.leftAt);
-      return;
-    }
-    if (Date.now() - ui.lastInput >= IDLE_MS) cameBack(ui.lastInput);
-    else ui.lastInput = Date.now();
-  }, { capture: true, passive: true });
-}
-
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    leftPage(Date.now());
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
   } else {
-    if (ui.leftAt !== null && document.hasFocus()) cameBack(ui.leftAt);
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
     refresh();
   }

@@ -110,7 +110,7 @@ async function main() {
       const after = await itemSeconds(key);
       check(`${width}: Cockpit counts 20 more minutes`, Math.abs(after - before - 1200) < 5, `${Math.round(after - before)} s more`);
       const state = await user("GET", "/api/state");
-      check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.timer.away_since, JSON.stringify(state.timer));
+      check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id, JSON.stringify(state.timer));
       const clock = await page.locator(".step-timer.running .timer-clock").textContent();
       check(`${width}: the step's clock shows the added time`, clock.startsWith("20:"), clock);
 

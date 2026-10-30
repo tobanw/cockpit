@@ -93,9 +93,6 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`[data-step="${stepId}"]`).first();
       await card.waitFor();
-      // A press on the overlay starts the timer and shows the content.
-      const cover = card.locator(".veiled").first();
-      if (await cover.count()) await cover.click();
       const frame = card.locator(`iframe.figure-frame[src^="/pages/${chart.id}/figure?"]`);
       await frame.scrollIntoViewIfNeeded();
       check(`${width} px: the frame is sandboxed without the same origin`,

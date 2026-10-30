@@ -1,6 +1,6 @@
 // Play on a snoozed step wakes it and starts its timer (feedback 248: "I can't open a snoozed"; 249: "it auto
 // pauses maybe because it's snoozed kinda annoying"). Checks, at laptop and phone width:
-// - a snoozed step's row opens under Snoozed with its content covered and a play reading "Unsnooze and start";
+// - a snoozed step's row opens under Snoozed with a play named "Unsnooze and start the timer";
 // - the play brings the step back into the queue, starts its timer and shows the content;
 // - two seconds later the timer still runs.
 //
@@ -77,10 +77,10 @@ async function main() {
       await group.locator("summary").first().click();
       const row = page.locator(`.step-row[data-step="${id}"]`).first();
       await row.locator(".row-head").click();
-      const playButton = row.locator(".veil-play");
+      const playButton = row.locator(".step-timer .timer-button");
       await playButton.waitFor();
-      check(`${width}: the snoozed row opens with its play reading "Unsnooze and start"`,
-        (await playButton.innerText()).trim() === "Unsnooze and start", await playButton.innerText());
+      check(`${width}: the snoozed row opens with its play named "Unsnooze and start the timer"`,
+        (await playButton.getAttribute("aria-label")) === "Unsnooze and start the timer", await playButton.getAttribute("aria-label"));
       if (shots) await row.screenshot({ path: path.join(shots, `snoozed-${width}.png`) });
 
       await playButton.click();
@@ -95,8 +95,8 @@ async function main() {
         JSON.stringify(state.snoozed.map((step) => step.id)));
       check(`${width}: its timer runs`, state.timer && state.timer.step_id === id, JSON.stringify(state.timer));
       const card = page.locator(`[data-step="${id}"]`).first();
-      const shown = await card.evaluate((el) => !el.querySelector(".veiled") && el.textContent.includes("The whole description of the snoozed step."));
-      check(`${width}: the content shows, uncovered`, shown, "still covered");
+      const shown = await card.evaluate((el) => el.textContent.includes("The whole description of the snoozed step."));
+      check(`${width}: the content shows`, shown, "no content");
       await sleep(2000);
       const later = await user("GET", "/api/state");
       check(`${width}: two seconds later the timer still runs`, later.timer && later.timer.step_id === id, JSON.stringify(later.timer));

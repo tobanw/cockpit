@@ -146,15 +146,14 @@ async function seed(info, work) {
   const user = (method, url, body) => call(info.origin,
     { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" }, method, url, body);
   const run = Date.now();
-  const names = ["reorder", "timer", "start", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
+  const names = ["reorder", "timer", "answer", "send", "archive", "undo", "dismiss", "snooze", "feedback", "run", "allow",
     "complete", "redo", "closing", "close"];
   // The copied database's open steps are snoozed, so this run's steps take the user's places.
   const copied = await user("GET", "/api/state");
   await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
-    timer: { body: "Instant test body: the overlay over it is the timer's play." },
-    start: { body: "Instant test body: the content Start this step shows." },
+    timer: { body: "Instant test body: its card's clock has the timer's play." },
     run: { command: { run: "true", cwd: work, explain: "Does nothing." } },
     allow: { permission: { list: "allow", rule: `Bash(echo instant-${run}:*)` } },
     closing: { answers: [{ text: "I've sent it myself; close", closes: true }, "Change it"] },
@@ -377,32 +376,25 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Timer: play on the card's overlay and pause on the card, then pause from the header chip, which then
-  // turns into the paused chip (TRACK-6).
-  await control("Timer: play (step overlay)", async () => {
+  // Timer: play and pause on the card's clock, then pause from the header chip, which then turns into the
+  // paused chip (TRACK-6).
+  await control("Timer: play (step card)", async () => {
     const el = await card(steps.timer);
-    await press("Timer: play (step overlay)", el.locator(".veiled .veil-play"),
+    await press("Timer: play (step card)", el.locator(".step-timer:not(.running) .timer-button"),
       `window.__live('[data-step="${steps.timer}"] .step-timer.running').length > 0`, {});
   });
   await settle();
   await control("Timer: pause (step card)", async () => {
     const el = await card(steps.timer);
     await press("Timer: pause (step card)", el.locator(".step-timer.running .timer-button"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0 && window.__live('[data-step="${steps.timer}"] .veiled').length > 0`, {});
+      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0`, {});
   });
   await settle();
   await control("Timer: pause (header chip)", async () => {
     const el = await card(steps.timer);
-    await el.locator(".veiled .veil-play").click();
+    await el.locator(".step-timer:not(.running) .timer-button").click();
     await settle();
     await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip:not(.paused)')", {});
-  });
-  await settle();
-
-  await control("Start this step", async () => {
-    const el = await card(steps.start);
-    await press("Start this step", el.locator(".veiled .veil-play"),
-      `window.__live('[data-step="${steps.start}"] .prose.body').length > 0 && window.__live('[data-step="${steps.start}"] .veiled').length === 0`, {});
   });
   await settle();
 
