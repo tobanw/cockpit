@@ -182,7 +182,8 @@ async function main() {
       await page.locator(".command-dialog input[type=search]").fill("Quieter sweep notes");
       const command = page.locator(".command-dialog li[role=option]").filter({ hasText: "Quieter sweep notes" }).first();
       await command.waitFor().catch(() => {});
-      check(`${at}: the search menu's entry shows the tag`, await shows(command.locator(".chip.cockpit"), true), await describe(command.locator(".chip.cockpit")));
+      // Search rows read like the sidebar's rows: the key alone.
+      check(`${at}: the search menu's entry shows the tag's key`, await shows(command.locator(".chip.cockpit"), false), await describe(command.locator(".chip.cockpit")));
       await page.locator(".command-dialog input[type=search]").fill("Refit the ranker");
       const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Refit the ranker" }).first();
       await otherCommand.waitFor().catch(() => {});
