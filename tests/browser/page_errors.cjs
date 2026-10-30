@@ -222,6 +222,7 @@ async function main() {
   } finally {
     if (browser) await browser.close();
     server.kill();
+    fs.rmSync(work, { recursive: true, force: true });
   }
   const failed = results.filter((result) => !result.ok);
   console.error(`${results.length - failed.length} of ${results.length} checks passed`);

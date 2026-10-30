@@ -89,6 +89,15 @@ def test_a_stopped_session_is_left_as_it_is_and_its_close_recorded(world: World,
     )
 
 
+def test_a_stopped_session_is_closed_whatever_its_listing_last_said_ran_in_it(world: World, tmp_path: Path) -> None:
+    """A session the usage limit stopped can still list an old subagent, or no background job: neither runs any
+    more, so the close is recorded and the reset leaves the session stopped."""
+    for changes in ({"in_flight": ["local_agent"]}, {"job_state": ""}):
+        stops(world, idle(tmp_path, pid=None, status="", **changes))
+        assert close(world).json()["closed"] is False
+    assert len(events(world)) == 2
+
+
 def test_a_stopped_session_with_an_open_step_keeps_its_wake_up(world: World, tmp_path: Path) -> None:
     """The user's answer resumes it, and the usage limit's reset still wakes it (SESSION-13)."""
     stops(world, idle(tmp_path, pid=None, status=""))
