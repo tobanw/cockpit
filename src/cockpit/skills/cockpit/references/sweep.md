@@ -3,8 +3,12 @@
 1. Read `cockpit get --json` and `cockpit sweep --help`. Register the start with
    `cockpit sweep start --help`, then use its documented command.
 2. Check current items, linked sessions, failed messages and open steps. Inspect live
-   GitHub, Linear or Slack state only through tools you actually have. Do not send
-   messages to other people without the user's authorization.
+   GitHub, Linear, Slack or Notion state only through tools you actually have. A full
+   sweep reads every one you have: Slack messages the user should answer, Linear
+   comments, Notion comments and mentions, and documents a teammate asks the user to
+   review wherever the ask is made. Each that needs the user becomes an item with a
+   `reply:` step and a draft. Do not send messages to other people without the user's
+   authorization.
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
    Triage the to-dos the user added (section "To-dos").
