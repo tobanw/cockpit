@@ -74,21 +74,33 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   padding: 0 0 8px;
 }
 
-/* The foot: both accounts' use across the rail, then the light, the counts, the timer, Feedback and the sweep, and
-   Add as a key with its plus only. */
+/* The foot: both accounts' use across the rail and gcloud as its cloud alone, then the light, the counts, Feedback
+   and the sweep. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-foot > #usage { display: flex; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
 .rail-foot > #usage > .usage { flex: 1 1 0; min-width: 0; }
 .rail-foot > #usage > .usage.accts { display: grid; }
 .rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
-.rail-keys { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.rail-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-keys > #counts { flex: none; margin: 0; padding: 0; }
 .rail-keys > #counts:empty { display: none; }
 .rail-keys > .key-tray { margin-left: auto; }
-.rail-keys > .add-button { width: 32px; padding: 0; justify-content: center; }
-.rail-keys > .add-button > .label { display: none; }
+.rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
+.rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
+:root .rail-foot #usage .gcloud-word { display: none; }
+
+/* The timer above the card, while the card shows another step: the timed item's name, which opens it, and Pause. */
+:root body[data-layout="sidebar"] .primary > #timer { display: flex; order: 0; width: auto; max-width: 100%; margin: 0 0 8px; padding: 0; }
+:root body[data-layout="sidebar"] .primary > #timer[hidden] { display: none; }
+:root body[data-layout="sidebar"] .primary > #timer > .timer-chip { flex: 0 1 auto; height: 32px; }
+.timer-item {
+  min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: 500 var(--fs-meta)/20px var(--sans);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.timer-item:hover { text-decoration: underline; }
+.timer-chip.away > .timer-item { color: var(--on-accent); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-top {
@@ -122,7 +134,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 
 .sidebar-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .sidebar-list .side-row {
-  display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 10px minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; column-gap: 8px; align-items: center;
   width: 100%; padding: 4px 8px 4px 10px; border: 0; border-radius: var(--radius-sm, 6px); background: none;
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
@@ -135,6 +147,9 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
+/* The Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact lists (UI-43). */
+.side-row > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
+.side-row > .chip.cockpit > .chip-words { display: none; }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
@@ -307,10 +322,8 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   body[data-layout="sidebar"] .next-card { padding: 16px 16px 8px; }
   body[data-layout="sidebar"] .next-card > .composer { --ring: 8px; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
-  .rail-foot > #usage, .rail-keys > *, .rail-keys > #timer { order: 0; }
+  .rail-foot > #usage, .rail-keys > * { order: 0; }
   .rail-foot > #usage { flex: none; margin: 0; }
-  .rail-keys > #timer { padding: 0; }
-  .rail-keys > .add-button { height: 32px; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }

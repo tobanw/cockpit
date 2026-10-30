@@ -3280,3 +3280,31 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .msg.inline > .msg-head > .reveal { grid-column: 3; grid-row: 2; justify-self: end; }
 .msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
 .msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
+
+/* A new session's settings (SPEC SESSION-22): a quiet summary beside the target, which opens one row of labelled
+   selects under it. */
+.start-options { display: contents; }
+.start-options[hidden] { display: none; }
+.composer-target:has(.start-picks) { flex-wrap: wrap; }
+.add-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-meta); color: var(--text-3); margin-right: auto; min-width: 0; }
+.add-starts:has(.start-picks) { flex-basis: 100%; }
+.start-summary {
+  display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto;
+  padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-3); font: inherit; cursor: pointer; white-space: nowrap;
+}
+.start-summary span { overflow: hidden; text-overflow: ellipsis; }
+.start-summary:hover, .start-summary.open { color: var(--text-2); background: var(--hover); }
+.start-summary .icon { width: 12px; height: 12px; flex: none; transition: transform 120ms ease; }
+.start-summary.open .icon { transform: rotate(180deg); }
+.start-picks { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 4px; }
+.start-pick { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
+.start-pick select {
+  border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
+  padding: 2px 16px 2px 0; font-size: var(--fs-meta); cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; background-size: 4px 4px; background-repeat: no-repeat;
+}
+@media (prefers-reduced-motion: reduce) { .start-summary .icon { transition: none; } }
+@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-pick select { font-size: 16px; height: 40px; } }

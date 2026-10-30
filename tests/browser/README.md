@@ -1,5 +1,15 @@
 # Browser tests
 
+## Work folders
+
+Each test makes its work folder with `workFolder(prefix)` from `work.cjs`, under `$TMPDIR` (or `/tmp`). When the
+test ends, after a pass, a failure, Ctrl-C or SIGTERM, everything in it goes except the screenshots (`*.png`), and the
+folder goes too when it held none. The servers (`serve_slow.py`, `serve_preview.py`, `serve_keyboard.py`) stop
+within a second of the process that started them ending (`parent_watch.py`), and clear what they wrote after it.
+`serve_slow.py` removes its copy of the live database (about 200 MB) whenever it stops. A server needs its work
+folder to exist when it starts, and a preview started by hand runs as long as the command that started it. A new
+test uses `workFolder` too: folders kept by runs filled the devbox disk on 2026-10-29 (item 366).
+
 ## Vim prompt editor
 
 `vim_editor.cjs` uses the same isolated fixture as `keyboard.cjs`, with no live data or real
@@ -72,7 +82,8 @@ about 2000 ms whatever the load.
   serves the copies. Nothing writes to the live files or reaches a real session: delivery goes to
   `FakeRunner`, and the two sessions on the page are fakes from `tests/conftest.py`.
 
-The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path.
+The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path. Only its
+screenshots stay after the run (see Work folders).
 
 ### What it presses
 

@@ -21,6 +21,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -46,8 +47,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-"));
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-emergency-bin-"));
+  const work = workFolder("cockpit-emergency-");
+  const bin = workFolder("cockpit-emergency-bin-");
   fs.writeFileSync(path.join(bin, "claude"), FAKE_CLAUDE, { mode: 0o755 });
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], {
     stdio: ["ignore", "inherit", "inherit"],
@@ -98,13 +99,30 @@ async function main() {
     await context.close();
     errors.length = 0;  // the aborted script's own load error
 
-    // The page itself, light at 1440 px.
+    // The page itself, light at 1440 px. Send before Cockpit's first answer keeps the words and says why.
     ({ context, page } = await open({ viewport: { width: 1440, height: 900 }, colorScheme: "light" }));
+    const held = [];
+    await page.route("**/api/emergency", (route) => { held.push(route); });
     await page.goto(`${info.origin}/emergency`);
+    await page.fill("#text", "Too early");
+    await page.press("#text", "Control+Enter");
+    const early = { kept: await page.inputValue("#text"), said: await page.innerText("#status").catch(() => "") };
+    check("Send before the first read keeps the words and says why", early.kept === "Too early" && /not answered yet/.test(early.said),
+      JSON.stringify(early));
+    await page.unroute("**/api/emergency");
+    for (const route of held) await route.continue().catch(() => {});
+    await page.fill("#text", "");
+    await page.reload();
     await page.waitForSelector("#accounts input");
     const names = await page.$$eval("#accounts input", (inputs) => inputs.map((input) => input.value));
     check("both accounts are offered", JSON.stringify(names) === '["personal","work"]', JSON.stringify(names));
     await page.check("#accounts input[value='work']");
+    check("with Codex off, no agent choice shows", await page.isHidden("#agents"), "the agent choice shows");
+    const models = await page.$$eval("#model option", (options) => options.map((option) => option.textContent));
+    check("the Claude models are offered, Opus first as the default",
+      models[0] === "Opus 5.5 (default)" && models.includes("Sonnet 5.5"), JSON.stringify(models));
+    await page.selectOption("#model", "claude-sonnet-5-5");
+    await page.selectOption("#effort", "low");
     await page.fill("#text", "The Cockpit page shows nothing");
     await page.click("#send");
     await page.waitForSelector(".working", { timeout: 5000 });
@@ -118,14 +136,28 @@ async function main() {
     const red = await page.$eval(".refused", (node) => getComputedStyle(node).color);
     check("refused is red", /rgb\((1[5-9]\d|2\d\d), \d{1,2}, \d{1,2}\)/.test(red), red);
     check("the turn names the account", (await page.innerText(".who")).includes("work account"), await page.innerText(".who"));
+    check("the turn names the model and effort picked",
+      (await page.innerText(".who")).includes("claude-sonnet-5-5 at low effort"), await page.innerText(".who"));
     check("the message box emptied", (await page.inputValue("#text")) === "", await page.inputValue("#text"));
     await page.waitForSelector("#send:not([disabled])");
-    check("the session is named", (await page.innerText("#where")).startsWith("Session "), await page.innerText("#where"));
+    check("the session is named", (await page.innerText("#where")).startsWith("Claude session "),await page.innerText("#where"));
     if (shots) await page.screenshot({ path: path.join(shots, "emergency-1440-light.png"), fullPage: true });
     await page.reload();
     await page.waitForSelector("#accounts input");
     check("the picked account stays picked after a reload",
       await page.isChecked("#accounts input[value='work']"), "personal is picked");
+    check("the picked model and effort stay picked after a reload",
+      await page.inputValue("#model") === "claude-sonnet-5-5" && await page.inputValue("#effort") === "low",
+      `${await page.inputValue("#model")} ${await page.inputValue("#effort")}`);
+    // A model Cockpit stops offering leaves the list, and the pick goes back to the default.
+    const removed = await page.evaluate(() => {
+      const view = JSON.parse(JSON.stringify(lastView));
+      view.options.claude.models = view.options.claude.models.filter((model) => model.name !== "claude-sonnet-5-5");
+      render(view);
+      return { listed: [...document.querySelectorAll("#model option")].map((option) => option.value), picked: document.getElementById("model").value };
+    });
+    check("a model no longer offered leaves the list and the pick goes back to the default",
+      !removed.listed.includes("claude-sonnet-5-5") && removed.picked === "claude-opus-5-5", JSON.stringify(removed));
     check("no sideways scroll at 1440 px",
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "it scrolls sideways");
     await context.close();
@@ -217,7 +249,6 @@ async function main() {
     if (browser) await browser.close();
     server.kill();
     await sleep(200);
-    fs.rmSync(bin, { recursive: true, force: true });
   }
   const failed = results.filter((result) => !result.ok);
   console.error(`${results.length - failed.length} of ${results.length} checks passed`);

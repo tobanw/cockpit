@@ -105,6 +105,7 @@ const DRAFTS_KEY = "cockpit.drafts";
 const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
+const STARTS_KEY = "cockpit.draft-starts";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
 const REPLACING_KEY = "cockpit.rule-replacing";
 const SENT_KEY = "cockpit.sent";
@@ -150,6 +151,10 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
+  // Per box: what a new session from it starts with (startPicks), kept with the box's draft, and whether its
+  // settings row is open. A send takes the picks with it, and a refused send puts them back with its words.
+  starts: new Map(readStored(STARTS_KEY, [])),
+  startsOpen: new Set(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -360,6 +365,8 @@ function saveDrafts() {
   // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
   writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
     ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
+  // A new session's picks, also for a box with no words yet; sending its words drops them (takeDraft).
+  writeStored(STARTS_KEY, [...ui.starts]);
   // A rule edit's target stays while its call is open: an answer sent and left by a reload that then fails puts
   // the words back, and they still change that rule.
   const open = ui.state && new Set([...ui.state.permission_requests, ...(ui.state.moved_past || [])].map((request) => request.id));
@@ -382,6 +389,17 @@ function restoreDraft(key, sent) {
   const now = (ui.drafts.get(key) || "").trim();
   ui.drafts.set(key, now ? `${sent.trim()}\n\n${now}` : sent);
   saveDrafts();
+  // An open Add box, which render leaves alone, gets the words too, or typing there would write over them. A composer
+  // draws them from ui.drafts; an input event there would also record its To before restoreChoice puts the sent one back.
+  const area = key === ADD_KEY ? document.querySelector(`#add-box textarea[data-key="${ADD_KEY}"]`) : null;
+  if (area && area.value.trim() === now) {
+    const top = now ? `${sent.trim()}\n\n` : sent;
+    if (window.CockpitEditor) window.CockpitEditor.prepend(area, top);
+    else {
+      area.value = top + area.value;
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
   tellPutBack(key, sent, ui.drafts.get(key));
 }
 
@@ -393,16 +411,61 @@ function restoreChoice(key, choice) {
   saveDrafts();
 }
 
+// The box writes to another "To" than `choice` since: Send there would take words meant for `choice` to that one.
+function writesElsewhere(key, choice) {
+  const since = ui.choices.get(key);
+  return Boolean(choice && since && since !== choice);
+}
+
+// A box's "To" choice and a new session's picks go back, unless the box writes to another To since: then it keeps
+// what it holds, and this returns false, as `putBack` does. Picks the user made since stay.
+function restoreTarget(key, { choice, picks }) {
+  if (writesElsewhere(key, choice)) return false;
+  restoreChoice(key, choice);
+  if (picks && !ui.starts.has(key)) {
+    ui.starts.set(key, picks);
+    saveDrafts();
+    drawStartLines();
+  }
+  return true;
+}
+
 // A refused send's words and "To" choice go back into their box, unless the box writes to another To since,
 // also when the user emptied it again: Send would take the words to that one. Then the box keeps what it holds,
 // the refusal's notice keeps the refused words (`NOT_PUT_BACK`), and this returns false.
 const NOT_PUT_BACK = "The box now writes to another session, so your words stay in this notice; hover to read them.";
-function putBack(key, sent, choice) {
-  const since = ui.choices.get(key);
-  if (choice && since && since !== choice) return false;
+// `picks`: what a new session from the box was to start with (startPicks), or null; picks made since stay.
+function putBack(key, sent, choice, picks) {
+  if (writesElsewhere(key, choice)) return false;
+  const restoring = picks && !ui.starts.has(key);
+  if (restoring) ui.starts.set(key, picks);
   restoreDraft(key, sent);
   restoreChoice(key, choice);
+  // An open box, such as Add, is not drawn again by render: its line shows the picks Send now uses.
+  if (restoring) drawStartLines();
   return true;
+}
+
+// Every start line draws again from ui.starts. Copies made for previews and closing animations have no draw.
+function drawStartLines() {
+  for (const holder of document.querySelectorAll(".start-options")) {
+    if (typeof holder.draw === "function") drawStartLine(holder);
+  }
+}
+
+// One start line draws again, its focused control keeping focus.
+function drawStartLine(holder) {
+  const focused = holder.contains(document.activeElement) ? document.activeElement : null;
+  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+  holder.draw();
+  // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
+  // line still waiting for the page's state has none.
+  if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+}
+
+// What the page offers a new session, as drawn: a start line drawn with other choices draws again (render).
+function startOffers(state) {
+  return JSON.stringify([state.session_options, state.session_accounts, state.default_provider]);
 }
 
 function saveSent() {
@@ -571,9 +634,10 @@ async function api(method, path, body) {
 
 // An action that carries words the user wrote in a box: `words` is {key, text}, the box's draft key and its
 // text as sent. When a closed or reloaded page left the action behind and Cockpit then does not take it, the
-// words go back into that box (errors.js, CODE-5).
+// words go back into that box (errors.js, CODE-5), with their "To" choice and their new session's picks.
 async function apiWritten(method, path, body, words) {
-  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS, { store: DRAFTS_KEY, targets: TARGETS_KEY, ...words }));
+  return answer(await sendAction(path, jsonRequest(method, body), TRY_MS,
+    { store: DRAFTS_KEY, targets: TARGETS_KEY, starts: STARTS_KEY, ...words }));
 }
 
 // A sign-in code (gcloud's, a Claude account's): a credential that works once, so it is sent once from this page
@@ -934,9 +998,12 @@ function act(step, action, body = {}) {
 // again, and the receipt of the failed send goes. One that had already gone stays with the session.
 function tookBack(step, answer, following) {
   if (!answer) return;
+  const key = `msg:step:${step.id}`;
   const words = [answer.unsent, following].filter(Boolean).join("\n\n");
-  if (words) {
-    const key = `msg:step:${step.id}`;
+  // The message was not sent, so the box writes where it was going, also when only page comments went with it;
+  // a box the user set to another To while Take back was on its way keeps it, and the words stay in the notice.
+  const elsewhere = Boolean(answer.unsent_to) && !restoreTarget(key, unsentTarget(answer.unsent_to));
+  if (words && !elsewhere) {
     // A second tab may still hold the words as its draft.
     if (!(ui.drafts.get(key) || "").includes(words)) restoreDraft(key, words);
     ui.expanded.add(key);
@@ -947,7 +1014,9 @@ function tookBack(step, answer, following) {
     saveSent();
   }
   const back = following ? "; what you added is in the step's reply box" : "";
-  if (answer.unsent) {
+  if (elsewhere) {
+    toast(`Taken back. Your message was not sent.${words ? ` ${NOT_PUT_BACK}` : ""}`, true, null, words && `Your words, not sent: ${words}`);
+  } else if (answer.unsent) {
     toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.");
   } else if (answer.stopped) {
     toast(`Taken back before Cockpit sent its message to the session${back}.`);
@@ -1602,6 +1671,8 @@ function patchItem(item, fields, message) {
 function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
+  ui.starts.delete(key);
+  ui.startsOpen.delete(key);
   saveDrafts();
   const el = document.activeElement;
   if (el && el.dataset && el.dataset.key === key) { el.blur(); ui.focusLost = true; }
@@ -1675,6 +1746,7 @@ function sendMessage(key, context, where, label, step, keep) {
   // A refusal puts back the mark of the message sent before this one.
   const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
   const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
   takeDraft(key);
   ui.expanded.delete(key);
   // The receipt under the box: the local message until the server names it.
@@ -1692,7 +1764,7 @@ function sendMessage(key, context, where, label, step, keep) {
   }
   return run(`${key}:${local.id}`, async () => {
     try {
-      const words = { key, text: sent, choice };
+      const words = { key, text: sent, choice, picks };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
         async () => {
           if (!keep) return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
@@ -1700,7 +1772,7 @@ function sendMessage(key, context, where, label, step, keep) {
           return apiWritten("POST", `/api/steps/${step.id}/send-keep`, { text, ...where }, words);
         },
         () => {
-          back = putBack(key, sent, choice);
+          back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
           // Only while the receipt is still this message's: a later send keeps its own. It goes back to the
           // latest earlier send that was not refused too.
@@ -1836,8 +1908,9 @@ function handOffDraft(key, step, where, label) {
   if (!text && !stepPageComments(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
   takeDraft(key);
-  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice }, () => putBack(key, sent, choice));
+  return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice, picks }, () => putBack(key, sent, choice, picks));
 }
 
 // Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
@@ -3036,6 +3109,87 @@ function defaultCheckout(project, checkouts) {
   return checkouts.find((checkout) => project && checkout.split("/").pop() === project) || checkouts[0];
 }
 
+// What a new session from the box under `key` starts with (SPEC SESSION-22): the agent, model, reasoning effort
+// and Claude account the user picked, else `saved` (what an item kept from Add, or null), each null while it is
+// Cockpit's default. A pick the page no longer offers (an agent since turned off, a model taken out, an account
+// gone) counts as the default, so the line shows what Send sends and Send is not refused for it.
+function startPicks(key, saved) {
+  const picks = ui.starts.get(key) || saved || { provider: null, model: null, effort: null, account: null };
+  const offered = ui.state && ui.state.session_options;
+  if (!offered) return picks;
+  if (picks.provider && !offered[picks.provider]) return { provider: null, model: null, effort: null, account: null };
+  const provider = picks.provider || ui.state.default_provider || "claude";
+  const choices = offered[provider];
+  if (!choices) return picks;
+  return {
+    provider: picks.provider,
+    model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
+    effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
+    account: provider === "claude" && (ui.state.session_accounts || []).includes(picks.account) ? picks.account : null,
+  };
+}
+
+// The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
+// SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
+// pick from. Picking another agent puts the rest back to that agent's defaults.
+function startOptions(key, saved) {
+  const holder = h("div", { class: "start-options" });
+  const draw = () => {
+    const state = ui.state;
+    // The Add box opens before the page has its state; render draws the line once it does.
+    holder.dataset.offers = state ? startOffers(state) : "";
+    if (!state) { holder.replaceChildren(); return; }
+    const offered = state.session_options || {};
+    const picks = startPicks(key, saved);
+    const provider = picks.provider || state.default_provider || "claude";
+    const choices = offered[provider];
+    if (!choices) { holder.replaceChildren(); return; }
+    const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
+    const effort = picks.effort || choices.effort;
+    const accounts = provider === "claude" ? state.session_accounts || [] : [];
+    const agents = Object.keys(offered);
+    const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
+    const summary = [agents.length > 1 ? `${agentName(provider)} ${model.label}` : model.label, `${effort} effort`,
+      picks.account ? `${picks.account} account` : null].filter(Boolean).join(", ");
+    const open = ui.startsOpen.has(key);
+    const set = (field, value) => {
+      const next = field === "provider"
+        ? { provider: value, model: null, effort: null, account: null }
+        : { ...picks, [field]: value };
+      ui.starts.set(key, next);
+      saveDrafts();
+      draw();
+      const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
+      if (again) again.focus();
+    };
+    const pick = (field, label, values, current) => h("label", { class: "start-pick" },
+      h("span", { text: label }),
+      h("select", { "data-key": `${key}:${field}`, onchange: (event) => set(field, event.target.value || null) },
+        values.map(([value, words]) => h("option", { value, selected: value === current }, words))));
+    const mark = (isDefault) => (isDefault ? " (default)" : "");
+    holder.replaceChildren(
+      h("button", {
+        class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
+        title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
+        onclick: () => {
+          if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key);
+          draw();
+          holder.querySelector(".start-summary").focus();
+        },
+      }, h("span", { text: summary }), icon("chevron")),
+      open && h("div", { class: "start-picks" },
+        agents.length > 1 && pick("provider", "Agent",
+          agents.map((name) => [name, agentName(name) + mark(name === (state.default_provider || "claude"))]), provider),
+        pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
+        pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
+        accounts.length > 1 && pick("account", "Account",
+          [["", "Most room (automatic)"], ...accounts.map((name) => [name, name])], picks.account || "")));
+  };
+  holder.draw = draw;
+  draw();
+  return holder;
+}
+
 // The composer: one text box, the target shown and changeable (a step with a session has none: it goes to that
 // session, feedback 353). Option values
 // name the target itself ("session:<id>", "new:<checkout>"), and typing binds
@@ -3071,18 +3225,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const name = sessionLabel(known, "");
     options.push([stored, name, name, `where you started this draft${known ? `; ${sessionStatus(known)}` : ""}`]);
   }
+  // A new session's agent, model, effort and account are picked beside the target (startOptions).
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    const providers = state.providers || ["claude"];
-    for (const provider of providers) {
-      const isDefault = provider === (state.default_provider || "claude");
-      const value = isDefault ? `new:${checkout}` : `new:${provider}:${checkout}`;
-      const label = provider === "codex" ? "Codex" : "Claude";
-      // With both providers on, the default (setup.toml's default_provider) says so.
-      const mark = isDefault && providers.length > 1 ? " (default)" : "";
-      options.push([value, `New ${label} session: ${repo}${mark}`, `a new ${label} session in ${repo}`,
-        `Cockpit starts it in ${checkout}`, provider, checkout]);
-    }
+    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`, checkout]);
   }
   if (!options.length) return h("p", { class: "note", text: "Add a checkout to start a session" });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
@@ -3094,10 +3240,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   if (fixed && stored && stored !== fallback) ui.choices.set(key, fallback);
   const choice = !fixed && options.some(([value]) => value === stored) ? stored : fallback;
   const select = h("select", { "data-key": `${key}:to`, "aria-label": "To", onchange: () => { ui.choices.set(key, select.value); saveDrafts(); } },
-    options.map(([value, label, name, status, provider, cwd]) => h("option", {
-      value, selected: value === choice, "data-name": name, "data-status": status,
-      "data-provider": provider, "data-cwd": cwd,
+    options.map(([value, label, name, status, cwd]) => h("option", {
+      value, selected: value === choice, "data-name": name, "data-status": status, "data-cwd": cwd,
     }, label)));
+  // A to-do's first session starts with what the user picked on Add, shown here until changed (SPEC SESSION-22).
+  const saved = (context.item_id && state.items.find((item) => item.id === context.item_id)?.start_options) || null;
+  const starting = startOptions(key, saved);
   const name = () => select.selectedOptions[0].dataset.name;
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
@@ -3105,9 +3253,11 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const box = h("div", { class: `composer${area.value.trim() ? " filled drafted" : ""}` });
   const where = () => {
     const picked = select.value;
-    return picked.startsWith("session:")
-      ? { session_id: picked.slice("session:".length) }
-      : { new_cwd: select.selectedOptions[0].dataset.cwd, provider: select.selectedOptions[0].dataset.provider };
+    if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
+    const picks = startPicks(key, saved);
+    // The start names its agent and the picks the line shows, also the item's own from Add, so Cockpit starts
+    // exactly those and does not fill in the item's picks itself (store.create_message).
+    return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider: picks.provider || ui.state.default_provider || "claude" };
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
   // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
@@ -3144,6 +3294,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const option = select.selectedOptions[0];
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
+    starting.hidden = !fresh;
     // Ask while it works goes with the item's own session, so it shows while the box writes to that session.
     if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
     const gets = fresh
@@ -3163,7 +3314,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
-    ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select)]),
+    ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? sendKeeping : null }) : area,
     h("div", { class: "composer-foot" }, askButton, keepButton, sendButton));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
@@ -4027,20 +4178,32 @@ function tickTimers() {
 // The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
 // clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
 // step while one waits. While the question about time counted after the user left waits unanswered, the chip
-// lights amber and its caution mark asks it again (TRACK-4).
+// lights amber and its caution mark asks it again (TRACK-4). With the sidebar, the chip sits above the card and shows
+// only while the card shows another step, or while its caution mark waits (sidebar.js placeTimer): it names the
+// timed item, which opens it with focus on its card, and a paused step shows nothing, as its own card plays (UI-50).
 function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
+  const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
+    title: `Open ${title}`, onclick: () => {
+      selectItem(itemId);
+      const card = document.querySelector("#next .next-card");
+      if (card) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
+    } });
   if (hold && (hold.stepId !== null || !state.timer)) {
     document.body.classList.remove("timing");
-    fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
+    const held = hold.stepId !== null ? [...state.queue, ...state.ready_next].find((step) => step.id === hold.stepId) : null;
+    const heldItem = held && stepItem(held, state);
+    fill("timer", h("span", { class: "timer-chip held", "data-timed-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
+      heldItem && named(heldItem.id, heldItem.title),
       hold.stepId !== null && iconButton("play", "Resume step",
         { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
     return;
   }
   const timer = state.timer;
   document.body.classList.toggle("timing", Boolean(timer));
+  if (!timer && SIDEBAR) { fill("timer"); return; }
   if (!timer) {
     const paused = pausedStep(state);
     const item = paused && stepItem(paused, state);
@@ -4052,12 +4215,13 @@ function renderTimer(state) {
     return;
   }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
-  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`,
+  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`, "data-timed-step": timer.step_id,
     title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
     waiting && h("button", {
       class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
       title: "Review time counted while away",
     }, icon("alert")),
+    named(timer.item_id, timer.item_title),
     addedBadge(timer.item_id),
     iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -5261,16 +5425,17 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
-function wrongModelBanner(wrong, mainModel) {
+function wrongModelBanner(wrong) {
+  const intended = wrong.intended;
   const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
   const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
   return h("div", { class: "banner fail action", title: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}` },
     icon("alert"),
     h("span", { class: "banner-text" },
-      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${mainModel}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
+      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
       " ",
       h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${mainModel}.` : `/model ${mainModel} in that session moves it back.` })));
+        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })));
 }
 
 function renderBanner(state) {
@@ -5284,7 +5449,7 @@ function renderBanner(state) {
   if (state.sweeps_paused) banners.unshift(pausedBanner(state.sweeps_paused));
   if (state.team === null) banners.push(teamAsk());
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
-  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong, state.main_model)));
+  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
   if (ui.gcloud.url) banners.unshift(gcloudBox());
   else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
@@ -7403,7 +7568,7 @@ function closeAddBox() {
   ui.addTo = null;
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) document.getElementById("add").focus();
+  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
@@ -7526,12 +7691,13 @@ function renderAddBox() {
         class: `button ghost pin-key${ui.addPinned ? " on" : ""}`, "aria-pressed": String(ui.addPinned),
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
+      !target && h("div", { class: "add-starts" }, startOptions(ADD_KEY, null)),
       h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
         icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || lightboxOpen()) return;
-    const keys = [...panel.querySelectorAll("button, textarea, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
+    const keys = [...panel.querySelectorAll("button, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
     const edge = event.shiftKey ? keys[0] : keys[keys.length - 1];
     if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? keys[keys.length - 1] : keys[0]).focus(); }
   });
@@ -7567,6 +7733,7 @@ function addItem() {
   const staged = ui.addImages;
   const part = ui.addPart;
   const pinned = ui.addPinned;
+  const start = startPicks(ADD_KEY, null);
   const now = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, key: "todo-…", todo: 1, title: clip(text.split("\n")[0].trim(), 300), summary: clip(text, 2000),
@@ -7576,6 +7743,8 @@ function addItem() {
     open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
+  ui.starts.delete(ADD_KEY);
+  ui.startsOpen.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
@@ -7591,9 +7760,12 @@ function addItem() {
     let item;
     try {
       item = await optimistic((state) => ({ ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned }, { key: ADD_KEY, text: sent }),
+        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, ...start },
+          { key: ADD_KEY, text: sent, picks: start }),
         () => {
           ui.uploading.delete(local.id);
+          // The picks first, so the draft's save keeps them.
+          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
           restoreDraft(ADD_KEY, sent);
           ui.addImages = [...staged, ...ui.addImages];
           if (part && !ui.addPart) ui.addPart = part;
@@ -8951,6 +9123,12 @@ function drawnPrint(state) {
 // action or click everything redraws, and focus returns to the same box.
 function render(keepFocused) {
   if (!ui.state) return;
+  // A start line render leaves in place (the open Add box's) draws again once the choices it was drawn with change,
+  // also the first time the state arrives, so it shows what Send sends.
+  const offers = startOffers(ui.state);
+  for (const holder of document.querySelectorAll(".start-options")) {
+    if (typeof holder.draw === "function" && holder.dataset.offers !== offers) drawStartLine(holder);
+  }
   const state = drawn(ui.state);
   ui.drawnPrint = drawnPrint(state);
   ui.pendingRender = false;
@@ -9345,20 +9523,26 @@ window.addEventListener("cockpit:not-sent", (event) => {
     toast(waitForPickBox(words.text, null, `Not sent from the page you left: ${reason}`, null).message, true, null, tip);
     return;
   }
-  const back = putBack(key, words.text, words.choice);
+  const back = putBack(key, words.text, words.choice, words.picks || null);
   if (back) ui.expanded.add(key);
   toast(`Not sent from the page you left: ${reason}. ${back ? "Your words are back in their box." : NOT_PUT_BACK}`, true, null, tip);
 });
 window.addEventListener("cockpit:sent-left", () => refresh());
 
-// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply box.
+// A Take back left behind went through: the words it stopped, and any written with it, go back into the step's reply
+// box, which writes where the stopped message was going (errors.js reads it from the answer).
 window.addEventListener("cockpit:left-answered", (event) => {
   const { words, back } = event.detail;
   if (words.store !== DRAFTS_KEY) return;
   event.preventDefault();
+  ui.pendingRender = true;
+  if (!restoreTarget(words.key, words)) {
+    if (back) toast(`Taken back from the page you left. ${NOT_PUT_BACK}`, true, null, `Your words, not sent: ${back}`);
+    return;
+  }
+  if (!back) return;
   if (!(ui.drafts.get(words.key) || "").includes(back)) restoreDraft(words.key, back);
   ui.expanded.add(words.key);
-  ui.pendingRender = true;
   toast("Taken back from the page you left. Your words are back in the step's reply box.");
 });
 
@@ -9394,6 +9578,15 @@ window.addEventListener("storage", (event) => {
   }
   if (event.key === DRAFTS_KEY) {
     if (takeStoredDrafts(typingKey()) && ui.state) safeRender();
+    return;
+  }
+  // A new session's picks go between tabs: the stored ones, which every save writes, are the latest. Every start
+  // line draws them again, also the one the user is in (render leaves the Add box's alone), so the line always
+  // shows what Send would start; focus stays on the same control.
+  if (event.key === STARTS_KEY) {
+    ui.starts = new Map(readStored(STARTS_KEY, []));
+    drawStartLines();
+    if (ui.state) safeRender();
     return;
   }
   // The rule a draft changes in place (PERM-11) goes with the draft between tabs.
@@ -9460,7 +9653,11 @@ document.getElementById("lightbox").addEventListener("click", (event) => { if (e
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // Closed unanswered, the question about time counted after the user left waits on the header's timer; a
 // click beside the panel closes the dialog as Escape does.
-timeDialog().addEventListener("close", () => { if (ui.state) renderTimer(drawn(ui.state)); });
+timeDialog().addEventListener("close", () => {
+  if (!ui.state) return;
+  renderTimer(drawn(ui.state));
+  if (SIDEBAR) placeTimer();
+});
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
 
 // Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.

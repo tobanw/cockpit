@@ -5,7 +5,7 @@ cookie in <work>/cookie.json), with no delay on writes. Nothing reaches the live
 The static files are read from this checkout on each request, so a change to style.css or app.js shows on
 the next page load without a restart.
 
-Usage: <checkout>/.venv/bin/python tests/browser/serve_preview.py <work-dir>
+Usage: <checkout>/.venv/bin/python tests/browser/serve_preview.py <work-dir>, a folder that exists (its contents go)
 """
 
 from __future__ import annotations

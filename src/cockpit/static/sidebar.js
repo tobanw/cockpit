@@ -20,8 +20,9 @@ const sidebar = { restored: false };
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
 // 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand
 // menu and the pages as icons, Search, Priorities, Pinned, the list of items, and a foot with both accounts' use,
-// the timer, the light, Feedback and Add. The parts move here whole, so every script that fills or reads them by
-// id keeps working; keyboard.js has put Search into the top bar before this runs.
+// gcloud, the light, Feedback and the sweep. Add and a new session are the two keys beside Next up, and the timer
+// sits above the card (UI-50). The parts move here whole, so every script that fills or reads them by id keeps
+// working; keyboard.js has put Search into the top bar before this runs.
 const PAGE_ICONS = { "/": "step", "/classic#sessions": "terminal", "/briefing": "log", "/pages": "chart", "/usage": "meter", "/spec": "doc", "/skills": "bolt" };
 function buildRail() {
   const byId = (id) => document.getElementById(id);
@@ -46,13 +47,26 @@ function buildRail() {
     div("rail-top", document.querySelector(".brand-menu"), tabs),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
-    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), byId("timer"), ...[...keys.children].filter((el) => el.id !== "live"))));
+    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => el.id !== "live" && el.id !== "add"))));
   document.querySelector("main.layout").prepend(rail);
-  const add = byId("add");
-  add.setAttribute("aria-label", "Add");
-  add.title = "Add to your work";
+  byId("next").before(byId("timer"));
+  // The header's Add stays hidden in the header: Next up's + opens the same box.
+  byId("add").hidden = true;
+  byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
+
+// The timer above the card shows only while the card shows another step than the one it times, or while the question
+// about time counted away waits on its caution mark (TRACK-4); the timed step's own card has its clock and Pause
+// (feedback on item 369, 30 Oct: "the timing doesn't need to be here can be in the main content only").
+function placeTimer() {
+  const timer = document.getElementById("timer");
+  const chip = timer.firstElementChild;
+  const step = chip?.dataset.timedStep;
+  const onCard = !sessionView.id && Boolean(step && document.querySelector(`#next .next-card[data-step="${CSS.escape(step)}"]`));
+  timer.hidden = !step || (onCard && !chip.classList.contains("away"));
+}
+if (document.body.dataset.layout === "sidebar") document.addEventListener("cockpit:redraw", placeTimer);
 
 // The item the user picked in the sidebar, kept for this tab across a reload; null shows the first step in the queue.
 function selectedItem() {
@@ -248,10 +262,15 @@ function renderSidebar(state) {
     h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
       onclick: () => selectItem(null) },
     icon("arrow"), h("span", { text: "Next up" })),
+    // Add makes a tracked item; the chat starts a session with no item (feedback on item 369, 30 Oct: "no reason
+    // to have two different plusses ... next to + there can be a chat icon").
+    h("button", { class: "button small ghost icon-only sidebar-add", type: "button", "aria-label": "Add to your work",
+      title: "Add to your work: a tracked item a session starts on", "aria-keyshortcuts": "C",
+      onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus")),
     h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": String(starting),
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
-      title: starting ? "Close the new session's message box" : "New session",
-      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
+      title: starting ? "Close the new session's message box" : "New session, not tracked as an item",
+      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "chat")));
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
@@ -267,14 +286,17 @@ function renderSidebar(state) {
 // its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
 // created one but can't clearly see it in the list on the left here", then "there seem to be no way to close it".
 function emergencyRow(session) {
-  const sub = session.running ? `Claude is answering, on the ${session.account} account`
-    : `${capitalize(session.account)} account, ${ago(session.at)}`;
+  // A Codex session runs on no Claude account (SESSION-22).
+  const agent = session.provider === "codex" ? "Codex" : "Claude";
+  const on = session.account ? `${session.account} account` : agent;
+  const sub = session.running ? `${agent} is answering${session.account ? `, on the ${on}` : ""}`
+    : `${capitalize(on)}, ${ago(session.at)}`;
   return h("li", { class: "emergency-row" },
     // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
     h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
       h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
       h("span", { class: "sidebar-title", text: session.text })),
-    iconButton("x", "Close the emergency session\nClaude forgets the conversation; its transcript stays on the devbox",
+    iconButton("x", `Close the emergency session\n${agent} forgets the conversation; its transcript stays on the devbox`,
       { class: "button small ghost emergency-close", onclick: () => closeEmergency(session) }));
 }
 
@@ -291,7 +313,7 @@ function emergencyRows(session) {
 // Only an answer under way asks first, as closing ends it. The list's idea of that can be behind, so Cockpit
 // refuses to end an answer the user did not agree to (409), and the close asks then.
 async function closeEmergency(session) {
-  const ask = () => window.confirm("Claude is still answering in the emergency session. Stop it and close the session?");
+  const ask = () => window.confirm(`${session.provider === "codex" ? "Codex" : "Claude"} is still answering in the emergency session. Stop it and close the session?`);
   const seen = { session_id: session.session_id, count: session.count };
   if (session.running && !ask()) return;
   try {
@@ -324,6 +346,7 @@ function sidebarRow(item, mark, sessions) {
       title: item.title, onclick: () => selectItem(item.id) },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
     h("span", { class: "sidebar-title", text: item.title }),
+    Icons.cockpitTag(item.project),
     h("span", { class: "sidebar-age", text: age(mark === "done" ? endedAt(item) : item.updated_at) })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
@@ -343,6 +366,8 @@ function sessionViewButton(session, props, ...children) {
     ...props, type: "button", title: "Open conversation",
     // It opens the view, not iTerm2, so its name says so whatever the caller's label said.
     "aria-label": `Show the conversation of ${sessionLabel(session, session.cwd)}`, "data-opens": session.session_id,
+    // Counted as one control whichever session it opens (SPEC UI-45).
+    "data-use": "session-key",
     onclick: (event) => { event.preventDefault(); event.stopPropagation(); openSessionView(session.session_id, openedFrom(event.currentTarget, session.session_id)); },
   }, ...children);
 }
@@ -527,7 +552,7 @@ function drawSessionLog(first) {
   // A redraw replaces the tool calls; the one the keyboard was on takes the focus back.
   const focused = el.contains(document.activeElement) ? document.activeElement.closest("details[data-call]")?.dataset.call : null;
   const nodes = [];
-  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. iTerm2 above opens it." }));
+  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. The box below still writes to it." }));
   else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
   else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
   else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Send a message to start" }));

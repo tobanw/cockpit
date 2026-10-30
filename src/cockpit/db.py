@@ -1130,13 +1130,23 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN keeps_step INTEGER NOT NULL DEFAULT 0 CHECK (keeps_step IN (0, 1));
     """,
+    # What the user picked for a new session (SPEC SESSION-22, 2026-10-29, item 365): on a message that starts one,
+    # its model, effort and account ({"model", "effort", "account"}, null for the defaults); on a to-do the user
+    # added, the same with the provider, for the session started for it; on a Codex thread, the model and effort its
+    # resumes keep.
+    """
+    ALTER TABLE messages ADD COLUMN new_options TEXT;
+    ALTER TABLE items ADD COLUMN start_options TEXT;
+    ALTER TABLE codex_threads ADD COLUMN model TEXT;
+    ALTER TABLE codex_threads ADD COLUMN effort TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills", "anchor",
+        "usage", "skills", "anchor", "new_options", "start_options",
     }
 )
 
@@ -1251,7 +1261,8 @@ def row(record: sqlite3.Row | None) -> dict[str, Any] | None:
         return None
     result = dict(record)
     for column in JSON_COLUMNS & result.keys():
-        result[column] = json.loads(result[column])
+        if result[column] is not None:
+            result[column] = json.loads(result[column])
     return result
 
 

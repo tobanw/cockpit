@@ -1,5 +1,5 @@
 // The wrong-model banners on the main page (SPEC SESSION-20), at 1280 px in the light look and 390 px in the dark:
-// one red banner per session and model, naming the session, the model it ran on, the one it should run on, how many
+// one red banner per session and model, naming the session, the model it ran on, the one it was started on, how many
 // calls and the last one's time; a session still on the other model says how to move it back, one back on the main
 // model says so; a long first prompt is cut; nothing is wider than the window.
 //
@@ -15,6 +15,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -28,13 +29,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const LAST = new Date(Date.now() - 20 * 60e3).toISOString();
 const ROWS = [
   {
-    session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5",
+    session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
     first: new Date(Date.now() - 40 * 60e3).toISOString(), last: LAST, calls: 12, back: false,
   },
   {
     session_id: "44444444-4444-4444-8444-444444444444",
     name: "Help me make a plan to make attraction (computing the probability A likes B and B likes A) work",
-    model: "claude-haiku-5-5", first: LAST, last: LAST, calls: 1, back: true,
+    model: "claude-haiku-5-5", intended: "claude-opus-5-5", first: LAST, last: LAST, calls: 1, back: true,
   },
 ];
 
@@ -45,7 +46,7 @@ function check(ok, words) {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-wrong-model-"));
+  const work = workFolder("cockpit-wrong-model-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   const browser = await chromium.launch({ executablePath: CHROMIUM });
   try {
@@ -79,6 +80,8 @@ async function main() {
       check((await page.locator("#banner .banner-text", { hasText: "instead of claude-opus-5-5" }).count()) === 2, `${at}: a redraw keeps them`);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await page.locator("#banner").screenshot({ path: path.join(work, `wrong-model-${width}.png`) });
+      // A state poll still on its way would throw once the context is gone.
+      await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   } finally {

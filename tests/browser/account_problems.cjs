@@ -15,6 +15,7 @@ const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -57,8 +58,8 @@ function check(ok, words) {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-account-problems-"));
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-account-folders-"));
+  const work = workFolder("cockpit-account-problems-");
+  const scratch = workFolder("cockpit-account-folders-");
   const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
   check(JSON.parse(problems).length === 2, "the account check finds the two problems");
   fs.writeFileSync(path.join(work, "account-problems.json"), problems);
@@ -100,7 +101,6 @@ async function main() {
   } finally {
     await browser.close();
     server.kill();
-    fs.rmSync(scratch, { recursive: true, force: true });
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

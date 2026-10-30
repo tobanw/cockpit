@@ -50,6 +50,23 @@ CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
 # the page warns about a session that answers on any other (SPEC SESSION-20). A full name rather than an alias such
 # as `opus`, which Claude Code points at whichever model is newest, so a change of model is a change here.
 MAIN_MODEL = "claude-opus-5-5"
+# What the user may pick for a new session (SPEC SESSION-22), per provider: its models as (full name, label), the
+# default first, and its reasoning efforts, the default named apart. Claude's default is MAIN_MODEL at high effort
+# (SESSION-2); Codex's is the model the user's own `codex` runs, at the same high effort.
+SESSION_OPTIONS: dict[str, dict[str, Any]] = {
+    "claude": {
+        "models": [(MAIN_MODEL, "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5"),
+                   ("claude-fable-5-1", "Fable 5.1")],
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "effort": "high",
+    },
+    "codex": {
+        "models": [("gpt-6.1-sol", "GPT-6.1 Sol"), ("gpt-6.1-terra", "GPT-6.1 Terra"), ("gpt-6-luna", "GPT-6 Luna"),
+                   ("gpt-6-astra", "GPT-6 Astra")],
+        "efforts": ["low", "medium", "high", "xhigh"],
+        "effort": "high",
+    },
+}
 
 
 @dataclass(frozen=True)

@@ -670,6 +670,27 @@ def test_a_question_step_the_user_keeps_stays_open_while_its_session_works(world
     assert [entry["id"] for entry in state(world)["queue"]] == [step["id"]]
 
 
+def test_a_kept_question_step_that_asks_again_closes_once_the_session_moves_on(world: World) -> None:
+    # The keep was for the first question; the server's refusal of an agent's close of a kept step
+    # (`store._kept_by_user`) leaves Cockpit's own close alone (daily Sol review 2026-10-29).
+    sync(world)
+    [step] = state(world)["queue"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A", "session_id": SESSION_A},
+                             headers=world.user())
+    assert kept.status_code == 200, kept.text
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.close()
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    [asked] = state(world)["queue"]
+    assert (asked["id"], asked["ask"]) == (step["id"], "Pick C")
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working")]
+    sync(world)
+    assert steps(world)[0][2:4] == ("open", True)
+    assert state(world)["queue"] == []
+
+
 def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs() -> None:
     assert questions.asks_in("Commit abc1234f has A.\n\nWhich one?")
     assert questions.asks_in("Which one do you want?\n\n1. Keep the export\n2. Drop it")
