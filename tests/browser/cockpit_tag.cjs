@@ -147,22 +147,17 @@ async function main() {
       });
       check(`${at}: the tag's amber key with the jet stands out from the card`,
         paint.jet && paint.key[0] - paint.key[2] >= 80 && distance(paint.key, paint.ground) >= 80, JSON.stringify(paint));
-      // The status lights' plates (folded): the item's entry by who holds it carries the tag; its entry in the stage
-      // strip's Cockpit group needs none, and other work's carries none.
+      // The stage counts at the top: Cockpit work has a stage of its own, so its plate entry needs no tag, and
+      // other work's carries none either.
       const lights = await page.evaluate(([mine, theirs]) => {
         const entries = [...document.querySelectorAll(".light-item")];
-        const tagged = (title) => entries.filter((entry) => entry.querySelector(".light-title")?.textContent === title)
-          .map((entry) => Boolean(entry.querySelector(".chip.cockpit")));
-        return { mine: tagged(mine), theirs: tagged(theirs) };
+        const where = (title) => entries.filter((entry) => entry.querySelector(".light-title")?.textContent === title)
+          .map((entry) => ({ tag: Boolean(entry.querySelector(".chip.cockpit")), cockpit: Boolean(entry.closest(".stage-cockpit")) }));
+        return { mine: where(mine), theirs: where(theirs) };
       }, ["Quieter sweep notes", "Refit the ranker"]);
-      check(`${at}: the status lights' entry of Cockpit work carries the tag, other work's none`,
-        lights.mine.length === 2 && lights.mine.filter(Boolean).length === 1 && lights.theirs.length > 0 && !lights.theirs.some(Boolean), JSON.stringify(lights));
-      // Its plate, shown as a pointer rests on its lamp group, shows the tag.
-      const lightTag = page.locator(".light-item").filter({ hasText: "Quieter sweep notes" }).locator(".chip.cockpit");
-      await page.locator(".light-group").filter({ has: lightTag }).hover().catch(() => {});
-      await sleep(400);
-      check(`${at}: the status lights' plate shows the tag${phone ? ", the key alone" : ""}`, await shows(lightTag, !phone), await describe(lightTag));
-      await page.mouse.move(0, 0);
+      check(`${at}: the stage counts hold Cockpit work under Cockpit, untagged, and other work elsewhere`,
+        lights.mine.length === 1 && lights.mine[0].cockpit && !lights.mine[0].tag && lights.theirs.length > 0
+          && !lights.theirs.some((entry) => entry.tag || entry.cockpit), JSON.stringify(lights));
 
       // A step an agent closes while the user has it open stays as "Left your queue", with its tag and its close.
       const leaving = await put(`tag-left-${width}-${scheme}`, "Trim the sweep log", "cockpit", 20);

@@ -5576,8 +5576,9 @@ function mergedNote(state) {
 }
 
 // group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
-// Line 1: the priority, the item's short title, the ask, and marks. The side holds the size, the check and the age. A
-// closed row leaves the project, the image count and the sweeper's reasons to the open step (item 350).
+// Line 1: the priority, the item's short title, the ask, and marks; line 2 (closed rows only): the Cockpit tag (UI-43)
+// and, on a phone, the priority. The side holds the size, the check and the age. A closed row leaves the image count
+// and the sweeper's reasons to the open step (item 350).
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
@@ -5590,7 +5591,7 @@ function queueRow(step, state, group) {
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
   const check = group === "queue" && isTop(step, state) ? checkedMark(step, state, "") : null;
-  const line2 = !open && !step.left && PHONE.matches && tag ? [tag] : [];
+  const line2 = open ? [] : [!step.left && PHONE.matches && tag, cockpitChip(step.item.project)].filter(Boolean);
   return h("div", { class: `row step-row${open ? " open" : ""}${step.left ? " left" : ""}${clockClass(step)}`, "data-step": step.id, "data-drop-item": full && full.todo ? full.id : null },
     h("div", { class: "row-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
       !PHONE.matches && (tag || h("span", { class: "prio-slot" })),
@@ -7025,9 +7026,9 @@ function itemRow(item, state, sessions, line) {
   // row on a phone leaves them out: it keeps the goal and what the item blocks, and the open row names
   // whom it waits on.
   const phoneRow = PHONE.matches && !open;
-  // A closed row keeps whom the item waits on and the user's own marks (goal, what it blocks); the project, To-do
-  // and stage show once it opens (item 350).
-  const tags = [open && cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
+  // A closed row keeps the Cockpit tag (UI-43), whom the item waits on and the user's own marks (goal, what it
+  // blocks); To-do and the stage show once it opens (item 350).
+  const tags = [cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open || phoneRow ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
