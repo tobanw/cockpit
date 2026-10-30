@@ -1,6 +1,6 @@
 "use strict";
 
-// The Sessions tab (VIEW-3) and the status lights (VIEW-2) at the page's top.
+// The Sessions tab (VIEW-3) and the stage counts (VIEW-2, VIEW-6) at the page's top.
 //
 // Cockpit holds the user's work in one place (VIEW-18): Blocked and waiting, Next up, the queue with what is
 // out of the user's hands, then one list of all the work and its sessions, which is the board, with Priorities
