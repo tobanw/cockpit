@@ -92,7 +92,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 :root .rail-foot #usage .gcloud-word { display: none; }
 
 /* The timer above the card, while the card shows another step: the timed item's name, which opens it, and Pause. */
-:root body[data-layout="sidebar"] .primary > #timer { display: flex; width: auto; max-width: 100%; margin: 0 0 8px; }
+:root body[data-layout="sidebar"] .primary > #timer { display: flex; order: 0; width: auto; max-width: 100%; margin: 0 0 8px; padding: 0; }
 :root body[data-layout="sidebar"] .primary > #timer[hidden] { display: none; }
 :root body[data-layout="sidebar"] .primary > #timer > .timer-chip { flex: 0 1 auto; height: 32px; }
 .timer-item {

@@ -4196,18 +4196,22 @@ function tickTimers() {
 // clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
 // step while one waits. While the question about time counted after the user left waits unanswered, the chip
 // lights amber and its caution mark asks it again (TRACK-4). With the sidebar, the chip sits above the card and shows
-// only while the card shows another step (sidebar.js placeTimer): it names the timed item, which opens it, and a
-// paused step shows nothing, as its own card plays (UI-50).
+// only while the card shows another step, or while its caution mark waits (sidebar.js placeTimer): it names the
+// timed item, which opens it with focus on its card, and a paused step shows nothing, as its own card plays (UI-50).
 function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
   const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
-    title: `Open ${title}`, onclick: () => selectItem(itemId) });
+    title: `Open ${title}`, onclick: () => {
+      selectItem(itemId);
+      const card = document.querySelector("#next .next-card");
+      if (card) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
+    } });
   if (hold && (hold.stepId !== null || !state.timer)) {
     document.body.classList.remove("timing");
     const held = hold.stepId !== null ? [...state.queue, ...state.ready_next].find((step) => step.id === hold.stepId) : null;
     const heldItem = held && stepItem(held, state);
-    fill("timer", h("span", { class: "timer-chip held", "data-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
+    fill("timer", h("span", { class: "timer-chip held", "data-timed-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
       heldItem && named(heldItem.id, heldItem.title),
       hold.stepId !== null && iconButton("play", "Resume step",
@@ -4228,7 +4232,7 @@ function renderTimer(state) {
     return;
   }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
-  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`, "data-step": timer.step_id,
+  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`, "data-timed-step": timer.step_id,
     title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
     waiting && h("button", {
       class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
@@ -9659,7 +9663,11 @@ document.getElementById("lightbox").addEventListener("click", (event) => { if (e
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // Closed unanswered, the question about time counted after the user left waits on the header's timer; a
 // click beside the panel closes the dialog as Escape does.
-timeDialog().addEventListener("close", () => { if (ui.state) renderTimer(drawn(ui.state)); });
+timeDialog().addEventListener("close", () => {
+  if (!ui.state) return;
+  renderTimer(drawn(ui.state));
+  if (SIDEBAR) placeTimer();
+});
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
 
 // Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.
