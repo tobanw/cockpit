@@ -152,6 +152,15 @@ def mark_interrupted(conn) -> int:
         ).rowcount
 
 
+def _choices(model: str | None, effort: str | None) -> dict[str, Any]:
+    """A thread's start or resume parameters for its model and effort; a thread Cockpit started before it recorded
+    them (2026-10-29) resumes on the user's own Codex defaults."""
+    return {
+        **({"model": model} if model else {}),
+        **({"config": {"model_reasoning_effort": effort}} if effort else {}),
+    }
+
+
 class CodexAgent:
     def __init__(self, db_path: Path, command: str = "codex") -> None:
         self.db_path = db_path
@@ -206,15 +215,16 @@ class CodexAgent:
     def lookup(self, session_id: str) -> Session | None:
         return next((s for s in self.sessions() if s.session_id == session_id), None)
 
-    def start(self, cwd: Path, name: str, text: str) -> str:
+    def start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
+        """Start a thread in `cwd` on `model` at `effort` (SPEC SESSION-22) and send it `text`; its resumes keep both."""
         thread = self.rpc.request("thread/start", {
-            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write",
+            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write", **_choices(model, effort),
         })["thread"]
         session_id = thread["id"]
         conn = db.connect(self.db_path)
         try:
-            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES (?, ?, ?, ?)",
-                         (session_id, name, str(cwd), db.now_iso()))
+            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at, model, effort) VALUES (?, ?, ?, ?, ?, ?)",
+                         (session_id, name, str(cwd), db.now_iso(), model, effort))
         finally:
             conn.close()
         with self._lock:
@@ -238,8 +248,14 @@ class CodexAgent:
                 raise CodexError("Codex is still working; wait for the current turn or use Send now")
             loaded = session_id in self._loaded
         if not loaded:
+            conn = db.connect(self.db_path)
+            try:
+                chosen = conn.execute("SELECT model, effort FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
+            finally:
+                conn.close()
             self.rpc.request("thread/resume", {
                 "threadId": session_id, "approvalPolicy": "on-request", "sandbox": "workspace-write",
+                **_choices(chosen["model"], chosen["effort"]),
             })
             with self._lock:
                 self._loaded.add(session_id)

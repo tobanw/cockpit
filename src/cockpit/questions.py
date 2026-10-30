@@ -92,6 +92,8 @@ def _weigh(conn: sqlite3.Connection, read: dict[str, Any], by_id: dict[str, Sess
         if asks_again and _handed_to(conn, session) is None and _ask_in_place(conn, step, session):
             log.info("step %s asks the new question of session %s", step["id"], session_id)
             return
+        if _kept(conn, step):
+            return  # Send, keep step (SPEC CONTROL-22): the session works on the head start, the user still answers.
         handed_back, answered = _spoken_on(conn, step)
         if (
             session is None or not (asks(session) or stopped_asking(session)) or asks_again
@@ -165,6 +167,17 @@ def _spoken_on(conn: sqlite3.Connection, step: dict[str, Any]) -> tuple[bool, bo
         elif author == "user":
             since = True
     return before, since
+
+
+def _kept(conn: sqlite3.Connection, step: dict[str, Any]) -> bool:
+    """The user sent a head start on the question step since its session stopped to ask, and keeps the step to
+    answer in full; a new question of the session asks in place and is answered afresh."""
+    stopped_at = _stopped_at(step)
+    for (sent_at,) in conn.execute("SELECT sent_at FROM messages WHERE step_id = ? AND keeps_step = 1", (step["id"],)):
+        sent = rank.parse_time(sent_at)
+        if stopped_at is None or sent is None or sent > stopped_at:
+            return True
+    return False
 
 
 def _close(conn: sqlite3.Connection, step: dict[str, Any], answered: bool) -> None:

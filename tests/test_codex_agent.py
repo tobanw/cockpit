@@ -79,8 +79,24 @@ def test_codex_messages_use_the_shared_queue_and_keep_thread_identity(world, age
     assert sum(method == "thread/start" for method, _ in agent.rpc.calls) == 1
 
 
+def test_a_new_codex_session_runs_on_the_model_and_effort_the_user_picked(world, agent):
+    # SPEC SESSION-22: the picks reach the thread, and a resume after a restart keeps them.
+    response = world.client.post("/api/messages", json={"text": "hello", "target": {
+        "new_cwd": str(world.checkout), "provider": "codex", "model": "gpt-6-luna", "effort": "low"}}, headers=world.user())
+    assert response.status_code == 200
+    [started] = [params for method, params in agent.rpc.calls if method == "thread/start"]
+    assert started["model"] == "gpt-6-luna" and started["config"] == {"model_reasoning_effort": "low"}
+    finish(agent)
+    restarted = CodexAgent(world.db_path)
+    restarted.rpc = FakeRpc(restarted)
+    restarted.send(SESSION_B, "continue")
+    method, resumed = restarted.rpc.calls[0]
+    assert method == "thread/resume" and resumed["model"] == "gpt-6-luna"
+    assert resumed["config"] == {"model_reasoning_effort": "low"}
+
+
 def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     restarted = CodexAgent(world.db_path)
     restarted.rpc = FakeRpc(restarted)
@@ -94,7 +110,7 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
 
 def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
     # CODEX-56: the turn's state stays 'working' when Cockpit is killed before the disconnect event.
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     restarted = CodexAgent(world.db_path)
     restarted.rpc = FakeRpc(restarted)
     create_app(world.settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
@@ -104,7 +120,7 @@ def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
 
 
 def test_approvals_require_the_user_and_are_bound_to_the_live_rpc_request(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": "approval1", "method": "item/commandExecution/requestApproval", "params": {
         "threadId": SESSION_B, "turnId": "turn1", "itemId": "cmd1", "command": "git push"}})
     request = agent.requests()[0]
@@ -117,7 +133,7 @@ def test_approvals_require_the_user_and_are_bound_to_the_live_rpc_request(world,
 
 
 def test_questions_and_permission_grants_do_not_expand_the_request(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": 12, "method": "item/tool/requestUserInput", "params": {
         "threadId": SESSION_B, "questions": [{"id": "choice", "question": "Which one?"}]}})
     key = agent.requests()[0]["id"]
@@ -133,7 +149,7 @@ def test_questions_and_permission_grants_do_not_expand_the_request(world, agent)
 
 
 def test_disconnect_and_turn_end_clear_stale_approvals(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": 1, "method": "item/fileChange/requestApproval", "params": {"threadId": SESSION_B}})
     agent.event({"method": "serverRequest/resolved", "params": {"threadId": SESSION_B, "requestId": 1}})
     assert agent.requests() == []
@@ -146,7 +162,7 @@ def test_disconnect_and_turn_end_clear_stale_approvals(world, agent):
 
 
 def test_provider_cache_needs_no_claude_when_only_codex_is_enabled(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     cache = ProviderSessions(None, agent)
     listing = cache.snapshot(wait=False)
     assert [s.provider for s in listing.sessions] == ["codex"]
@@ -154,7 +170,7 @@ def test_provider_cache_needs_no_claude_when_only_codex_is_enabled(world, agent)
 
 
 def test_turn_response_before_notification_is_already_busy(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_request = agent.rpc.request
 
@@ -171,7 +187,7 @@ def test_turn_response_before_notification_is_already_busy(world, agent):
 
 
 def test_fast_turn_completion_before_response_stays_done(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_request = agent.rpc.request
 
@@ -211,7 +227,7 @@ def test_failed_first_turn_retry_continues_the_created_thread(world, agent):
 
 
 def test_a_failed_state_write_before_the_turn_leaves_the_thread_free(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_save = agent._save
 
@@ -227,7 +243,7 @@ def test_a_failed_state_write_before_the_turn_leaves_the_thread_free(world, agen
 
 
 def test_two_turns_that_end_within_one_second_are_both_kept(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent, "First")
     agent.send(SESSION_B, "continue")
     finish(agent, "Second")
@@ -241,7 +257,7 @@ def test_two_turns_that_end_within_one_second_are_both_kept(world, agent):
 
 
 def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     world.deliverer.codex = None
     response = world.client.post("/api/messages", json={"text": "continue", "target": {"session_id": SESSION_B}},

@@ -3,30 +3,104 @@
 
 .sidebar:empty { display: none; }
 
+/* One rail at the left for everything the top bar held (feedback on step 758, layout 2): the page has no top bar,
+   and the card takes the rest of the page's height. sidebar.js moves the parts into the rail. */
+body[data-layout="sidebar"] { --rail-w: 280px; }
+body[data-layout="sidebar"] #header { display: none; }
 body[data-layout="sidebar"] .layout {
-  max-width: 1680px;
-  grid-template-columns: 272px minmax(0, 1fr) var(--side-width);
-  column-gap: 20px;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  column-gap: 0;
+  min-height: 100vh;
 }
-/* The top bar spans the same width as the list, the card and the side column below it. */
-body[data-layout="sidebar"] .top-inner { max-width: 1680px; }
-/* Patterns, Your time and Permissions stay on the classic page; this page leaves them out (feedback on step 758). */
-body[data-layout="sidebar"] .board { display: none; }
+/* Patterns, Your time and Permissions stay on the classic page; Priorities and Pinned moved into the rail. */
+body[data-layout="sidebar"] .layout > .side { display: none; }
 body[data-layout="sidebar"] #overview { display: none; }
 
-.sidebar {
-  grid-row: 1 / span 2;
+.rail {
   position: sticky;
-  top: calc(var(--top-h, var(--header-h)) + 16px);
-  max-height: calc(100vh - var(--top-h, var(--header-h)) - 32px);
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 8px 0;
+  background: var(--margin);
+}
+.rail-top { display: flex; align-items: center; gap: 2px; min-height: 32px; }
+.rail .brand-menu { margin: 0 4px 0 0; }
+.rail .brand { margin: 0; }
+.rail .page-tabs { display: flex; gap: 0; margin: 0 0 0 auto; }
+body[data-layout="sidebar"] .rail .page-tabs a {
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border-radius: var(--radius-sm, 6px); color: var(--text-3); box-shadow: none;
+}
+.rail .page-tabs a:hover { background: var(--hover); color: var(--text); }
+.rail .page-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); }
+.rail .page-tabs .icon { width: 16px; height: 16px; }
+.rail .page-tabs a.unread { position: relative; }
+.rail .page-tabs a.unread::after { position: absolute; top: 4px; right: 4px; margin: 0; }
+/* The rail has room for every page's icon at every width, so none moves into the brand menu. */
+:root .rail .page-tabs a[href] { display: inline-flex; }
+:root .rail .brand-menu .menu-list > a.phone-only { display: none; }
+.rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
+.rail-search .command-trigger:hover { color: var(--text); }
+
+/* Priorities fold to their name and count (feedback on step 758); open, they show their list and box in the rail. */
+.rail > #goals, .rail > #pinned { flex: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.rail > #pinned:empty { display: none; }
+.rail > :is(#goals, #pinned) > .section-head { display: flex; align-items: center; gap: 6px; min-height: 30px; margin: 0; padding: 0 2px 0 10px; border-radius: var(--radius-sm, 6px); }
+.rail > #goals.folded > .section-head { cursor: pointer; }
+.rail > #goals.folded > .section-head:hover { background: var(--hover); }
+:root .rail > :is(#goals, #pinned) > .section-head h2 { margin: 0; font: inherit; font-family: var(--sans); font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); letter-spacing: normal; text-transform: none; }
+.rail > :is(#goals, #pinned) > .section-head h2::before { display: none; }
+.rail > #goals > .section-head .group-count { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.rail > #goals > .section-head .goals-fold { margin-left: auto; }
+.rail > :is(#goals:not(.folded), #pinned) { max-height: 40vh; padding-bottom: 10px; overflow-y: auto; }
+
+.sidebar {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
   min-width: 0;
-  padding: 4px 4px 12px 0;
+  padding: 0 0 8px;
 }
+
+/* The foot: both accounts' use across the rail and gcloud as its cloud alone, then the light, the counts, Feedback
+   and the sweep. */
+.rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
+.rail-foot > #usage { display: flex; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
+.rail-foot > #usage > .usage { flex: 1 1 0; min-width: 0; }
+.rail-foot > #usage > .usage.accts { display: grid; }
+.rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
+.rail-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.rail-keys > .live-dot { margin: 0 4px; }
+.rail-keys > #counts { flex: none; margin: 0; padding: 0; }
+.rail-keys > #counts:empty { display: none; }
+.rail-keys > .key-tray { margin-left: auto; }
+.rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
+.rail-keys > #reload > .label { display: none; }
+.rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
+:root .rail-foot #usage .gcloud-word { display: none; }
+
+/* The timer above the card, while the card shows another step: the timed item's name, which opens it, and Pause. */
+:root body[data-layout="sidebar"] .primary > #timer { display: flex; order: 0; width: auto; max-width: 100%; margin: 0 0 8px; padding: 0; }
+:root body[data-layout="sidebar"] .primary > #timer[hidden] { display: none; }
+:root body[data-layout="sidebar"] .primary > #timer > .timer-chip { flex: 0 1 auto; height: 32px; }
+.timer-item {
+  min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: 500 var(--fs-meta)/20px var(--sans);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.timer-item:hover { text-decoration: underline; }
+.timer-chip.away > .timer-item { color: var(--on-accent); }
 
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-top {
@@ -36,14 +110,14 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-top:hover { background: var(--hover); color: var(--text); }
 .sidebar-top.sel { background: var(--selected); color: var(--text); }
 
-.sidebar-groups { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 /* Motion in the list (motion.js): a row that changes group glides there over the rows between, on the page's colour;
    what a poll changed lights up in the accent's tint while its mark pulses once; a group's count that changed turns
    amber for a moment. */
 .sidebar-list > li.motion-moving { background: var(--bg); border-radius: var(--radius-sm, 6px); }
 .sidebar-list > li.changed::after { background: var(--accent-bg); border-radius: var(--radius-sm, 6px); }
-.sidebar-list > li.changed .sidebar-mark { animation: mark-pulse 900ms var(--ease-out); }
+.sidebar-list > li.changed .sidebar-mark:not(.working) { animation: mark-pulse 900ms var(--ease-out); }
 .sidebar-group > summary.changed .group-count { animation: count-flash 1400ms ease-out; }
 @keyframes mark-pulse { 30% { scale: 1.9; } }
 @keyframes count-flash { 0%, 40% { color: var(--accent-text); font-weight: 600; } }
@@ -58,10 +132,10 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-group[open] > summary::before { transform: rotate(90deg); }
 .sidebar-group .group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
 
-.sidebar-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.sidebar-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .sidebar-list .side-row {
-  display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 8px; align-items: center;
-  width: 100%; padding: 6px 10px; border: 0; border-radius: var(--radius-sm, 6px); background: none;
+  display: grid; grid-template-columns: 10px minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; column-gap: 8px; align-items: center;
+  width: 100%; padding: 4px 8px 4px 10px; border: 0; border-radius: var(--radius-sm, 6px); background: none;
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
 .sidebar-list a.side-row { text-decoration: none; }
@@ -73,6 +147,11 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-list li.sel > .side-row { background: var(--selected); }
 .sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
+/* The Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact lists (UI-43). */
+.side-row > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
+.side-row > .chip.cockpit > .chip-words { display: none; }
+.sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 
 /* The mark before an item says who moves next: a filled amber dot for the user's queue, a ring for ready next and
@@ -84,15 +163,15 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-mark.snoozed { box-shadow: inset 0 0 0 1.5px var(--text-4); }
 .sidebar-mark.handed, .sidebar-mark.agents { background: var(--working); opacity: .55; }
 .sidebar-mark.done { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
-.sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: 0 0 0 3px var(--working-bg); }
-.sidebar-list li.urgent .sidebar-mark { box-shadow: 0 0 0 2px var(--fail); }
+/* A working mark has no ring of any kind, its state's or an urgent row's: it fades slowly down and back (UI-49). */
+.sidebar-mark.working { background: var(--working); opacity: 1; box-shadow: none; animation: lamp-pulse 2.4s ease-in-out infinite; }
+.sidebar-list li.urgent .sidebar-mark:not(.working) { box-shadow: 0 0 0 2px var(--fail); }
 
 /* The emergency session (SESSION-21) stands apart in red, so it is found at once when it is needed. */
 .sidebar-group.emergency > summary, .sidebar-group.emergency > summary:hover { color: var(--fail); }
 .sidebar-group.emergency .side-row { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail); }
 .sidebar-group.emergency .side-row:hover { background: var(--fail-bg); box-shadow: inset 2px 0 0 0 var(--fail), 0 0 0 1px var(--fail-line); }
 .sidebar-group.emergency .sidebar-mark { background: var(--fail); opacity: 1; }
-.sidebar-group.emergency .sidebar-mark.working { box-shadow: 0 0 0 3px var(--fail-line); }
 .sidebar-list li.emergency-row { position: relative; }
 .sidebar-list li.emergency-row > .side-row { padding-right: 36px; }
 .sidebar-list .emergency-close { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); color: var(--fail); }
@@ -106,13 +185,35 @@ body[data-layout="sidebar"] #overview { display: none; }
 .sidebar-sessions .session-row:hover { background: var(--hover); color: var(--text); }
 .sidebar-sessions .session-row.sel { background: var(--selected); color: var(--text); box-shadow: inset 2px 0 0 0 var(--accent); }
 
-/* The card sets its parts apart by space rather than lines, with less padding than on the classic page (feedback on
-   step 758). Phones keep their own padding. */
-@media (min-width: 641px) {
-  body[data-layout="sidebar"] .next-card { padding: 22px 28px 16px; }
-  body[data-layout="sidebar"] .next-card > .actions { margin: 16px -28px 0; padding: 12px 28px; }
+/* The main column: the card fills the page's height beside the rail, and the reply box stays at the bottom of the
+   screen while the step scrolls above it (feedback on step 758: "Reply textbox always at the bottom"). The card
+   sets its parts apart by space rather than lines, with little padding. */
+body[data-layout="sidebar"] .layout > .primary {
+  --section-gap: 12px;
+  width: 100%;
+  max-width: 1200px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 12px 20px;
 }
-body[data-layout="sidebar"] .next-card > .actions { box-shadow: none; }
+body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
+body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
+body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }
+body[data-layout="sidebar"] .next-card > * { flex: none; }
+body[data-layout="sidebar"] .next-card > .actions {
+  position: static; margin: 12px 0 0; padding: 0; background: none; box-shadow: none;
+}
+body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
+/* The reply box: the free space in the card (at least 12 px) goes above it, so it ends the card, and it holds at
+   the screen's bottom while the card runs below it. The ring of card colour round it covers the text that scrolls
+   under it. */
+body[data-layout="sidebar"] .next-card::after { content: ""; order: 1; flex: 1 0 12px; }
+body[data-layout="sidebar"] .next-card > :is(.composer, .receipt) { order: 2; }
+body[data-layout="sidebar"] .next-card > .composer { --ring: 12px; position: sticky; bottom: var(--ring); z-index: 3; margin: 0; }
+body[data-layout="sidebar"] .next-card > .composer::before {
+  content: ""; position: absolute; inset: calc(-1 * var(--ring)); z-index: -1;
+  border: var(--ring) solid var(--surface); pointer-events: none;
+}
 body[data-layout="sidebar"] .next-card > .step-context::before { box-shadow: none; }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
 body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
@@ -140,8 +241,23 @@ body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bo
 /* The session view: one session's conversation in place of the card. */
 /* The permission and dialog cards above stay: the session may wait on one of them. */
 body.viewing-session #next { display: none; }
+/* Opening a session and going back (sidebar.js, slideView): the session's view comes in from the right while the
+   card leaves to the left, and back the other way, in 240 ms. The rail stays still. */
+:root[data-slide] body:not(.viewing-session) #next, :root[data-slide] body.viewing-session #session-view { view-transition-name: main-panel; }
+:root[data-slide]::view-transition-old(root), :root[data-slide]::view-transition-new(root) { animation: none; }
+:root[data-slide]::view-transition-group(main-panel) { animation-duration: var(--dur-move); animation-timing-function: var(--ease-out); }
+:root[data-slide]::view-transition-old(main-panel) { animation: var(--dur-exit) ease-in both panel-leave; }
+:root[data-slide]::view-transition-new(main-panel) { animation: var(--dur-move) var(--ease-out) both panel-enter; }
+:root[data-slide="in"] { --leave-x: -32px; --enter-x: 64px; }
+:root[data-slide="back"] { --leave-x: 64px; --enter-x: -32px; }
+@keyframes panel-leave { to { opacity: 0; transform: translateX(var(--leave-x)); } }
+@keyframes panel-enter { from { opacity: 0; transform: translateX(var(--enter-x)); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-slide] { --leave-x: 0px; --enter-x: 0px; }
+}
 #session-view:empty { display: none; }
 .session-card { position: relative; padding: 0; overflow: clip; }
+body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .session-head {
   position: sticky; top: calc(var(--top-h, var(--header-h)) + 0px); z-index: 3;
   display: flex; align-items: center; gap: 12px; padding: 12px 20px; flex-wrap: wrap;
@@ -196,21 +312,20 @@ body.viewing-session #next { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar-group > summary::before, .log-calls > summary::before, .log-call > summary::before { transition: none; }
-  .sidebar-list > li.changed .sidebar-mark { animation: none; }
+  .sidebar-list > li.changed .sidebar-mark:not(.working), .sidebar-mark.working { animation: none; }
 }
 
-/* Under 1400 px the side column moves under the card, so the card keeps its room. */
-@media (max-width: 1399px) {
-  body[data-layout="sidebar"] .layout { grid-template-columns: 272px minmax(0, 1fr); }
-  body[data-layout="sidebar"] .layout > .side:not(.board) { grid-column: 2; }
-  body[data-layout="sidebar"] .sidebar { grid-row: 1 / span 3; }
-}
-
-/* On a phone the list sits above the card, at most a third of the screen high. */
+/* On a phone the rail sits above the card, its list at most a quarter of the screen high. */
 @media (max-width: 1000px) {
-  body[data-layout="sidebar"] .layout { grid-template-columns: minmax(0, 1fr); }
-  body[data-layout="sidebar"] .layout > .side:not(.board), body[data-layout="sidebar"] .board { grid-column: 1; }
-  body[data-layout="sidebar"] .sidebar { grid-row: auto; position: static; max-height: 34vh; padding: 8px; border-radius: var(--radius-lg); background: var(--margin); box-shadow: inset 0 0 0 1px var(--margin-line); }
+  body[data-layout="sidebar"] .layout { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .rail { position: static; height: auto; padding: 8px 8px 0; }
+  .rail .sidebar { flex: none; max-height: 24vh; }
+  body[data-layout="sidebar"] .layout > .primary { padding: 8px 16px; }
+  body[data-layout="sidebar"] .next-card { padding: 16px 16px 8px; }
+  body[data-layout="sidebar"] .next-card > .composer { --ring: 8px; }
+  /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
+  .rail-foot > #usage, .rail-keys > * { order: 0; }
+  .rail-foot > #usage { flex: none; margin: 0; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }

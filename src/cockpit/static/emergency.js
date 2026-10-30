@@ -1,8 +1,11 @@
 // The emergency page (SPEC SESSION-21): plain DOM calls and fetch, no other script, so it keeps working when the
-// main page's scripts break. It reads /api/emergency every few seconds, faster while Claude answers.
+// main page's scripts break. It reads /api/emergency every few seconds, faster while the session answers.
 "use strict";
 
 const ACCOUNT_KEY = "cockpit-emergency-account";
+const AGENT_KEY = "cockpit-emergency-agent";
+const MODEL_KEY = "cockpit-emergency-model";
+const EFFORT_KEY = "cockpit-emergency-effort";
 const FAST_MS = 2000;
 const SLOW_MS = 15000;
 // How long a read and an action wait for Cockpit: Stop and Close wait up to 3 s for a turn to end.
@@ -11,6 +14,9 @@ const ACT_WAIT_MS = 30000;
 
 const turnsBox = document.getElementById("turns");
 const accountsBox = document.getElementById("accounts");
+const agentsBox = document.getElementById("agents");
+const modelBox = document.getElementById("model");
+const effortBox = document.getElementById("effort");
 const form = document.getElementById("compose");
 const textBox = document.getElementById("text");
 const sendButton = document.getElementById("send");
@@ -29,12 +35,12 @@ let reads = 0;
 let actions = 0;
 let acting = 0;
 
-function remembered() {
-  try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; }
+function remembered(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-function remember(name) {
-  try { localStorage.setItem(ACCOUNT_KEY, name); } catch { /* the choice is only a convenience */ }
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* the choice is only a convenience */ }
 }
 
 function element(tag, className, text) {
@@ -49,11 +55,63 @@ function say(text, problem) {
   statusLine.className = problem ? "problem" : "";
 }
 
+// The agent of a session yet to start, as the user picked it, else Claude.
+function pickedAgent(view) {
+  return view.provider || agentsBox.querySelector("input:checked")?.value || remembered(AGENT_KEY) || "claude";
+}
+
+const AGENT_NAMES = { claude: "Claude", codex: "Codex" };
+
+// Before the first message, the agent: Claude or Codex, while both are on (SPEC SESSION-22). The session keeps it.
+function renderAgents(view) {
+  const offered = Object.keys(view.options);
+  const picked = pickedAgent(view);
+  agentsBox.hidden = Boolean(view.session_id) || offered.length < 2;
+  for (const label of agentsBox.querySelectorAll("label")) label.remove();
+  for (const name of offered) {
+    const label = element("label");
+    const input = element("input");
+    input.type = "radio";
+    input.name = "agent";
+    input.value = name;
+    input.checked = name === picked;
+    input.addEventListener("change", () => { remember(AGENT_KEY, name); render(lastView); });
+    label.append(input, AGENT_NAMES[name] || name);
+    agentsBox.append(label);
+  }
+}
+
+// The model and effort of the next message, for the session's agent; a pick is remembered per agent.
+function renderPicks(view) {
+  const agent = view.options[pickedAgent(view)] ? pickedAgent(view) : Object.keys(view.options)[0];
+  const offered = view.options[agent];
+  const fill = (select, values, key, fallback) => {
+    // Filled again only when the agent or what it offers changes, so a read every few seconds leaves an open list and
+    // the user's pick alone; a pick no longer offered goes back to the default.
+    const offers = JSON.stringify(values);
+    if (select.dataset.agent === agent && select.dataset.offers === offers) return;
+    const kept = select.dataset.agent === agent ? select.value : null;
+    const choice = [kept, remembered(`${key}-${agent}`)].find((value) => value && values.some(([each]) => each === value)) || fallback;
+    select.replaceChildren(...values.map(([value, words]) => {
+      const option = element("option", null, words);
+      option.value = value;
+      option.selected = value === choice;
+      return option;
+    }));
+    select.dataset.agent = agent;
+    select.dataset.offers = offers;
+  };
+  fill(modelBox, offered.models.map((model, at) => [model.name, `${model.label}${at === 0 ? " (default)" : ""}`]), MODEL_KEY, offered.models[0].name);
+  fill(effortBox, offered.efforts.map((effort) => [effort, `${effort}${effort === offered.effort ? " (default)" : ""}`]), EFFORT_KEY, offered.effort);
+  accountsBox.hidden = agent !== "claude";
+  return agent;
+}
+
 function renderAccounts(view) {
   const picked = accountsBox.querySelector("input:checked")?.value;
   const last = view.turns.length ? view.turns[view.turns.length - 1].account : null;
   const names = view.accounts.map((account) => account.name);
-  const choice = [picked, remembered(), last].find((name) => name && names.includes(name))
+  const choice = [picked, remembered(ACCOUNT_KEY), last].find((name) => name && names.includes(name))
     || (view.accounts.find((account) => account.signed_in) || view.accounts[0]).name;
   for (const label of accountsBox.querySelectorAll("label")) label.remove();
   for (const account of view.accounts) {
@@ -63,7 +121,7 @@ function renderAccounts(view) {
     input.name = "account";
     input.value = account.name;
     input.checked = account.name === choice;
-    input.addEventListener("change", () => remember(account.name));
+    input.addEventListener("change", () => remember(ACCOUNT_KEY, account.name));
     label.append(input, account.name);
     if (!account.signed_in) label.append(element("span", "signed-out", "signed out"));
     accountsBox.append(label);
@@ -78,11 +136,13 @@ function renderTurns(view) {
   shown = key;
   turnsBox.replaceChildren();
   if (!view.turns.length) {
-    turnsBox.append(element("p", "about", "No messages yet. Write what is broken below, and Claude starts a new session."));
+    turnsBox.append(element("p", "about", "No messages yet. Write what is broken below, and a new session starts on it."));
   }
   for (const turn of view.turns) {
     const box = element("article", "turn");
-    box.append(element("p", "who", `You, on the ${turn.account} account, ${turn.at.slice(0, 16).replace("T", " ")} UTC`));
+    const ran = [turn.model && `${turn.model}${turn.effort ? ` at ${turn.effort} effort` : ""}`,
+      turn.account && `on the ${turn.account} account`].filter(Boolean).join(", ");
+    box.append(element("p", "who", `You${ran ? `, ${ran}` : ""}, ${turn.at.slice(0, 16).replace("T", " ")} UTC`));
     box.append(element("p", "you", turn.text));
     const replies = element("div", "replies");
     for (const event of turn.events) {
@@ -92,18 +152,23 @@ function renderTurns(view) {
       else if (event.kind === "output") replies.append(element("pre", "output", event.text));
       else replies.append(element("p", "says", event.text));
     }
-    if (turn.running) replies.append(element("p", "working", "Claude is working…"));
+    if (turn.running) replies.append(element("p", "working", `${AGENT_NAMES[view.provider] || "It"} is working…`));
     if (replies.childElementCount) box.append(replies);
     turnsBox.append(box);
   }
   if (atBottom) window.scrollTo(0, document.body.scrollHeight);
 }
 
+let lastView = null;
+
 function render(view) {
+  lastView = view;
   const running = view.turns.some((turn) => turn.running);
   where.textContent = view.session_id
-    ? `Session ${view.session_id}, working in ${view.cwd}.`
+    ? `${AGENT_NAMES[view.provider]} session ${view.session_id}, working in ${view.cwd}.`
     : "No session is open. Your next message starts a new one.";
+  renderAgents(view);
+  renderPicks(view);
   renderAccounts(view);
   renderTurns(view);
   seen = { session_id: view.session_id, count: view.count };
@@ -185,10 +250,17 @@ async function act(method, path, body, doing) {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = textBox.value.trim();
-  const account = accountsBox.querySelector("input:checked")?.value;
-  if (!text || !account) return;
+  // The agent, model and effort come from the session's first read; the text waits in the box until then.
+  if (!lastView) {
+    say("Cockpit has not answered yet, so the agent and model are not known; send again once the session shows.", true);
+    return;
+  }
+  const provider = renderPicks(lastView);
+  const account = provider === "claude" ? accountsBox.querySelector("input:checked")?.value : null;
+  if (!text || (provider === "claude" && !account)) return;
   sendButton.disabled = true;
-  if (await act("POST", "/api/emergency/send", { text, account }, "Sending…")) {
+  const body = { text, provider, account, model: modelBox.value, effort: effortBox.value };
+  if (await act("POST", "/api/emergency/send", body, "Sending…")) {
     // Only the message sent: anything written while it went stays.
     if (textBox.value.trim() === text) textBox.value = "";
     window.scrollTo(0, document.body.scrollHeight);
@@ -201,11 +273,15 @@ textBox.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) form.requestSubmit();
 });
 
-stopButton.addEventListener("click", () => act("POST", "/api/emergency/stop", seen, "Stopping…"));
+modelBox.addEventListener("change", () => remember(`${MODEL_KEY}-${modelBox.dataset.agent}`, modelBox.value));
+effortBox.addEventListener("change", () => remember(`${EFFORT_KEY}-${effortBox.dataset.agent}`, effortBox.value));
+
+stopButton.addEventListener("click",() => act("POST", "/api/emergency/stop", seen, "Stopping…"));
 
 closeButton.addEventListener("click", () => {
-  const answering = !stopButton.hidden ? " Claude stops answering," : "";
-  if (window.confirm(`Close this session?${answering} Claude forgets the conversation and it leaves Cockpit's list; its transcript stays on the devbox. Your next message starts a new session.`)) {
+  const agent = AGENT_NAMES[lastView && lastView.provider] || "The agent";
+  const answering = !stopButton.hidden ? ` ${agent} stops answering,` : "";
+  if (window.confirm(`Close this session?${answering} ${agent} forgets the conversation and it leaves Cockpit's list; its transcript stays on the devbox. Your next message starts a new session.`)) {
     act("POST", "/api/emergency/close", { ...seen, end_answer: true }, "Closing…");
   }
 });

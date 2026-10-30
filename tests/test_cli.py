@@ -122,6 +122,24 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
 
 
+def test_spec_edit_says_pushed_only_when_it_pushed(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    row = next(line for line in (world.spec_repo / "docs" / "SPEC.md").read_text().splitlines() if line.startswith("| ONE-1"))
+    (tmp_path / "old").write_text(row + "\n")
+    (tmp_path / "new").write_text(row.replace("| Should |", "| Must |"))
+    edit = ["spec", "edit", "--as", "spec-keeper", "--old-file", str(tmp_path / "old"), "--new-file", str(tmp_path / "new")]
+    assert cli.main(edit) == 0
+    assert "pushed to the deploy branch" in capsys.readouterr().out
+    # With deploy turned off the commit stays in the checkout (spec.spec_doc), and the CLI says so.
+    (tmp_path / "old").write_text(row.replace("| Should |", "| Must |") + "\n")
+    (tmp_path / "new").write_text(row)
+    deployed = spec.spec_doc
+    monkeypatch.setattr(spec, "spec_doc", lambda repo, branch: deployed(repo, ""))
+    assert cli.main(edit) == 0
+    printed = capsys.readouterr().out
+    assert "nothing was pushed" in printed and "pushed to the deploy branch" not in printed
+
+
 def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
     assert cli.main(["goals"]) == 0

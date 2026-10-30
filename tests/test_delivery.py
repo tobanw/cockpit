@@ -665,6 +665,117 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert linked["touched_at"]
 
 
+def test_a_new_session_starts_on_the_model_and_effort_the_user_picked(world: World) -> None:
+    sent = send(world, {"new_cwd": str(world.checkout), "model": "claude-sonnet-5-5", "effort": "low"})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-sonnet-5-5", "--effort", "low"]
+    assert sent["detail"].endswith("claude-sonnet-5-5 at low effort")
+
+
+def test_picks_for_a_new_session_are_checked(world: World) -> None:
+    for target, problem in (
+        ({"new_cwd": str(world.checkout), "model": "gpt-6.1-sol"}, "claude offers no model gpt-6.1-sol"),
+        ({"new_cwd": str(world.checkout), "effort": "huge"}, "claude offers no effort huge"),
+        ({"new_cwd": str(world.checkout), "account": "nobody"}, "no Claude account nobody"),
+        ({"new_cwd": str(world.checkout), "provider": "codex"}, "provider codex is not enabled"),
+        ({"session_id": SESSION_A, "model": "claude-sonnet-5-5"}, "new session"),
+    ):
+        refused = world.client.post("/api/messages", json={"text": "hi", "target": target}, headers=world.user())
+        assert refused.status_code == 400 and problem in refused.json()["detail"], (target, refused.text)
+    assert world.runner.calls == []
+
+
+def test_an_added_to_do_s_session_starts_with_the_picks_made_on_add(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    assert added.status_code == 200, added.text
+    item = added.json()
+    # The sweeper's start names no picks, so the item's own apply.
+    sent = send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+
+
+def test_the_picks_made_on_add_apply_to_its_first_session_only(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    item = added.json()
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    step = agent.post("/api/steps", json={"item_id": item["id"], "need": "decide", "ask": "Pick one"},
+                      headers=world.agent()).json()["step"]
+    # A start that names only the step still finds the item's picks.
+    send_as_agent(world, {"step_id": step["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second and "medium" not in second
+
+
+def test_a_start_that_fails_leaves_the_picks_made_on_add_for_the_next_one(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    item = added.json()
+    world.runner.returncode = 1
+    assert send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})["state"] != "sent"
+    world.runner.returncode = 0
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]] * 2
+
+
+def kept_from_add(world: World, picks: dict) -> int:
+    """An item added with the defaults, whose kept picks from Add are then `picks`, as if the setup changed since."""
+    item = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": None, "effort": None, "account": None}, headers=world.user()).json()
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(picks), item["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return item["id"]
+
+
+def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": "codex", "model": "gpt-6.1-terra", "effort": "xhigh", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high"]]
+
+
+def test_an_account_since_signed_out_starts_on_the_picked_one_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    # The work account's folder holds no sign-in, so the page offers only personal, and so does the start.
+    item_id = kept_from_add(world, {"provider": None, "model": None, "effort": "low", "account": "work"})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert world.runner.accounts == ["personal"]
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
+
+
+def test_a_model_since_taken_out_starts_at_the_default_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": None, "model": "claude-gone-4", "effort": "low", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
+
+
+def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SESSION-2 moves sessions at xhigh down to high; one the user asked for at xhigh keeps it (SESSION-22).
+    world.short_id_to_uuid = None
+    started = send(world, {"new_cwd": str(world.checkout), "effort": "xhigh"})
+    assert started["session_id"] == SESSION_B
+    world.runner.calls.clear()
+    effort_claude(world, replace(make_session(SESSION_B, pid=None, cwd=str(tmp_path)), effort="xhigh"), monkeypatch)
+    send(world, {"session_id": SESSION_B})
+    assert [args[-1] for args, _ in world.runner.calls] == ["Message from Sam via Cockpit:\n\nGo with A"]
+
+
 def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     added = world.client.post("/api/items/add", json={"text": "Fill in the form\nBy Friday", "part": None, "pinned": False},
                               headers=world.user()).json()
@@ -936,10 +1047,24 @@ def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, 
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)."
-        " Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort. Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
         " is not linked to the item."
     )
+
+
+def test_a_started_session_whose_uuid_is_not_found_still_uses_up_the_picks_made_on_add(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    world.deliverer.short_id_to_uuid = lambda account, short_id: None
+    item = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user()).json()
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second
 
 
 def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch) -> None:
@@ -959,7 +1084,8 @@ def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch
     assert lookups == ["abcd1234"] * 4
     assert sent["state"] == "sent" and sent["session_id"] == SESSION_B
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort"
     )
     assert world.client.get("/api/state").json()["warnings"] == []
 
@@ -1005,6 +1131,108 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     assert f"this answers step {step['id']}" in content
     assert "The step asked: Pick A or B" in content
     assert f"cockpit step done {step['id']}" in content
+
+
+def test_send_keep_step_starts_the_session_and_leaves_the_step_with_the_user(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SPEC CONTROL-22, item 358: a head start for the session while the user goes on with the step.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    queued = world.client.get("/api/state").json()["queue"]
+    assert [entry["id"] for entry in queued] == [step["id"]]
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+
+    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    sent = message(world, response.json()["id"])
+    assert (sent["state"], sent["step_id"], sent["session_id"], sent["keeps_step"], sent["hands_off"]) == (
+        "sent", step["id"], SESSION_A, 1, 0)
+    content = world.runner.calls[-1][0][-1]
+    assert f"this answers step {step['id']}" in content
+    assert "keeps this step" in content and "Leave the step as it is" in content
+    assert f"cockpit step done {step['id']}" not in content
+
+    state = world.client.get("/api/state").json()
+    assert [entry["id"] for entry in state["queue"]] == [step["id"]]
+    assert state["queue"][0]["handoff_message_id"] is None and state["with_agents"] == []
+
+    # The full answer later hands the step off as usual.
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+
+
+def test_send_keep_step_reaches_a_busy_session_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SPEC CONTROL-22: the session starts on the head start at once, as with Send now, not when its turn ends.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
+    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    sent = message(world, response.json()["id"])
+    assert (sent["state"], sent["via"], sent["waits_since"]) == ("sent", "resume", None)
+    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
+
+
+def test_an_agent_cannot_close_a_step_the_user_keeps(world: World) -> None:
+    # SPEC CONTROL-22: the step stays the user's until they hand it off or close it, timer running or not.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A"}, headers=world.user())
+    assert kept.status_code == 200, kept.text
+    for action in ("done", "dismiss", "withdraw", "yield"):
+        refused = agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent())
+        assert refused.status_code == 403, (action, refused.text)
+        assert "keeps step" in refused.json()["detail"]
+    assert world.client.get("/api/state").json()["queue"][0]["id"] == step["id"]
+
+    # Once the user hands the step off, the agent closes it as usual.
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    closed = agent.post(f"/api/steps/{step['id']}/done", json={"note": "A done"}, headers=world.agent())
+    assert closed.status_code == 200, closed.text
+
+
+def test_send_keep_step_guards(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    url = f"/api/steps/{step['id']}/send-keep"
+    assert agent.post(url, json={"text": "x"}, headers=world.agent()).status_code == 403
+    assert world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user()).status_code == 200
+    # A step already with an agent has nothing to keep.
+    assert world.client.post(url, json={"text": "x"}, headers=world.user()).status_code == 409
+
+
+def test_a_kept_message_delivered_after_the_step_went_elsewhere_says_so(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A, SESSION_B]},
+              headers=world.agent())
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A", "session_id": SESSION_A},
+                             headers=world.user()).json()
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take B", "session_id": SESSION_B},
+                               headers=world.user())
+    assert handed.status_code == 200, handed.text
+    conn = db.connect(world.db_path)
+    try:
+        content = delivery.compose(conn, message(world, kept["id"]))
+    finally:
+        conn.close()
+    assert "sent this while keeping the step" in content and "leave it as it is" in content
+    assert "keeps this step" not in content
 
 
 def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:

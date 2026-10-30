@@ -1,0 +1,59 @@
+// A browser test's work folder under the temporary folder, cleared when the test's process ends: after a pass, a
+// failure, an uncaught error, Ctrl-C, SIGTERM or SIGHUP. The screenshots (*.png) at its top level stay for the
+// session to look at; everything else goes, chiefly the copy of the live database (about 200 MB) that
+// serve_slow.py puts there, and the folder goes too when it held no screenshot. Runs that kept their folders
+// filled the devbox disk on 2026-10-29 (item 366): 1,618 folders, about 160 GB.
+//
+// Usage: const { workFolder } = require("./work.cjs"); const work = workFolder("cockpit-held-step-");
+"use strict";
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const folders = [];
+
+function workFolder(prefix) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  folders.push(folder);
+  return folder;
+}
+
+function clear(folder) {
+  let names;
+  try {
+    names = fs.readdirSync(folder);
+  } catch (error) {
+    // A test may end before it made the folder's contents, or after the server it started removed the folder (parent_watch.py).
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  const kept = names.filter((name) => {
+    if (name.endsWith(".png")) return true;
+    fs.rmSync(path.join(folder, name), { recursive: true, force: true });
+    return false;
+  });
+  if (kept.length) console.error(`screenshots kept in ${folder}`);
+  // Recursive, so a file the server wrote meanwhile goes too.
+  else fs.rmSync(folder, { recursive: true, force: true });
+}
+
+// The server a test started stops by itself once the test's process is gone (parent_watch.py), so the immediate exit
+// below needs no test's own cleanup to stop it.
+process.on("exit", () => {
+  for (const folder of folders.splice(0)) {
+    try {
+      clear(folder);
+    } catch (error) {
+      console.error(`could not clear ${folder}: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
+});
+// A handler replaces the signal's default exit, so each exits with the code the default would give, which runs the
+// exit handler above.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => process.exit(code));
+}
+
+module.exports = { workFolder };

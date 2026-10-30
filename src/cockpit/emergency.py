@@ -1,11 +1,13 @@
-"""The emergency session (SPEC SESSION-21): one Claude session the user can talk to from a minimal page of its own,
-for when the rest of Cockpit's page breaks.
+"""The emergency session (SPEC SESSION-21): one Claude or Codex session the user can talk to from a minimal page of
+its own, for when the rest of Cockpit's page breaks.
 
 The page (static/emergency.html and .js) loads none of the main page's scripts, and this module reads neither the
 database nor the session list: its state is one JSON file (STATE_PATH) holding the session's id and its turns.
 Each message the user sends is one `claude -p` turn on the account the user picked for it, `--session-id` for the
 first and `--resume` after, so the conversation goes on across turns and accounts (both share the transcripts),
-and no process waits between them for Cockpit to stop or archive. The turn runs in a systemd scope of its own,
+and no process waits between them for Cockpit to stop or archive. The user picks each turn's model and reasoning
+effort, and the agent with the session's first message (SPEC SESSION-22): a Codex session's turns are `codex exec`
+runs, the first starting a thread and the rest resuming it, on the Codex login in ~/.codex. The turn runs in a systemd scope of its own,
 named after the session and the turn, which outlives a Cockpit restart and holds every process the turn starts. The
 state file names that unit before the turn starts, so Stop and Close can always find the turn and end all of it,
 SIGTERM and then SIGKILL. The turn reads the user's message from a file and writes Claude's stream of events to
@@ -51,7 +53,9 @@ OUTPUT_READ_BYTES = 8_000_000
 # How long Stop and Close wait for a turn to end after SIGTERM before they send SIGKILL.
 END_WAIT_SECONDS = 3
 
-EMPTY: dict[str, Any] = {"session_id": None, "turns": []}
+EMPTY: dict[str, Any] = {"session_id": None, "provider": None, "thread": None, "turns": []}
+# Codex turns run with the sandbox Cockpit's own Codex sessions have (codex_agent.py).
+CODEX_SANDBOX = "workspace-write"
 
 # Held by every read of the state file that may move a damaged one aside, and by every write. The main page's
 # summary reads without it and changes nothing, so it never waits on Stop or Close.
@@ -97,16 +101,31 @@ def _valid(state: Any) -> bool:
         return False
     if not (_text(state["session_id"], empty=True) and _text(state.get("cwd"), empty=True)):
         return False
+    # A session has an agent, and no session none; sessions from before Codex could run here are Claude's.
+    state.setdefault("provider", "claude" if state["session_id"] else None)
+    if state["provider"] not in (config.SESSION_OPTIONS if state["session_id"] else (None,)):
+        return False
+    # A Codex session's thread, once a later message found it in a turn's output (_codex_thread).
+    state.setdefault("thread", None)
+    if not _text(state["thread"], empty=True) or (state["thread"] is not None and state["provider"] != "codex"):
+        return False
     # A session has turns, and turns have a session: Close forgets a session only by its id.
     if (state["session_id"] is None) != (not state["turns"]):
         return False
     for turn in state["turns"]:
         if not isinstance(turn, dict):
             return False
-        if not all(_text(turn.get(key), empty=False) and turn[key] for key in ("at", "account", "text", "output")):
+        if not all(_text(turn.get(key), empty=False) and turn[key] for key in ("at", "text", "output")):
             return False
-        # Turns written before turns had units name none, and run as a process group.
+        # A Codex turn has no Claude account. Turns written before turns had units name none, and run as a process
+        # group; turns from before the user picked their model and effort name neither.
         turn.setdefault("unit", None)
+        turn.setdefault("model", None)
+        turn.setdefault("effort", None)
+        if not all(_text(turn.get(key), empty=True) for key in ("account", "model", "effort")):
+            return False
+        if (state["provider"] == "claude") != bool(turn.get("account")):
+            return False
         if "pid" not in turn or "started" not in turn:
             return False
         if not (_text(turn["unit"], empty=True) and _text(turn["started"], empty=True)):
@@ -152,11 +171,13 @@ def _write_state(state: dict[str, Any]) -> None:
     temporary.replace(STATE_PATH)
 
 
-def _system_prompt() -> str:
+def _system_prompt(provider: str) -> str:
+    refused = ("cannot answer permission dialogs from it: a call that would ask is refused" if provider == "claude"
+               else f"cannot approve commands from it: they run in the {CODEX_SANDBOX} sandbox, and what it blocks fails")
     return (
         f"{config.user_name()} writes to you from Cockpit's emergency page, which they use when the main Cockpit"
-        " page is broken or unreachable. They read only your text replies there, and cannot answer permission"
-        " dialogs from it: a call that would ask is refused. Keep replies short and plain."
+        f" page is broken or unreachable. They read only your text replies there, and {refused}."
+        " Keep replies short and plain."
     )
 
 
@@ -321,12 +342,38 @@ def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
             finished = True
             if event.get("is_error"):
                 shown.append({"kind": "error", "text": str(event.get("result") or event.get("subtype"))})
+        # Codex's events (`codex exec --json`): what it says and runs as items, then the turn's end.
+        elif event.get("type") in ("item.started", "item.completed") and isinstance(event.get("item"), dict):
+            shown.extend(_codex_item(event["type"], event["item"]))
+        elif event.get("type") in ("turn.completed", "turn.failed"):
+            finished = True
+            if event["type"] == "turn.failed":
+                error = event.get("error") if isinstance(event.get("error"), dict) else {}
+                shown.append({"kind": "error", "text": str(error.get("message") or "the turn failed")})
+        elif event.get("type") == "error":
+            shown.append({"kind": "error", "text": str(event.get("message"))})
     if other and not finished:
         shown.append({"kind": "output", "text": "\n".join(other)[-OUTPUT_TAIL_CHARS:]})
     # A lone surrogate from a JSON escape cannot go out as UTF-8: it shows as a replacement mark.
     shown = [{**event, "text": event["text"].encode(errors="replace").decode()} for event in shown]
     _parsed[str(path)] = (key, shown, finished)
     return list(shown), finished
+
+
+def _codex_item(kind: str, item: dict[str, Any]) -> list[dict[str, Any]]:
+    """What one Codex item shows: its reply once complete, a command or tool call as it starts, an edit once made."""
+    if kind == "item.completed" and item.get("type") == "agent_message" and str(item.get("text", "")).strip():
+        return [{"kind": "says", "text": str(item["text"])}]
+    if kind == "item.started" and item.get("type") == "command_execution":
+        return [{"kind": "call", "text": f"shell: {str(item.get('command'))[:CALL_CHARS]}"}]
+    if kind == "item.started" and item.get("type") == "mcp_tool_call":
+        return [{"kind": "call", "text": f"{item.get('server')}.{item.get('tool')}"}]
+    if kind == "item.completed" and item.get("type") == "file_change":
+        paths = [str(change.get("path")) for change in item.get("changes") or [] if isinstance(change, dict)]
+        return [{"kind": "call", "text": f"edit: {', '.join(paths)[:CALL_CHARS]}"}]
+    if kind == "item.completed" and item.get("type") == "error":
+        return [{"kind": "error", "text": str(item.get("message"))}]
+    return []
 
 
 def _call_words(tool_input: Any) -> str:
@@ -362,16 +409,27 @@ def view() -> dict[str, Any]:
         events, finished = _events(Path(turn["output"]))
         running = turn is last
         if not finished and not running:
-            events.append({"kind": "error", "text": "The turn ended before Claude finished."})
+            events.append({"kind": "error", "text": "The turn ended before it finished."})
         turns.append({
-            "at": turn["at"], "account": turn["account"], "text": turn["text"], "running": running, "events": events,
+            "at": turn["at"], "account": turn["account"], "model": turn["model"], "effort": turn["effort"],
+            "text": turn["text"], "running": running, "events": events,
         })
     now = datetime.now(UTC)
     return {
         "session_id": state["session_id"],
         "count": len(state["turns"]),
         "cwd": state.get("cwd"),
+        "provider": state["provider"],
         "accounts": [{"name": each.name, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS],
+        # What a turn may run on, per enabled agent: its models, the default first, its efforts and default effort.
+        "options": {
+            provider: {
+                "models": [{"name": name, "label": label} for name, label in config.SESSION_OPTIONS[provider]["models"]],
+                "efforts": config.SESSION_OPTIONS[provider]["efforts"],
+                "effort": config.SESSION_OPTIONS[provider]["effort"],
+            }
+            for provider in config.setup().providers
+        },
         "turns": turns,
     }
 
@@ -387,7 +445,8 @@ def summary() -> dict[str, Any] | None:
         return None
     last = state["turns"][-1]
     return {
-        "text": last["text"], "at": last["at"], "account": last["account"], "running": _leader_alive(last),
+        "text": last["text"], "at": last["at"], "provider": state["provider"], "account": last["account"],
+        "running": _leader_alive(last),
         "session_id": state["session_id"], "count": len(state["turns"]),
     }
 
@@ -408,40 +467,86 @@ def _transcript_exists(session_id: str) -> bool:
     return any(any((each.folder / "projects").glob(f"*/{session_id}.jsonl")) for each in config.ACCOUNTS)
 
 
-def send(text: str, account_name: str, cwd: Path) -> None:
-    """Start a turn with the user's `text` on `account_name`, in the session's folder (`cwd` for a new session)."""
-    account = config.account(account_name)
+def _codex_thread(state: dict[str, Any]) -> str | None:
+    """The Codex thread the session's turns run in: the one the state records, else the first a turn's output names;
+    None while no turn started one. An output that cannot be read raises ValueError rather than starting a second
+    thread in the same session."""
+    if state["thread"] is not None:
+        return state["thread"]
+    for number, turn in enumerate(state["turns"], 1):
+        try:
+            with open(turn["output"], "rb") as file:
+                for line in file:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict) and event.get("type") == "thread.started" and isinstance(event.get("thread_id"), str):
+                        return event["thread_id"]
+        except OSError as exc:
+            raise ValueError(f"Cockpit cannot read turn {number}'s output to find the Codex thread: {exc}") from exc
+    return None
+
+
+def send(text: str, provider: str, account_name: str | None, model: str, effort: str, cwd: Path) -> None:
+    """Start a turn with the user's `text` on `model` at `effort`, in the session's folder (`cwd` for a new session):
+    a Claude turn on the account `account_name`, a Codex turn with none. `provider` is the session's agent, which
+    only its first message picks."""
+    if provider not in config.setup().providers:
+        raise ValueError(f"{provider} is not enabled in Cockpit's setup")
+    offered = config.SESSION_OPTIONS[provider]
+    if model not in [name for name, _ in offered["models"]]:
+        raise ValueError(f"{provider} offers no model {model}")
+    if effort not in offered["efforts"]:
+        raise ValueError(f"{provider} offers no effort {effort}")
+    if (provider == "claude") != (account_name is not None):
+        raise ValueError("A Claude turn names its account, and a Codex turn none")
+    account = config.account(account_name) if account_name is not None else None
     if not _text(text, empty=False):
         raise ValueError("The message holds characters that are not valid text")
     with _lock:
         state = _read_state()
         if _running(state):
-            raise Busy("Claude is still answering; wait for it or stop it first")
+            raise Busy("The session is still answering; wait for it or stop it first")
+        if state["session_id"] and state["provider"] != provider:
+            raise Changed(f"The emergency session runs on {state['provider']}; close it to start one on {provider}.")
         session_id = state["session_id"] or str(uuid.uuid4())
         folder = Path(state.get("cwd") or cwd)
-        start = ["--resume", session_id] if _transcript_exists(session_id) else ["--session-id", session_id]
         number = len(state["turns"]) + 1
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         output = OUTPUT_DIR / f"{session_id}-{number}.jsonl"
         prompt = output.with_suffix(".prompt")
         # From a file rather than a pipe, so a turn that is slow to read its message cannot hold up the call.
-        prompt.write_text(text)
+        thread = None
+        if account is not None:
+            start = ["--resume", session_id] if _transcript_exists(session_id) else ["--session-id", session_id]
+            command = [
+                *accounts.claude_env(account), "COCKPIT_EMERGENCY=1",
+                "claude", "-p", *start, "--model", model, "--effort", effort,
+                "--append-system-prompt", _system_prompt(provider), "--output-format", "stream-json", "--verbose",
+            ]
+            prompt.write_text(text)
+        else:
+            thread = _codex_thread(state)
+            command = [
+                config.setup().codex_command, "exec", *(["resume"] if thread else []), "--json", "--skip-git-repo-check",
+                "-m", model, "-c", f'model_reasoning_effort="{effort}"', "-c", f'sandbox_mode="{CODEX_SANDBOX}"',
+                *([thread] if thread else []), "-",
+            ]
+            # Codex takes no system prompt on its command line, so the thread's first message carries the note.
+            prompt.write_text(text if thread else f"{_system_prompt(provider)}\n\n{text}")
         unit = f"{_unit_prefix()}{session_id}-{number}" if SCOPED else None
-        turn = {"at": _now(), "account": account.name, "text": text, "unit": unit, "pid": None, "started": None,
-                "output": str(output)}
+        turn = {"at": _now(), "account": account.name if account else None, "model": model, "effort": effort,
+                "text": text, "unit": unit, "pid": None, "started": None, "output": str(output)}
         before = {**state, "turns": list(state["turns"])}
-        state.update(session_id=session_id, cwd=str(folder))
+        state.update(session_id=session_id, cwd=str(folder), provider=provider, thread=thread)
         state["turns"].append(turn)
         # Recorded before it starts: should Cockpit stop before it records the process, the unit still finds it. A
         # launcher that has not yet made its unit then ends with Cockpit, as systemd stops the service's whole
         # control group (KillMode=control-group).
         _write_state(state)
         scope = ["systemd-run", "--user", "--scope", "--collect", "--quiet", f"--unit={unit}", "--"] if unit else []
-        args = [
-            *scope, *accounts.claude_env(account), "COCKPIT_EMERGENCY=1",
-            "claude", "-p", *start, "--model", config.MAIN_MODEL, "--append-system-prompt", _system_prompt(),
-            "--output-format", "stream-json", "--verbose",
-        ]
+        args = [*scope, *command]
         try:
             with prompt.open() as message, output.open("w") as out:
                 process = subprocess.Popen(
@@ -462,7 +567,8 @@ def send(text: str, account_name: str, cwd: Path) -> None:
             threading.Thread(target=process.wait, daemon=True).start()
         except RuntimeError:
             log.exception("emergency session: could not watch the turn's process; it shows as running until it ends")
-        log.info("emergency session %s: turn %d started on %s", session_id, number, account.name)
+        log.info("emergency session %s: turn %d started with %s at %s effort%s", session_id, number, model, effort,
+                 f" on {account.name}" if account else "")
 
 
 def stop(session_id: str | None, count: int) -> bool:

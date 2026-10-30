@@ -270,7 +270,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
    it 2 px inside instead. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 :is(.top-inner, .lights) { --focus: var(--shield-text); }
-:is(.top-inner .menu-list, .light-list) { --focus: var(--text); }
+:is(:is(.top-inner, .rail-top) .menu-list, .light-list) { --focus: var(--text); }
 
 h1, h2, h3 { margin: 0; line-height: 1.3; font-weight: 600; text-wrap: balance; }
 /* Section headings, group headings and the side panels' headings. look.css sets them in the serif at
@@ -319,7 +319,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   letter-spacing: normal;
   border-image: linear-gradient(var(--shield) calc(100% - 3px), var(--shield-edge) 0 calc(100% - 2px), var(--shield-drop) 0) fill 0 // 0 100vmax 2px;
 }
-.top-inner .menu-list { color: var(--text); }
+:is(.top-inner, .rail-top) .menu-list { color: var(--text); }
 
 .brand {
   display: flex;
@@ -762,20 +762,20 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 
 /* The header's keys (look.css makes them white buttons); a ghost key is only its mark. Add and Reload
    stay amber. */
-.top-inner .button:not(.primary, .accent) {
+:is(.top-inner, .rail-foot) .button:not(.primary, .accent) {
   background: var(--shield-key);
   color: var(--shield-text);
   box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 -2px 0 0 var(--shield-edge), inset 0 1px 0 0 var(--shield-key-hi);
 }
-.top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--shield-label); }
-.top-inner .button:not(.primary, .accent) .icon { color: currentColor; }
+:is(.top-inner, .rail-foot) .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--shield-label); }
+:is(.top-inner, .rail-foot) .button:not(.primary, .accent) .icon { color: currentColor; }
 /* A key whose menu is open shows it is on. */
-.top-inner details[open] > summary.button:not(.primary, .accent) {
+:is(.top-inner, .rail-foot) details[open] > summary.button:not(.primary, .accent) {
   background: var(--shield-key);
   color: var(--shield-lit);
   box-shadow: inset 0 0 0 1px var(--shield-edge), inset 0 2px 0 0 var(--shield-edge);
 }
-.top-inner .sweep-summary.fail { color: var(--lamp-red); }
+:is(.top-inner, .rail-foot) .sweep-summary.fail { color: var(--lamp-red); }
 
 /* The key tray (UI-31): Feedback, Update and the full sweep's chevron are keys in one tray, split by
    hairlines (look.css), their marks grey until pointed at. A key that is on lights in its meaning's colour:
@@ -789,7 +789,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   background: var(--shield-well);
   box-shadow: var(--shield-well-in);
 }
-.top-inner .key-tray :is(.button, summary.button) {
+:is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button) {
   justify-content: center;
   padding: 0;
   border-radius: var(--radius-xs);
@@ -797,13 +797,13 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   box-shadow: none;
   color: var(--shield-label);
 }
-.top-inner .key-tray .button.on { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp-amber); color: var(--lamp-amber); }
-.top-inner .key-tray details[open] > summary.button { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); color: var(--shield-lit); }
-.top-inner .key-tray .sweep-summary.fail { color: var(--lamp-red); box-shadow: inset 0 0 0 1px var(--lamp-red); }
+:is(.top-inner, .rail-foot) .key-tray .button.on { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp-amber); color: var(--lamp-amber); }
+:is(.top-inner, .rail-foot) .key-tray details[open] > summary.button { background: transparent; box-shadow: inset 0 0 0 1px var(--shield-label); color: var(--shield-lit); }
+:is(.top-inner, .rail-foot) .key-tray .sweep-summary.fail { color: var(--lamp-red); box-shadow: inset 0 0 0 1px var(--lamp-red); }
 /* Feedback no sweep has read yet: the number beside Feedback's mark, which widens the key to hold it; in
    the phone menu, after the entry's words. */
 .feedback-count { font: var(--readout); font-variant-numeric: tabular-nums; color: var(--text-2); }
-:root .top-inner .key-tray #feedback-mode.counted { width: auto; gap: 4px; padding: 0 8px 0 6px; }
+:root :is(.top-inner, .rail-foot) .key-tray #feedback-mode.counted { width: auto; gap: 4px; padding: 0 8px 0 6px; }
 
 
 /* When a top step was last checked against live state: a quiet check in the faint ink within the check
@@ -2103,7 +2103,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 
 /* State lights; look.css makes them round dots. A session's mark is one too (UI-25). */
 .dot { width: 6px; height: 6px; display: inline-block; flex-shrink: 0; background: var(--stopped); }
-.dot.working { background: var(--working); box-shadow: 0 0 0 2px var(--working-bg); }
+/* A working session's mark fades slowly down and back, with no ring around it (UI-49). */
+.dot.working { background: var(--working); animation: lamp-pulse 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }
 /* Working but idle now: its turn ended, and a background task or a timer can wake it. A dimmed blue
    light; a stopped session's light is off, grey. */
 .dot.idle { background: var(--working-bg); box-shadow: inset 0 0 0 1px var(--working); }
@@ -2438,12 +2440,12 @@ details.menu:not([open]) > .menu-list { display: none; }
    narrows to a rail with the heading set upright and the main column takes the room. The rail's chevron
    points left, where the list opens. */
 @media (min-width: 1001px) {
-  :root:has(#goals.folded):has(#pinned:empty) { --side-width: 44px; }
-  :root:has(#goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
-  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
-  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
-  :root:has(#goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
-  :root:has(#goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
+  :root:has(.side > #goals.folded):has(#pinned:empty) { --side-width: 44px; }
+  :root:has(.side > #goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
+  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
+  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
+  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
+  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
 }
 @media (prefers-reduced-motion: reduce) { #goals .goals-fold .icon { transition: none; } }
 
@@ -2835,11 +2837,11 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
-  .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
-  .top-inner .button.ghost:not(.on):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
+  :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
+  :is(.top-inner, .rail-foot) .button.ghost:not(.on):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
   .button.on:hover:not(:disabled) { background: var(--selected); }
-  .top-inner .key-tray :is(.button, summary.button):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
-  .top-inner .key-tray .button.on:hover { color: var(--lamp-amber); }
+  :is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button):hover:not(:disabled) { background: var(--shield-hover); color: var(--shield-text); }
+  :is(.top-inner, .rail-foot) .key-tray .button.on:hover { color: var(--lamp-amber); }
   .side .button.ghost:hover:not(:disabled), .side .group > summary:hover { background: color-mix(in oklab, var(--margin-line) 60%, transparent); }
   .link-button:hover:not(:disabled) { color: var(--text); text-decoration-color: currentColor; }
   .links a:hover { color: var(--text); text-decoration: underline; }
@@ -2865,8 +2867,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .top-right { gap: 4px; }
   .page-tabs a { padding: 0 8px; }
   /* The header's keys are 32 px (marks.css); each tap area reaches the header line's full height. */
-  .top-inner :is(.button, summary.button, .brand) { position: relative; }
-  .top-inner :is(.button, summary.button, .brand)::after { content: ""; position: absolute; inset: -8px -2px; }
+  :is(.top-inner, .rail-foot) :is(.button, summary.button, .brand) { position: relative; }
+  :is(.top-inner, .rail-foot) :is(.button, summary.button, .brand)::after { content: ""; position: absolute; inset: -8px -2px; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
   #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
@@ -3337,6 +3339,9 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 /* Ask while it works, left of Send in an item's box while its session works. */
 .side-ask { display: inline-flex; align-items: center; gap: 4px; }
 .side-ask svg { width: 14px; height: 14px; }
+/* Send, keep step (CONTROL-22), left of Send in a step's reply box. */
+.send-keep { display: inline-flex; align-items: center; gap: 4px; }
+.send-keep svg { width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
@@ -3353,3 +3358,31 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .msg.inline > .msg-head > .reveal { grid-column: 3; grid-row: 2; justify-self: end; }
 .msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
 .msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
+
+/* A new session's settings (SPEC SESSION-22): a quiet summary beside the target, which opens one row of labelled
+   selects under it. */
+.start-options { display: contents; }
+.start-options[hidden] { display: none; }
+.composer-target:has(.start-picks) { flex-wrap: wrap; }
+.add-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-meta); color: var(--text-3); margin-right: auto; min-width: 0; }
+.add-starts:has(.start-picks) { flex-basis: 100%; }
+.start-summary {
+  display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto;
+  padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: transparent;
+  color: var(--text-3); font: inherit; cursor: pointer; white-space: nowrap;
+}
+.start-summary span { overflow: hidden; text-overflow: ellipsis; }
+.start-summary:hover, .start-summary.open { color: var(--text-2); background: var(--hover); }
+.start-summary .icon { width: 12px; height: 12px; flex: none; transition: transform 120ms ease; }
+.start-summary.open .icon { transform: rotate(180deg); }
+.start-picks { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 4px; }
+.start-pick { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
+.start-pick select {
+  border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
+  padding: 2px 16px 2px 0; font-size: var(--fs-meta); cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; background-size: 4px 4px; background-repeat: no-repeat;
+}
+@media (prefers-reduced-motion: reduce) { .start-summary .icon { transition: none; } }
+@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-pick select { font-size: 16px; height: 40px; } }

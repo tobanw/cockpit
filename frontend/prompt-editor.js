@@ -29,7 +29,7 @@ function mount(area) {
   if (!binding) return;
   let entry = entries.get(key);
   if (!entry) {
-    entry = { area, submit: binding.submit };
+    entry = { area, submit: binding.submit, keep: binding.keep };
     const view = new EditorView({
       state: EditorState.create({
         doc: area.value,
@@ -41,6 +41,10 @@ function mount(area) {
           Prec.highest(keymap.of([{ key: "Mod-Enter", run(view) {
             // compositionStarted covers the start of a composition, before composing turns true.
             if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
+            return true;
+          } }, { key: "Shift-Mod-Enter", run(view) {
+            // Send, keep step, on a step's reply box; elsewhere Shift adds nothing to Send.
+            if (!view.composing && !view.compositionStarted && entry.area.value.trim()) (entry.keep || entry.submit)();
             return true;
           } }])),
           vim({ status: true }),
@@ -66,6 +70,7 @@ function mount(area) {
   } else {
     entry.area = area;
     entry.submit = binding.submit;
+    entry.keep = binding.keep;
     if (entry.view.state.doc.toString() !== area.value) {
       entry.view.dispatch({
         changes: { from: 0, to: entry.view.state.doc.length, insert: area.value },
@@ -148,11 +153,12 @@ document.body.append(hint);
 
 window.CockpitEditor = {
   get: () => enabled, set, focus, captureFocus,
-  create(area, { submit }) {
+  // `keep`: Send, keep step for Ctrl+Shift+Enter on a step's reply box, or null.
+  create(area, { submit, keep }) {
     const field = document.createElement("div");
     field.className = "prompt-field";
     field.append(area);
-    bindings.set(area, { submit });
+    bindings.set(area, { submit, keep });
     if (enabled) mount(area);
     return field;
   },

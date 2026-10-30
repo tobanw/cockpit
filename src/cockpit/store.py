@@ -13,7 +13,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, github, history, patterns, rank, timesheet
+from cockpit import accounts, config, db, github, history, patterns, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
@@ -515,13 +515,15 @@ def _pull_of(item: dict[str, Any], fields: dict[str, Any]) -> str | None:
 def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     """Whether the merge of the item's PR closes it now: no step but a finish step is open on it, the user handed
     none of those back to an agent (what they asked may go beyond the merge, SPEC CONTROL-15), and the user is not
-    on one of its steps. Otherwise the user finishes it on a finish step, which shows what is still open."""
+    on one of its steps or keeps one (`_kept_by_user`). Otherwise the user finishes it on a finish step, which shows
+    what is still open."""
     open_steps = db.rows(
         conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL", (item["id"],)).fetchall()
     )
     on = running_step(conn)
     return all(
-        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on for step in open_steps
+        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on and not _kept_by_user(conn, step)
+        for step in open_steps
     )
 
 
@@ -778,7 +780,9 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool) -> dict[str, Any]:
+def add_item(
+    conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None]
+) -> dict[str, Any]:
     """The user adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
     The user's text is the summary, which stays as the user wrote it (it is in
@@ -789,6 +793,9 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     that names the page. A `pinned` to-do starts in the Pinned
     list (SPEC CONTROL-13). "Urgent", "high priority" or "low priority" in the
     text sets the item's priority, as the user's own edit would (SPEC RANK-17).
+    `start` holds the provider, model, effort and account the user picked for
+    its session (SPEC SESSION-22), each None for the default; the session
+    started for it gets them (create_message).
     The key is `todo-<id>`, a form agents' keys cannot take. Returns the item as
     `state.items` shows it.
     """
@@ -807,6 +814,8 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
     if part is not None:
         quote = " ".join(part["quote"].split())
         attached = f"\n\nAttached part of the page ({part['target']})" + (f': "{quote}"' if quote else ", which shows no text")
+    provider, options = start_options(start["provider"], {key: start[key] for key in START_OPTION_KEYS})
+    kept = {"provider": provider, **(options or dict.fromkeys(START_OPTION_KEYS))}
     now = db.now_iso()
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
@@ -815,6 +824,8 @@ def add_item(conn: sqlite3.Connection, text: str, part: dict[str, str] | None, p
             " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
             (item_id, f"todo-{item_id}", title, text + attached, json.dumps(["summary"]), now if pinned else None, now, now),
         )
+        if any(kept.values()):
+            conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(kept), item_id))
         if priority is not None:
             conn.execute(
                 "UPDATE items SET priority = ?, user_fields = ? WHERE id = ?",
@@ -1241,7 +1252,7 @@ def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: 
             f'Comments on the page "{_one_line(page["title"])}"\n\n'
             f"{user_name()} chose to open these page comments as a separate item.\n\n{_comment_lines(conn, comments)}"
         )
-        item = add_item(conn, body, None, False)
+        item = add_item(conn, body, None, False, {"provider": None, **dict.fromkeys(START_OPTION_KEYS)})
         conn.execute(
             f"UPDATE page_comments SET state = 'added', item_id = ?, updated_at = ?"
             f" WHERE id IN ({','.join('?' * len(comments))})",
@@ -1528,6 +1539,23 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
         f"{user_name()}'s timer runs on step {step_id}. This change waits until {user_name()} pauses the timer or"
         f" the step leaves them. Until then `cockpit get` marks the step {user_name().upper()} IS ON IT."
     )
+
+
+def _kept_by_user(conn: sqlite3.Connection, step: dict[str, Any]) -> bool:
+    """Whether the user sent a head start on the step with Send, keep step since it last went to an agent.
+
+    Such a step stays the user's until they hand it off or close it (SPEC CONTROL-22), so an agent's close,
+    withdraw or yield of it is refused rather than held, and the merge of its item's PR leaves the item to the user
+    (`_merge_closes`). Cockpit's own closes go by their own rule: a question step asks a new question in place of
+    the one the user kept it for, and closes as any question step once the session moves on (`questions._kept`).
+    """
+    if step["handoff_message_id"] is not None:
+        return False
+    return conn.execute(
+        "SELECT 1 FROM messages WHERE step_id = ? AND keeps_step = 1"
+        " AND id > COALESCE((SELECT MAX(id) FROM messages WHERE step_id = ? AND hands_off = 1), 0)",
+        (step["id"], step["id"]),
+    ).fetchone() is not None
 
 
 def _waits(conn: sqlite3.Connection, step_id: int) -> bool:
@@ -2081,6 +2109,12 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
+        if actor.startswith("agent:") and action in HELD_ACTIONS and step["status"] == "open" and _kept_by_user(conn, step):
+            raise Forbidden(
+                f"{user_name()} keeps step {step_id}: they sent a first answer with Send, keep step and will answer it"
+                " in full later. Leave the step as it is; share what you learn in the item's summary, or put a new"
+                " ask on its own step."
+            )
         if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
@@ -2185,10 +2219,16 @@ def step_action(
         )
     if action == "return":
         # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
-        # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box.
+        # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box,
+        # and `unsent_to` where they were going, which the box writes to again: the session, or the checkout and
+        # picks a new session was to start with.
         step["stopped"] = stopped is not None
         own = stopped is not None and stopped["author"] == "user"
         step["unsent"] = (_own_words(stopped["text"]) if carried else stopped["text"]) if own else None
+        step["unsent_to"] = {
+            "session_id": stopped["session_id"], "new_cwd": stopped["new_cwd"], "provider": stopped["provider"],
+            "options": stopped["new_options"],
+        } if own else None
     return step
 
 
@@ -2217,6 +2257,25 @@ def hand_off_step(
         until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
         conn.execute("UPDATE messages SET take_back_until = ? WHERE id = ?", (until, message["id"]))
     release_held(conn)
+    return get_message(conn, message["id"])
+
+
+def send_keeping_step(
+    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
+) -> dict[str, Any]:
+    """The user's message gives the step's session a head start while the user keeps the step (SPEC CONTROL-22).
+
+    `target` is {session_id, new_cwd}, both None for the step's own session. The step stays open, in its place and
+    with its timer as it was; the delivery tells the session that the user still works on the step and answers on it
+    later. Nothing leaves the user's queue, so the message goes at once, without a wait for Take back.
+    Returns the queued message.
+    """
+    with db.transaction(conn):
+        step = get_step(conn, step_id)
+        check_open_for_hand_off(step)
+        target = target | {"item_id": step["item_id"], "step_id": step_id}
+        message = create_message(conn, "user", text, target, checkouts_dir)
+        conn.execute("UPDATE messages SET keeps_step = 1 WHERE id = ?", (message["id"],))
     return get_message(conn, message["id"])
 
 
@@ -2918,6 +2977,48 @@ def checkouts(checkouts_dir: Path) -> list[str]:
     )
 
 
+START_OPTION_KEYS = ("model", "effort", "account")
+
+
+def still_offered(provider: str | None, chosen: dict[str, str | None]) -> tuple[str | None, dict[str, str | None], list[str]]:
+    """Picks kept from earlier (an item's from Add) with each one the setup no longer offers left to the default, as
+    the page's startPicks does: all of them for an agent since turned off. Also returns the picks it dropped."""
+    if provider is not None and provider not in config.setup().providers:
+        return None, {key: None for key in START_OPTION_KEYS}, [f"agent {provider}"]
+    runs = provider or config.setup().default_provider
+    offered = config.SESSION_OPTIONS[runs]
+    allowed = {
+        "model": [name for name, _ in offered["models"]],
+        "effort": offered["efforts"],
+        "account": [each.name for each in accounts.in_use(config.ACCOUNTS, [])] if runs == "claude" else [],
+    }
+    kept = {key: value if value is None or value in allowed[key] else None for key, value in chosen.items()}
+    return provider, kept, [f"{key} {chosen[key]}" for key in START_OPTION_KEYS if chosen[key] != kept[key]]
+
+
+def start_options(provider: str | None, chosen: dict[str, str | None]) -> tuple[str | None, dict[str, str | None] | None]:
+    """The provider and the model, effort and account the user picked for a new session (SPEC SESSION-22), checked
+    against what config.SESSION_OPTIONS offers for that provider: None for a choice left to the default, and for
+    the options when every one is. A Codex session runs on the one Codex login Cockpit's app server uses."""
+    if provider is not None and provider not in config.setup().providers:
+        raise Invalid(f"provider {provider} is not enabled")
+    if not any(chosen.values()):
+        return provider, None
+    runs = provider or config.setup().default_provider
+    offered = config.SESSION_OPTIONS[runs]
+    model, effort, account = (chosen[key] for key in START_OPTION_KEYS)
+    if model is not None and model not in [name for name, _ in offered["models"]]:
+        raise Invalid(f"{runs} offers no model {model}")
+    if effort is not None and effort not in offered["efforts"]:
+        raise Invalid(f"{runs} offers no effort {effort}")
+    if account is not None:
+        if runs != "claude":
+            raise Invalid("only a Claude session picks its account")
+        if account not in [each.name for each in config.ACCOUNTS]:
+            raise Invalid(f"no Claude account {account}")
+    return provider, {"model": model, "effort": effort, "account": account}
+
+
 def create_message(
     conn: sqlite3.Connection,
     author: str,
@@ -2936,10 +3037,9 @@ def create_message(
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
     provider = target.get("provider")
-    if provider is not None and new_cwd is None:
-        raise Invalid("provider is only set when starting a new session")
-    if provider is not None and provider not in config.setup().providers:
-        raise Invalid(f"provider {provider} is not enabled")
+    chosen = {key: target.get(key) for key in START_OPTION_KEYS}
+    if (provider is not None or any(chosen.values())) and new_cwd is None:
+        raise Invalid("provider, model, effort and account are only set when starting a new session")
     new_name = None
     step_ask = None
     step_version = None
@@ -2950,6 +3050,16 @@ def create_message(
         item_id = step["item_id"]
         step_ask = step["ask"]
         step_version = conn.execute("SELECT MAX(id) FROM step_versions WHERE step_id = ?", (step_id,)).fetchone()[0]
+    # A to-do's first session starts with what the user picked on Add, unless the start names its own; once a
+    # session starts on the item (delivery's _after_send clears them), later ones start at the defaults (SPEC SESSION-22).
+    if new_cwd is not None and item_id is not None and provider is None and not any(chosen.values()):
+        kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
+        if kept is not None and kept[0] is not None:
+            stored = json.loads(kept[0])
+            provider, chosen, dropped = still_offered(stored["provider"], {key: stored[key] for key in START_OPTION_KEYS})
+            if dropped:
+                log.error("item %s's picks from Add no longer offered start at the defaults: %s", item_id, ", ".join(dropped))
+    provider, new_options = start_options(provider, chosen)
     if session_id is None and new_cwd is None:
         if item_id is None:
             raise Invalid("pick where the message goes: an item, a session, or a new session")
@@ -2967,15 +3077,33 @@ def create_message(
         get_item(conn, item_id)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"
-        " state, created_at, as_prompt, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+        " state, created_at, as_prompt, provider, new_options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
         (
             author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text, db.now_iso(),
-            author == "user", provider,
+            author == "user", provider, json.dumps(new_options) if new_options is not None else None,
         ),
     )
     if session_id is not None:
         _revive_archives(conn, session_id)
     return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+
+
+def chosen_models(conn: sqlite3.Connection) -> dict[str, str]:
+    """The model the user picked for each session started on another than config.MAIN_MODEL (SPEC SESSION-22), by
+    session id: the wrong-model warning counts it as the session's intended model (SESSION-20)."""
+    return dict(conn.execute(
+        "SELECT session_id, json_extract(new_options, '$.model') FROM messages WHERE via = 'new'"
+        " AND session_id IS NOT NULL AND json_extract(new_options, '$.model') IS NOT NULL"
+    ).fetchall())
+
+
+def chosen_effort(conn: sqlite3.Connection, session_id: str) -> str | None:
+    """The effort the user picked when `session_id` started (SPEC SESSION-22), or None for the default."""
+    found = conn.execute(
+        "SELECT json_extract(new_options, '$.effort') FROM messages WHERE via = 'new' AND session_id = ?"
+        " AND json_extract(new_options, '$.effort') IS NOT NULL ORDER BY id LIMIT 1", (session_id,)
+    ).fetchone()
+    return found[0] if found else None
 
 
 def mark_sender(conn: sqlite3.Connection, message_id: int, session_id: str) -> dict[str, Any]:

@@ -14,11 +14,17 @@ When the check wrote <work>/sessions.json before the start (a list of sessions a
 are listed after the two fakes, so a check of the Sessions list sees as many as the live page.
 The page shows the account problems in <work>/account-problems.json when the check wrote it before the start
 ([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
+Claude is the only agent offered, or the ones in <work>/providers.json when the check wrote it before the start
+(["claude", "codex"]; Claude stays the default).
 Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
 (fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
+The database copy lives only as long as the server: the server removes it when it stops, also on SIGTERM, SIGHUP,
+Ctrl-C, a failed start or its lifetime, and it stops within a second of the process that started it ending
+(parent_watch.py), so start it from the test or a background command that waits for it, not with `&` from a
+shell that exits.
 
-Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>
+Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>, a folder that exists (its contents go)
 """
 
 from __future__ import annotations
@@ -26,7 +32,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import os
 import shutil
 import socket
 import sqlite3
@@ -39,12 +44,10 @@ from pathlib import Path
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
-# The server exits on its own this long after it starts. A session starts it as a background command, and stopping
-# the session leaves the command running: on 2026-10-20 two previews of sessions long stopped still held
-# 150 MB each after 6 and 7 days.
-LIFETIME_HOURS = 6
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
+
+from parent_watch import stop_with_parent, stopped
 
 from cockpit import auth, codex, config, db, delivery, emergency, resets, sessions, sidechat, spend
 from cockpit.accounts import Problem
@@ -98,19 +101,42 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
     return tuple(accounts)
 
 
+def remove_copy(work: Path) -> None:
+    """Removes the database copy (about 200 MB): kept copies filled the devbox disk on 2026-10-29 (item 366)."""
+    for name in ("cockpit.db", "cockpit.db-wal", "cockpit.db-shm"):
+        (work / name).unlink(missing_ok=True)
+
+
 def main(work: Path) -> None:
-    lifetime = threading.Timer(LIFETIME_HOURS * 3600, os._exit, args=(0,))
-    lifetime.daemon = True
-    lifetime.start()
+    parent = stop_with_parent(work)
+    try:
+        serve(work)
+    finally:
+        stopped(work, parent)
+        remove_copy(work)
+
+
+def serve(work: Path) -> None:
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     problems_file = work / "account-problems.json"
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
-    shutil.rmtree(work, ignore_errors=True)
-    (work / "checkouts").mkdir(parents=True)
+    providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
+    # Emptied, not removed and made again: a folder its test removed meanwhile stays gone (parent_watch.py).
+    for entry in work.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    (work / "checkouts").mkdir()
+    # The app's settings and config.setup() both say which agents are on.
+    setup_copy = work / "setup.toml"
+    setup_copy.write_text(config.SETUP_PATH.read_text() + f"providers = {json.dumps(list(providers))}\n")
+    config.SETUP_PATH = setup_copy
     live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
     copy = sqlite3.connect(work / "cockpit.db")
-    live.backup(copy)
+    # In steps with a progress call, so a SIGTERM stops the copy between steps, also while it waits on a lock.
+    live.backup(copy, pages=4096, progress=lambda status, remaining, total: None)
     live.close()
     # A sweep running on the live page at copy time would keep the copy's Update busy, so Full sweep
     # now and Update could not be pressed; in the copy it has finished.
@@ -165,6 +191,7 @@ def main(work: Path) -> None:
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
+        providers=providers,
     )
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")
     if dialog is not None:

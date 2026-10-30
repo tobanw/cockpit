@@ -22,13 +22,18 @@
 
 # To-dos
 
-A to-do the user added with Add is an item with `untriaged: true` in `cockpit get
---json`, the user's words in its summary, and no step or session yet. Read it and
-decide who does the work:
+Add on the page starts a session for each to-do the user adds (SPEC CONTROL-8); that
+session reads the user's words and puts the item's steps. An item with `untriaged:
+true` in `cockpit get --json` (`cockpit get` lists it first) is a to-do with no
+session, no open step and no one it waits on: one the user added whose session did not
+start, or a to-do whose last step closed. Read it and decide what comes next:
 
-- Only the user can do it (a reminder, a call, an errand, a decision, a reply only
-  they can give): put one step for the user on that item and start no session. The
-  step says what to do, plainly, with anything that helps (a link, a deadline). You
+- The user added it and its session did not start: start it with `cockpit send --item
+  <id> --new-in <checkout> --as sweep` and the user's words, in the checkout the words
+  point to. When that fails too, put one step for the user that says so, with the error.
+- Only the user can do what is left (a reminder, a call, an errand, a decision, a reply
+  only they can give): put one step for the user on that item and start no session.
+  The step says what to do, plainly, with anything that helps (a link, a deadline). You
   keep the item current yourself.
 - Agent work moves it forward (research, code, drafting, a review): start a session
   on it with `cockpit send --item <id> --new-in <checkout>`; that session puts its
@@ -48,11 +53,14 @@ Cockpit's code is `spec_repo` in `~/.config/cockpit/setup.toml`, on `deploy_bran
 (the user's own long-lived branch, e.g. `<name>-main`). `skill:` feedback edits the
 skill under `skills_repo`/`skills_folder`.
 
-1. Feedback you can carry out without a choice from the user: make the change in that
-   checkout. First check that it is on `deploy_branch`; if it is not, or it holds
-   changes that are not yours, do not touch it and make a step for the user instead.
-   Keep the change small and in the code's existing style. Record a lasting request
-   in `docs/SPEC.md` as its rows do.
+1. Feedback you can carry out without a choice from the user: make the change in a
+   worktree of that checkout, on a branch of its own from `deploy_branch`:
+   `git -C <spec_repo> worktree add <spec_repo>/.claude/worktrees/feedback-<id> -b
+   feedback-<id> <deploy_branch>`. The checkout itself stays free of uncommitted work,
+   as Cockpit refuses spec edits while it holds any (SPEC CODE-8). First check that the
+   checkout is on `deploy_branch` and clean; if it is not, do not touch it and make a
+   step for the user instead. Keep the change small and in the code's existing style.
+   Record a lasting request in `docs/SPEC.md` as its rows do.
 2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`,
    `uvx ruff check` on changed Python, and `uvx ty@0.0.89 check`, which must pass. Fix
    type errors you introduce; add a `# ty: ignore[rule]` only for a value that is
@@ -66,8 +74,10 @@ skill under `skills_repo`/`skills_folder`.
    finding and test again; run the review again on the fixes until it finds nothing
    real. Without Codex on this machine, leave the change uncommitted and make a step
    that says so.
-4. Commit only your files to `deploy_branch`, naming the feedback id in the message.
-   Never commit to or push another branch, and never force-push.
+4. Commit only your files on the worktree's branch, naming the feedback id in the
+   message. Then merge that branch into `deploy_branch` in the checkout (`git -C
+   <spec_repo> merge feedback-<id>`) and remove the worktree. Never commit to or push
+   another branch, and never force-push.
 5. Feedback that needs the user's choice: make a step with the options, your
    recommendation and screenshots or quotes of the part concerned.
 6. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
