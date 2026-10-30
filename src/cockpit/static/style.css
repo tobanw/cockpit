@@ -3245,31 +3245,23 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   .hist-fold > .hist-list { margin-left: -72px; }
 }
 
-/* An item's side chat (MSG-11): the user's questions to read-only copies of its session, set apart in the
-   margin's colour as an aside to the work, right above the box the user asks from. "You" wears the user's
-   amber, as in the history; the copy's answer reads as prose. */
-.side-chat { max-width: var(--measure); margin: 16px 0 0; padding: 8px 12px 10px; background: var(--margin); box-shadow: inset 3px 0 0 var(--margin-line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
-.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0 0 4px; color: var(--text-2); font-weight: 500; cursor: help; }
-.side-note { color: var(--text-3); font-weight: 400; }
-.side-list { margin: 0; padding: 0; list-style: none; }
-.side-entry { padding: 6px 0; }
-.side-entry + .side-entry { border-top: 1px solid var(--margin-line); }
-.side-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.side-who { color: var(--accent-text); font-weight: 600; }
-.side-text { flex: 1 1 16em; min-width: 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; white-space: pre-line; overflow-wrap: anywhere; }
-.side-when { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.side-send, .side-sent { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
-.side-sent { color: var(--text-3); }
-.side-unsent { flex-shrink: 0; }
-.side-sent svg, .side-send svg { width: 12px; height: 12px; }
-.side-a { margin: 4px 0 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; }
-.side-a.asking { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); }
-.side-a.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
-.side-a.failed { font-size: var(--fs-meta); }
-.side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
-.side-chat + .composer { margin-top: 8px; }
-/* Send with its arrow attached (feedback 360): the arrow opens Send and keep working on it (CONTROL-22) and Ask a
-   fork. The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+/* Quick questions with Ask (MSG-11), right above the box they were asked from: the working blue of a session at
+   work, as a tinted aside with a bar at its left edge, so it reads apart from a drafted box (a full blue outline).
+   The question and the copy's answer read as text; who said them, and where they stand, as small blue lines. */
+.ask-block { max-width: var(--measure); margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.ask-entry { padding: 8px 12px 10px; border-radius: var(--radius-sm); background: var(--working-bg); box-shadow: inset 3px 0 0 var(--working); }
+.ask-who { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ask-who.asking { font-weight: 400; }
+.ask-who.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
+.ask-line { margin: 0 0 6px; color: var(--text); font-size: var(--fs-body); line-height: 21px; overflow-wrap: anywhere; }
+.ask-question { white-space: pre-line; }
+.ask-line.prose > :last-child { margin-bottom: 0; }
+.ask-state { margin: 6px 0 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; }
+.ask-state.fail-text { color: var(--fail); }
+.ask-state .button { margin-left: 4px; }
+.ask-block:empty { display: none; }
+.ask-block:not(:empty) + .composer { margin-top: 8px; }
+/* Send with its arrow attached (feedback 360): the arrow opens Ask and Fork (MSG-11). The menu opens upward and to the left, since the box sits at the bottom right of its card. */
 .send-split { display: inline-flex; align-items: stretch; }
 .send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .send-split > .send-ways > summary.send-more {
@@ -3290,7 +3282,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
 /* A finger-sized arrow on a phone. */
 @media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
-@media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ask-who.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
 .row > .row-msgs { padding: 0 16px 8px 36px; }
