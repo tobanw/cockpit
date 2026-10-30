@@ -600,12 +600,12 @@
 
   // `data-glide` keys an element that has no step, item or session of its own but moves with them: a heading of the
   // sidebar's groups.
-  const KEYED = "[data-step], [data-item], [data-session], [data-glide]";
+  const KEYED = "[data-step], [data-item], [data-request], [data-session], [data-glide]";
   // The sidebar's groups are one frame, so a row glides from one group to another.
   const FRAMES = "main section, details.group, .list, .closed-list, .sidebar-groups";
   const ACROSS = ".sidebar-groups";
   const FIELDS = "input, textarea, select, [contenteditable]";
-  const LOOSE = ["id", "data-step", "data-item", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
+  const LOOSE = ["id", "data-step", "data-item", "data-request", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
   const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
   // A pointerdown this recent marks the element it hit as the one acted on.
   const ACTED_MS = 1500;
@@ -679,6 +679,7 @@
     const section = el.closest("section");
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
+      : el.dataset.request !== undefined ? `request ${el.dataset.request}`
       : el.dataset.session !== undefined ? `session ${el.dataset.session}`
       : `glide ${el.dataset.glide}`;
     const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";

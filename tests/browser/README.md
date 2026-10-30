@@ -463,6 +463,20 @@ It prints one line per check, exits 0 when all passed, and saves a screenshot of
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
 options.
 
+## A dialog that closed in its session
+
+`settled_card.cjs` checks the card of a dialog that closed in its session without the user's answer (PERM-23), at
+laptop and phone width, on the keyboard fixture's isolated database:
+
+- a dialog shows at once as a card with Allow and counts in Blocked;
+- once the hook settles it, the card stays in place, marked closed, with nothing to press, out of the count;
+- a minute after it closed, it has gone;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/settled_card.cjs
+```
+
 ## Blocked calls the session got past
 
 `moved_past.cjs` checks how Blocked and waiting holds back and folds refusals (PERM-18), at laptop and phone width,

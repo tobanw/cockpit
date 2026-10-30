@@ -134,6 +134,8 @@ const ui = {
   // Whether the last report had a second account, so a failed read keeps the account mark's room.
   renderedAt: 0,
   lastOk: null,
+  // The server's clock less the browser's, in ms, as of the last state.
+  clockOffset: 0,
   error: "",
   // The queue order the last redraw drew (step ids).
   order: [],
@@ -744,6 +746,7 @@ async function refresh() {
     const usagePrint = JSON.stringify(usage);
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
+    ui.clockOffset = Date.parse(now) - Date.now();
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
@@ -6618,6 +6621,29 @@ function blockedCard(request, sessions, top) {
     h("div", { class: "actions" }, buttons));
 }
 
+// A dialog that closed in its session without an answer from here (PERM-23): answered in the terminal, or closed on its
+// own, as Claude Code's removal safety check does after two minutes in a background session. The card the user may be
+// reading stays a minute, with nothing to press, and fades over that minute; the server then leaves it out. The
+// negative delay keeps the fade where it was across redraws.
+function settledCard(request, sessions) {
+  const card = h("div", { class: "card blocked-card settled", "data-session": request.session_id, "data-request": request.id },
+    h("div", { class: "blocked-head" },
+      h("span", { class: "kind settled", role: "img", "aria-label": "Dialog closed", title: "The dialog closed in its session" }, icon("check")),
+      h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary }),
+      sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
+      h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) })),
+    // Claude's reading when it is in; a reading still to come or one that failed is moot now.
+    request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
+    clampedText(`call:${request.id}`, request.tool_name === "Bash"
+      ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    h("p", { class: "request-note settled-note" }, h("span", {
+      text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
+    })));
+  // The server's clock, so a browser clock that runs off does not start the fade late or end it early.
+  card.style.animationDelay = `${-Math.max(0, (Date.now() + ui.clockOffset - new Date(request.resolved_at).getTime()) / 1000)}s`;
+  return card;
+}
+
 // A session at a dialog in its terminal that Cockpit cannot answer (its hook gave up, or it came before
 // the hooks): one line that says where to answer it, and Reply opens its last message and a box. A session
 // that stopped to ask the user something is a step in the queue instead (PERM-8).
@@ -6767,6 +6793,23 @@ function cardSessions(state) {
   return sessions;
 }
 
+// The shown requests with the closed dialogs among them, in the server's order (dialogs first, newest first), so a
+// card that closes stays where the user saw it (PERM-23).
+function inPlace(shown, settled) {
+  const rank = (request) => [request.kind === "asked" ? 0 : 1, -Date.parse(request.last_at), -request.id];
+  const before = (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    const at = x.findIndex((value, index) => value !== y[index]);
+    return at >= 0 && x[at] < y[at];
+  };
+  const out = [...shown];
+  for (const request of settled) {
+    const at = out.findIndex((other) => before(request, other));
+    out.splice(at < 0 ? out.length : at, 0, request);
+  }
+  return out;
+}
+
 function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -6774,7 +6817,8 @@ function renderBlocked(state) {
   // Refusals the sessions got past without the user fold under one line at the end (PERM-18). The page with the rail
   // leaves them to the classic page: nothing in them waits on the user (feedback on step 758).
   const past = SIDEBAR ? [] : state.moved_past || [];
-  if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
+  const settled = state.settled_requests || [];
+  if (!requests.length && !waiting.length && !codex.length && !past.length && !settled.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = cardSessions(state);
@@ -6789,9 +6833,9 @@ function renderBlocked(state) {
   fill("blocked",
     h("div", { class: "blocked-list" },
       codex.map(codexRequestCard),
-      shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
-        ? blockedCard(request, sessions, index === 0)
-        : blockedLine(request, sessions))),
+      inPlace(shown, settled).map((request) => (request.settled ? settledCard(request, sessions)
+        : request === top || ui.expanded.has(`req:${request.id}`) ? blockedCard(request, sessions, request === top)
+          : blockedLine(request, sessions))),
       requests.length > BLOCKED_TOP && h("button", {
         class: "link-button more-row", type: "button", onclick: () => { ui.showAllBlocked = !ui.showAllBlocked; render(false); },
       }, ui.showAllBlocked ? "Show fewer" : `+${hidden} more`),

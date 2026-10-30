@@ -1179,8 +1179,12 @@ def create_app(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
         # A refusal waits a while before the page shows it, and one the session got past folds away under its own
-        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three.
-        result["permission_requests"] = [card for card in cards if not card["held"] and not card["moved_past"]]
+        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three. A dialog that closed
+        # in its session stays a minute, marked closed, out of the Blocked count (PERM-23).
+        result["permission_requests"] = [
+            card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
+        ]
+        result["settled_requests"] = [card for card in cards if card["settled"]]
         result["moved_past"] = [card for card in cards if not card["held"] and card["moved_past"]]
         result["held_requests"] = [card for card in cards if card["held"]]
         result["account_problems"] = [

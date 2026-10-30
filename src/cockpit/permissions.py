@@ -296,6 +296,11 @@ DENIED_SHOWN_HOURS = 24
 HOLD_SECONDS = 60
 # A refusal Claude has not read by then shows anyway.
 HOLD_MAX_SECONDS = 4 * 60
+# A dialog that closed in its session without the user's answer keeps its card this long, marked closed, so it does
+# not vanish while the user reads it (SPEC PERM-23). Claude Code's removal safety check closes its dialog in a
+# background session on its own after 120 s, and the session goes on without the removal: all 4 dialogs that closed
+# on their own between 16 and 30 Oct 2026 were that check, and each card went in the middle of the page.
+SETTLED_SHOWN_SECONDS = 60
 # The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
 # longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
 TOOL_INPUT_MAX = 100_000
@@ -1663,8 +1668,9 @@ def open_requests(
     conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
 ) -> list[dict[str, Any]]:
     """Open requests the user can still act on, waiting dialogs first, each with suggestions, `held` (true for a
-    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it) and `moved_past` (true for a
-    refusal the session got past without the user) (SPEC PERM-18). `auto_allowed` is the auto-mode list as
+    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it), `moved_past` (true for a
+    refusal the session got past without the user) (SPEC PERM-18) and `settled` (true for a dialog that closed in its
+    session without the user's answer in the last SETTLED_SHOWN_SECONDS, which the page shows closed, PERM-23). `auto_allowed` is the auto-mode list as
     it stands, to tell which calls a sentence should already have allowed. `dialogs`: session UUID to when its open
     dialog came (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped
     waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
@@ -1674,16 +1680,23 @@ def open_requests(
     requests = db.rows(
         conn.execute(
             "SELECT * FROM permission_requests WHERE (kind = 'asked' AND state IN ('open', 'expired') AND created_at >= ?)"
+            " OR (kind = 'asked' AND state = 'answered' AND resolved_at >= ?)"
             " OR (kind = 'denied' AND state = 'open' AND last_at >= ?)"
             " ORDER BY kind = 'asked' DESC, last_at DESC, id DESC",
-            (_iso(asked_since), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
+            (
+                _iso(asked_since), _iso(now - timedelta(seconds=SETTLED_SHOWN_SECONDS)),
+                _iso(now - timedelta(hours=DENIED_SHOWN_HOURS)),
+            ),
         ).fetchall()
     )
     return [
         request | shown(conn, request, home, auto_allowed)
-        | {"hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request)}
+        | {
+            "hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request),
+            "settled": request["state"] == "answered",
+        }
         for request in requests
-        if on_page(request, now, dialogs)
+        if request["state"] == "answered" or on_page(request, now, dialogs)
     ]
 
 
@@ -1718,15 +1731,23 @@ def on_page(request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]
 def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:
     """The sessions at a dialog the user answered in the last ANSWER_SETTLE_SECONDS: the hook passes the answer on, or
     the answer restarts the session, so the dialog is about to close and the page offers no Restart for it
-    (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
+    (SPEC PERM-8). A dialog the hook saw close in its session counts too: the session listing can still show it for
+    a while, and a Restart card would flash up (PERM-23). Only a dialog that came before the answer counts: one that
+    came after it is the session's next dialog; `resolved_at` keeps whole seconds, so one in the same second counts.
+    `dialogs`: session UUID to when its open dialog came."""
     answered = db.rows(
         conn.execute(
-            "SELECT session_id, created_at FROM permission_requests"
-            " WHERE kind = 'asked' AND state IN ('allowed', 'denied') AND resolved_at >= ?",
+            "SELECT session_id, created_at, resolved_at FROM permission_requests"
+            " WHERE kind = 'asked' AND state IN ('allowed', 'denied', 'answered') AND resolved_at >= ?",
             (_iso(now - timedelta(seconds=ANSWER_SETTLE_SECONDS)),),
         ).fetchall()
     )
-    return {request["session_id"] for request in answered if at_dialog(request, dialogs)}
+    return {
+        request["session_id"]
+        for request in answered
+        if at_dialog(request, dialogs)
+        and dialogs[request["session_id"]].replace(microsecond=0) <= datetime.fromisoformat(request["resolved_at"])
+    }
 
 
 def hook_waits(request: dict[str, Any], now: datetime) -> bool:

@@ -224,6 +224,7 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "permission_requests": [request(entry) for entry in state["permission_requests"]],
         "moved_past": [request(entry) for entry in state["moved_past"]],
         "held_requests": [request(entry) for entry in state["held_requests"]],
+        "settled_requests": [request(entry) for entry in state["settled_requests"]],
         "permission_allowed_once": [request(entry) for entry in state["permission_allowed_once"]],
     }
 
