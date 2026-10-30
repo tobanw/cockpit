@@ -152,8 +152,11 @@ def _uv() -> str:
 
 
 def deploy() -> str:
-    """Install deploy_branch's last commit into the service's venv, push the branch, and restart the service.
+    """Bring deploy_branch up to origin's, install its last commit into the service's venv, push the branch, and
+    restart the service.
 
+    The fast-forward lets a session in a worktree of its own deploy what it merged on origin: Claude Code refuses
+    such a session any git command in the deploy checkout (CODE-10). A branch that split from origin's is refused.
     Only committed code is installed (git archive), so a checkout mid-edit never reaches the page. The commit is
     installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
@@ -163,9 +166,17 @@ def deploy() -> str:
     if not branch:
         raise ValueError(f"set deploy_branch in {config.SETUP_PATH} to the branch of {repo} that Cockpit runs")
     git = ["git", "-C", str(repo)]
+    has_origin = subprocess.run([*git, "remote", "get-url", "origin"], capture_output=True, check=False).returncode == 0
+    current = _run([*git, "branch", "--show-current"], "reading the checkout's branch").decode().strip()
+    if has_origin:
+        catch_up = f"bringing {branch} up to origin/{branch} (nothing was deployed)"
+        if current == branch:
+            _run([*git, "fetch", "-q", "origin", branch], catch_up)
+            _run([*git, "merge", "-q", "--ff-only", "--no-autostash", f"origin/{branch}"], catch_up)
+        else:
+            _run([*git, "fetch", "-q", "origin", f"{branch}:{branch}"], catch_up)
     commit = _run([*git, "rev-parse", "--verify", f"{branch}^{{commit}}"], f"finding {branch}").decode().strip()
     notes = []
-    current = _run([*git, "branch", "--show-current"], "reading the checkout's branch").decode().strip()
     if current != branch:
         notes.append(f"{repo} is on {current or 'a detached HEAD'}, not {branch}; deployed {branch} as committed.")
     uv, python = _uv(), service_python()
@@ -184,7 +195,7 @@ def deploy() -> str:
             raise ValueError(f"{branch} at {commit[:12]} does not start, so nothing was deployed. {exc}") from exc
         _run([uv, "pip", "install", "-q", "--reinstall-package", "cockpit", "--python", str(python), str(source)],
              f"installing {branch} into {python.parent.parent}")
-    if subprocess.run([*git, "remote", "get-url", "origin"], capture_output=True, check=False).returncode == 0:
+    if has_origin:
         pushed = subprocess.run([*git, "push", "-q", "origin", branch], capture_output=True, text=True, check=False)
         if pushed.returncode:
             notes.append(f"pushing {branch} to origin failed: {(pushed.stderr or pushed.stdout).strip()[-500:]}")
@@ -212,9 +223,10 @@ def main(argv: list[str]) -> int:
     elif argv[0] == "service":
         parser.add_argument("action", choices=("install", "start", "stop", "status"))
     elif argv[0] == "deploy":
-        parser.description = ("Install the last commit of deploy_branch (setup.toml) into the service's venv, push the"
-                              " branch, and restart the service; open pages then offer Reload. Uncommitted changes"
-                              " are not deployed, and a commit that does not import is refused.")
+        parser.description = ("Fast-forward deploy_branch (setup.toml) to origin's, install its last commit into the"
+                              " service's venv, push the branch, and restart the service; open pages then offer"
+                              " Reload. Uncommitted changes are not deployed, and a branch that split from origin's or"
+                              " a commit that does not import is refused.")
     args = parser.parse_args(argv[1:])
     try:
         if argv[0] == "setup":
