@@ -3312,13 +3312,15 @@ function startOptions(key, saved) {
     const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
     const effortIcon = (name) => icon(`effort-${EFFORTS.indexOf(name) + 1}`);
     const set = (field, value) => {
-      if (field === "provider" && value === provider) return;
-      const next = field === "provider"
-        ? { provider: value, model: null, effort: null, account: null }
-        : { ...picks, [field]: value };
-      ui.starts.set(key, next);
-      saveDrafts();
-      draw();
+      // The agent already picked keeps the other picks; focus goes back to the button either way.
+      if (field !== "provider" || value !== provider) {
+        const next = field === "provider"
+          ? { provider: value, model: null, effort: null, account: null }
+          : { ...picks, [field]: value };
+        ui.starts.set(key, next);
+        saveDrafts();
+        draw();
+      }
       const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
       if (again) again.focus();
     };
@@ -3349,7 +3351,8 @@ function startOptions(key, saved) {
     };
     const isDefault = (yes) => (yes ? "default" : "");
     const defaultAgent = state.default_provider || "claude";
-    holder.replaceChildren(
+    // Agent and Account show only with more than one to pick from; replaceChildren would write a false as text.
+    holder.replaceChildren(...[
       agents.length > 1 && pick("provider", "Agent", { icon: icon(provider), words: agentName(provider), title: agentName(provider) }, provider,
         agents.map((name) => [name, icon(name), agentName(name), isDefault(name === defaultAgent)])),
       pick("model", "Model", { icon: null, words: model.label, title: model.label }, model.name,
@@ -3361,7 +3364,8 @@ function startOptions(key, saved) {
           : { icon: icon("meter"), words: "Auto", title: "Automatic, favours the account whose week resets soonest" },
         picks.account,
         [[null, icon("meter"), "Automatic", "favours soonest reset"],
-          ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]));
+          ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]),
+    ].filter(Boolean));
   };
   holder.draw = draw;
   draw();

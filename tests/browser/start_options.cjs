@@ -111,7 +111,9 @@ async function main() {
     check("a picked account shows its letter", (await line(page, "#work")) === "Claude | Opus 5.5 | high | K", await line(page, "#work"));
     check("the list closes on a pick", await page.evaluate(() => !document.querySelector("#work .start-pick[open]")), "still open");
     await choose(page, "#work", "msg:new-session:provider", "claude");
-    check("picking the agent already picked keeps the other picks", (await line(page, "#work")) === "Claude | Opus 5.5 | high | K",
+    check("picking the agent already picked keeps the other picks and focus on its button",
+      (await line(page, "#work")) === "Claude | Opus 5.5 | high | K"
+        && await page.evaluate(() => document.activeElement.dataset.key === "msg:new-session:provider"),
       await line(page, "#work"));
     await choose(page, "#work", "msg:new-session:account", "");
 
@@ -120,6 +122,8 @@ async function main() {
     check("picking Codex resets the model and effort and drops the account",
       (await line(page, "#work")) === "Codex | GPT-6.1 Sol | high" && JSON.stringify(codex) === '["provider","model","effort"]',
       `${await line(page, "#work")} ${JSON.stringify(codex)}`);
+    check("a button left out leaves no stray text", await page.evaluate(() =>
+      [...document.querySelector("#work .start-options").childNodes].every((node) => node.nodeType === Node.ELEMENT_NODE)), "text beside the buttons");
     check("focus stays on the agent button", await page.evaluate(() => document.activeElement.dataset.key === "msg:new-session:provider"),
       "focus moved");
     await choose(page, "#work", "msg:new-session:model", "gpt-6.1-terra");
