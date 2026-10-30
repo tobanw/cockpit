@@ -242,14 +242,15 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-/* The close (CONTROL-17, feedback 242). The torn card is a copy; each piece is a copy clipped to its shape, in a box
-   the size of that shape, with a torn edge a shade off the card. */
-.tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
-.tear-shard { contain: strict; }
-.tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
-.tear-edge {
-  position: absolute; left: 0; top: 0; overflow: visible;
-  fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
+/* The close (CONTROL-17, feedback 242): two copies of the card, each clipped to its half of the cut, and the slash
+   between them, all in one box where the card stood. */
+.close-cut { position: fixed; z-index: 39; margin: 0; pointer-events: none; }
+.close-half { position: absolute; inset: 0; contain: strict; will-change: transform, opacity; }
+.close-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
+.close-slash {
+  position: absolute; height: 3px; border-radius: 2px; transform-origin: 0 50%; will-change: transform, opacity;
+  background: linear-gradient(90deg, transparent, white 20%, white 80%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--complete) 60%, transparent), 0 0 12px 3px color-mix(in oklab, var(--complete) 70%, transparent);
 }
 /* The key as it is pressed: light floods it from the middle, and a ring leaves it. */
 .pressing { position: relative; overflow: hidden; will-change: transform; }
