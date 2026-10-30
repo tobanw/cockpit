@@ -439,6 +439,12 @@ class GoalMove(Body):
     position: Annotated[int, Field(ge=1)]
 
 
+class WrongModelDismissal(Body):
+    session_id: str
+    model: str
+    calls: int
+
+
 class AccountPreference(Body):
     # The account folder new work goes to first (accounts.prefer); null clears the choice.
     nullable: ClassVar[frozenset[str]] = frozenset({"account"})
@@ -1239,7 +1245,7 @@ def create_app(
         names = {session.session_id: session.name for session in sessions if session.name}
         result["wrong_models"] = [
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
-            for row in spend_index.wrong_models(now, store.chosen_models(conn))
+            for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
         ]
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         waiting = claude_sign_in.waiting()
@@ -1919,6 +1925,14 @@ def create_app(
             raise store.Invalid(str(exc)) from exc
         preference = accounts.preference(conn, now)
         return {"account": preference and preference.account, "until": preference and preference.until.isoformat()}
+
+    # The user's close on a wrong-model banner: it stays away until the session answers on that model again (SESSION-20).
+    @app.post("/api/wrong-models/dismiss", dependencies=[Depends(user_only)])
+    def dismiss_wrong_model(body: WrongModelDismissal, conn: Conn) -> dict[str, Any]:
+        store.dismiss_wrong_model(
+            conn, body.session_id, body.model, body.calls, datetime.now(UTC), spend.WRONG_MODEL_HOURS
+        )
+        return {"ok": True}
 
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:

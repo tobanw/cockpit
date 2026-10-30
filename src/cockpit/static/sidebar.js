@@ -52,6 +52,8 @@ function buildRail() {
         div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
+  // Warnings head the card's column, so the rail keeps the top of the page.
+  document.querySelector(".layout > .primary").prepend(byId("banner"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.
   byId("add").hidden = true;
   // Feedback leaves the foot for the list's head, beside Add, so the foot is one line (feedback 365); renderSidebar

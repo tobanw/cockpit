@@ -5641,7 +5641,22 @@ function wrongModelBanner(wrong) {
       h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
       " ",
       h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })));
+        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })),
+    h("button", {
+      class: "button small ghost icon-only banner-close", type: "button", "aria-label": "Close this warning",
+      title: "Close: it comes back only if the session answers on this model again",
+      disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
+    }, icon("x")));
+}
+
+// The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
+// answers on that model again (SPEC SESSION-20).
+function dismissWrongModel(wrong) {
+  return run(`wrong-model:${wrong.session_id}:${wrong.model}`, async () => {
+    await api("POST", "/api/wrong-models/dismiss", { session_id: wrong.session_id, model: wrong.model, calls: wrong.calls });
+    ui.state.wrong_models = ui.state.wrong_models.filter((row) => row !== wrong);
+    renderBanner(ui.state);
+  });
 }
 
 function renderBanner(state) {

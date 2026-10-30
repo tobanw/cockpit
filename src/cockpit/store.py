@@ -3069,13 +3069,41 @@ def create_message(
     return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
-def chosen_models(conn: sqlite3.Connection) -> dict[str, str]:
-    """The model the user picked for each session started on another than config.MAIN_MODEL (SPEC SESSION-22), by
-    session id: the wrong-model warning counts it as the session's intended model (SESSION-20)."""
+def started_models(conn: sqlite3.Connection) -> dict[str, str]:
+    """The model each session Cockpit started was started on, by session id: the one the user picked (SPEC
+    SESSION-22), else config.MAIN_MODEL. The wrong-model warning counts it as the session's intended model (SESSION-20)."""
     return dict(conn.execute(
-        "SELECT session_id, json_extract(new_options, '$.model') FROM messages WHERE via = 'new'"
-        " AND session_id IS NOT NULL AND json_extract(new_options, '$.model') IS NOT NULL"
+        "SELECT session_id, COALESCE(json_extract(new_options, '$.model'), ?) FROM messages WHERE via = 'new'"
+        " AND session_id IS NOT NULL", (config.MAIN_MODEL,)
     ).fetchall())
+
+
+WRONG_MODELS_DISMISSED_KEY = "wrong_models_dismissed"
+
+
+def dismiss_wrong_model(
+    conn: sqlite3.Connection, session_id: str, model: str, calls: int, now: datetime, keep_hours: int
+) -> None:
+    """The user's close on a wrong-model banner that showed `calls` calls (SPEC SESSION-20): it stays away until the
+    session answers on that model again, so its count grows. Closes older than `keep_hours`, the time a banner shows
+    for, are dropped."""
+    since = (now - timedelta(hours=keep_hours)).isoformat()
+    with db.transaction(conn):
+        kept = (db.kv_get(conn, WRONG_MODELS_DISMISSED_KEY) or {}).items()
+        dismissed = {key: close for key, close in kept if close["at"] >= since}
+        dismissed[f"{session_id} {model}"] = {"at": now.isoformat(), "calls": calls}
+        db.kv_set(conn, WRONG_MODELS_DISMISSED_KEY, dismissed)
+
+
+def not_dismissed(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The wrong-model rows without those the user closed with no call on that model since (dismiss_wrong_model)."""
+    dismissed = db.kv_get(conn, WRONG_MODELS_DISMISSED_KEY) or {}
+
+    def closed(row: dict[str, Any]) -> bool:
+        close = dismissed.get(f"{row['session_id']} {row['model']}")
+        return close is not None and row["calls"] <= close["calls"]
+
+    return [row for row in rows if not closed(row)]
 
 
 def chosen_effort(conn: sqlite3.Connection, session_id: str) -> str | None:

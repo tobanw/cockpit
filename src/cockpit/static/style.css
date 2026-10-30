@@ -1133,6 +1133,8 @@ summary.button::-webkit-details-marker { display: none; }
 .banner.action .button { flex-shrink: 0; }
 .banner.action .banner-text + .button { margin-left: auto; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
+/* A banner the user may close: the close key at its right end, in the banner's own colour. */
+.banner.action .banner-close { margin-left: auto; color: currentColor; }
 /* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }
 .banner.team-ask > .icon { margin-top: 3px; }
