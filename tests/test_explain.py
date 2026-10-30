@@ -614,6 +614,9 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
     with pytest.raises(explain.ExplainError, match="wrong form") as failed:
         explain.ask_claude(config.ACCOUNTS[1], "the material")
     assert failed.value.plain == "Claude's answer came back garbled"
+    monkeypatch.setattr(explain.subprocess, "run", fake_run("[]"))
+    with pytest.raises(explain.ExplainError, match="no JSON object") as failed:
+        explain.ask_claude(config.ACCOUNTS[1], "the material")
     monkeypatch.setattr(explain.subprocess, "run", fake_run("Claude usage limit reached", returncode=1))
     with pytest.raises(explain.ExplainError, match="exited with 1: Claude usage limit reached") as failed:
         explain.ask_claude(config.ACCOUNTS[1], "the material")

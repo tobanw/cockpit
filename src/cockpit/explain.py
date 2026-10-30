@@ -350,6 +350,8 @@ def ask_claude(account: Account, text: str) -> dict[str, str]:
         result = json.loads(done.stdout)
     except ValueError as exc:
         raise ExplainError("Claude's answer came back garbled", f"{account.name}: claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
+    if not isinstance(result, dict):
+        raise ExplainError("Claude's answer came back garbled", f"{account.name}: claude printed no JSON object: {done.stdout.strip()[-400:]}")
     answer = result.get("structured_output")
     if result.get("is_error"):
         output = str(result.get("result"))
