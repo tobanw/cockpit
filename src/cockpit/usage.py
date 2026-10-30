@@ -16,12 +16,9 @@ leaves out (it does once a window has reset, until the next response) is missing
 Each window is shown as the share used and the share of the window that has passed,
 coloured by pace exactly as the status line colours it.
 
-The user alternates two accounts (SPEC UI-21): while one account's week is used up, the user works on
-the other until it resets. The 7-day share passed then counts over a shorter span: from when the
-used-up account last reported to the first reset ahead, this account's own or the used-up one's.
-With both accounts signed in at once (SPEC SESSION-17) the rule still holds: while one account's week is
-used up, all new work goes to the other, which must last until the first reset ahead. The status line
-script applies the same rule, so the two keep agreeing.
+Each window's share passed counts over the window's own length, also while another account's week is
+used up (SPEC UI-21, dropped on 2026-10-30). The status line script keeps UI-21's rule until the user
+changes it there too.
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
 the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
@@ -106,58 +103,19 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], now: float) -> dict[str, Any] | None:
-    """The span this account's week must last while another account's week is used up.
-
-    It runs from when a session on the used-up account last reported (`session_at`, latest: the user moved
-    to this one then; the week's start when none did) to the first reset ahead: this account's own, which
-    brings a new week, or the used-up one's, when the user moves back. With several used up, the one that
-    resets first counts. None when no other account is used up, or this account's week has no numbers.
-    """
-    if week is None or week["resets_at"] <= now:
-        return None
-    spent = [
-        (other, record)
-        for other, record in records.items()
-        if other != email
-        and (other_week := record["rate_limits"].get("seven_day")) is not None
-        and float(other_week["used_percentage"]) >= 100
-        and other_week["resets_at"] > now
-    ]
-    if not spent:
-        return None
-    other, record = min(spent, key=lambda pair: pair[1]["rate_limits"]["seven_day"]["resets_at"])
-    other_resets = record["rate_limits"]["seven_day"]["resets_at"]
-    week_start = week["resets_at"] - WINDOWS["seven_day"][2]
-    start = week_start if record["session_at"] is None else max(week_start, record["session_at"])
-    end = min(week["resets_at"], other_resets)
-    if start >= end:
-        return None
-    return {"from": start, "until": end, "account": other, "account_resets_at": other_resets}
-
-
-def _window(key: str, reported: dict[str, Any] | None, now: float, bridge: dict[str, Any] | None) -> dict[str, Any]:
+def _window(key: str, reported: dict[str, Any] | None, now: float) -> dict[str, Any]:
     label, name, length = WINDOWS[key]
-    window: dict[str, Any] = {
-        "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None, "paced": None,
-    }
+    window: dict[str, Any] = {"key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None}
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
-    start, end = (bridge["from"], bridge["until"]) if bridge else (reported["resets_at"] - length, reported["resets_at"])
-    elapsed_share = min(1.0, max(0.0, (now - start) / (end - start)))
+    elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
         "elapsed": round(elapsed_share * 100),
         "pace": pace(used, elapsed_share),
         "resets_at": _iso(reported["resets_at"]),
-        "paced": bridge and {
-            "from": _iso(bridge["from"]),
-            "until": _iso(bridge["until"]),
-            "account": bridge["account"],
-            "account_resets_at": _iso(bridge["account_resets_at"]),
-        },
     }
 
 
@@ -326,14 +284,11 @@ def _folder_fields(email: str, folder: Account | None, now: datetime) -> dict[st
 def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
     """The newest usage of the account signed in with `address`: the status line's record, or Cockpit's own
     reading of the usage endpoint (resets.reading) where that is newer, as it is while no session runs on the
-    account. The endpoint's reading holds only the windows; the record's account and session stay. Either way
-    `session_at` is when a session last reported (the record's `captured_at`), None before any did: the user's
-    move away from a used-up account (_bridge) dates from then, not from Cockpit's last reading."""
+    account. The endpoint's reading holds only the windows; the record's account and session stay."""
     polled = resets.reading(address)
-    session = {"session_at": record["captured_at"] if record is not None else None}
     if polled is None or (record is not None and record["captured_at"] >= polled["captured_at"]):
-        return None if record is None else record | session
-    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled, **session}
+        return record
+    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled}
 
 
 def read(
@@ -366,7 +321,6 @@ def read(
         for email, record in records.items():
             account = record["account"]
             limits = record["rate_limits"]
-            bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
             folder = folders.get(email)
             on_it = running.get(folder.name, 0) if folder else 0
@@ -387,7 +341,7 @@ def read(
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds, bridges[key]) for key in WINDOWS],
+                "windows": [_window(key, limits.get(key), seconds) for key in WINDOWS],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -414,7 +368,7 @@ def read(
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds, None) for key in WINDOWS],
+            "windows": [_window(key, None, seconds) for key in WINDOWS],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

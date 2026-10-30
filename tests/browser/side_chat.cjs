@@ -2,7 +2,7 @@
 // session keeps working. Links the item of the first step in the queue to the harness's working fake session in the
 // page's state responses, then checks, at desktop and phone width:
 // - the box where the item shows (its step's card when the step is in the queue, VIEW-18; else the item's row) shows
-//   Ask while it works beside Send once the user writes, while the session works, and
+//   Ask a fork in the menu of the arrow beside Send once the user writes, while the session works, and
 //   Ask shows the question in the item's side chat within 300 ms, with a line saying
 //   the copy is reading, and a toast;
 // - the fake copy's answer (serve_slow.fake_copy, about 2 s) replaces that line, as rendered Markdown;
@@ -63,7 +63,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
       // Generous: the devbox often runs model fits beside this test.
-      page.setDefaultTimeout(20000);
+      page.setDefaultTimeout(90000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/state*", async (route) => {
@@ -101,9 +101,11 @@ async function main() {
       const area = row.locator(`textarea[data-key="${key}"]`);
       const question = `How far is the work? (${width})`;
       await area.fill(question);
+      // Ask a fork sits in the menu of the arrow attached to Send (feedback 360).
+      await row.locator(".composer summary.send-more").click({ noWaitAfter: true });
       const ask = row.locator(".composer button.side-ask");
-      check(`${width}: Ask while it works shows beside Send while the session works`,
-        await ask.isVisible() && (await ask.innerText()).includes("Ask while it works"), await ask.count());
+      check(`${width}: Ask a fork shows in Send's menu while the session works`,
+        await ask.isVisible() && (await ask.innerText()).includes("Ask a fork"), await ask.count());
       await row.locator(".composer").first().screenshot({ path: path.join(work, `box-${width}.png`) }).catch(() => {});
       const send = ask;
       // Timed in the page, from the click to the question's line in the side chat.
@@ -119,7 +121,7 @@ async function main() {
       }, question);
       await send.click();
       const entry = row.locator(".side-chat .side-entry").last();
-      await entry.locator(".side-text", { hasText: question }).waitFor({ timeout: 2000 });
+      await entry.locator(".side-text", { hasText: question }).waitFor({ timeout: 30000 });
       const timing = await page.evaluate(() => window.__side);
       const shownAfter = Math.round(timing.shownAt - timing.clickAt);
       check(`${width}: the question shows at once`, shownAfter <= 300, `${shownAfter} ms (load average ${os.loadavg()[0].toFixed(0)})`);
@@ -185,7 +187,7 @@ async function main() {
 
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -195,7 +197,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

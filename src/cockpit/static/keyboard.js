@@ -6,16 +6,17 @@
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const modifier = mac ? "⌘" : "Ctrl";
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
+  // Each place with its page's icon, as the rail shows it (sidebar.js PAGE_ICONS).
   const destinations = [
-    ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["sessions", "Sessions", "/classic#sessions", "s", "all work board projects items agents conversations in progress done"],
-    ["messages", "Messages", "/classic#board/messages", "m", "replies delivery"],
-    ["priorities", "Priorities", "/#home/goals", "p", "goals"],
-    ["briefing", "Briefing", "/briefing", "r", "morning team"],
-    ["pages", "Pages", "/pages", "a", "html reports charts plans shared"],
-    ["usage", "Usage", "/usage", "u", "tokens costs limits"],
-    ["spec", "Spec", "/spec", "d", "documentation requirements"],
-    ["skills", "Skills", "/skills", "k", "instructions"],
+    ["home", "Cockpit", "/", "h", "home next up inbox", "step"],
+    ["sessions", "Sessions", "/classic#sessions", "s", "all work board projects items agents conversations in progress done", "terminal"],
+    ["messages", "Messages", "/classic#board/messages", "m", "replies delivery", "mail"],
+    ["priorities", "Priorities", "/#home/goals", "p", "goals", "target"],
+    ["briefing", "Briefing", "/briefing", "r", "morning team", "log"],
+    ["pages", "Pages", "/pages", "a", "html reports charts plans shared", "chart"],
+    ["usage", "Usage", "/usage", "u", "tokens costs limits", "meter"],
+    ["spec", "Spec", "/spec", "d", "documentation requirements", "doc"],
+    ["skills", "Skills", "/skills", "k", "instructions", "bolt"],
   ];
   const SHOW_KEY = "cockpit.showSection";
   // The Cockpit page with the list of items at its left (VIEW-26), and the page from before it that still holds the
@@ -186,21 +187,23 @@
     const openWork = liveItems.filter((item) => item.stage !== "done");
     // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
+    const markOf = bridge.itemMarks?.();
     return [
-      ...destinations.map(([id, title, url, key, words]) => ({
-        id, title, subtitle: "Go to", words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
+      ...destinations.map(([id, title, url, key, words, mark]) => ({
+        id, title, subtitle: "Go to", mark, words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
       })),
-      ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", ...action })),
-      { id: "help", title: "Keyboard shortcuts", subtitle: "Help", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
+      ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", mark: "bolt", ...action })),
+      { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
         id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
+        railMark: markOf?.(item),
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
         },
       })),
       ...(state?.sessions || []).map((session) => ({
-        id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
+        id: `session:${session.session_id}`, title: sessionLabel(session), subtitle: "Session", state: sessionState(session),
         words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
         context: openWork.filter((item) => worksOn(item, session.session_id)).map(itemWords).join(" "),
         items: openWork.filter((item) => worksOn(item, session.session_id)).map((item) => `item:${item.id}`),
@@ -210,6 +213,21 @@
         },
       })),
     ];
+  }
+
+  // A session's name as the rail's session rows show it (app.js sessionLabel): its name, else the repo it runs in.
+  function sessionLabel(session) {
+    if (session.name) return session.name;
+    const repo = (session.cwd || "").replace(/\/\.claude\/worktrees\/.*$/, "").split("/").filter(Boolean).pop();
+    return repo ? `a session in ${repo}` : "a session";
+  }
+
+  // The state its dot shows, as in the rail (app.js sessionState): a working session waiting on a dialog is
+  // "blocked", one whose turn ended "idle"; a session the state lists without one is "idle" while alive.
+  function sessionState(session) {
+    if (!session.state) return session.alive ? "idle" : "stopped";
+    if (session.state !== "working" || session.working_now) return session.state;
+    return session.tempo === "blocked" ? "blocked" : "idle";
   }
 
   // Prefer title matches and word starts, then allow a subsequence for short fuzzy queries. `withContext` also
@@ -267,7 +285,7 @@
     const kind = closed ? "Filter, closed too" : "Filter";
     const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
     return {
-      id: "find", title: "Show matches on the page",
+      id: "find", title: "Show matches on the page", mark: "pick",
       subtitle: counts ? `${kind}: ${many(counts.tasks, "task")}, ${many(counts.sessions, "session")}` : kind,
       run: () => {
         if (bridge.find) bridge.find(text, closed, null);
@@ -323,7 +341,24 @@
       entry.score = best >= 0 ? Math.min(full, best - 0.5) : full;
     }
     const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
-    results = found.slice(0, 60).map((entry) => entry.command);
+    // A session lists right under the found work it is on, the best-ranked one when it is on several, as the rail
+    // lists an item's sessions (feedback 362); the group takes the place of its best-ranked member.
+    const ranked = found.map((entry) => entry.command);
+    const workAt = new Map(ranked.map((command, at) => [command.id, at]).filter(([, at]) => ranked[at].subtitle === "Work"));
+    const parent = new Map();
+    for (const command of ranked) {
+      const ats = (command.items || []).filter((id) => workAt.has(id)).map((id) => workAt.get(id));
+      if (command.subtitle === "Session" && ats.length) parent.set(command, ranked[Math.min(...ats)]);
+    }
+    const grouped = new Set();
+    for (const command of ranked) {
+      const work = parent.get(command) || (command.subtitle === "Work" ? command : null);
+      if (!work) { grouped.add(command); continue; }
+      grouped.add(work);
+      for (const session of ranked) if (parent.get(session) === work) grouped.add(session);
+    }
+    const listed = [...grouped];
+    results = listed.slice(0, 60);
     const term = query.trim().toLowerCase();
     // Showing the matches on the page is there when the words find work or sessions, here or in the page's filter,
     // which counts them. It comes first, after a page or action the words name, or the one task or session they find.
@@ -332,24 +367,43 @@
     if (term && (work || (counts && counts.tasks + counts.sessions > 0))) {
       const top = results[0]?.subtitle;
       const named = ["Go to", "Action"].includes(top) && results[0].title.toLowerCase().startsWith(term);
-      const onlyOne = ["Work", "Session"].includes(top) && results.filter((command) => command.subtitle === top).length === 1;
-      results.splice(named || onlyOne ? 1 : 0, 0, findCommand(query, counts));
+      // Counted before the first 60 are cut, so a task with many sessions does not hide the other tasks found.
+      const onlyOne = ["Work", "Session"].includes(top) && listed.filter((command) => command.subtitle === top).length === 1;
+      // After the one task found, below its sessions, which stay right under it.
+      let at = named || onlyOne ? 1 : 0;
+      while (onlyOne && parent.get(results[at]) === results[0]) at += 1;
+      results.splice(at, 0, findCommand(query, counts));
     }
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
-      const option = el("li", { role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index) });
+      // One line per result (feedback 362): a mark that says what it is, as the rail draws it, then its title.
+      // Work leads with the rail's round mark and a session with its state's dot, indented under the work it is
+      // on. Places and actions lead with their icon and end with their keys; the other kinds end with a short word
+      // only where the mark leaves it open.
+      const kind = command.subtitle === "Work" ? "work" : command.subtitle === "Session" ? "session" : ["Closed", "Done"].includes(command.subtitle) ? "closed" : "other";
+      const under = parent.has(command);
+      const option = el("li", {
+        role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index),
+        class: `command-${kind}${under ? " under" : ""}`, "aria-label": `${command.subtitle}: ${command.title}`,
+      });
       const label = el("span", { class: "command-label" });
-      const subtitle = el("small", {}, command.subtitle);
+      // Pages without the list (Spec, Skills) draw work with a plain grey mark.
+      const mark = kind === "session" ? el("span", { class: `dot ${command.state}` })
+        : kind === "work" && command.railMark ? el("span", { class: `sidebar-mark ${command.railMark}` })
+        : kind === "other" && command.mark ? Icons.icon(command.mark) : el("span", { class: "command-mark" });
+      mark.setAttribute("aria-hidden", "true");
+      label.append(mark, el("span", { class: "command-title" }, command.title));
       // Cockpit's own work carries the Cockpit tag (SPEC UI-43).
       const cockpit = Icons.cockpitTag(command.project);
-      if (cockpit) subtitle.prepend(cockpit);
-      label.append(el("span", {}, command.title), subtitle);
+      if (cockpit) label.append(cockpit);
       option.append(label);
       if (command.keys) {
         const keys = el("span", { class: "command-keys", "aria-hidden": "true" });
         keys.append(...command.keys.map(keycap));
         option.append(keys);
+      } else if (kind === "closed" || kind === "other") {
+        option.append(el("small", { class: "command-kind", "aria-hidden": "true" }, command.subtitle));
       }
       option.addEventListener("mousedown", (event) => event.preventDefault());
       option.addEventListener("click", () => { index = at; choose(); });

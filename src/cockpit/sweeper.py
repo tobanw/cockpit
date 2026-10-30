@@ -26,7 +26,7 @@ tab left open does not count. After SLOW_AFTER_MINUTES away, wake-ups wait
 SLOW_GAP_MINUTES after the last sweep. After PAUSE_AFTER_MINUTES, Cockpit sends
 the sweeper one last check, which puts first in the user's queue a step that will
 still be right when the user comes back, and then sends no wake-ups or checks. The
-page shows a banner with Restart. The user writing on Cockpit (a message, a hand-off,
+page shows a Restart sweeps key. The user writing on Cockpit (a message, a hand-off,
 a to-do, a goal, feedback), Update, Full sweep now and Restart start
 sweeps again; the restart is a change that wakes the sweeper.
 """

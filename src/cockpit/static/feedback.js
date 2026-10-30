@@ -12,7 +12,7 @@
   const TOAST_MS = 7000;
   // What a pick lands on: the nearest of these around the element under the pointer.
   const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, iframe, "
-    + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
+    + "header, nav, main, aside, footer, .banner, .hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
   // The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
   const CONTROLS = "#pick-bar, #pick-box, #feedback-menu";
   const PAGE = location.pathname.replace(/\/+$/, "") || "/";
@@ -430,7 +430,7 @@
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
     const keyboard = event.detail === 0;
-    const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
+    const first = keyboard ? Pick.of(event.target, PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
     if (!first) return;
     event.preventDefault();
     event.stopPropagation();

@@ -1,11 +1,13 @@
-// Send, keep step (CONTROL-22; item 358: "a button thant sends message while keeping the step open and current").
+// Send and keep working on it (CONTROL-22; item 358: "a button thant sends message while keeping the step open and
+// current"), in the menu of the arrow attached to Send (feedback 360).
 // Checks:
-// - a step's reply box shows Send, keep step beside Send once it holds words, and not while it is empty;
-// - pressing it sends the words to the step's session as a message that keeps the step: the step stays Next up
+// - a step's reply box shows the arrow beside Send once it holds words, and not while it is empty; it opens a menu
+//   with Send and keep working on it, which fits on the page;
+// - pressing that sends the words to the step's session as a message that keeps the step: the step stays Next up
 //   with its timer running, nothing moves to You handed these, the box empties, and a toast says so;
 // - Ctrl+Shift+Enter in the box does the same;
 // - Send (Ctrl+Enter) still hands the step off afterwards;
-// - the button fits beside Send at phone width, in both looks.
+// - the arrow and its menu fit at phone width, in both looks.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -61,7 +63,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    for (const step of [...copied.queue, ...copied.ready_next]) await user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" });
 
     const key = `note:send-keep-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Send keep test", priority: "urgent", sessions: [SESSION_B] });
@@ -88,17 +90,36 @@ async function main() {
     const card = page.locator(`#next [data-step="${id}"]`);
     await card.waitFor({ timeout: 90000 });
     const reply = card.locator(`textarea[data-key="msg:step:${id}"]`);
+    const more = card.locator("summary.send-more");
     const keep = card.locator("button.send-keep");
+    const openWays = async () => {
+      if (!(await card.locator("details.send-ways").evaluate((el) => el.open))) await more.click({ noWaitAfter: true });
+      await keep.waitFor({ state: "visible" });
+    };
     const toastText = () => page.locator("#toast").evaluate((el) => el.textContent);
 
-    await reply.click({ noWaitAfter: true });
-    check("an empty reply box shows no Send, keep step", !(await keep.isVisible()) || await keep.isDisabled(), "it shows and is enabled");
+    await reply.focus();
+    check("an empty reply box shows no arrow beside Send", !(await more.isVisible()), "it shows");
     await reply.fill("Start pulling the agreement numbers");
-    await keep.waitFor({ state: "visible" });
-    check("a reply box with words shows Send, keep step", await keep.isEnabled(), "it is disabled");
+    await more.waitFor({ state: "visible" });
+    if (shots) await card.screenshot({ path: path.join(shots, "closed.png") });
+    await openWays();
+    check("the arrow opens Send and keep working on it", await keep.isEnabled() && /Send and keep working on it/.test(await keep.innerText()), await keep.innerText());
     const title = (await keep.getAttribute("data-tip")) || (await keep.getAttribute("title"));
-    check("its hover text says the step stays open", /step stays open/.test(title || ""), title);
-    if (shots) await card.screenshot({ path: path.join(shots, "button.png") });
+    check("its hover text says the step stays open", /step stays\s+open/.test(title || ""), title);
+    // The menu sits on the page, and the shortcut beside Send and keep working on it stays on one line.
+    const fitsPage = () => card.evaluate((el) => {
+      const list = el.querySelector(".send-ways .menu-list").getBoundingClientRect();
+      const when = el.querySelector("button.send-keep .when");
+      const box = when.getBoundingClientRect();
+      const oneLine = box.height < 2 * parseFloat(getComputedStyle(when).fontSize) && box.right <= list.right;
+      return list.left >= 0 && list.right <= window.innerWidth && list.top >= 0 && oneLine;
+    });
+    check("the menu fits on the page, its shortcut on one line inside it", await fitsPage(), "it runs off the page or the shortcut wraps");
+    if (shots) await page.screenshot({ path: path.join(shots, "button.png"), clip: await card.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return { x: box.left, y: Math.max(0, box.bottom - 260), width: box.width, height: Math.min(260, box.bottom) };
+    }) });
 
     await keep.click({ noWaitAfter: true });
     const toasted = await page.waitForFunction(() => /the step stays with you/.test(document.getElementById("toast").textContent))
@@ -117,7 +138,7 @@ async function main() {
     if (shots) await page.screenshot({ path: path.join(shots, "after-keep.png") });
 
     // Ctrl+Shift+Enter does the same.
-    await reply.click({ noWaitAfter: true });
+    await reply.focus();
     await reply.fill("Also check the March labels");
     await page.keyboard.press("Control+Shift+Enter");
     await until(async () => (await keptMessages()).length === 2);
@@ -125,16 +146,17 @@ async function main() {
     check("after Ctrl+Shift+Enter the step is still Next up", await card.count() === 1, "the card left");
     check("after Ctrl+Shift+Enter the timer still runs", await running(), "the timer stopped");
 
-    // Phone width, both looks: the button sits beside Send inside the card.
+    // Phone width, both looks: the arrow sits beside Send inside the card, and its menu on the page.
     for (const scheme of ["light", "dark"]) {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.emulateMedia({ colorScheme: scheme });
-      await reply.click({ noWaitAfter: true });
+      await reply.focus();
       await reply.fill("x");
-      await keep.waitFor({ state: "visible" });
+      await openWays();
+      check(`at 390 px in ${scheme} the menu fits on the page, its shortcut on one line inside it`, await fitsPage(), "it runs off the page or the shortcut wraps");
       const fits = await card.evaluate((el) => {
         const box = el.getBoundingClientRect();
-        const key = el.querySelector("button.send-keep").getBoundingClientRect();
+        const key = el.querySelector("summary.send-more").getBoundingClientRect();
         const send = el.querySelector(".composer-foot .send").getBoundingClientRect();
         const overlap = !(key.right <= send.left || send.right <= key.left || key.bottom <= send.top || send.bottom <= key.top);
         const inside = key.left >= box.left && key.right <= box.right;
@@ -143,8 +165,9 @@ async function main() {
           .slice(0, 5).map((each) => `${each.tagName}.${each.className}`);
         return { ok: inside && !overlap && wide <= 0, inside, overlap, wide, over };
       });
-      check(`at 390 px in ${scheme} the button fits beside Send`, fits.ok, JSON.stringify(fits));
-      if (shots) await card.screenshot({ path: path.join(shots, `phone-${scheme}.png`) });
+      check(`at 390 px in ${scheme} the arrow fits beside Send`, fits.ok, JSON.stringify(fits));
+      if (shots) await page.screenshot({ path: path.join(shots, `phone-${scheme}.png`) });
+      await page.keyboard.press("Escape");
       await reply.fill("");
     }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -152,10 +175,11 @@ async function main() {
 
     // Send still hands it off, also right after a Send, keep step that is slow to arrive: the hand-off waits for it.
     await page.route("**/send-keep", async (route) => { await sleep(2000); await route.continue(); });
-    await reply.click({ noWaitAfter: true });
+    await reply.focus();
     await reply.fill("Prepare the holdout");
+    await openWays();
     await keep.click({ noWaitAfter: true });
-    await reply.click({ noWaitAfter: true });
+    await reply.focus();
     await reply.fill("Go with clear agreement only");
     await page.keyboard.press("Control+Enter");
     await until(async () => (await state()).with_agents.some((step) => step.id === id));
@@ -188,7 +212,7 @@ async function call(origin, headers, method, url, body) {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -198,7 +222,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

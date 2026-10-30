@@ -839,6 +839,9 @@ summary.button { list-style: none; }
 summary.button::-webkit-details-marker { display: none; }
 .button:disabled { opacity: .45; cursor: default; }
 .button[hidden] { display: none; }
+/* Restart sweeps (SWEEP-11) shows its words in the rail's foot; the top bar of /classic has room for its icon only. */
+.top-right > #resume-sweeps { width: 30px; padding: 0; }
+.top-right > #resume-sweeps > .label { display: none; }
 /* The main key: amber with white words. */
 .button.primary {
   background: var(--key-accent);
@@ -1121,14 +1124,14 @@ summary.button::-webkit-details-marker { display: none; }
   letter-spacing: 1px;
   text-transform: uppercase;
 }
-/* A banner with a button (sweeps stopped while the user was away; gcloud signed out): the words, then
+/* A banner with a button (gcloud signed out): the words, then
    the button at the right end; on a phone the button goes below the words, still on the right. */
-.banner.paused, .banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.banner.paused > .icon, .banner.action > .icon { flex-shrink: 0; }
-.banner.paused .banner-text, .banner.action .banner-text { flex: 1 1 16rem; min-width: 0; }
-.banner.paused .banner-more, .banner.action .banner-more { color: var(--text-2); }
-.banner.paused .button, .banner.action .button { flex-shrink: 0; }
-.banner.paused .button, .banner.action .banner-text + .button { margin-left: auto; }
+.banner.action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.banner.action > .icon { flex-shrink: 0; }
+.banner.action .banner-text { flex: 1 1 16rem; min-width: 0; }
+.banner.action .banner-more { color: var(--text-2); }
+.banner.action .button { flex-shrink: 0; }
+.banner.action .banner-text + .button { margin-left: auto; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
 /* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }
@@ -1594,6 +1597,12 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
 /* Good writing and Hard to understand (FEEDBACK-8) are a second toolbar of two keys at the row's end. */
 .step-keys.writing-keys { margin-right: 0; }
+/* The verdict a step's text holds shows pressed in its colour: faintly while Cockpit has not yet kept the press, with
+   its colour's ring once it has (FEEDBACK-8, feedback 358). */
+.writing-keys > .writing-good { --verdict: var(--ok); }
+.writing-keys > .writing-bad { --verdict: var(--fail); }
+.writing-keys > .button.on, .writing-keys > .button.on:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 16%, transparent); box-shadow: inset 0 0 0 1px var(--verdict); }
+.writing-keys > .button.on.writing-pending, .writing-keys > .button.on.writing-pending:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 8%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .answers .button { min-width: 0; max-width: 100%; height: auto; min-height: var(--bar-key); padding: 8px 12px; white-space: normal; text-align: left; line-height: 20px; border-radius: var(--radius-sm); }
 .answer-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
@@ -3253,12 +3262,28 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .side-a.failed { font-size: var(--fs-meta); }
 .side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
 .side-chat + .composer { margin-top: 8px; }
-/* Ask while it works, left of Send in an item's box while its session works. */
-.side-ask { display: inline-flex; align-items: center; gap: 4px; }
-.side-ask svg { width: 14px; height: 14px; }
-/* Send, keep step (CONTROL-22), left of Send in a step's reply box. */
-.send-keep { display: inline-flex; align-items: center; gap: 4px; }
-.send-keep svg { width: 14px; height: 14px; }
+/* Send with its arrow attached (feedback 360): the arrow opens Send and keep working on it (CONTROL-22) and Ask a
+   fork. The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+.send-split { display: inline-flex; align-items: stretch; }
+.send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.send-split > .send-ways > summary.send-more {
+  height: 100%; width: 22px; padding: 0; justify-content: center; border-top-left-radius: 0; border-bottom-left-radius: 0;
+}
+.send-split > .send-ways > summary.send-more .icon { width: 12px; height: 12px; }
+.send-split > .send-ways[open] > summary.send-more .icon { rotate: 180deg; }
+.send-split .menu-list {
+  top: auto; bottom: calc(100% + 6px); left: auto; right: 0; width: max-content; min-width: 260px; max-width: calc(100vw - 32px);
+}
+.send-split .menu-list button[hidden], .send-split > .send-ways[hidden] { display: none; }
+.send-split > .button.send:has(+ .send-ways[hidden]) { border-radius: var(--radius-sm); }
+/* The action stays on one line; the hint beside it moves under it when the two do not fit, and a long session
+   name in it wraps, so the menu fits a phone. */
+.send-split .menu-list button { white-space: normal; flex-wrap: wrap; row-gap: 2px; }
+.send-split .menu-label { white-space: nowrap; flex: none; }
+.send-split .menu-label .icon { width: 14px; height: 14px; }
+.send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
+/* A finger-sized arrow on a phone. */
+@media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
 @media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
