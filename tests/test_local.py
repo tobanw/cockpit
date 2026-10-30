@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import plistlib
 import subprocess
 from pathlib import Path
@@ -113,6 +114,7 @@ def deploy_world(tmp_path, monkeypatch, *, imports=True):
     (repo / "app.txt").write_text("not committed\n")
     monkeypatch.setattr(config, "SETUP_PATH", write_setup(tmp_path, {"spec_repo": str(repo), "deploy_branch": "me-main"}))
     config.setup.cache_clear()
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(local.sys, "platform", "darwin")
     plist = tmp_path / "agent.plist"
     plist.write_bytes(local.launch_agent(Path("/service/venv/bin/python"), tmp_path, "/usr/bin:/bin"))
@@ -133,7 +135,7 @@ def deploy_world(tmp_path, monkeypatch, *, imports=True):
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(local.subprocess, "run", run)
-    monkeypatch.setattr(local, "_detach", lambda args: calls.append(("restart", args)))
+    monkeypatch.setattr(local, "_detach", lambda args, lock: calls.append(("restart", args)))
     return calls
 
 
@@ -252,6 +254,44 @@ def test_deploy_refuses_uncommitted_changes_in_the_deploy_checkout(tmp_path, mon
     finally:
         config.setup.cache_clear()
     assert calls == []
+
+
+def test_deploy_refuses_uncommitted_changes_when_origin_lacks_the_branch(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path, merged=False, pushed=False)
+    (tmp_path / "cockpit" / "docs" / "SPEC.md").write_text("half done\n")
+    try:
+        with pytest.raises(ValueError, match=r"uncommitted changes \(docs/SPEC.md\)"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert calls == []
+
+
+def test_deploy_refuses_an_off_branch_checkout_behind_origin(tmp_path, monkeypatch):
+    """Off its branch the checkout is not caught up, so a branch behind origin's would install old code."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path)
+    git_in(tmp_path / "cockpit", "checkout", "-q", "-b", "elsewhere")
+    try:
+        with pytest.raises(ValueError, match=r"pushing me-main at \w+ to origin \(nothing was deployed\) failed"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert [call[0] for call in calls] == ["venv", "install", "import"]
+
+
+def test_the_restart_holds_the_deploy_lock_until_it_ends(tmp_path, monkeypatch):
+    """A second deploy waits for the first one's restart, which runs after the first deploy returns."""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    tmp_path.joinpath("deploy.lock").touch()
+    with open(tmp_path / "deploy.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        local._detach(["/bin/sh", "-c", "sleep 1"], lock)
+    with open(tmp_path / "deploy.lock", "a") as other:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(other, fcntl.LOCK_EX)
 
 
 def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):

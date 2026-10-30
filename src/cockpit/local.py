@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import webbrowser
 from pathlib import Path
+from typing import IO
 
 from cockpit import auth, config
 
@@ -138,9 +139,10 @@ def _run(args: list[str], what: str) -> bytes:
     return result.stdout
 
 
-def _detach(args: list[str]) -> None:
-    """Start `args` in a new session, so it outlives this command and the server whose children may have run it."""
-    subprocess.Popen(args, start_new_session=True,
+def _detach(args: list[str], lock: IO) -> None:
+    """Start `args` in a new session, so it outlives this command and the server whose children may have run it.
+    It holds the deploy lock until it ends, so the next deploy waits for this restart."""
+    subprocess.Popen(args, start_new_session=True, pass_fds=(lock.fileno(),),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -160,7 +162,8 @@ def deploy() -> str:
     The fast-forward lets a session in a worktree of its own deploy what it merged on origin: Claude Code refuses
     such a session any git command in the deploy checkout (CODE-10). It runs only while the checkout is on the
     deploy branch with no uncommitted changes to tracked files (CODE-8). A branch that split from origin's is
-    refused, and so is a push origin rejects, both before the service's venv changes.
+    refused, and so is a push origin rejects (the branch is behind or split from origin's), both before the service's
+    venv changes.
     Only committed code is installed (git archive), so a checkout mid-edit never reaches the page. The commit is
     installed into a scratch venv and imported there first; if that fails the running Cockpit is left alone.
     The restart changes the page's build version, so open pages offer Reload (SPEC UI-13).
@@ -168,29 +171,29 @@ def deploy() -> str:
     config.DATA_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(config.DATA_DIR / "deploy.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _deploy()
+        return _deploy(lock)
 
 
 def _catch_up(git: list[str], repo: Path, branch: str) -> None:
     """Fast-forward the checked-out deploy branch to origin's; a branch origin lacks is left for the push to add."""
     refused = f"bringing {branch} up to origin/{branch} (nothing was deployed)"
+    dirty = _run([*git, "status", "--porcelain", "--untracked-files=no"], "reading the checkout's state").decode()
+    if dirty.strip():
+        files = ", ".join(line[3:] for line in dirty.splitlines())
+        raise ValueError(f"{refused} failed: {repo} has uncommitted changes ({files}). That checkout holds only {branch}:"
+                         f" move the work into a worktree of its own, commit it and merge it to {branch}")
     listed = subprocess.run([*git, "ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
                             capture_output=True, check=False)
     if listed.returncode == 2:
         return
     if listed.returncode:
         raise ValueError(f"{refused} failed: {(listed.stderr or listed.stdout).decode(errors='replace').strip()[-500:]}")
-    dirty = _run([*git, "status", "--porcelain", "--untracked-files=no"], "reading the checkout's state").decode()
-    if dirty.strip():
-        files = ", ".join(line[3:] for line in dirty.splitlines())
-        raise ValueError(f"{refused} failed: {repo} has uncommitted changes ({files}). That checkout holds only {branch}:"
-                         f" move the work into a worktree of its own, commit it and merge it to {branch}")
     _run([*git, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], refused)
     _run([*git, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", f"refs/remotes/origin/{branch}"],
          refused)
 
 
-def _deploy() -> str:
+def _deploy(lock: IO) -> str:
     setup = config.setup()
     branch, repo = setup.deploy_branch, setup.spec_repo
     if not branch:
@@ -228,10 +231,10 @@ def _deploy() -> str:
     if sys.platform == "darwin" and _plist().is_file():
         target = f"gui/{os.getuid()}"
         _detach(["/bin/sh", "-c", RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS), f"{target}/{LABEL}", target,
-                 str(_plist())])
+                 str(_plist())], lock)
         restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
     elif sys.platform.startswith("linux") and _systemd_unit().is_file():
-        _detach(["/bin/sh", "-c", SYSTEMD_RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS)])
+        _detach(["/bin/sh", "-c", SYSTEMD_RESTART_SCRIPT, "sh", str(RESTART_DELAY_SECONDS)], lock)
         restart = f"Cockpit restarts in {RESTART_DELAY_SECONDS} s; open pages then offer Reload."
     else:
         restart = "Restart cockpit-server (systemctl --user restart cockpit on Linux) to run it."
