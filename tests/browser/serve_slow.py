@@ -191,6 +191,7 @@ def serve(work: Path) -> None:
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},
+        secrets_dir=work / "secrets",
         providers=providers,
     )
     working = replace(make_session(SESSION_B, pid=102, state="working", cwd=str(work)), name="instant test, working")

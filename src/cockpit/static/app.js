@@ -1261,6 +1261,98 @@ function closeBox(step) {
       closeKey));
 }
 
+// A secret for the step's session (MSG-15), such as an API key: More → Give a secret… opens this box above the
+// reply box. Its name and value live in this page's memory only (`secretFields`), never in the drafts' storage, and
+// go once, like a sign-in code (`apiCredential`). Cockpit writes the value to a file only this user may read and
+// hands the step to its session with the file's path and the words in the reply box.
+const secretFields = new Map();
+
+function secretBox(step, replyKey) {
+  const key = `secret:${step.id}`;
+  const target = step.target ? sessionLabel(sessionMap(ui.state).get(step.target.session_id) || step.target, "") : "";
+  const field = (part, attributes) => {
+    const el = h("input", { ...attributes, "data-key": `${key}:${part}`, autocomplete: "off", spellcheck: "false" });
+    el.value = (secretFields.get(key) || {})[part] || "";
+    el.addEventListener("input", () => { secretFields.set(key, { ...secretFields.get(key), [part]: el.value }); });
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); send(); }
+      else if (event.key === "Escape") { event.preventDefault(); close(); }
+    });
+    return el;
+  };
+  const name = field("name", { type: "text", class: "field secret-name", placeholder: "openrouter-api-key", "aria-label": "Name",
+    pattern: "[A-Za-z0-9_\\-]{1,64}", maxlength: 64 });
+  const value = field("value", { type: "password", class: "field secret-value", placeholder: "Value", "aria-label": "Value" });
+  const close = () => { secretFields.delete(key); toggle(key); };
+  const send = () => {
+    const picked = secretFields.get(key) || {};
+    if (!step.target || ui.busy.has(key)) return;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(picked.name || "")) { name.focus(); toast("Name: letters, digits, - and _ only", true); return; }
+    if (!(picked.value || "").trim()) { value.focus(); toast("Paste the value first", true); return; }
+    sendSecret(step, replyKey, key, picked.name, picked.value, target);
+  };
+  return h("div", { class: "secret-box composer filled", role: "group", "aria-label": "Give a secret" },
+    h("p", { class: "close-words" },
+      h("span", { text: "Give " }), h("b", { text: target || "the session" }),
+      h("span", { text: " a secret. It goes to a file only you can read; the session gets its path." })),
+    h("div", { class: "secret-fields" }, name, value),
+    h("div", { class: "composer-foot" },
+      h("button", { class: "button ghost", type: "button", onclick: close }, h("span", { class: "label", text: "Cancel" })),
+      h("button", { class: "button primary", type: "button", disabled: !step.target, title: step.target ? null : "No session to give it to", onclick: send },
+        icon("key"), h("span", { class: "label", text: "Give secret" }))));
+}
+
+// Opening the box puts the cursor in its name; closing forgets what it held.
+function openSecret(key) {
+  const opening = !ui.expanded.has(key);
+  if (!opening) secretFields.delete(key);
+  toggle(key);
+  if (opening) document.querySelector(`[data-key="${CSS.escape(`${key}:name`)}"]`)?.focus();
+}
+
+// The step goes to its session at once, with no Take back: the file is written. The words in the reply box go with
+// it: they leave the box at once and come back if the server refuses, as a hand-off's do (`handOffDraft`).
+function sendSecret(step, replyKey, key, name, value, target) {
+  const sent = ui.drafts.get(replyKey) || "";
+  const choice = ui.choices.get(replyKey) || null;
+  const picks = ui.starts.get(replyKey) || null;
+  takeDraft(replyKey);
+  // The box closes and forgets its fields at once; a refusal opens it again with them, unless it holds newer ones.
+  secretFields.delete(key);
+  ui.expanded.delete(key);
+  const handoff = {
+    session_id: step.target.session_id, new_cwd: null, text: `Stored secret ${name}`, author: "user",
+    state: "queued", detail: "", created_at: new Date().toISOString(),
+  };
+  followQueue(step);
+  ui.removedByUser.set(step.id, Date.now());
+  // Settles with whether Cockpit took the secret: a Take back or other press on the step waits for it (`track`).
+  let answered;
+  const taken = new Promise((resolve) => { answered = resolve; });
+  const keeping = ui.keeping.get(step.id);
+  if (keeping) holdLeave(keeping);
+  let back = true;
+  const giving = run(key, async () => {
+    try {
+      await optimistic((state) => handedOff(state, step, handoff),
+        async () => (await keeping, apiCredential(`/api/steps/${step.id}/secret`,
+          { name, value, text: sent.trim(), session_id: step.target.session_id })),
+        () => {
+          back = putBack(replyKey, sent, choice, picks) !== false;
+          if (!secretFields.has(key)) secretFields.set(key, { name, value });
+          ui.expanded.add(key);
+        });
+      answered(true);
+    } catch (error) {
+      answered(false);
+      throw keptInNotice(refused("Secret not given", error), back, sent.trim());
+    }
+    toast(`Gave ${target} the secret ${name}`);
+  }, null);
+  track(step.id, taken, false);
+  return giving;
+}
+
 // On an item's last open step, the chevron beside Task done opens this panel under the step's keys with the
 // other endings, and nothing happens until the user picks one of them; each says where the task goes and how
 // to get it back (CONTROL-15: "will I never see the task again?"). Its key is per step, like the close box's.
@@ -3592,11 +3684,14 @@ function stepBody(step, state, group) {
   const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
+  const secretKey = `secret:${step.id}`;
+  const secretOpen = ui.expanded.has(secretKey);
   // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
   const more = menu(`menu:more:${step.id}`, icon("more"), [
     [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
     [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
     [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
+    [[icon("key"), secretOpen ? "Cancel the secret" : "Give a secret…"], null, () => openSecret(secretKey)],
   ], "more");
   // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
   // own after the step's keys, which wraps to the next row where the two do not fit beside them.
@@ -3715,6 +3810,7 @@ function stepBody(step, state, group) {
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     !step.left && full && taskFold(full, step, state),
     sideChatBlock(item, state),
+    !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
       session: step.target,
       context: { item_id: item.id, step_id: step.id },

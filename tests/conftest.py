@@ -237,6 +237,7 @@ def world(tmp_path: Path) -> World:
         claude=[sys.executable, str(FAKE_CLAUDE), str(tmp_path / "accounts" / "claude")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
+        secrets_dir=tmp_path / "secrets",
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
     runner = FakeRunner()

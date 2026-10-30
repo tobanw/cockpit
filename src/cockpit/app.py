@@ -46,6 +46,7 @@ from cockpit import (
     permissions,
     rank,
     render,
+    secret_files,
     sidechat,
     spec,
     spend,
@@ -163,6 +164,8 @@ class Settings:
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
     attach: str
     exchange: Exchange
+    # Where the secrets the user hands sessions go, a file each (secret_files.py, SPEC MSG-15).
+    secrets_dir: Path
     auth_mode: str = "google"
     local_login_token: str = ""
     providers: tuple[str, ...] = ("claude",)
@@ -369,6 +372,12 @@ class HandOff(Body):
     model: OptionName | None = None
     effort: OptionName | None = None
     account: OptionName | None = None
+
+
+class SecretIn(HandOff):
+    # The secret's file name and its value (SPEC MSG-15); `text` is what the user wrote with it, maybe nothing.
+    name: Annotated[str, StringConstraints(pattern=secret_files.NAME_PATTERN)]
+    value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=secret_files.VALUE_LIMIT)]
 
 
 class FollowUp(Body):
@@ -1420,6 +1429,23 @@ def create_app(
         # Delivered at once, as Send now: a busy session stops its turn to start on it (SPEC CONTROL-22).
         background.add_task(deliverer.restart, message["id"])
         return message
+
+    # A secret for the step's session (SPEC MSG-15): its value goes to a file of its own, and the step goes to the
+    # session with a message that says only where the file is. It goes at once: Take back could not unwrite the file.
+    @app.post("/api/steps/{step_id}/secret", dependencies=[Depends(user_only)])
+    def hand_secret(step_id: int, body: SecretIn, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "handed off a step")
+        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
+                  "model": body.model, "effort": body.effort, "account": body.account}
+        # The value is written before the hand-off and takes the secret's name inside its transaction: a write that
+        # fails leaves no message, and a hand-off or commit that fails leaves the secret of that name as it was.
+        with secret_files.staged(settings.secrets_dir, body.name, body.value) as secret, db.transaction(conn):
+            message = store.hand_off(conn, step_id, "user", secret_files.message(body.name, secret.path, body.text),
+                                     target, settings.checkouts_dir, "hand_off")
+            secret.publish()
+        store.release_held(conn)
+        background.add_task(deliverer.send, message["id"])
+        return store.get_message(conn, message["id"])
 
     @app.post("/api/steps/{step_id}/run", dependencies=[Depends(user_only)])
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:

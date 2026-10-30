@@ -1973,6 +1973,12 @@ details.menu:not([open]) > .menu-list { display: none; }
 .quick-box .button.send .icon { color: var(--accent-text); }
 
 .feedback-box { margin-top: 12px; }
+/* A secret for the step's session (MSG-15): its name and its masked value side by side, stacked on a phone. */
+.secret-box { margin-top: 12px; }
+.secret-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.secret-fields .field { height: 32px; background: var(--bg); }
+.secret-name { flex: 1 1 12em; font-family: var(--mono); }
+.secret-value { flex: 2 1 16em; }
 
 /* Fields */
 
