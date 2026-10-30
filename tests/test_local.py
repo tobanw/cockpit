@@ -179,47 +179,102 @@ def test_deploy_leaves_the_service_alone_when_the_commit_does_not_import(tmp_pat
     assert [call[0] for call in calls] == ["venv", "install", "import"]
 
 
-def with_origin(tmp_path, *, split):
-    """Give deploy_world's checkout an origin that is one commit ahead; with `split`, the checkout has one of its own."""
+COMMIT = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m"]
+
+
+def git_in(folder, *args):
+    return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def with_origin(tmp_path, *, merged=True, own=False, pushed=True):
+    """Give deploy_world's checkout, made clean, an origin. `merged`: origin has a commit from another worktree that
+    changes app.txt. `own`: the checkout has a commit of its own. `pushed`: origin has the branch at all.
+    Returns origin's folder."""
     repo, origin, other = tmp_path / "cockpit", tmp_path / "origin.git", tmp_path / "other"
-    commit = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m"]
-    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(origin)], check=True, capture_output=True)
-    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(origin)], check=True, capture_output=True)
-    subprocess.run(["git", "clone", "-q", "-b", "me-main", str(origin), str(other)], check=True, capture_output=True)
-    (other / "new.txt").write_text("merged from a worktree\n")
-    for args in (["add", "."], [*commit, "merged"], ["push", "-q", "origin", "me-main"]):
-        subprocess.run(["git", "-C", str(other), *args], check=True, capture_output=True)
-    if split:
+    git_in(repo, "checkout", "--", "app.txt")
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True, capture_output=True)
+    git_in(repo, "remote", "add", "origin", str(origin))
+    if pushed:
+        git_in(repo, "push", "-q", "origin", "me-main")
+    if merged:
+        subprocess.run(["git", "clone", "-q", "-b", "me-main", str(origin), str(other)], check=True, capture_output=True)
+        (other / "app.txt").write_text("merged from a worktree\n")
+        git_in(other, *COMMIT, "merged", "-a")
+        git_in(other, "push", "-q", "origin", "me-main")
+    if own:
         (repo / "own.txt").write_text("only here\n")
-        for args in (["add", "own.txt"], [*commit, "own"]):
-            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-    return subprocess.run(["git", "-C", str(other), "rev-parse", "HEAD"], check=True, capture_output=True,
-                          text=True).stdout.strip()
+        git_in(repo, "add", "own.txt")
+        git_in(repo, *COMMIT, "own")
+    (repo / "tmp").mkdir()
+    (repo / "tmp" / "old-worktree.txt").write_text("untracked\n")  # untracked files block nothing (CODE-8)
+    return origin
+
+
+def deployed(calls):
+    """The app.txt installed into the scratch venv and into the service's venv."""
+    return [call[2] for call in calls if call[0] == "install"]
 
 
 def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
     """CODE-10: a session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
     calls = deploy_world(tmp_path, monkeypatch)
-    merged = with_origin(tmp_path, split=False)
+    origin = with_origin(tmp_path)
     try:
         said = local.deploy()
     finally:
         config.setup.cache_clear()
+    merged = git_in(origin, "rev-parse", "me-main")
     assert said.startswith(f"Deployed me-main at {merged[:12]}.")
-    assert (tmp_path / "cockpit" / "new.txt").read_text() == "merged from a worktree\n"
-    assert (tmp_path / "cockpit" / "app.txt").read_text() == "not committed\n"
+    assert deployed(calls) == ["merged from a worktree\n"] * 2
+    assert git_in(tmp_path / "cockpit", "rev-parse", "HEAD") == merged
     assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
 
 
 def test_deploy_refuses_a_branch_that_split_from_origin(tmp_path, monkeypatch):
     calls = deploy_world(tmp_path, monkeypatch)
-    with_origin(tmp_path, split=True)
+    with_origin(tmp_path, own=True)
     try:
-        with pytest.raises(ValueError, match="bringing me-main up to origin/me-main .nothing was deployed"):
+        with pytest.raises(ValueError, match=r"bringing me-main up to origin/me-main \(nothing was deployed\) failed"):
             local.deploy()
     finally:
         config.setup.cache_clear()
     assert calls == []
+
+
+def test_deploy_refuses_uncommitted_changes_in_the_deploy_checkout(tmp_path, monkeypatch):
+    """CODE-8: the deploy checkout holds only its branch; a pull there would carry half-done work along."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    with_origin(tmp_path)
+    (tmp_path / "cockpit" / "docs" / "SPEC.md").write_text("half done\n")
+    try:
+        with pytest.raises(ValueError, match=r"uncommitted changes \(docs/SPEC.md\)"):
+            local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert calls == []
+
+
+def test_deploy_pushes_local_commits_origin_lacks(tmp_path, monkeypatch):
+    """A commit only in the checkout (a spec edit whose push failed) still deploys, and reaches origin first."""
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False, own=True)
+    try:
+        local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert [call[0] for call in calls] == ["venv", "install", "import", "install", "restart"]
+
+
+def test_deploy_publishes_a_branch_origin_does_not_have(tmp_path, monkeypatch):
+    calls = deploy_world(tmp_path, monkeypatch)
+    origin = with_origin(tmp_path, merged=False, pushed=False)
+    try:
+        local.deploy()
+    finally:
+        config.setup.cache_clear()
+    assert git_in(origin, "rev-parse", "me-main") == git_in(tmp_path / "cockpit", "rev-parse", "HEAD")
+    assert deployed(calls) == ["committed\n"] * 2
 
 
 def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
