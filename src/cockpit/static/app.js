@@ -3120,7 +3120,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   }, icon("send"), "Send, keep step");
   const askButton = side && h("button", {
     class: "button small side-ask", type: "button", disabled: !area.value.trim(),
-    title: `Ask while it works: a read-only copy of ${side.name} answers here, above this box, in under a minute. ${side.name} keeps working and does not see your question.\nSend reaches ${side.name} itself after its current turn.`,
+    title: `A copy of ${side.name} answers above this box; ${side.name} keeps working.`,
     onclick: () => askSideChat(key, context.item_id, side.id, `while ${side.name} works`),
   }, icon("chat"), "Ask while it works");
   area.addEventListener("input", () => {
