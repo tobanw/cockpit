@@ -4195,20 +4195,28 @@ function tickTimers() {
 // The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
 // clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
 // step while one waits. While the question about time counted after the user left waits unanswered, the chip
-// lights amber and its caution mark asks it again (TRACK-4).
+// lights amber and its caution mark asks it again (TRACK-4). With the sidebar, the chip sits above the card and shows
+// only while the card shows another step (sidebar.js placeTimer): it names the timed item, which opens it, and a
+// paused step shows nothing, as its own card plays (UI-50).
 function renderTimer(state) {
   askAway(state);
   const hold = ui.feedbackHold;
+  const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
+    title: `Open ${title}`, onclick: () => selectItem(itemId) });
   if (hold && (hold.stepId !== null || !state.timer)) {
     document.body.classList.remove("timing");
-    fill("timer", h("span", { class: "timer-chip held", title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
+    const held = hold.stepId !== null ? [...state.queue, ...state.ready_next].find((step) => step.id === hold.stepId) : null;
+    const heldItem = held && stepItem(held, state);
+    fill("timer", h("span", { class: "timer-chip held", "data-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
       icon("feedback"),
+      heldItem && named(heldItem.id, heldItem.title),
       hold.stepId !== null && iconButton("play", "Resume step",
         { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
     return;
   }
   const timer = state.timer;
   document.body.classList.toggle("timing", Boolean(timer));
+  if (!timer && SIDEBAR) { fill("timer"); return; }
   if (!timer) {
     const paused = pausedStep(state);
     const item = paused && stepItem(paused, state);
@@ -4220,12 +4228,13 @@ function renderTimer(state) {
     return;
   }
   const waiting = Boolean(timer.away_since) && !timeDialog().open;
-  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`,
+  fill("timer", h("span", { class: `timer-chip${waiting ? " away" : ""}`, "data-step": timer.step_id,
     title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
     waiting && h("button", {
       class: "timer-edit", type: "button", onclick: () => openAway(timer), "aria-label": "Time counted while away",
       title: "Review time counted while away",
     }, icon("alert")),
+    named(timer.item_id, timer.item_title),
     addedBadge(timer.item_id),
     iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
@@ -7565,7 +7574,7 @@ function closeAddBox() {
   ui.addTo = null;
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) document.getElementById("add").focus();
+  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box

@@ -20,8 +20,9 @@ const sidebar = { restored: false };
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
 // 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand
 // menu and the pages as icons, Search, Priorities, Pinned, the list of items, and a foot with both accounts' use,
-// the timer, the light, Feedback and Add. The parts move here whole, so every script that fills or reads them by
-// id keeps working; keyboard.js has put Search into the top bar before this runs.
+// gcloud, the light, Feedback and the sweep. Add and a new session are the two keys beside Next up, and the timer
+// sits above the card (UI-50). The parts move here whole, so every script that fills or reads them by id keeps
+// working; keyboard.js has put Search into the top bar before this runs.
 const PAGE_ICONS = { "/": "step", "/classic#sessions": "terminal", "/briefing": "log", "/pages": "chart", "/usage": "meter", "/spec": "doc", "/skills": "bolt" };
 function buildRail() {
   const byId = (id) => document.getElementById(id);
@@ -46,14 +47,25 @@ function buildRail() {
     div("rail-top", document.querySelector(".brand-menu"), tabs),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
-    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), byId("timer"), ...[...keys.children].filter((el) => el.id !== "live"))));
+    div("rail-foot", byId("usage"), div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => el.id !== "live" && el.id !== "add"))));
   document.querySelector("main.layout").prepend(rail);
-  const add = byId("add");
-  add.setAttribute("aria-label", "Add");
-  add.title = "Add to your work";
+  byId("next").before(byId("timer"));
+  // The header's Add stays hidden in the header: Next up's + opens the same box.
+  byId("add").hidden = true;
   byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
+
+// The timer above the card shows only while the card shows another step than the one it times; the timed step's own
+// card has its clock and Pause (feedback on item 369, 30 Oct: "the timing doesn't need to be here can be in the main
+// content only").
+function placeTimer() {
+  const timer = document.getElementById("timer");
+  const step = timer.firstElementChild?.dataset.step;
+  const onCard = !sessionView.id && Boolean(step && document.querySelector(`#next .next-card[data-step="${CSS.escape(step)}"]`));
+  timer.hidden = !step || onCard;
+}
+if (document.body.dataset.layout === "sidebar") document.addEventListener("cockpit:redraw", placeTimer);
 
 // The item the user picked in the sidebar, kept for this tab across a reload; null shows the first step in the queue.
 function selectedItem() {
@@ -249,10 +261,15 @@ function renderSidebar(state) {
     h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
       onclick: () => selectItem(null) },
     icon("arrow"), h("span", { text: "Next up" })),
+    // Add makes a tracked item; the chat starts a session with no item (feedback on item 369, 30 Oct: "no reason
+    // to have two different plusses ... next to + there can be a chat icon").
+    h("button", { class: "button small ghost icon-only sidebar-add", type: "button", "aria-label": "Add to your work",
+      title: "Add to your work: a tracked item a session starts on", "aria-keyshortcuts": "C",
+      onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus")),
     h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": String(starting),
       "aria-label": starting ? "Close the new session's message box" : "Start a new session",
-      title: starting ? "Close the new session's message box" : "New session",
-      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "plus")));
+      title: starting ? "Close the new session's message box" : "New session, not tracked as an item",
+      onclick: () => (starting ? toggle("msg:new-session") : startKeyboardSession()) }, icon(starting ? "x" : "chat")));
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
