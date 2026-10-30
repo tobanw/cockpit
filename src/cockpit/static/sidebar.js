@@ -52,6 +52,8 @@ function buildRail() {
         div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
+  // Warnings head the card's column, so the rail keeps the top of the page.
+  document.querySelector(".layout > .primary").prepend(byId("banner"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.
   byId("add").hidden = true;
   // Feedback leaves the foot for the list's head, beside Add, so the foot is one line (feedback 365); renderSidebar
@@ -191,7 +193,7 @@ function itemCard(item, state, handed) {
       class: "button close-item", type: "button",
       onclick: (event) => closeItemRow(item, event.currentTarget),
     }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-    sideChatBlock(item, state),
+    askBlock(item.id, null, state),
     composer(`msg:item:${item.id}`, {
       session: primary ? {
         session_id: primary[0],
@@ -672,11 +674,15 @@ function drawSessionLog(first) {
     }
     flush();
   }
-  for (const chat of chats) {
+  // A quick question with Ask (MSG-11) shows here until its question and answer reach the session, whose own log
+  // then holds them.
+  for (const chat of chats.filter((each) => each.sent_state !== "sent")) {
     nodes.push(h("div", { class: "log-aside" },
-      h("span", { class: "log-who", text: "Asked aside: a copy of the session answered; the session did not see it" }),
+      h("span", { class: "log-who", text: chat.state === "answered"
+        ? "Asked with Ask: a copy of the session answered; the session gets both when its current turn ends"
+        : "Asked with Ask: a copy of the session answers" }),
       h("p", { class: "log-question", text: chat.question }),
-      chat.state === "asking" ? h("p", { class: "note", text: "A copy is reading…" })
+      chat.state === "asking" ? h("p", { class: "note", text: "A copy is answering…" })
         : chat.state === "failed" ? h("p", { class: "note fail-text", text: `No answer: ${chat.error}` })
           : h("div", { class: "prose", html: chat.answer_html || "" })));
   }

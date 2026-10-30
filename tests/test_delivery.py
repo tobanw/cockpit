@@ -1133,106 +1133,63 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     assert f"cockpit step done {step['id']}" in content
 
 
-def test_send_keep_step_starts_the_session_and_leaves_the_step_with_the_user(world: World, tmp_path: Path, monkeypatch) -> None:
-    # SPEC CONTROL-22, item 358: a head start for the session while the user goes on with the step.
+
+
+
+
+
+
+
+
+
+
+FORKED = "5f0e4d3c-2b1a-4c9d-8e7f-6a5b4c3d2e1f"
+
+
+def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_path: Path) -> None:
+    # SPEC MSG-11: a writable fork of the session's conversation, on a new item of its own; nothing goes back.
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
-              headers=world.agent())
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "algo", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
                       headers=world.agent()).json()["step"]
-    queued = world.client.get("/api/state").json()["queue"]
-    assert [entry["id"] for entry in queued] == [step["id"]]
-    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
-
-    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
-                                 headers=world.user())
+    parent = replace(live("working", "busy", str(tmp_path)), effort="high")
+    world.cache.sessions = [parent]
+    # `claude --bg` names the fork itself; Cockpit finds its UUID by the short id it prints.
+    world.runner.output = f"backgrounded · {FORKED[:8]} · fork\n"
+    world.deliverer.short_id_to_uuid = lambda account, short_id: FORKED if short_id == FORKED[:8] else None
+    assert agent.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "x"},
+                      headers=world.agent()).status_code == 403
+    response = world.client.post(f"/api/items/{item['id']}/fork",
+                                 json={"session_id": SESSION_A, "text": "Try the rescoring on staging"}, headers=world.user())
     assert response.status_code == 200, response.text
-    sent = message(world, response.json()["id"])
-    assert (sent["state"], sent["step_id"], sent["session_id"], sent["keeps_step"], sent["hands_off"]) == (
-        "sent", step["id"], SESSION_A, 1, 0)
-    content = world.runner.calls[-1][0][-1]
-    assert f"this answers step {step['id']}" in content
-    assert "keeps this step" in content and "Leave the step as it is" in content
-    assert f"cockpit step done {step['id']}" not in content
-
+    forked = response.json()
+    new_item = forked["item"]
+    assert new_item["key"].startswith("todo-") and new_item["project"] == "algo"
+    sent = message(world, forked["message"]["id"])
+    assert (sent["state"], sent["via"], sent["session_id"], sent["fork_of"]) == ("sent", "new", FORKED, SESSION_A)
+    [(args, cwd)] = world.runner.calls
+    assert args[:6] == ["claude", "--bg", "--resume", SESSION_A, "--fork-session", "--name"]
+    assert args[-3:-1] == ["--effort", "high"] and cwd == tmp_path
+    prompt = args[-1]
+    assert prompt.startswith("Message from Sam via Cockpit:\n\nTry the rescoring on staging")
+    assert f"You are a fork: a new session started just now from the conversation of session {SESSION_A}." in prompt
+    assert f"You work in the same folder as that session, {tmp_path}." in prompt
     state = world.client.get("/api/state").json()
+    assert next(each for each in state["items"] if each["id"] == new_item["id"])["sessions"] == [FORKED]
+    # The first item, its session and its step stay as they were.
+    assert next(each for each in state["items"] if each["id"] == item["id"])["sessions"] == [SESSION_A]
     assert [entry["id"] for entry in state["queue"]] == [step["id"]]
-    assert state["queue"][0]["handoff_message_id"] is None and state["with_agents"] == []
-
-    # The full answer later hands the step off as usual.
-    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
-    assert handed.status_code == 200, handed.text
 
 
-def test_send_keep_step_reaches_a_busy_session_at_once(world: World, tmp_path: Path, monkeypatch) -> None:
-    # SPEC CONTROL-22: the session starts on the head start at once, as with Send now, not when its turn ends.
+def test_fork_is_refused_for_a_codex_session(world: World) -> None:
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), provider="codex", account="")]
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
-              headers=world.agent())
-    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
-                      headers=world.agent()).json()["step"]
-    stops_and_resumes(world, live("working", "busy", str(tmp_path)), monkeypatch)
-    response = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start digging into A"},
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
+    response = world.client.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "Go"},
                                  headers=world.user())
-    assert response.status_code == 200, response.text
-    sent = message(world, response.json()["id"])
-    assert (sent["state"], sent["via"], sent["waits_since"]) == ("sent", "resume", None)
-    assert [args[1] for args, _ in world.runner.calls] == ["stop", "--bg"]
-
-
-def test_an_agent_cannot_close_a_step_the_user_keeps(world: World) -> None:
-    # SPEC CONTROL-22: the step stays the user's until they hand it off or close it, timer running or not.
-    agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
-              headers=world.agent())
-    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
-                      headers=world.agent()).json()["step"]
-    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A"}, headers=world.user())
-    assert kept.status_code == 200, kept.text
-    for action in ("done", "dismiss", "withdraw", "yield"):
-        refused = agent.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.agent())
-        assert refused.status_code == 403, (action, refused.text)
-        assert "keeps step" in refused.json()["detail"]
-    assert world.client.get("/api/state").json()["queue"][0]["id"] == step["id"]
-
-    # Once the user hands the step off, the agent closes it as usual.
-    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user())
-    assert handed.status_code == 200, handed.text
-    closed = agent.post(f"/api/steps/{step['id']}/done", json={"note": "A done"}, headers=world.agent())
-    assert closed.status_code == 200, closed.text
-
-
-def test_send_keep_step_guards(world: World) -> None:
-    agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
-              headers=world.agent())
-    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
-                      headers=world.agent()).json()["step"]
-    url = f"/api/steps/{step['id']}/send-keep"
-    assert agent.post(url, json={"text": "x"}, headers=world.agent()).status_code == 403
-    assert world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take A"}, headers=world.user()).status_code == 200
-    # A step already with an agent has nothing to keep.
-    assert world.client.post(url, json={"text": "x"}, headers=world.user()).status_code == 409
-
-
-def test_a_kept_message_delivered_after_the_step_went_elsewhere_says_so(world: World) -> None:
-    agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A, SESSION_B]},
-              headers=world.agent())
-    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
-                      headers=world.agent()).json()["step"]
-    kept = world.client.post(f"/api/steps/{step['id']}/send-keep", json={"text": "Start on A", "session_id": SESSION_A},
-                             headers=world.user()).json()
-    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Take B", "session_id": SESSION_B},
-                               headers=world.user())
-    assert handed.status_code == 200, handed.text
-    conn = db.connect(world.db_path)
-    try:
-        content = delivery.compose(conn, message(world, kept["id"]))
-    finally:
-        conn.close()
-    assert "sent this while keeping the step" in content and "leave it as it is" in content
-    assert "keeps this step" not in content
+    assert response.status_code == 400 and "Codex" in response.json()["detail"]
 
 
 def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:

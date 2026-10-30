@@ -34,6 +34,7 @@ from cockpit import (
     removals,
     resets,
     sessions,
+    sidechat,
     spend,
     store,
     sweeper,
@@ -162,6 +163,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     conn, claude_sure, sweeper.sweeper_session(conn), datetime.now(UTC), config.setup().checkouts
                 )
                 to_send += lost_ids
+                sidechat.expire(conn, datetime.now(UTC))
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))

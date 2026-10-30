@@ -1133,6 +1133,8 @@ summary.button::-webkit-details-marker { display: none; }
 .banner.action .button { flex-shrink: 0; }
 .banner.action .banner-text + .button { margin-left: auto; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
+/* A banner the user may close: the close key at its right end, in the banner's own colour. */
+.banner.action .banner-close { margin-left: auto; color: currentColor; }
 /* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }
 .banner.team-ask > .icon { margin-top: 3px; }
@@ -3253,31 +3255,23 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   .hist-fold > .hist-list { margin-left: -72px; }
 }
 
-/* An item's side chat (MSG-11): the user's questions to read-only copies of its session, set apart in the
-   margin's colour as an aside to the work, right above the box the user asks from. "You" wears the user's
-   amber, as in the history; the copy's answer reads as prose. */
-.side-chat { max-width: var(--measure); margin: 16px 0 0; padding: 8px 12px 10px; background: var(--margin); box-shadow: inset 3px 0 0 var(--margin-line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
-.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0 0 4px; color: var(--text-2); font-weight: 500; cursor: help; }
-.side-note { color: var(--text-3); font-weight: 400; }
-.side-list { margin: 0; padding: 0; list-style: none; }
-.side-entry { padding: 6px 0; }
-.side-entry + .side-entry { border-top: 1px solid var(--margin-line); }
-.side-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.side-who { color: var(--accent-text); font-weight: 600; }
-.side-text { flex: 1 1 16em; min-width: 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; white-space: pre-line; overflow-wrap: anywhere; }
-.side-when { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.side-send, .side-sent { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
-.side-sent { color: var(--text-3); }
-.side-unsent { flex-shrink: 0; }
-.side-sent svg, .side-send svg { width: 12px; height: 12px; }
-.side-a { margin: 4px 0 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; }
-.side-a.asking { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); }
-.side-a.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
-.side-a.failed { font-size: var(--fs-meta); }
-.side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
-.side-chat + .composer { margin-top: 8px; }
-/* Send with its arrow attached (feedback 360): the arrow opens Send and keep working on it (CONTROL-22) and Ask a
-   fork. The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+/* Quick questions with Ask (MSG-11), right above the box they were asked from: the working blue of a session at
+   work, as a tinted aside with a bar at its left edge, so it reads apart from a drafted box (a full blue outline).
+   The question and the copy's answer read as text; who said them, and where they stand, as small blue lines. */
+.ask-block { max-width: var(--measure); margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.ask-entry { padding: 8px 12px 10px; border-radius: var(--radius-sm); background: var(--working-bg); box-shadow: inset 3px 0 0 var(--working); }
+.ask-who { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ask-who.asking { font-weight: 400; }
+.ask-who.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
+.ask-line { margin: 0 0 6px; color: var(--text); font-size: var(--fs-body); line-height: 21px; overflow-wrap: anywhere; }
+.ask-question { white-space: pre-line; }
+.ask-line.prose > :last-child { margin-bottom: 0; }
+.ask-state { margin: 6px 0 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; }
+.ask-state.fail-text { color: var(--fail); }
+.ask-state .button { margin-left: 4px; }
+.ask-block:empty { display: none; }
+.ask-block:not(:empty) + .composer { margin-top: 8px; }
+/* Send with its arrow attached (feedback 360): the arrow opens Ask and Fork (MSG-11). The menu opens upward and to the left, since the box sits at the bottom right of its card. */
 .send-split { display: inline-flex; align-items: stretch; }
 .send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .send-split > .send-ways > summary.send-more {
@@ -3298,7 +3292,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
 /* A finger-sized arrow on a phone. */
 @media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
-@media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ask-who.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
 .row > .row-msgs { padding: 0 16px 8px 36px; }
@@ -3315,30 +3309,44 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
 .msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
 
-/* A new session's settings (SPEC SESSION-22): a quiet summary beside the target, which opens one row of labelled
-   selects under it. */
+/* A new session's settings (SPEC SESSION-22): one small button per choice beside the target, each with its icon,
+   which opens that choice's own list. They wrap under the target where the line is too narrow. */
 .start-options { display: contents; }
 .start-options[hidden] { display: none; }
-.composer-target:has(.start-picks) { flex-wrap: wrap; }
+.composer-target:has(.start-pick) { flex-wrap: wrap; row-gap: 2px; }
 .add-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-meta); color: var(--text-3); margin-right: auto; min-width: 0; }
-.add-starts:has(.start-picks) { flex-basis: 100%; }
-.start-summary {
-  display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto;
-  padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: transparent;
-  color: var(--text-3); font: inherit; cursor: pointer; white-space: nowrap;
+details.menu.start-pick { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.start-options > .start-pick + .start-pick { margin-left: -4px; }
+.start-button {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+  padding: 2px 5px; border-radius: var(--radius-xs); color: var(--text-2); font: inherit; cursor: pointer; white-space: nowrap;
 }
-.start-summary span { overflow: hidden; text-overflow: ellipsis; }
-.start-summary:hover, .start-summary.open { color: var(--text-2); background: var(--hover); }
-.start-summary .icon { width: 12px; height: 12px; flex: none; transition: transform 120ms ease; }
-.start-summary.open .icon { transform: rotate(180deg); }
-.start-picks { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 4px; }
-.start-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-3); }
-.start-pick select {
-  border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
-  min-width: 0; padding: 2px 16px 2px 0; font-size: var(--fs-meta); text-overflow: ellipsis; cursor: pointer;
-  -webkit-appearance: none; appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; background-size: 4px 4px; background-repeat: no-repeat;
+.start-button:hover, details.menu[open] > .start-button { color: var(--text); background: var(--hover); }
+.start-button .icon { width: 12px; height: 12px; flex: none; }
+.start-button > .icon-chevron { width: 10px; height: 10px; color: var(--text-3); transition: transform 120ms ease; }
+details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); }
+.start-words { overflow: hidden; text-overflow: ellipsis; }
+.start-pick > .menu-list { min-width: 180px; font-size: var(--fs-body); }
+.start-pick > .menu-list button { align-items: center; }
+.start-pick > .menu-list .menu-label { align-items: center; }
+.start-pick > .menu-list .when { display: inline-flex; align-items: center; gap: 6px; }
+.start-pick > .menu-list .when .icon { width: 12px; height: 12px; color: var(--text); }
+.start-pick > .menu-list button.picked { background: var(--hover); }
+/* An account's letter in a small square, the size of an icon: K for Keeper (work), N for personal. */
+.account-letter {
+  display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none;
+  border: 1px solid currentColor; border-radius: 3px; font-size: 9px; font-weight: 650; line-height: 1;
 }
-@media (prefers-reduced-motion: reduce) { .start-summary .icon { transition: none; } }
-@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-pick select { font-size: 16px; height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .start-button > .icon-chevron { transition: none; } }
+@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-button { min-height: 32px; padding: 4px 8px; } }
+/* The last button's list opens leftwards from its right edge, so it stays inside a narrow box or dialog. */
+.start-pick:last-child > .menu-list { left: auto; right: 0; }
+/* On a phone a list opens from the start of its line, so the last button's list stays on screen; in Add the
+   buttons take a row of their own above the others. */
+@media (max-width: 640px) {
+  details.menu.start-pick { position: static; }
+  .start-pick:last-child > .menu-list { left: 0; right: auto; }
+  .add-foot:has(.start-pick) { flex-wrap: wrap; }
+  .add-starts { order: -1; flex-basis: 100%; }
+  :is(.composer-target, .add-starts):has(.start-pick) { position: relative; }
+}

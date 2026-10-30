@@ -82,6 +82,8 @@ class Account:
 
     # What the page and the logs call it.
     name: str
+    # The one letter a new session's account button shows (SPEC SESSION-22): K for Keeper (work), N for personal.
+    letter: str
     folder: Path
     state: Path
     # Claude's own default folder: `claude` runs there with CLAUDE_CONFIG_DIR unset. Set to ~/.claude, Claude
@@ -96,8 +98,8 @@ class Account:
 # Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
 # folder holds a sign-in; scripts/second-account.sh sets the work folder up.
 ACCOUNTS = (
-    Account(name="personal", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
-    Account(name="work", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+    Account(name="personal", letter="N", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
+    Account(name="work", letter="K", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
 )
 # What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the

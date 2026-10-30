@@ -162,7 +162,7 @@ def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Pat
     oauth = {"emailAddress": "sam@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     banked = {"read_at": NOW.isoformat(), "grants": [], "cooldown_until": None}
     monkeypatch.setattr(resets, "_known", {"sam@example.com": banked})
     path = tmp_path / "rate-limits.json"
@@ -179,7 +179,7 @@ def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_pat
         oauth = {"emailAddress": email, "refreshToken": refresh, "refreshTokenExpiresAt": 1_795_000_000_000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (tmp_path / f"claude-{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        folders.append(config.Account(name=name, folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
+        folders.append(config.Account(name=name, letter=name[0].upper(), folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
     path = tmp_path / "rate-limits.json"
     save(path, {})
     first, second = usage.read(path, NOW, folders, None, {})["accounts"]
@@ -195,7 +195,7 @@ def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_p
     oauth = {"emailAddress": "kim@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
     first, second = usage.read(path, NOW, [work], None, {})["accounts"]
@@ -210,7 +210,7 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     folder = tmp_path / "claude-work"
     folder.mkdir()
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     body = {"cedar_ember": {"eligible": True, "grants": [GRANT], "cooldown_until": None},
             "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-10-24T12:00:00.000380+00:00"}}
     monkeypatch.setattr(resets, "_known", {})
@@ -240,7 +240,7 @@ def _work_folder(tmp_path: Path, address: str) -> config.Account:
     folder = tmp_path / "claude-work"
     folder.mkdir()
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": {"emailAddress": address}}))
-    return config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    return config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
 
 
 def test_a_newer_endpoint_reading_replaces_an_old_record_s_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -278,7 +278,7 @@ def test_an_account_no_session_ran_on_shows_its_endpoint_reading(tmp_path: Path,
 
 def test_accounts_with_equal_room_keep_the_picker_s_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work = _work_folder(tmp_path, "kim@example.com")
-    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    personal = config.Account(name="personal", letter="N", folder=tmp_path, state=tmp_path / "personal.json", default=True)
     (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
     monkeypatch.setattr(resets, "_readings", {
         "sam@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 600},
@@ -298,7 +298,7 @@ def test_the_sessions_running_on_an_account_lower_its_place(tmp_path: Path, monk
     """SPEC SESSION-17: a week nearly used up comes first while a session fits, and after the other account once the
     sessions running on it are expected to use the rest."""
     work = _work_folder(tmp_path, "kim@example.com")
-    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    personal = config.Account(name="personal", letter="N", folder=tmp_path, state=tmp_path / "personal.json", default=True)
     (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
     monkeypatch.setattr(resets, "_readings", {
         "sam@example.com": {"rate_limits": {"seven_day": window_ending(95, 0.95, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
@@ -390,7 +390,7 @@ def test_an_expired_access_token_is_not_used(
     secret = "sk-ant-oat-secret-value"
     oauth = {"accessToken": secret, "expiresAt": NOW.timestamp() * 1000 - 1}
     (tmp_path / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
-    account = config.Account(name="work", folder=tmp_path, state=tmp_path / "state.json", default=False)
+    account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
 
     def no_call(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("the endpoint was called")
@@ -402,6 +402,6 @@ def test_an_expired_access_token_is_not_used(
 
 def test_a_broken_sign_in_file_logs_no_token(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     (tmp_path / ".credentials.json").write_text('{"claudeAiOauth": {"accessToken": "sk-ant-oat-secret-value"')
-    account = config.Account(name="work", folder=tmp_path, state=tmp_path / "state.json", default=False)
+    account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
     assert resets.fetch(account, NOW) is None
     assert "JSONDecodeError" in caplog.text and "secret" not in caplog.text

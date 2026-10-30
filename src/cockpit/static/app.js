@@ -153,10 +153,9 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
-  // Per box: what a new session from it starts with (startPicks), kept with the box's draft, and whether its
-  // settings row is open. A send takes the picks with it, and a refused send puts them back with its words.
+  // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
+  // picks with it, and a refused send puts them back with its words.
   starts: new Map(readStored(STARTS_KEY, [])),
-  startsOpen: new Set(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -266,8 +265,6 @@ const ui = {
   // unarchive on its way (see `patchItem`).
   patching: new Map(),
   archiving: new Map(),
-  // Per step: its latest Send, keep step on its way, settling either way; a hand-off from the step waits for it.
-  keeping: new Map(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -466,14 +463,26 @@ function drawStartLines() {
   }
 }
 
-// One start line draws again, its focused control keeping focus.
+// One start line draws again, its focused button, or the button of the list focus is in, keeping focus.
 function drawStartLine(holder) {
   const focused = holder.contains(document.activeElement) ? document.activeElement : null;
-  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+  const button = focused && focused.closest(".start-pick")?.querySelector(":scope > .start-button");
+  const again = focused && (button ? `[data-key="${CSS.escape(button.dataset.key)}"]` : ".start-button");
   holder.draw();
   // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
   // line still waiting for the page's state has none.
-  if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+  if (again) (holder.querySelector(again) || holder.querySelector(".start-button"))?.focus();
+}
+
+// An open list holds back the page's keyboard shortcuts, so the lists of a line that hides close, also in ui.open
+// so the next box drawn does not open them again. Whether one was open, so Escape closes it before the box around it.
+function closeStartPicks(holder) {
+  const open = [...holder.querySelectorAll(".start-pick[open]")];
+  for (const each of open) {
+    ui.open.delete(each.dataset.menu);
+    each.open = false;
+  }
+  return open.length > 0;
 }
 
 // What the page offers a new session, as drawn: a start line drawn with other choices draws again (render).
@@ -1355,14 +1364,12 @@ function sendSecret(step, replyKey, key, name, value, target) {
   // Settles with whether Cockpit took the secret: a Take back or other press on the step waits for it (`track`).
   let answered;
   const taken = new Promise((resolve) => { answered = resolve; });
-  const keeping = ui.keeping.get(step.id);
-  if (keeping) holdLeave(keeping);
   let back = true;
   const giving = run(key, async () => {
     try {
       await optimistic((state) => handedOff(state, step, handoff),
-        async () => (await keeping, apiCredential(`/api/steps/${step.id}/secret`,
-          { name, value, text: sent.trim(), session_id: step.target.session_id })),
+        () => apiCredential(`/api/steps/${step.id}/secret`,
+          { name, value, text: sent.trim(), session_id: step.target.session_id }),
         () => {
           back = putBack(replyKey, sent, choice, picks) !== false;
           if (!secretFields.has(key)) secretFields.set(key, { name, value });
@@ -1785,7 +1792,6 @@ function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
   ui.starts.delete(key);
-  ui.startsOpen.delete(key);
   saveDrafts();
   const el = document.activeElement;
   if (el && el.dataset && el.dataset.key === key) { el.blur(); ui.focusLost = true; }
@@ -1797,7 +1803,7 @@ function stepVersion(step) {
 }
 
 // Rows that stay drawn after their step left (held now, or kept) keep their mark.
-// A side chat question the last state showed as asking and this one shows answered gets a toast (MSG-11).
+// An Ask the last state showed as asking and this one shows answered gets a toast (MSG-11).
 function noticeSideAnswers(state) {
   const chats = state.side_chats || [];
   const was = ui.sideAsking;
@@ -1807,13 +1813,13 @@ function noticeSideAnswers(state) {
   if (!done.length) return;
   if (done.length > 1) {
     const failed = done.filter((chat) => chat.state === "failed").length;
-    toast(`${done.length} side chat questions came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
+    toast(`${done.length} quick answers came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
     return;
   }
   const item = state.items.find((each) => each.id === done[0].item_id);
   const where = item ? ` on “${clip(item.title, 60)}”` : "";
-  if (done[0].state === "answered") toast(`The side chat has an answer${where}`);
-  else toast(`The side chat got no answer${where}: ${done[0].error}`, true);
+  if (done[0].state === "answered") toast(`Your quick question has an answer${where}`);
+  else toast(`Your quick question got no answer${where}: ${done[0].error}`, true);
 }
 
 function forgetSentMarks(state) {
@@ -1845,8 +1851,7 @@ function sentMark(step) {
 // sending, and the step (when it is from a step) gets a sent mark. If the server
 // refuses, the words go back into the box and the toast says why.
 // `context`: {item_id, step_id} or {}; `where`: {session_id} or {new_cwd}; `label`: the target's name.
-// `keep`: Send, keep step (CONTROL-22): the session starts on the message while the step stays open and in its place.
-function sendMessage(key, context, where, label, step, keep) {
+function sendMessage(key, context, where, label, step) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
@@ -1866,24 +1871,11 @@ function sendMessage(key, context, where, label, step, keep) {
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id, earlier };
   if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
   let back = true;
-  // Sends, keep step from one step go in the order pressed, and a hand-off goes after them.
-  const before = keep ? ui.keeping.get(step.id) : undefined;
-  if (before) holdLeave(before);
-  let settled;
-  if (keep) {
-    const keeping = new Promise((resolve) => { settled = resolve; });
-    ui.keeping.set(step.id, keeping);
-    keeping.then(() => { if (ui.keeping.get(step.id) === keeping) ui.keeping.delete(step.id); });
-  }
   return run(`${key}:${local.id}`, async () => {
     try {
       const words = { key, text: sent, choice, picks };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        async () => {
-          if (!keep) return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
-          await before;
-          return apiWritten("POST", `/api/steps/${step.id}/send-keep`, { text, ...where }, words);
-        },
+        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words),
         () => {
           back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
@@ -1904,11 +1896,8 @@ function sendMessage(key, context, where, label, step, keep) {
       mark.id = answer.id;
       mark.state = answer.state;
       if (step) saveSent();
-      if (keep) toast(`Sent to ${label}; the step stays with you`);
     } catch (error) {
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
-    } finally {
-      if (settled) settled();
     }
   }, () => setTimeout(refresh, 2500));
 }
@@ -1918,24 +1907,22 @@ function keptInNotice(error, back, text) {
   return back ? error : Object.assign(error, { message: `${error.message}. ${NOT_PUT_BACK}`, tip: `${error.tip}\nYour words, not sent: ${text}` });
 }
 
-// Ask a fork (MSG-11): the box empties at once and the question shows in the item's side chat
-// while a copy of the session answers. If the server refuses, the words go back into the box and the
-// toast says why.
-function askSideChat(key, itemId, sessionId, label) {
-  const sent = ui.drafts.get(key) || "";
-  const text = sent.trim();
+// Ask (MSG-11): the words in the box go to a read-only copy of the session, and stay in the box for the user to
+// go on writing. The question shows above the box at once, and the copy's answer under it; the server then sends
+// both to the session (sidechat.answer).
+function askQuestion(key, itemId, stepId, sessionId, label) {
+  const text = (ui.drafts.get(key) || "").trim();
   if (!text) return null;
   const local = {
-    id: `local-${++ui.sendCount}`, item_id: itemId, session_id: sessionId, question: text, answer: null,
-    answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), sent_message_id: null, sent_state: null,
+    id: `local-${++ui.sendCount}`, item_id: itemId, step_id: stepId, session_id: sessionId, question: text, answer: null,
+    answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), answered_at: null,
+    sent_message_id: null, sent_state: null, sent_at: null,
   };
-  takeDraft(key);
   return run(`${key}:${local.id}`, async () => {
     try {
       const asked = optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
-        () => apiWritten("POST", `/api/items/${itemId}/side-chat`, { session_id: sessionId, text }, { key, text: sent }),
-        () => restoreDraft(key, sent));
-      toast(`Asked ${label}; the answer shows above the box`);
+        () => api("POST", `/api/items/${itemId}/ask`, { session_id: sessionId, step_id: stepId, text }), null);
+      toast(`Asked a copy of ${label}; the answer shows above the box`);
       // A copy can answer before any state shows its question asking; the next state still toasts the answer.
       const chat = await asked;
       const seen = (ui.state.side_chats || []).find((each) => each.id === chat.id);
@@ -1946,57 +1933,65 @@ function askSideChat(key, itemId, sessionId, label) {
   });
 }
 
-// The side chat's question goes on to the session itself as the user's message, which waits for its turn.
-function sendSideChat(chat, label) {
-  return run(`side-send:${chat.id}`, async () => {
+// Fork (MSG-11): the words start a new item, whose session starts from this session's conversation and works on
+// its own; nothing goes back, and the step stays as it was. The box empties at once, and if the server refuses,
+// the words go back into it.
+function forkSession(key, itemId, sessionId, label) {
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
+  if (!text) return null;
+  takeDraft(key);
+  render(false);
+  return run(`${key}:fork:${++ui.sendCount}`, async () => {
     try {
-      await optimistic((state) => ({
-        ...state, side_chats: (state.side_chats || []).map((other) => other.id === chat.id ? { ...other, sent_message_id: -1, sent_state: "sending" } : other),
-      }), () => api("POST", `/api/side-chats/${chat.id}/send`, {}), null);
-      toast(`Sent to ${label}`);
+      const forked = await apiWritten("POST", `/api/items/${itemId}/fork`, { session_id: sessionId, text }, { key, text: sent });
+      toast(`Forked ${label}: the new session works on “${clip(forked.item.title, 60)}”`);
     } catch (error) {
-      throw refused(`Not sent to ${label}`, error);
+      restoreDraft(key, sent);
+      throw refused(`Not forked from ${label}`, error);
     }
-  });
+  }, () => setTimeout(refresh, 2500));
 }
 
-// An item's side chat (MSG-11): the user's questions to copies of its session, each with the copy's answer.
-// The last few show; the older ones fold under Earlier. Each question can go on to the session itself.
-const SIDE_CHAT_SHOWN = 3;
-
-function sideChatBlock(item, state) {
-  const chats = (state.side_chats || []).filter((chat) => chat.item_id === item.id);
-  if (!chats.length) return null;
+// Above a box: the quick questions the user asked from it with Ask (MSG-11), each with the copy's answer and where
+// the two stand on their way to the session. A Send from the box after the answer took them along, and they leave
+// (sidechat.recent). `step`: the box's step, or null for the item's own box.
+function askBlock(itemId, stepId, state) {
+  const chats = (state.side_chats || []).filter((chat) => chat.item_id === itemId && (chat.step_id ?? null) === stepId);
   const sessions = sessionMap(state);
-  const label = (sessionId) => sessionLabel(sessions.get(sessionId), "") || sessionId.slice(0, 8);
   const entry = (chat) => {
-    const name = label(chat.session_id);
-    const sent = chat.sent_message_id !== null && chat.sent_state !== "failed";
-    const again = chat.sent_state === "failed";
-    return h("li", { class: `side-entry ${chat.state}`, "data-side-chat": chat.id },
-      h("div", { class: "side-q" },
-        h("span", { class: "side-who", text: "You" }),
-        h("span", { class: "side-text", text: chat.question }),
-        h("span", { class: "side-when", "data-time": chat.asked_at, text: ago(chat.asked_at) }),
-        sent ? h("span", { class: "side-sent" }, icon("check"), "Sent to the session")
-          : typeof chat.id !== "number" ? null
-          : [again && h("span", { class: "side-unsent fail-text", text: "Did not arrive" }), h("button", {
-            class: "button small ghost side-send", type: "button",
-            "aria-label": `${again ? "Send again" : "Send to the session"}: ${clip(chat.question, 80)}`,
-            onclick: () => (again ? retryMessage({ id: chat.sent_message_id }) : sendSideChat(chat, name)),
-          }, icon("send"), again ? "Send again" : "Send to the session")]),
-      chat.state === "asking" ? h("div", { class: "side-a asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is reading…`)
-        : chat.state === "failed" ? h("div", { class: "side-a failed fail-text", text: `No answer: ${chat.error}` })
-        : prose(`side:${chat.id}`, "side-a prose", chat.answer_html));
+    const name = sessionLabel(sessions.get(chat.session_id), "") || chat.session_id.slice(0, 8);
+    const message = chat.sent_message_id !== null ? state.messages.find((each) => each.id === chat.sent_message_id) : null;
+    const answer = chat.answer_html && prose(`ask:${chat.id}`, "ask-line prose", chat.answer_html);
+    let status = null;
+    if (chat.state === "failed") status = h("p", { class: "ask-state fail-text", text: `No answer: ${chat.error}` });
+    else if (chat.sent_state === "sent") status = h("p", { class: "ask-state", "data-time": chat.sent_at, text: `Reached ${name} at ${clock(chat.sent_at)}.` });
+    else if (chat.sent_state === "failed") {
+      status = h("p", { class: "ask-state fail-text" }, `Did not reach ${name}${message && message.detail ? `: ${message.detail}` : ""}. `,
+        h("button", { class: "button small ghost", type: "button", onclick: () => retryMessage({ id: chat.sent_message_id }) }, "Send again"));
+    } else if (chat.state === "answered") status = h("p", { class: "ask-state", text: `Goes to ${name} with your reply, or when its current turn ends.` });
+    return h("div", { class: `ask-entry ${chat.state}`, "data-side-chat": chat.id },
+      h("p", { class: "ask-who", "data-time": chat.asked_at, text: `You asked · ${clock(chat.asked_at)}` }),
+      h("p", { class: "ask-line ask-question", text: chat.question }),
+      chat.state === "asking"
+        ? h("p", { class: "ask-who asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is answering…`)
+        : answer && h("p", { class: "ask-who", "data-time": chat.answered_at, text: `Quick answer from a copy of ${name} · ${clock(chat.answered_at)}` }),
+      answer,
+      status);
   };
-  const older = chats.slice(0, -SIDE_CHAT_SHOWN);
-  const names = [...new Set(chats.map((chat) => label(chat.session_id)))];
-  return h("section", { class: "side-chat", "aria-label": "Side chat", "data-item": item.id },
-    h("p", { class: "side-head" },
-      `Side chat with ${names.join(", ")}`, h("span", { class: "side-note", text: "the session does not see this" })),
-    older.length > 0 && disclosure(`side:${item.id}:earlier`, "side-fold", `Earlier (${older.length})`,
-      h("ol", { class: "side-list" }, older.map(entry))),
-    h("ol", { class: "side-list" }, chats.slice(-SIDE_CHAT_SHOWN).map(entry)));
+  return h("section", { class: "ask-block", "aria-label": "Quick questions", "data-ask-item": itemId, "data-ask-step": stepId ?? "" },
+    chats.map(entry));
+}
+
+// A section the poll leaves alone while the user types in it still shows each answer as it arrives: its Ask
+// blocks are drawn again in place, and the reply box beside them stays as it is.
+function redrawAskBlocks(ids, state) {
+  for (const id of ids) {
+    for (const old of document.querySelectorAll(`#${id} .ask-block`)) {
+      const stepId = old.dataset.askStep === "" ? null : Number(old.dataset.askStep);
+      old.replaceWith(askBlock(Number(old.dataset.askItem), stepId, state));
+    }
+  }
 }
 
 function handedOff(state, step, handoff) {
@@ -2046,12 +2041,10 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
   let back = true;
-  const keeping = ui.keeping.get(step.id);
-  if (keeping) holdLeave(keeping);
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        async () => (await keeping, words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -3287,13 +3280,21 @@ function startPicks(key, saved) {
     provider: picks.provider,
     model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
     effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
-    account: provider === "claude" && (ui.state.session_accounts || []).includes(picks.account) ? picks.account : null,
+    account: provider === "claude" && (ui.state.session_accounts || []).some((each) => each.name === picks.account) ? picks.account : null,
   };
 }
 
-// The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
-// SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
-// pick from. Picking another agent puts the rest back to that agent's defaults.
+// The efforts in rising order: an effort's place is how many of its icon's five bars are lit (icons.js).
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+// An account's letter, as its button shows it: K for Keeper (work), N for personal (config.ACCOUNTS).
+function accountLetter(account) {
+  return h("span", { class: "account-letter", "aria-hidden": "true", text: account.letter });
+}
+
+// The settings a new session starts with (SPEC SESSION-22): one small button per choice beside the target, each with
+// its icon, which opens that choice's own list. Agent shows while both Claude and Codex are on, Account while a
+// Claude session has two accounts to pick from. Picking another agent puts the rest back to that agent's defaults.
 function startOptions(key, saved) {
   const holder = h("div", { class: "start-options" });
   const draw = () => {
@@ -3309,43 +3310,65 @@ function startOptions(key, saved) {
     const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
     const effort = picks.effort || choices.effort;
     const accounts = provider === "claude" ? state.session_accounts || [] : [];
+    const account = accounts.find((each) => each.name === picks.account) || null;
     const agents = Object.keys(offered);
     const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
-    const summary = [agents.length > 1 ? `${agentName(provider)} ${model.label}` : model.label, `${effort} effort`,
-      picks.account ? `${picks.account} account` : null].filter(Boolean).join(", ");
-    const open = ui.startsOpen.has(key);
+    const effortIcon = (name) => icon(`effort-${EFFORTS.indexOf(name) + 1}`);
     const set = (field, value) => {
-      const next = field === "provider"
-        ? { provider: value, model: null, effort: null, account: null }
-        : { ...picks, [field]: value };
-      ui.starts.set(key, next);
-      saveDrafts();
-      draw();
+      // The agent already picked keeps the other picks; focus goes back to the button either way.
+      if (field !== "provider" || value !== provider) {
+        const next = field === "provider"
+          ? { provider: value, model: null, effort: null, account: null }
+          : { ...picks, [field]: value };
+        ui.starts.set(key, next);
+        saveDrafts();
+        draw();
+      }
       const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
       if (again) again.focus();
     };
-    const pick = (field, label, values, current) => h("label", { class: "start-pick" },
-      h("span", { text: label }),
-      h("select", { "data-key": `${key}:${field}`, onchange: (event) => set(field, event.target.value || null) },
-        values.map(([value, words]) => h("option", { value, selected: value === current }, words))));
-    const mark = (isDefault) => (isDefault ? " (default)" : "");
-    holder.replaceChildren(
-      h("button", {
-        class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
-        title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
-        onclick: () => {
-          if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key);
-          draw();
-          holder.querySelector(".start-summary").focus();
-        },
-      }, h("span", { text: summary }), icon("chevron")),
-      open && h("div", { class: "start-picks" },
-        agents.length > 1 && pick("provider", "Agent",
-          agents.map((name) => [name, agentName(name) + mark(name === (state.default_provider || "claude"))]), provider),
-        pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
-        pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
-        accounts.length > 1 && pick("account", "Account",
-          [["", "Automatic: favours soonest reset"], ...accounts.map((name) => [name, name])], picks.account || "")));
+    // One choice's button and its list. `shown`: the button's icon and words; `entries`: [value, icon, words, hint]
+    // per line of the list, the value null for the default where the pick is stored as null (Automatic).
+    const pick = (field, label, shown, current, entries) => {
+      const menuKey = `start:${key}:${field}`;
+      const el = h("details", { class: "menu start-pick", "data-menu": menuKey });
+      el.open = ui.open.has(menuKey);
+      rememberOpen(el, (isOpen) => { if (isOpen) ui.open.add(menuKey); else ui.open.delete(menuKey); });
+      // Escape closes the open list alone, back on its button; in Add it leaves the dialog open.
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !el.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        ui.open.delete(menuKey);
+        el.open = false;
+        el.querySelector(".start-button").focus();
+      });
+      el.append(
+        h("summary", { class: "start-button", "data-key": `${key}:${field}`, title: `${label}: ${shown.title}`, "aria-label": `${label}: ${shown.title}` },
+          shown.icon, shown.words && h("span", { class: "start-words", text: shown.words }), icon("chevron")),
+        h("div", { class: "menu-list" }, entries.map(([value, mark, words, hint]) => h("button", {
+          type: "button", class: value === current ? "picked" : "", "data-value": value || "", "aria-current": value === current ? "true" : null,
+          onclick: () => { ui.open.delete(menuKey); el.open = false; set(field, value); },
+        }, h("span", { class: "menu-label" }, mark, words), h("span", { class: "when" }, hint, value === current && icon("check"))))));
+      return el;
+    };
+    const isDefault = (yes) => (yes ? "default" : "");
+    const defaultAgent = state.default_provider || "claude";
+    // Agent and Account show only with more than one to pick from; replaceChildren would write a false as text.
+    holder.replaceChildren(...[
+      agents.length > 1 && pick("provider", "Agent", { icon: icon(provider), words: agentName(provider), title: agentName(provider) }, provider,
+        agents.map((name) => [name, icon(name), agentName(name), isDefault(name === defaultAgent)])),
+      pick("model", "Model", { icon: null, words: model.label, title: model.label }, model.name,
+        choices.models.map((each, at) => [each.name, null, each.label, isDefault(at === 0)])),
+      pick("effort", "Effort", { icon: effortIcon(effort), words: effort, title: `${effort} effort` }, effort,
+        choices.efforts.map((each) => [each, effortIcon(each), each, isDefault(each === choices.effort)])),
+      accounts.length > 1 && pick("account", "Account",
+        account ? { icon: accountLetter(account), words: "", title: `${account.name} account` }
+          : { icon: icon("meter"), words: "Auto", title: "Automatic, favours the account whose week resets soonest" },
+        picks.account,
+        [[null, icon("meter"), "Automatic", "favours soonest reset"],
+          ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]),
+    ].filter(Boolean));
   };
   holder.draw = draw;
   draw();
@@ -3363,9 +3386,9 @@ function startOptions(key, saved) {
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// While an item's Claude session works, the menu of the arrow attached to Send has Ask a fork (MSG-11, feedback 274, 360):
-// it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
-// never hands off the step.
+// When the box writes to the item's Claude session, the menu of the arrow attached to Send has Ask and Fork (MSG-11,
+// step 793): Ask puts the words to a read-only copy of the session, which answers above the box while the words stay
+// in it; Fork starts a new item whose session starts from this one's conversation. Neither hands off the step.
 // Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
 // `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
 function composer(key, { session, context, project, step, handOff, toSession }) {
@@ -3373,13 +3396,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
-  // The working session a copy of which answers Ask a fork, with its name, or null.
+  // The item's Claude session that Ask and Fork copy, with its name, or null.
   let side = null;
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
     options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
-    if (context.item_id && (known.provider || "claude") === "claude" && known.alive && known.working_now) side = { id: session.session_id, name };
+    if (context.item_id && (known.provider || "claude") === "claude") side = { id: session.session_id, name };
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
@@ -3421,28 +3444,29 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     // exactly those and does not fill in the item's picks itself (store.create_message).
     return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider: picks.provider || ui.state.default_provider || "claude" };
   };
-  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
-  // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
-  const sendKeeping = () => sendMessage(key, context, where(), name(), step, true);
+  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const comments = handOff ? stepPageComments(step, state) : [];
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
-  // The arrow attached to Send opens the other ways to send (feedback 360): Send and keep working on it
-  // (CONTROL-22) in a step's box, and Ask a fork while the item's session works.
+  // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
   ways.open = ui.open.has(waysKey);
   rememberOpen(ways, (open) => { if (open) ui.open.add(waysKey); else ui.open.delete(waysKey); });
   const closeWays = () => { ui.open.delete(waysKey); ways.open = false; };
-  const keepButton = handOff && h("button", {
-    class: "send-keep", type: "button", disabled: !area.value.trim(), onclick: () => { closeWays(); sendKeeping(); },
-  }, h("span", { class: "menu-label" }, icon("send"), "Send and keep working on it"), h("span", { class: "when", text: "Ctrl+Shift+Enter" }));
   const askButton = side && h("button", {
-    class: "side-ask", type: "button", disabled: !area.value.trim(),
-    title: `A read-only copy of ${side.name} answers above this box in under a minute.`,
-    onclick: () => { closeWays(); askSideChat(key, context.item_id, side.id, `while ${side.name} works`); },
-  }, h("span", { class: "menu-label" }, icon("chat"), "Ask a fork"), h("span", { class: "when", text: `${side.name} keeps working` }));
+    class: "ask-way", type: "button", disabled: !area.value.trim(),
+    title: `Ask: a read-only copy of ${side.name} answers above this box in about a minute, and your words stay here.`
+      + ` The question and answer go to ${side.name} with your reply, or when its current turn ends.`,
+    onclick: () => { closeWays(); askQuestion(key, context.item_id, context.step_id ?? null, side.id, side.name); },
+  }, h("span", { class: "menu-label" }, icon("chat"), "Ask"), h("span", { class: "when", text: "quick answer; keep writing" }));
+  const forkButton = side && h("button", {
+    class: "fork-way", type: "button", disabled: !area.value.trim(),
+    title: `Fork: a new item, whose session starts from ${side.name}'s conversation with your words and works on its own.`
+      + ` Nothing goes back to ${side.name}${step ? ", and this step stays as it is" : ""}.`,
+    onclick: () => { closeWays(); forkSession(key, context.item_id, side.id, side.name); },
+  }, h("span", { class: "menu-label" }, icon("fork"), "Fork"), h("span", { class: "when", text: "new item from this conversation" }));
   const waysSummary = h("summary", { class: "button send-more", "aria-label": "Other ways to send", title: "Other ways to send" }, icon("chevron"));
-  ways.append(waysSummary, h("div", { class: "menu-list" }, keepButton, askButton));
+  ways.append(waysSummary, h("div", { class: "menu-list" }, askButton, forkButton));
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
@@ -3450,14 +3474,14 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     box.classList.toggle("filled", filled);
     box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
+    if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
-    if (keepButton) keepButton.disabled = !filled;
+    if (forkButton) forkButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
-    if (event.shiftKey && keepButton) { if (area.value.trim()) sendKeeping(); }
-    else send();
+    send();
   });
   // The hover texts say what Send does, for the target shown.
   const explain = () => {
@@ -3465,10 +3489,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
     starting.hidden = !fresh;
-    // Ask a fork goes with the item's own session, so it shows while the box writes to that session; the arrow
-    // shows while the menu has a way to offer.
-    if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
-    ways.hidden = !keepButton && (!askButton || askButton.hidden);
+    // The buttons show only for a new session and once the box has words (an empty box drawn after Send too).
+    if (!fresh || !area.value.trim()) closeStartPicks(starting);
+    // Ask and Fork go with the item's own session, so the arrow shows while the box writes to that session.
+    ways.hidden = !side || select.value !== `session:${side.id}`;
     // An open menu holds back the page's keyboard shortcuts, so a menu that leaves the page closes.
     if (ways.hidden) closeWays();
     const gets = fresh
@@ -3479,17 +3503,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
       : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
     sendButton.title = words;
     sendButton.setAttribute("aria-label", "Send");
-    if (keepButton) {
-      keepButton.title = `Send and keep working on it: ${name()} gets your message now and starts on it; the step stays`
-        + " open and in its place, so you can go on reading and answer it later (Ctrl+Shift+Enter).";
-    }
   };
   select.addEventListener("change", explain);
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
-    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? () => area.value.trim() && sendKeeping() : null }) : area,
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
@@ -3885,7 +3905,7 @@ function stepBody(step, state, group) {
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     !step.left && full && taskFold(full, step, state),
-    sideChatBlock(item, state),
+    askBlock(item.id, step.id, state),
     !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
       session: step.target,
@@ -5624,7 +5644,22 @@ function wrongModelBanner(wrong) {
       h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
       " ",
       h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })));
+        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })),
+    h("button", {
+      class: "button small ghost icon-only banner-close", type: "button", "aria-label": "Close this warning",
+      title: "Close: it comes back only if the session answers on this model again",
+      disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
+    }, icon("x")));
+}
+
+// The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
+// answers on that model again (SPEC SESSION-20).
+function dismissWrongModel(wrong) {
+  return run(`wrong-model:${wrong.session_id}:${wrong.model}`, async () => {
+    await api("POST", "/api/wrong-models/dismiss", { session_id: wrong.session_id, model: wrong.model, calls: wrong.calls });
+    ui.state.wrong_models = ui.state.wrong_models.filter((row) => row !== wrong);
+    renderBanner(ui.state);
+  });
 }
 
 function renderBanner(state) {
@@ -6034,10 +6069,12 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
+// when there are any.
 function ruleListOf(request) {
   const chosen = ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
-  return request.suggested_rules.length ? "allow" : "auto";
+  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -6050,7 +6087,10 @@ function ruleDraft(request, list) {
   if (ui.drafts.has(key)) return ui.drafts.get(key);
   const rules = request.suggested_rules;
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
-  return request.suggested_sentences[0] || "";
+  // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
+  // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
+  const sentences = request.suggested_sentences;
+  return sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || sentences[0] || "";
 }
 
 function withoutRequest(state, id) {
@@ -6165,19 +6205,7 @@ function allowWithRule(request) {
   });
 }
 
-// PERM-7: this one call runs. Cockpit adds allow rules for exactly this call's commands for 15 minutes
-// (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
-function allowOnce(request) {
-  const shown = toast("Allowed for 15 minutes");
-  const note = takeNote(request);
-  answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
-    const late = withdrawnLine(answered);
-    if (late) retoast(shown, late, request.summary);
-    else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
-  });
-}
-
-// PERM-7: a short note the user adds to an Allow of a blocked call. It goes with the retry, which then comes as
+// PERM-7: a short note the user adds to a rule for a blocked call. It goes with the retry, which then comes as
 // the user's own message, so the note can say what to do or watch for.
 function noteKey(request) {
   return `perm:req:${request.id}:note`;
@@ -6201,7 +6229,7 @@ function noteBox(request) {
   const key = noteKey(request);
   const field = h("input", {
     type: "text", class: "field", maxlength: 300, "data-key": key, "aria-label": "Note for the session",
-    placeholder: "A note for the session, sent with the retry",
+    placeholder: "A note for the session, sent with your answer",
   });
   field.value = ui.drafts.get(key) || "";
   field.addEventListener("input", () => {
@@ -6223,15 +6251,15 @@ function toggleNote(request) {
   if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
-// PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
-// asks for it; Send as you delivers it as the user's own prompt, and the card closes.
+// PERM-13: the user asks for a blocked call in their own words, which auto mode counts as a request. The card's
+// box holds a message that asks for it; Send as you delivers it as the user's own prompt, and the card closes.
 function tellKey(request) {
   return `perm:req:${request.id}:tell`;
 }
 
 function tellSession(request) {
   const key = tellKey(request);
-  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.cause.draft;
+  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.ask_draft;
   const text = sent.trim();
   if (!text) {
     showRequestError(request, "Write the message first.");
@@ -6239,15 +6267,20 @@ function tellSession(request) {
     return;
   }
   clearDraft(key, sent);
+  // A note the user wrote beside it goes at the message's end, so nothing they wrote is lost.
+  const note = takeNote(request);
   const shown = toast("Sent as your message");
-  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
+  const putBack = () => { ui.drafts.set(key, sent); saveDrafts(); note.putBack(); };
+  // After a reload the message box takes back the whole message, the note in it, so the note comes back once.
+  const words = { key, text: note.text ? `${sent}\n\n${note.text}` : sent };
+  answerRequest(request, "tell", { text: note.text ? `${text}\n\n${note.text}` : text }, putBack, words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
 }
 
 function tellBox(request) {
-  const area = draftArea(tellKey(request), "Your message to the session", 4, request.cause.draft);
+  const area = draftArea(tellKey(request), "Your message to the session", 4, request.ask_draft);
   area.classList.add("field");
   area.setAttribute("aria-label", "Your message to the session");
   return h("div", { class: "tell" },
@@ -6497,10 +6530,11 @@ function blockedLine(request, sessions) {
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
-// that message instead, with Send as you as its first answer and the rule editor closed.
+// that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
+// but one that may read production's secrets.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
-  const tell = !asked && Boolean(request.cause && request.cause.draft);
+  const tell = !asked && Boolean(request.ask_draft);
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
@@ -6529,10 +6563,10 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
+        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
@@ -6552,32 +6586,26 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: ended
-            ? "Allow once: Cockpit restarts the session, which makes the call again, and allows that call at once"
-            : "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
+            ? "Allow: only this call runs; nothing is saved.\nCockpit restarts the session, which makes the call again."
+            : "Allow: only this call runs; nothing is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
-        iconButton("ban", ended ? "Deny: Cockpit restarts the session and tells it you refused the call" : "Deny: the session is told you refused the call",
+        iconButton("ban", ended
+          ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
+          : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
           { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
         tell && h("button", { class: "button primary", type: "button",
-          title: "Send the message above to the session as your own words, which auto mode counts as your request",
+          title: "Send as you: your settings stay the same.\nThe session gets the message above as yours, when its task ends.",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
-        // PERM-7: where exact allow rules cannot cover the call, auto mode may still judge the retry. No other
-        // button does better then, so the tooltip says it rather than the card. A call that may read production
-        // secrets is never allowed from Cockpit, not even once (CODEX-86); the card says why.
-        !request.once_refused && h("button", { class: tell ? "button" : "button primary", type: "button",
-          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
-            + (request.once_reason ? `.\nIt may fall short: the call ${request.once_reason.replaceAll("`", "")}.` : ""),
-          onclick: () => allowOnce(request) },
-          icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
-        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note",
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note: a line sent with your answer.\nAfter Add rule, the retry then waits until the session's task ends.",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
-        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
+        iconButton("x", "Dismiss: nothing changes and the session is not told.\nThe call stays blocked and leaves this list.", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
   // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
@@ -6595,7 +6623,9 @@ function blockedCard(request, sessions, top) {
   const error = ui.requestErrors.get(request.id);
   // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
   // feedback numbers and times. The session's line stays in the tooltip.
-  const what = h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary });
+  const heading = request.explanation?.heading || request.description;
+  // A heading in words is set in the serif; the call itself, when it is the heading, stays in the sans (look.css).
+  const what = h("b", { class: `what${heading ? " words" : ""}`, title: request.description || request.summary, text: heading || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
     requestIcon(request),
     top ? what : opens(what, `req:${request.id}`),
@@ -6610,7 +6640,7 @@ function blockedCard(request, sessions, top) {
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
-    !asked && request.once_refused && h("p", { class: "request-note" }, h("span", { text: request.once_refused })),
+    !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),
@@ -7285,7 +7315,7 @@ function itemRow(item, state, sessions, line) {
         class: "button close-item", type: "button",
         onclick: (event) => closeItemRow(item, event.currentTarget),
       }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-      sideChatBlock(item, state),
+      askBlock(item.id, null, state),
       composer(`msg:item:${item.id}`, {
         session: primary ? {
           session_id: primary[0],
@@ -7779,6 +7809,8 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  // A list left open in Add does not open again with the next Add.
+  for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
   if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
@@ -7852,7 +7884,11 @@ function renderAddBox() {
   area.setAttribute("aria-label", target ? "More words" : "New item");
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
-    else if (event.key === "Escape") { event.preventDefault(); if (lightboxOpen()) closeLightbox(); else closeAddBox(); }
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      if (lightboxOpen()) closeLightbox();
+      else if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox();
+    }
   });
   area.addEventListener("paste", (event) => {
     const files = imageFiles(event.clipboardData);
@@ -7976,7 +8012,6 @@ function addItem() {
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
-  ui.startsOpen.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
@@ -9390,7 +9425,8 @@ function render(keepFocused) {
     fitHeader();
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
-      if ((keepFocused && holdsField(ids)) || ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals"))) { ui.pendingRender = true; continue; }
+      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; redrawAskBlocks(ids, state); continue; }
+      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -9490,7 +9526,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
-  if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
+  if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }
   // The Add dialog is modal: the page's keys wait until it closes.
   if (ui.adding && !ui.picking) return;
   if (event.key === "a") {

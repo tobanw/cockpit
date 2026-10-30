@@ -1,7 +1,8 @@
 // The wrong-model banners on the main page (SPEC SESSION-20), at 1280 px in the light look and 390 px in the dark:
 // one red banner per session and model, naming the session, the model it ran on, the one it was started on, how many
 // calls and the last one's time; a session still on the other model says how to move it back, one back on the main
-// model says so; a long first prompt is cut; nothing is wider than the window.
+// model says so; a long first prompt is cut; nothing is wider than the window. On the main page the banners head the
+// card's column, below the top of the rail, and a banner's close key drops it there and on later polls.
 //
 // Serves this checkout with serve_preview.py and adds two rows to each /api/state answer, so the check needs no
 // transcript on another model. Prints one line per check, saves each width's banners as wrong-model-<width>.png in
@@ -54,15 +55,24 @@ async function main() {
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      // The closes the page sends reach the server; the rows it closed leave the later answers, as the server's do.
+      const closed = [];
+      await context.route("**/api/wrong-models/dismiss", async (route) => {
+        closed.push(route.request().postDataJSON());
+        await route.continue();
+      });
       await context.route("**/api/state", async (route) => {
-        const response = await route.fetch();
+        // A poll still on its way when the context closes has nothing to answer.
+        const response = await route.fetch().catch(() => null);
+        if (!response) return;
         const state = await response.json();
-        await route.fulfill({ response, json: { ...state, wrong_models: ROWS } });
+        const rows = ROWS.filter((row) => !closed.some((one) => one.session_id === row.session_id && one.model === row.model));
+        await route.fulfill({ response, json: { ...state, wrong_models: rows } }).catch(() => {});
       });
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
-      await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
+      await page.goto(`${info.origin}/classic`, { waitUntil: "load", timeout: 120e3 });
       const at = `${width} px ${scheme}`;
       await page.waitForSelector(".banner.fail .banner-text", { timeout: 15e3 });
       const words = await page.locator("#banner .banner.fail .banner-text").allTextContents();
@@ -80,6 +90,22 @@ async function main() {
       check((await page.locator("#banner .banner-text", { hasText: "instead of claude-opus-5-5" }).count()) === 2, `${at}: a redraw keeps them`);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await page.locator("#banner").screenshot({ path: path.join(work, `wrong-model-${width}.png`) });
+
+      // The main page: the banners head the card's column, and the rail starts at the top of the page.
+      await page.goto(`${info.origin}/`, { waitUntil: "load", timeout: 120e3 });
+      await page.waitForSelector(".primary > #banner .banner.fail .banner-text", { timeout: 60e3 });
+      check((await page.locator(".primary > #banner .banner-close").count()) === 2, `${at}: main page: the banners sit in the card's column, each with a close key`);
+      const railTop = await page.evaluate(() => document.querySelector(".rail").getBoundingClientRect().top);
+      check(railTop === 0, `${at}: main page: the rail starts at the top (${railTop} px)`);
+      await page.locator(".primary > #banner .banner-close").first().click();
+      await page.waitForFunction(() => document.querySelectorAll("#banner .banner-close").length === 1, null, { timeout: 15e3 });
+      check(closed.length === 1 && closed[0].session_id === ROWS[0].session_id && closed[0].model === ROWS[0].model,
+        `${at}: the close names the session and model ${JSON.stringify(closed)}`);
+      await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
+      await sleep(300);
+      const left = await page.locator("#banner .banner-text").allTextContents();
+      check(left.length === 1 && left[0].includes("“Help me make"), `${at}: a poll after the close keeps the other banner only`);
+      await page.screenshot({ path: path.join(work, `wrong-model-main-${width}.png`) });
       // A state poll still on its way would throw once the context is gone.
       await context.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();

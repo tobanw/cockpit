@@ -2,8 +2,9 @@
 // working when the main page breaks. Checks:
 // - the top-left menu on the Cockpit page offers "Emergency session", which opens /emergency;
 // - with the main page's script failing to load, the menu still opens and the option still leads there;
-// - the page lists both accounts, sends a message on the one picked, and shows Claude's reply, its call and the
-//   refused call; the account picked stays picked after a reload;
+// - the page lists both accounts with their letters (N, K), draws the effort as lit bars, sends a message on the
+//   account picked, and shows Claude's reply, its call and the refused call; the account picked stays picked
+//   after a reload;
 // - the list at the left of the Cockpit page then shows the session, and its row opens /emergency;
 // - the × on that row closes the session and takes it out of the list, and so does Close on the page; when Cockpit
 //   answers that Claude is still answering after all, the × asks before it ends that answer;
@@ -122,7 +123,12 @@ async function main() {
     check("the Claude models are offered, Opus first as the default",
       models[0] === "Opus 5.5 (default)" && models.includes("Sonnet 5.5"), JSON.stringify(models));
     await page.selectOption("#model", "claude-sonnet-5-5");
+    const letters = await page.$$eval("#accounts label", (labels) => labels.map((label) => label.querySelector(".account-letter")?.textContent));
+    check("each account shows its letter, N for personal and K for work", JSON.stringify(letters) === '["N","K"]', JSON.stringify(letters));
+    const lit = () => page.$$eval("#effort-bars rect:not([opacity])", (bars) => bars.length);
+    check("the effort's bars show high, the default, as three lit", await lit() === 3, String(await lit()));
     await page.selectOption("#effort", "low");
+    check("picking low lights one bar", await lit() === 1, String(await lit()));
     await page.fill("#text", "The Cockpit page shows nothing");
     await page.click("#send");
     await page.waitForSelector(".working", { timeout: 5000 });
