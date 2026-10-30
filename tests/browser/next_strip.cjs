@@ -174,6 +174,7 @@ async function main() {
       await show(true, "running");
       await sleep(300);
       const shot = path.join(work, `next-strip-${width}.png`);
+      await card.waitFor({ timeout: 30e3 });
       const box = await card.boundingBox();
       await page.screenshot({ path: shot, clip: { x: box.x, y: box.y, width: box.width, height: 160 }, timeout: 30e3 });
       console.error(`  screenshot: ${shot}`);
