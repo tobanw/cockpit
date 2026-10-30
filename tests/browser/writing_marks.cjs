@@ -5,6 +5,9 @@
 // - the More menu no longer lists them;
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
 // - a press on each keeps the step as an example with that verdict, and the toast names it;
+// - a press shows at once: the key is pressed while Cockpit has the request, settles once it kept the mark, and the
+//   other verdict replaces it (one example per step text); pressing the pressed key sends nothing; a refused press
+//   comes back up with an error; after a reload the kept verdict shows pressed (feedback 358, at 390 and 1280 px);
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
@@ -77,13 +80,14 @@ async function main() {
       const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(60e3);
+      // Each action waits for the page to settle after it, which takes minutes on a busy devbox.
+      page.setDefaultTimeout(180e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
-      await card.waitFor({ timeout: 30e3 });
+      await card.waitFor({ timeout: 120e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-${width}-${scheme}.png`), timeout: 60e3 });
 
       const good = card.locator('.step-keys button[aria-label="Good writing"]');
@@ -124,16 +128,19 @@ async function main() {
       check(`${at}: the More menu no longer lists them`, !/good writing|hard to understand/i.test(menuText), menuText);
       await more.locator("summary").click();
 
-      const before = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId);
-      await good.click();
-      await page.getByText("Saved as good writing").first().waitFor();
-      await bad.click();
-      await page.getByText("Saved as hard to understand").first().waitFor();
-      const after = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId);
-      const added = after.filter((example) => !before.some((old) => old.id === example.id)).map((example) => example.verdict).sort();
-      check(`${at}: a press on each keeps the step once as good and once as hard to understand`,
-        JSON.stringify(added) === JSON.stringify(["bad", "good"]), JSON.stringify(added));
-
+      if (width === 390 || width === 1280) await pressChecks(page, at, card, stepId, user, check, work);
+      else {
+        // Each width leaves the step marked Good writing, where the press checks start.
+        if ((await user("GET", "/api/state")).queue.find((step) => step.id === stepId).writing_verdict !== "bad") {
+          await bad.click();
+          await page.getByText("Saved as hard to understand").first().waitFor();
+        }
+        await good.click();
+        await page.getByText("Saved as good writing").first().waitFor();
+        const kept = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId && example.kind === "step");
+        check(`${at}: a press on each keeps one example of the step, with the last verdict`,
+          kept.length === 1 && kept[0].verdict === "good", JSON.stringify(kept.map((example) => example.verdict)));
+      }
       check(`${at}: every key of Next up's action row stays inside the card`, ...await inside(card));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       check(`${at}: the page does not scroll sideways`, sideways <= 0, `${sideways} px`);
@@ -146,7 +153,8 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height } });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(60e3);
+      // Each action waits for the page to settle after it, which takes minutes on a busy devbox.
+      page.setDefaultTimeout(180e3);
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${longStep}"]`).first();
       await card.locator(".writing-keys").waitFor({ timeout: 60e3 });
@@ -163,6 +171,104 @@ async function main() {
   const failed = results.filter((result) => !result.ok).length;
   console.error(`${results.length - failed} passed, ${failed} failed; screenshots in ${work}`);
   if (failed) process.exitCode = 1;
+}
+
+// The press as feedback 358 asks for it, with Cockpit's answer to the press held back until the pressed look is checked.
+async function pressChecks(page, at, card, stepId, user, check, work) {
+  const key = (label) => card.locator(`.step-keys button[aria-label="${label}"]`);
+  const [good, bad] = [key("Good writing"), key("Hard to understand")];
+  const look = (button) => button.evaluate((el) => ({
+    pressed: el.getAttribute("aria-pressed"), pending: el.classList.contains("writing-pending"), background: getComputedStyle(el).backgroundColor,
+  }));
+  const kept = async () => (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId && example.kind === "step");
+  // While `holding`, each POST to /api/writing waits in `held` until the test lets it through; when `refuse` is set,
+  // it is refused. A try the page gives up on after 30 s is sent again (CODE-5) and waits again. `letThrough` sends
+  // on the ones held and keeps holding; `releaseHeld` sends them on and stops holding, so a late try goes straight on.
+  let posts = 0;
+  const held = [];
+  let holding = false;
+  let refuse = false;
+  await page.route("**/api/writing", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts += 1;
+    if (refuse) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "test refusal" }) });
+    if (holding) await new Promise((resolve) => { held.push({ verdict: JSON.parse(route.request().postData()).verdict, resolve }); });
+    return route.continue().catch(() => {});
+  });
+  const letThrough = () => { for (const request of held.splice(0)) request.resolve(); };
+  const releaseHeld = () => { holding = false; letThrough(); };
+  const heldVerdicts = () => [...new Set(held.map((request) => request.verdict))];
+  // A refresh after a press can take a minute on a busy devbox.
+  const until = async (test, ms = 120e3) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await test()) return true;
+    return false;
+  };
+  // The step holds Good writing (or no verdict, on the first width): press Hard to understand first, then Good writing.
+  const start = (await kept()).map((example) => example.verdict);
+  holding = true;
+  await bad.click();
+  const pending = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && shown.pending; }, 3e3);
+  check(`${at}: Hard to understand shows pressed at once, before Cockpit answers`, pending, JSON.stringify(await look(bad)));
+  await card.screenshot({ path: path.join(work, `press-pending-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  await until(async () => held.length > 0);
+  releaseHeld();
+  await page.getByText("Saved as hard to understand").first().waitFor();
+  const settled = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && !shown.pending; });
+  const settledLook = await look(bad);
+  check(`${at}: it settles once Cockpit kept it, tinted`, settled && settledLook.background !== "rgba(0, 0, 0, 0)", JSON.stringify(settledLook));
+  await card.screenshot({ path: path.join(work, `press-settled-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  check(`${at}: Good writing stays up`, (await look(good)).pressed === "false", JSON.stringify(await look(good)));
+
+  const sent = posts;
+  await bad.click();
+  await sleep(1500);
+  check(`${at}: pressing the pressed key sends nothing`, posts === sent, `${posts - sent} more requests`);
+
+  holding = true;
+  await good.click();
+  const swapped = await until(async () => (await look(good)).pressed === "true" && (await look(bad)).pressed === "false", 3e3);
+  check(`${at}: Good writing replaces it on the card at once`, swapped, `${JSON.stringify(await look(good))} ${JSON.stringify(await look(bad))}`);
+  await until(async () => held.length > 0);
+  releaseHeld();
+  await page.getByText("Saved as good writing").first().waitFor();
+  await until(async () => !(await look(good)).pending, 120e3);
+  const after = (await kept()).map((example) => example.verdict);
+  check(`${at}: Cockpit keeps one example of the step's text, with the last verdict`,
+    after.length === 1 && after[0] === "good", `before ${JSON.stringify(start)}, after ${JSON.stringify(after)}`);
+
+  // Hard to understand, then Good writing before Cockpit answered the first: both show at once, and Good writing,
+  // sent once the first has its answer, is the one kept.
+  holding = true;
+  await bad.click();
+  await until(async () => held.length > 0);
+  await good.click();
+  const shownLast = await until(async () => (await look(good)).pressed === "true" && (await look(bad)).pressed === "false", 3e3);
+  // Good writing waits in the page until Cockpit answered Hard to understand.
+  await sleep(1000);
+  const waited = JSON.stringify(heldVerdicts()) === JSON.stringify(["bad"]);
+  letThrough();
+  await until(async () => heldVerdicts().includes("good"));
+  releaseHeld();
+  await until(async () => !(await look(good)).pending, 120e3);
+  const last = (await kept()).map((example) => example.verdict);
+  check(`${at}: the other key pressed while the first is on its way shows at once and is kept`,
+    shownLast && waited && last.length === 1 && last[0] === "good", `shown ${shownLast}, waited ${waited}, kept ${JSON.stringify(last)}`);
+
+  refuse = true;
+  // The error shows for a few seconds: watch for it from the press.
+  const errorShown = page.getByText("Not saved as hard to understand").first().waitFor({ timeout: 60e3 }).then(() => true, () => false);
+  await bad.click();
+  const backUp = await until(async () => (await look(bad)).pressed === "false" && (await look(good)).pressed === "true");
+  const error = await errorShown;
+  check(`${at}: a refused press comes back up with an error, and the kept verdict shows again`, backUp && error,
+    `${JSON.stringify(await look(bad))}, error shown: ${error}`);
+  refuse = false;
+  await page.unroute("**/api/writing");
+
+  await page.reload();
+  await card.waitFor({ timeout: 60e3 });
+  const reloaded = await until(async () => (await look(good)).pressed === "true" && !(await look(good)).pending);
+  check(`${at}: after a reload the kept verdict shows pressed`, reloaded, JSON.stringify(await look(good)));
 }
 
 // Visible, and inside every ancestor that clips, within 15 s: the card's entrance can clip it for a moment.
@@ -237,7 +343,8 @@ async function call(origin, headers, method, url, body) {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  // Copying and migrating the live database takes minutes on a busy devbox.
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -247,7 +354,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

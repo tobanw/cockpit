@@ -226,6 +226,7 @@ const RAIL_FOLDED = new Set(["agents", "done"]);
 // an agent, then the work that waits on someone else, as the list of work groups it. Some groups start folded
 // (RAIL_FOLDED).
 function renderSidebar(state) {
+  placeArrived(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
   const sessions = sessionMap(state);
   const shown = new Set();
@@ -246,6 +247,10 @@ function renderSidebar(state) {
     ["handed", "Handed to agents", stepRows(state.with_agents, "handed"), true],
   ];
   const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
+  // To-dos the user added in the last half hour that have no step for them yet, newest first, at the top of the list,
+  // so a new one is seen at once.
+  const added = ["added", "Just added", recentlyAdded(state).filter((item) => take(item.id))
+    .map((item) => sidebarRow(item, item.ball, sessions)), true];
   const byBall = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
     const rows = state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
       .map((item) => ({ at: endedAt(item), row: sidebarRow(item, ball, sessions) }));
@@ -275,12 +280,77 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+  fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
   })));
+  showArrived();
+}
+
+// The to-dos the user added with Add in the last half hour, open and without a step for them, newest first; the one
+// still on its way to the server shows under its local id.
+function recentlyAdded(state) {
+  const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
+  return state.items
+    .filter((item) => /^todo-/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+// The row of the to-do just added lights up for ARRIVED_MS from the first drawing that shows it. The list is drawn again on every poll, so each new row
+// picks its light up where the last one left it. Its group opens and the row scrolls into view once, at the first
+// drawing that shows it: the server's item takes the local one's place in Just added, so it needs no second scroll.
+const ARRIVED_MS = 4000;
+
+// Sets the id of the just-added to-do's row in this drawing: the server's item once `state` holds it, else the local one.
+function placeArrived(state) {
+  const arrived = ui.arrived;
+  if (!arrived) return;
+  // Gone once its light is out, or when its row was never drawn (the classic page draws no list).
+  const over = arrived.at === null ? Date.now() - arrived.sent.at >= JUST_ADDED_MS : Date.now() - arrived.at >= ARRIVED_MS;
+  if (over) { ui.arrived = null; return; }
+  const item = addedItemIn(state, arrived.sent);
+  arrived.id = item ? item.id : arrived.local;
+}
+
+function arrivedRow(item) {
+  const arrived = ui.arrived;
+  if (!arrived || item.id !== arrived.id) return null;
+  // The light starts when the row is first drawn, which on a busy page can be a while after the Add.
+  if (arrived.at === null) arrived.at = Date.now();
+  const since = Date.now() - arrived.at;
+  return since < ARRIVED_MS ? since : null;
+}
+
+// After the redraw: motion.js puts the page back where the reader was once the list is drawn, and a scroll of the
+// page's own stops that. The row is looked up then, since a poll can draw the list again before the frame.
+function showArrived() {
+  const arrived = ui.arrived;
+  if (!arrived) return;
+  // The light goes off on the row itself when its time is out, where it does not fade (reduced motion) too: a quiet
+  // poll may not draw the list for a minute, and a redraw waits while the user selects text or types in the list.
+  if (!arrived.timer && arrived.at !== null) {
+    arrived.timer = setTimeout(() => {
+      if (ui.arrived !== arrived) return;
+      ui.arrived = null;
+      for (const row of document.querySelectorAll("#sidebar li.arrived")) row.classList.remove("arrived");
+    }, Math.max(0, arrived.at + ARRIVED_MS - Date.now()));
+  }
+  if (arrived.scrolled) return;
+  requestAnimationFrame(() => {
+    if (ui.arrived !== arrived || arrived.scrolled) return;
+    const row = document.querySelector("#sidebar li.arrived");
+    if (!row) return;
+    arrived.scrolled = true;
+    for (let group = row.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+    row.scrollIntoView({ block: "nearest" });
+    // On a phone the list scrolls with the page, and the top bar covers the page's top edge and can grow taller after
+    // the scroll: the row goes to the middle of the screen.
+    if (row.getBoundingClientRect().top < document.getElementById("header").getBoundingClientRect().bottom + 8) {
+      row.scrollIntoView({ block: "center" });
+    }
+  });
 }
 
 // The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
@@ -341,10 +411,12 @@ function sidebarRow(item, mark, sessions) {
   const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
   const working = linked.some((session) => session.working_now);
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
+  const since = arrivedRow(item);
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
-  return h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
+  const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}${since !== null ? " arrived" : ""}` },
+    // A to-do on its way to the server has no item to open yet.
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: item.title, onclick: () => selectItem(item.id) },
+      title: item.title, onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
     h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
     h("span", { class: "sidebar-title", text: item.title }),
     Icons.cockpitTag(item.project),
@@ -354,6 +426,9 @@ function sidebarRow(item, mark, sessions) {
         title: "Open conversation", onclick: () => openSessionView(session.session_id, item.id) },
       stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
       h("span", { text: sessionLabel(session, "") }))))));
+  // Set through the style object: the page's Content-Security-Policy refuses style attributes.
+  if (since !== null) row.style.setProperty("--arrived-delay", `-${since}ms`);
+  return row;
 }
 
 // The session view: the conversation of one session in place of the card, with its own message box. It reads the
