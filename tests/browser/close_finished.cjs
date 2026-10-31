@@ -1,12 +1,11 @@
-// Close finished tasks (SPEC CONTROL-23). On a copy of the live data, at 1440 px, on the page with the list at its left:
-// - with two or more finished tasks (only a finish step open), a plum key at the top of the list counts them;
-// - its card lists each such task ticked, and leaves out a task with another open step;
-// - a tick keeps keyboard focus when Space toggles it;
-// - unticking keeps a task open: one press on the plum key closes only the ticked tasks, with the plum notice;
-// - with one of them picked in the list before, the page moves on from it once it closes;
-// - Undo on the notice reopens them, also when pressed before the close answered;
+// Close these tasks (SPEC CONTROL-23). On a copy of the live data, at 1440 px, on the page with the list at its left:
+// - the list at the left has no key of its own that closes finished tasks;
+// - a session's step that lists tasks to close shows each with the session's why, all ticked;
+// - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
+// - one press on the plum key with the stack icon closes the ticked tasks and the step, with the plum notice;
+// - Undo on the notice reopens the tasks and the step, also when pressed before the close answered;
 // - no page errors.
-// Saves screenshots of the key and the card at 1440 and 390 px in the work dir.
+// Saves screenshots of the step at 1440 and 390 px in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -54,17 +53,20 @@ async function main() {
       return JSON.parse(text);
     };
     const itemOf = (key) => call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent);
-    // An agent's put of stage done puts the item's finish step (CONTROL-17).
-    const finishedItem = async (key, title) => {
-      await call("PUT", "/api/items", agent, { key, title, stage: "prod", sessions: [SESSION] });
-      return call("PUT", "/api/items", agent, { key, stage: "done", note: `${title}: shipped and checked` });
-    };
-    const keys = ["note:check-close-a", "note:check-close-b"];
-    const mine = [await finishedItem(keys[0], "Check close A"), await finishedItem(keys[1], "Check close B")];
-    const busyKey = "note:check-close-busy";
-    await finishedItem(busyKey, "Check close busy");
-    await call("POST", "/api/steps", agent, { item_key: busyKey, need: "decide:pick", ask: "Pick one?" });
-    const busy = await itemOf(busyKey);
+    const stageOf = async (key) => (await itemOf(key)).stage;
+    // A with a finish step, B with no step at all, C to untick; L is the cleanup session's own item.
+    const keys = { a: "note:check-close-a", b: "note:check-close-b", c: "note:check-close-c", l: "note:check-close-list" };
+    const titles = { a: "Check close A", b: "Check close B", c: "Check close C", l: "Check close list" };
+    const ids = {};
+    for (const name of Object.keys(keys)) {
+      ids[name] = (await call("PUT", "/api/items", agent, { key: keys[name], title: titles[name], stage: "building", sessions: [SESSION] })).id;
+    }
+    await call("POST", "/api/steps", agent, { item_key: keys.a, need: "complete", ask: "Is this task done?" });
+    const list = async () => (await call("POST", "/api/steps", agent, {
+      item_key: keys.l, need: `close:check-${Date.now()}`, ask: "Close these three finished tasks?",
+      closes: ["a", "b", "c"].map((name) => ({ item_id: ids[name], why: `${titles[name]}: merged and checked on prod` })),
+    })).step;
+    let listing = await list();
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -74,106 +76,91 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/`);
+    await page.locator("#sidebar").waitFor({ timeout: 20000 });
+    check("the list has no key that closes finished tasks", (await page.locator("#sidebar .close-many-key").count()) === 0, "found one");
 
-    const key = page.locator("#sidebar .close-many-key");
-    await key.waitFor({ timeout: 20000 });
-    const count = Number(await key.locator(".group-count").textContent());
-    check("the plum key counts the finished tasks", count >= 2, String(count));
-    const keyColor = await key.evaluate((el) => getComputedStyle(el).color);
-    check("the key is plum", /oklch\(0\.4\d|oklch\(0\.7\d|rgb\(1\d\d, 4\d, 1\d\d\)|oklch/.test(keyColor), keyColor);
-    await key.screenshot({ path: path.join(work, "close-key-1440.png") });
-
-    await key.click();
-    const card = page.locator("#next .close-many-card");
-    await card.waitFor();
-    const titles = await card.locator(".close-many-title").allTextContents();
-    check("the card lists each finished task", titles.includes("Check close A") && titles.includes("Check close B") && titles.length === count,
-      JSON.stringify(titles));
-    check("a task with another open step is not listed", !titles.includes("Check close busy"), JSON.stringify(titles));
-    await card.screenshot({ path: path.join(work, "close-card-1440.png") });
-    console.error(`  screenshots in ${work}`);
-
-    // Pick task A in the list, then come back to the card: once A closes, the page moves on from it.
-    await card.locator(".close-many-row").filter({ hasText: "Check close A" }).locator(".close-many-open").click();
-    await page.waitForFunction((id) => selectedItem() === id, mine[0].id);
-    await key.click();
-    await card.waitFor();
-
-    // Untick every task but this check's own two, so the press closes only those.
-    const rows = card.locator(".close-many-row");
-    const tickOnlyMine = async () => {
-      for (let i = 0; i < (await rows.count()); i += 1) {
-        const row = rows.nth(i);
-        const title = await row.locator(".close-many-title").textContent();
-        if (title !== "Check close A" && title !== "Check close B") await row.locator("input[type=checkbox]").uncheck();
-      }
+    const open = async (step) => {
+      await page.waitForFunction((id) => typeof selectItem === "function" && ui.state && ui.state.items.some((item) => item.id === id), ids.l, { timeout: 20000 });
+      await page.evaluate((id) => selectItem(id), ids.l);
+      const card = page.locator(`#next [data-step="${step.id}"]`);
+      await card.locator(".close-list").waitFor();
+      return card;
     };
-    await tickOnlyMine();
-    const tickB = rows.filter({ hasText: "Check close B" }).locator("input[type=checkbox]");
-    await tickB.focus();
-    await page.keyboard.press("Space");
-    await page.keyboard.press("Space");
-    const focus = await page.evaluate(() => ({ tag: document.activeElement.tagName, key: document.activeElement.dataset.key || "", checked: document.activeElement.checked }));
-    check("a tick keeps focus when Space toggles it", focus.tag === "INPUT" && focus.key.startsWith("close-many:") && focus.checked, JSON.stringify(focus));
-    const go = card.locator(".close-many-go");
+    let card = await open(listing);
+    const rows = card.locator(".close-list-row");
+    const shown = await rows.locator(".close-list-title").allTextContents();
+    check("the step lists each task", JSON.stringify(shown) === JSON.stringify([titles.a, titles.b, titles.c]), JSON.stringify(shown));
+    const why = await rows.first().locator(".close-list-why").textContent();
+    check("each task shows the session's why", why === `${titles.a}: merged and checked on prod`, why);
+    const ticks = await rows.locator("input[type=checkbox]").evaluateAll((boxes) => boxes.map((box) => box.checked));
+    check("all start ticked", ticks.every(Boolean), JSON.stringify(ticks));
+    const go = card.locator(".close-list-go");
+    check("the plum key has the stack icon", (await go.locator("svg").count()) === 1, "no icon");
+    const fill = await go.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const plain = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    check("the key is filled, not plain", fill !== plain && fill !== "rgba(0, 0, 0, 0)", fill);
     const box = await go.boundingBox();
     check("the plum key is a full-size key", box && box.height >= 28, JSON.stringify(box));
+    await card.screenshot({ path: path.join(work, "close-list-1440.png") });
+    console.error(`  screenshots in ${work}`);
+
+    const tickC = rows.filter({ hasText: titles.c }).locator("input[type=checkbox]");
+    await tickC.focus();
+    await page.keyboard.press("Space");
+    const focus = await page.evaluate(() => ({ tag: document.activeElement.tagName, key: document.activeElement.dataset.key || "", checked: document.activeElement.checked }));
+    check("a tick keeps focus when Space toggles it", focus.tag === "INPUT" && focus.key.startsWith("closes:") && !focus.checked, JSON.stringify(focus));
     check("the plum key names how many close", (await go.textContent()).trim() === "Close 2 tasks", await go.textContent());
     await go.click({ timeout: 20000 });
     const toast = page.locator("#toast.closed");
     await toast.waitFor();
     check("the plum notice counts the closed tasks", /^Closed 2! \(\d+ in the last 24h\)/.test((await toast.locator(".toast-text").textContent()).trim()),
       await toast.locator(".toast-text").textContent());
-    let stages = [];
-    for (let tries = 0; tries < 30; tries += 1) {
-      stages = await Promise.all(keys.map(async (one) => (await itemOf(one)).stage));
-      if (stages.every((stage) => stage === "done")) break;
-      await sleep(200);
-    }
+    const settle = async (want) => {
+      let stages = [];
+      for (let tries = 0; tries < 40; tries += 1) {
+        stages = await Promise.all([keys.a, keys.b].map(stageOf));
+        if (stages.every((stage) => stage === want)) break;
+        await sleep(250);
+      }
+      return stages;
+    };
+    let stages = await settle("done");
     check("one press closes both ticked tasks", stages.every((stage) => stage === "done"), JSON.stringify(stages));
-    const picked = await page.evaluate(() => selectedItem());
-    check("the page moves on from the picked task once it closes", picked !== mine[0].id, JSON.stringify(picked));
-    const kept = await itemOf(busyKey);
-    check("the unlisted task stays open", kept.stage === busy.stage && kept.stage !== "done", kept.stage);
+    check("the unticked task stays open", (await stageOf(keys.c)) === "building", await stageOf(keys.c));
+    const stepOf = async (step) => (await itemOf(keys.l)).steps.find((one) => one.id === step.id);
+    check("the press closes the step", (await stepOf(listing)).status === "done", (await stepOf(listing)).status);
+    check("the step leaves the page", (await page.locator(`#next [data-step="${listing.id}"]`).count()) === 0, "still shown");
 
     await toast.getByRole("button", { name: "Undo" }).click();
-    for (let tries = 0; tries < 30; tries += 1) {
-      stages = await Promise.all(keys.map(async (one) => (await itemOf(one)).stage));
-      if (stages.every((stage) => stage === "prod")) break;
-      await sleep(200);
-    }
-    check("Undo reopens both", stages.every((stage) => stage === "prod"), JSON.stringify(stages));
-    const reopened = await Promise.all(keys.map(async (one) => (await itemOf(one)).steps.some((step) => step.need === "complete" && step.status === "open")));
-    check("their finish steps are open again", reopened.every(Boolean), JSON.stringify(reopened));
+    stages = await settle("building");
+    check("Undo reopens both", stages.every((stage) => stage === "building"), JSON.stringify(stages));
+    let back = null;
+    for (let tries = 0; tries < 20 && (!back || back.status !== "open"); tries += 1) { back = await stepOf(listing); await sleep(200); }
+    check("Undo reopens the step", back.status === "open", back.status);
 
-    // Undo pressed before the close answered: the close goes through, then both reopen.
-    await page.route("**/api/finishes", async (route) => { await sleep(1500); await route.continue(); });
+    // Undo pressed before the close answered: the close goes through, then the tasks and the step reopen.
     await toast.waitFor({ state: "hidden", timeout: 20000 }).catch(() => {});
-    await key.click();
-    await card.waitFor();
-    await tickOnlyMine();
-    await card.locator(".close-many-go").click({ timeout: 20000 });
+    await page.route("**/close-tasks", async (route) => { await sleep(1500); await route.continue(); });
+    card = await open(listing);
+    await card.locator(".close-list-row").filter({ hasText: titles.c }).locator("input[type=checkbox]").uncheck();
+    await card.locator(".close-list-go").click({ timeout: 20000 });
     await toast.getByRole("button", { name: "Undo" }).click();
     await sleep(1500);
-    for (let tries = 0; tries < 40; tries += 1) {
-      stages = await Promise.all(keys.map(async (one) => (await itemOf(one)).stage));
-      if (stages.every((stage) => stage === "prod")) break;
-      await sleep(250);
-    }
-    check("an Undo pressed before the close answered reopens both", stages.every((stage) => stage === "prod"), JSON.stringify(stages));
-    await page.unroute("**/api/finishes");
+    stages = await settle("building");
+    check("an Undo pressed before the close answered reopens both", stages.every((stage) => stage === "building"), JSON.stringify(stages));
+    back = null;
+    for (let tries = 0; tries < 20 && (!back || back.status !== "open"); tries += 1) { back = await stepOf(listing); await sleep(200); }
+    check("and the step", back.status === "open", back.status);
+    await page.unroute("**/close-tasks");
     check("no page errors", errors.length === 0, errors.join(" | "));
 
     await page.setViewportSize({ width: 390, height: 900 });
     await sleep(500);
-    const small = page.locator("#sidebar .close-many-key");
-    if (await small.isVisible()) {
-      await small.click();
-      await page.locator("#next .close-many-card").waitFor();
-      await page.screenshot({ path: path.join(work, "close-card-390.png"), fullPage: false });
+    if (await open(listing).then(() => true, () => false)) {
+      await sleep(500);
+      await page.screenshot({ path: path.join(work, "close-list-390.png") });
     }
     await context.close();
-    void mine;
   } finally {
     if (browser) await browser.close();
     server.kill();

@@ -309,8 +309,14 @@ class StepPermission(Body):
     rule: RuleText
 
 
+class StepClose(Body):
+    item_id: int
+    # What shows the task is done, in the session's words.
+    why: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
 class StepPut(Body):
-    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission"})
+    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission", "closes"})
 
     item_id: int | None = None
     item_key: str | None = None
@@ -331,6 +337,8 @@ class StepPut(Body):
     answers: Annotated[list[Answer], Field(max_length=store.ANSWERS_MAX)] | None = None
     command: StepCommand | None = None
     permission: StepPermission | None = None
+    # The tasks the session proposes the user closes with one press (SPEC CONTROL-23); null clears the list.
+    closes: Annotated[list[StepClose], Field(min_length=1, max_length=store.CLOSES_MAX)] | None = None
     # An early result or question while the session works on (SPEC NEXT-42): it takes a place only when no other
     # step waits for one.
     early: bool | None = None
@@ -400,18 +408,9 @@ class ItemFinish(Body):
     session_id: SessionId | None
 
 
-class FinishedTask(Body):
-    nullable = frozenset({"session_id"})
-
-    item_id: int
-    # The item's finish step, its one open step.
-    step_id: int
-    # The step's session as the user's page showed it; null when it showed none.
-    session_id: SessionId | None
-
-
-class FinishedTasks(Body):
-    tasks: Annotated[list[FinishedTask], Field(min_length=1, max_length=100)]
+class StepCloseTasks(Body):
+    # The tasks on the step's list that the user left ticked.
+    item_ids: Annotated[list[int], Field(min_length=1, max_length=store.CLOSES_MAX)]
 
 
 class AwayAnswer(Body):
@@ -1553,6 +1552,44 @@ def create_app(
     def add_item_time(item_id: int, body: AddedTime, conn: Conn) -> dict[str, Any]:
         return store.add_item_time(conn, item_id, body.seconds)
 
+    # Close these tasks (SPEC CONTROL-23): a session lists the tasks it judges done, each with why, on a step of its
+    # own, and the user's one press completes the ones left ticked, each as its Task done would, from its finish
+    # step (`store.finish_step_for`). One transaction holds the press: a task that changed since the session listed
+    # it (closed, or gone) is refused in its own savepoint and the others still close, and any other failure closes
+    # none. Once one closes, the step is done, and its session hears what closed and what stayed open. Undo is each
+    # item's reopen route, then the step's.
+    @app.post("/api/steps/{step_id}/close-tasks", dependencies=[Depends(user_only)])
+    def close_tasks(step_id: int, body: StepCloseTasks, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed tasks a session listed")
+        finished: list[int] = []
+        refused: list[dict[str, Any]] = []
+        with db.transaction(conn):
+            step = store.get_step(conn, step_id)
+            if step["status"] != "open" or step["withdrawn_at"]:
+                raise store.Conflict(f"step {step_id} is not open")
+            whys = {entry["item_id"]: entry["why"] for entry in step["closes"] or []}
+            for item_id in body.item_ids:
+                if item_id not in whys:
+                    raise store.Invalid(f"step {step_id} does not list item {item_id}")
+                try:
+                    with db.transaction(conn):
+                        finishing = store.finish_step_for(conn, item_id, whys[item_id], step["prepared_by"])
+                        seen = store.target_session(conn, item_id, finishing)
+                        finish(conn, item_id, finishing, "complete", None, whys[item_id], seen, background)
+                except (store.Conflict, store.Invalid, store.NotFound) as error:
+                    refused.append({"item_id": item_id, "error": str(error)})
+                else:
+                    finished.append(item_id)
+            if finished:
+                step = store.step_action(conn, step_id, "done", {}, "user")
+                session_id = store.target_session(conn, step["item_id"], step_id)
+                if session_id is not None:
+                    told = store.cockpit_prompt(
+                        conn, session_id, step_id, store.closed_tasks_text(conn, step, finished, refused), settings.checkouts_dir
+                    )
+                    background.add_task(deliverer.send, told["id"])
+        return {"finished": finished, "refused": refused, "step": step}
+
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
         return store.check_step(conn, step_id, body.note, request.state.actor)
@@ -1598,7 +1635,7 @@ def create_app(
     # hand-off; the page releases it. Undo is the reopen route.
     def finish(
         conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
-        seen_session: str | None, alone: bool, background: BackgroundTasks,
+        seen_session: str | None, background: BackgroundTasks,
     ) -> dict[str, Any]:
         session_id = store.target_session(conn, item_id, step_id)
         store.check_seen_target(step_id, session_id, seen_session)
@@ -1606,7 +1643,7 @@ def create_app(
         if session is not None and session.name in store.SWEEP_SESSION_NAMES:
             session = None
         finished = store.finish_item(
-            conn, item_id, step_id, how, answer, reason, seen_session, session, settings.checkouts_dir, alone,
+            conn, item_id, step_id, how, answer, reason, seen_session, session, settings.checkouts_dir,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
@@ -1615,26 +1652,7 @@ def create_app(
     @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
     def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
-        return finish(conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, False, background)
-
-    # Close finished tasks (SPEC CONTROL-23): one press completes every task the user ticked whose one open step is
-    # its finish step, each as its Task done would. One transaction holds the batch: a task that changed since the
-    # page showed it is refused in its own savepoint and the others still close, and any other failure closes none,
-    # so a retry or Undo sees the whole batch. Undo is each item's reopen route.
-    @app.post("/api/finishes", dependencies=[Depends(user_only)])
-    def finish_tasks(body: FinishedTasks, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "completed finished tasks")
-        finished: list[int] = []
-        refused: list[dict[str, Any]] = []
-        with db.transaction(conn):
-            for task in body.tasks:
-                try:
-                    finish(conn, task.item_id, task.step_id, "complete", None, "", task.session_id, True, background)
-                except (store.Conflict, store.Invalid, store.NotFound) as error:
-                    refused.append({"item_id": task.item_id, "error": str(error)})
-                else:
-                    finished.append(task.item_id)
-        return {"finished": finished, "refused": refused}
+        return finish(conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, background)
 
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:

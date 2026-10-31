@@ -1,4 +1,5 @@
-"""Close finished tasks (SPEC CONTROL-23): one press completes every ticked task whose one open step is its finish step."""
+"""Close these tasks (SPEC CONTROL-23): a session lists the tasks it judges done on a step, each with why, and the
+user's one press completes the ticked ones."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ def _agent(world: World) -> TestClient:
 
 
 def _item(world: World, key: str) -> int:
-    body = {"key": key, "title": f"Task {key}", "stage": "prod", "sessions": [SESSION_A]}
+    body = {"key": key, "title": f"Task {key}", "stage": "building", "sessions": [SESSION_A]}
     response = _agent(world).put("/api/items", json=body, headers=world.agent())
     assert response.status_code == 200, response.text
     return response.json()["id"]
@@ -29,12 +30,16 @@ def _step(world: World, key: str, need: str) -> dict[str, Any]:
     return response.json()["step"]
 
 
-def _task(item_id: int, step_id: int) -> dict[str, Any]:
-    return {"item_id": item_id, "step_id": step_id, "session_id": SESSION_A}
+def _list(world: World, item_ids: list[int]):
+    """The cleanup session's step on its own item that lists the tasks to close."""
+    _item(world, "note:cleanup")
+    closes = [{"item_id": item_id, "why": f"merged, item {item_id}"} for item_id in item_ids]
+    body = {"item_key": "note:cleanup", "need": "close:done", "ask": "Close these finished tasks?", "closes": closes}
+    return _agent(world).post("/api/steps", json=body, headers=world.agent())
 
 
-def _close(world: World, tasks: list[dict[str, Any]], headers: dict[str, str]):
-    return world.client.post("/api/finishes", json={"tasks": tasks}, headers=headers)
+def _press(world: World, step_id: int, item_ids: list[int], headers: dict[str, str]):
+    return world.client.post(f"/api/steps/{step_id}/close-tasks", json={"item_ids": item_ids}, headers=headers)
 
 
 def _item_state(world: World, item_id: int) -> dict[str, Any]:
@@ -45,69 +50,104 @@ def _item_state(world: World, item_id: int) -> dict[str, Any]:
         conn.close()
 
 
-def test_one_press_completes_every_finished_task(world: World) -> None:
+def _steps(world: World, item_id: int) -> list[dict[str, Any]]:
+    conn = db.connect(world.db_path)
+    try:
+        return db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item_id,)).fetchall())
+    finally:
+        conn.close()
+
+
+def test_one_press_completes_the_listed_tasks_and_undo_reopens_them(world: World) -> None:
     first, second = _item(world, "note:a"), _item(world, "note:b")
-    one, two = _step(world, "note:a", "complete"), _step(world, "note:b", "complete")
-    response = _close(world, [_task(first, one["id"]), _task(second, two["id"])], world.user())
-    assert response.status_code == 200, response.text
-    assert response.json() == {"finished": [first, second], "refused": []}
-    for item_id in (first, second):
-        assert _item_state(world, item_id)["stage"] == "done"
-    # Undo is each item's own reopen.
-    assert world.client.post(f"/api/items/{first}/reopen", headers=world.user()).status_code == 200
-    assert _item_state(world, first)["stage"] == "prod"
-
-
-def test_a_task_with_another_open_step_stays_open_and_the_rest_close(world: World) -> None:
-    busy, done = _item(world, "note:a"), _item(world, "note:b")
     finish = _step(world, "note:a", "complete")
     _step(world, "note:a", "decide:animation")
-    other = _step(world, "note:b", "complete")
-    response = _close(world, [_task(busy, finish["id"]), _task(done, other["id"])], world.user())
+    listing = _list(world, [first, second]).json()["step"]
+    response = _press(world, listing["id"], [first, second], world.user())
     assert response.status_code == 200, response.text
-    assert response.json() == {"finished": [done], "refused": [{"item_id": busy, "error": f"item {busy} has other open steps"}]}
-    assert _item_state(world, busy)["stage"] == "prod"
-    assert _item_state(world, done)["stage"] == "done"
+    assert response.json()["finished"] == [first, second]
+    assert response.json()["refused"] == []
+    assert response.json()["step"]["status"] == "done"
+    for item_id in (first, second):
+        assert _item_state(world, item_id)["stage"] == "done"
+        assert all(step["status"] == "done" for step in _steps(world, item_id))
+    # A task with a finish step closes from it; one without gets one written from the session's why.
+    conn = db.connect(world.db_path)
+    try:
+        assert store.get_finish(conn, first)["step_id"] == finish["id"]
+        written = _steps(world, second)
+        assert [(step["need"], step["body"]) for step in written] == [("complete", f"merged, item {second}")]
+        assert store.get_finish(conn, second)["reason"] == f"merged, item {second}"
+    finally:
+        conn.close()
+    # Undo is each item's reopen, then the step's.
+    assert world.client.post(f"/api/items/{first}/reopen", headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{listing['id']}/reopen", json={}, headers=world.user()).status_code == 200
+    assert _item_state(world, first)["stage"] == "building"
+    assert {step["status"] for step in _steps(world, first)} == {"open"}
 
 
-def test_only_a_finish_step_closes_its_task_this_way(world: World) -> None:
-    item_id = _item(world, "note:a")
-    step = _step(world, "note:a", "decide:animation")
-    response = _close(world, [_task(item_id, step["id"])], world.user())
-    assert response.json()["refused"] == [{"item_id": item_id, "error": f"step {step['id']} is not a finish step"}]
-    assert _item_state(world, item_id)["stage"] == "prod"
+def test_an_unticked_task_stays_open(world: World) -> None:
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first, second]).json()["step"]
+    response = _press(world, listing["id"], [first], world.user())
+    assert response.json()["finished"] == [first]
+    assert _item_state(world, second)["stage"] == "building"
 
 
-def test_an_agent_cannot_close_tasks_this_way(world: World) -> None:
-    item_id = _item(world, "note:a")
-    step = _step(world, "note:a", "complete")
-    assert _close(world, [_task(item_id, step["id"])], world.agent()).status_code == 403
-    assert _item_state(world, item_id)["stage"] == "prod"
+def test_a_task_closed_since_the_list_stays_refused_and_the_rest_close(world: World) -> None:
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first, second]).json()["step"]
+    finish = _step(world, "note:a", "complete")
+    body = {"step_id": finish["id"], "how": "close", "answer": None, "reason": "not needed", "session_id": SESSION_A}
+    assert world.client.post(f"/api/items/{first}/finish", json=body, headers=world.user()).status_code == 200
+    response = _press(world, listing["id"], [first, second], world.user())
+    assert response.json()["finished"] == [second]
+    assert response.json()["refused"] == [{"item_id": first, "error": f"item {first} is already closed"}]
 
 
-def test_a_task_with_a_run_waiting_stays_open(world: World) -> None:
-    item_id = _item(world, "note:a")
-    body = {"item_key": "note:a", "need": "complete", "ask": "Is this task done?",
-            "command": {"run": "true", "cwd": "/tmp", "explain": "Does nothing."}}
-    step = _agent(world).post("/api/steps", json=body, headers=world.agent()).json()["step"]
-    response = _close(world, [_task(item_id, step["id"])], world.user())
-    assert response.json()["refused"] == [{"item_id": item_id, "error": f"step {step['id']} has a Run waiting"}]
-    assert _item_state(world, item_id)["stage"] == "prod"
+def test_when_none_close_the_step_stays_open(world: World) -> None:
+    first = _item(world, "note:a")
+    listing = _list(world, [first]).json()["step"]
+    finish = _step(world, "note:a", "complete")
+    body = {"step_id": finish["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    assert world.client.post(f"/api/items/{first}/finish", json=body, headers=world.user()).status_code == 200
+    response = _press(world, listing["id"], [first], world.user())
+    assert response.json()["finished"] == []
+    assert response.json()["step"]["status"] == "open"
 
 
-def test_a_withdrawn_step_does_not_keep_a_task_open(world: World) -> None:
-    item_id = _item(world, "note:a")
-    old = _step(world, "note:a", "decide:animation")
-    assert _agent(world).post(f"/api/steps/{old['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
-    step = _step(world, "note:a", "complete")
-    response = _close(world, [_task(item_id, step["id"])], world.user())
-    assert response.json() == {"finished": [item_id], "refused": []}
-    assert _item_state(world, item_id)["stage"] == "done"
+def test_the_press_closes_only_listed_tasks(world: World) -> None:
+    first, other = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first]).json()["step"]
+    response = _press(world, listing["id"], [first, other], world.user())
+    assert response.status_code == 400
+    assert _item_state(world, first)["stage"] == "building"
+
+
+def test_an_agent_cannot_press_it(world: World) -> None:
+    first = _item(world, "note:a")
+    listing = _list(world, [first]).json()["step"]
+    assert _press(world, listing["id"], [first], world.agent()).status_code == 403
+    assert _item_state(world, first)["stage"] == "building"
+
+
+def test_the_list_names_open_tasks_other_than_its_own_once_each(world: World) -> None:
+    first = _item(world, "note:a")
+    assert _list(world, [first, first]).status_code == 400
+    own = _item(world, "note:cleanup")
+    assert _list(world, [own]).status_code == 400
+    assert _list(world, [99999]).status_code == 404
+    done = _item(world, "note:b")
+    finish = _step(world, "note:b", "complete")
+    body = {"step_id": finish["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    assert world.client.post(f"/api/items/{done}/finish", json=body, headers=world.user()).status_code == 200
+    assert "already complete" in _list(world, [done]).text
 
 
 def test_a_failure_part_way_closes_none(world: World, monkeypatch) -> None:
     first, second = _item(world, "note:a"), _item(world, "note:b")
-    one, two = _step(world, "note:a", "complete"), _step(world, "note:b", "complete")
+    listing = _list(world, [first, second]).json()["step"]
     real = store.finish_item
 
     def failing(conn, item_id, *args, **kwargs):
@@ -118,7 +158,8 @@ def test_a_failure_part_way_closes_none(world: World, monkeypatch) -> None:
     monkeypatch.setattr(store, "finish_item", failing)
     client = TestClient(world.client.app, base_url=ORIGIN, raise_server_exceptions=False)
     client.cookies = world.client.cookies
-    response = client.post("/api/finishes", json={"tasks": [_task(first, one["id"]), _task(second, two["id"])]}, headers=world.user())
+    response = client.post(f"/api/steps/{listing['id']}/close-tasks", json={"item_ids": [first, second]}, headers=world.user())
     assert response.status_code >= 500
     for item_id in (first, second):
-        assert _item_state(world, item_id)["stage"] == "prod"
+        assert _item_state(world, item_id)["stage"] == "building"
+        assert _steps(world, item_id) == []

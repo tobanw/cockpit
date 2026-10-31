@@ -1558,6 +1558,23 @@ details.more > .prose { padding: 0 0 12px 16px; }
 .draft-fold { display: block; margin: 0 12px 12px; font-size: var(--fs-meta); }
 
 /* A command the user runs or a permission the user allows (NEXT-18): shown whole, with its button under it. */
+/* Close these tasks (CONTROL-23): the tasks a session lists to close, a tick, the title and the session's why each,
+   and the plum key with the stack icon under them that closes the ticked ones. */
+.close-list { margin-top: 16px; }
+.close-list-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.close-list-row { border-bottom: 1px solid var(--line); }
+.close-list-pick {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: baseline;
+  padding: 8px 0; cursor: pointer;
+}
+.close-list-pick input { grid-row: span 2; align-self: center; width: 16px; height: 16px; margin: 0; accent-color: var(--complete); cursor: pointer; }
+.close-list-title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.close-list-why { color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.close-list-row.kept :is(.close-list-title, .close-list-why) { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line); }
+.close-list-keys { --bar-key: 36px; display: flex; margin-top: 12px; }
+.close-list-keys > .button.task-done { gap: 6px; padding: 0 14px; font-weight: 600; }
+.close-list-keys > .button.task-done:disabled { opacity: .5; cursor: default; }
+
 .step-run {
   margin: 16px 0;
   padding: 12px;

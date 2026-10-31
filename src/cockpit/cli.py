@@ -143,6 +143,11 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               its output to the step's session. null clears it.
   permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
               Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
+  closes      [{"item_id": 123, "why": "<what shows it is done>"}, ...]: other tasks you judge done, at most
+              50, for $user to close with one press. The step lists them with your why, all ticked; $user
+              unticks any to keep open, and the plum key completes the rest, each as its Task done would,
+              from its finish step (Cockpit writes one from your why where none is open). Each task's
+              session hears it; your session hears what closed. null clears it.
   early       true for an early look: an early result, or a question or request for feedback, that the
               session asks while it keeps working. It takes a place in ${user}'s queue only when no other
               step waits for one, and gives that place up when another step does. false makes it an

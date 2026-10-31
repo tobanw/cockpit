@@ -355,38 +355,3 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
   .sidebar-list > li.arrived .sidebar-mark { animation: none; }
 }
-
-/* Close finished tasks (CONTROL-23): a plum key at the top of the list, tinted until it is open, with the count in
-   solid plum; its card lists the tasks with a tick each, and the plum key under them closes the ticked ones. */
-.close-many-key {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px 4px 10px;
-  border: 1px solid var(--complete-line); border-radius: var(--radius-sm, 6px); background: var(--complete-bg);
-  color: var(--complete-text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
-}
-.close-many-key .icon { color: var(--complete); flex: none; }
-.close-many-words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.close-many-key .group-count {
-  min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--complete); color: var(--on-complete);
-  font-size: var(--fs-meta); line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
-}
-@media (hover: hover) { .close-many-key:hover { border-color: var(--complete); } }
-.close-many-key.sel { background: var(--complete); border-color: var(--complete-edge); color: var(--on-complete); }
-.close-many-key.sel .icon { color: currentColor; }
-.close-many-key.sel .group-count { background: var(--on-complete); color: var(--complete-text); }
-.close-many-key:focus-visible { outline: 2px solid var(--complete); outline-offset: 2px; }
-
-.close-many-list { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--line); }
-.close-many-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
-.close-many-pick {
-  flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: baseline;
-  padding: 8px 0; cursor: pointer;
-}
-.close-many-pick input { grid-row: span 2; align-self: center; width: 16px; height: 16px; margin: 0; accent-color: var(--complete); cursor: pointer; }
-.close-many-title { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.close-many-ask { color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.close-many-row.kept .close-many-title, .close-many-row.kept .close-many-ask { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line); }
-.close-many-open { flex: none; font-size: var(--fs-meta); }
-.close-many-card > * { flex-shrink: 0; }
-.close-many-keys { --bar-key: 36px; display: flex; gap: 8px; margin-top: 16px; }
-.close-many-keys > .button.task-done { gap: 6px; padding: 0 14px; font-weight: 600; }
-.close-many-keys > .button.task-done:disabled { opacity: .5; cursor: default; }

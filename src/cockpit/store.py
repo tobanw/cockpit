@@ -92,7 +92,7 @@ AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
 # The fields the user reads on a step; a put that carries one records a check.
-STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
+STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
@@ -107,6 +107,7 @@ STEP_DEFAULTS: dict[str, Any] = {
     "answers": [],
     "command": None,
     "permission": None,
+    "closes": None,
     "early": False,
 }
 # One-click buttons (SPEC NEXT-21, NEXT-18): at most four answers of one short
@@ -202,7 +203,7 @@ class TooLarge(Exception):
 
 
 ITEM_JSON = ("waiting_on", "sessions", "links", "user_fields")
-STEP_JSON = ("details", "reasons", "answers", "command", "permission")
+STEP_JSON = ("details", "reasons", "answers", "command", "permission", "closes")
 
 
 def _iso(moment: datetime) -> str:
@@ -479,6 +480,39 @@ def _require_finish_step(conn: sqlite3.Connection, item: dict[str, Any] | None) 
              "This item does not exist yet, so it has no finish step. Put the item first at the stage its work is"
              " in, then")
     raise Invalid(NO_FINISH_STEP.format(first=first, need=need, user=user_name()))
+
+
+def _check_closes(conn: sqlite3.Connection, item_id: int, closes: list[dict[str, Any]]) -> None:
+    """A step's list of tasks to close (SPEC CONTROL-23) names open tasks, each once and with why it is done. The
+    step's own item is not on it: its finish step closes it."""
+    listed: set[int] = set()
+    for entry in closes:
+        other = entry["item_id"]
+        if other == item_id:
+            raise Invalid(f"the list names the step's own item {item_id}; its finish step closes it")
+        if other in listed:
+            raise Invalid(f"the list names item {other} twice")
+        listed.add(other)
+        if not entry["why"].strip():
+            raise Invalid(f"item {other} needs a why: what shows the task is done")
+        item = get_item(conn, other)
+        if item["archived"] or item["stage"] == "done":
+            raise Invalid(f"item {other} is already {'closed' if item['archived'] else 'complete'}")
+
+
+def finish_step_for(conn: sqlite3.Connection, item_id: int, why: str, actor: str) -> int:
+    """The step a task on a list to close (SPEC CONTROL-23) finishes from: its open finish step, or else a new one
+    that `actor`, the session that listed it, writes from its why. The finish and its Undo then keep a step as Task
+    done's do."""
+    steps = db.rows(conn.execute("SELECT id, need, status, withdrawn_at FROM steps WHERE item_id = ? ORDER BY id", (item_id,)).fetchall())
+    finishing = [step for step in steps if rank.finishing(step)]
+    ready = next((step["id"] for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
+    if ready is not None:
+        return ready
+    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
+    need = withdrawn or _free_finish_need({step["need"] for step in finishing})
+    fields = {"item_id": item_id, "need": need, "ask": "Is this task done?", "body": why}
+    return upsert_step(conn, fields, actor)["step"]["id"]
 
 
 def _free_finish_need(taken: set[str]) -> str:
@@ -1379,6 +1413,8 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
+        if sent.get("closes"):
+            _check_closes(conn, item_id, sent["closes"])
         if ACTION_NEED.match(fields["need"]) and (existing is None or existing["withdrawn_at"] or "answers" in sent):
             answers = sent.get("answers") or []
             if not any(not answer["closes"] for answer in answers):
@@ -2447,8 +2483,8 @@ def cockpit_prompt(
 # item's lamp leaves the status lights. The step's session hears it and, on its last open step, is archived
 # as under SESSION-4. Each finish keeps what it changed, so Undo (`reopen_item`) puts it all back.
 FINISH_HOWS = ("complete", "close")
-# A finish step's need: `complete`, or `complete:N` for a later one on the same item.
-FINISH_NEED = re.compile(r"^complete(:\d+)?$")
+# The most tasks one step lists to close (SPEC CONTROL-23).
+CLOSES_MAX = 50
 
 
 def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) -> str:
@@ -2473,6 +2509,31 @@ def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) ->
         " at the stage the work is in. Say what is left in its summary, and put a step if"
         f" {user_name()} has to act on it."
     )
+
+
+def closed_tasks_text(
+    conn: sqlite3.Connection, step: dict[str, Any], finished: list[int], refused: list[dict[str, Any]]
+) -> str:
+    """Cockpit's message to the session whose list of tasks to close (SPEC CONTROL-23) the user pressed: which
+    tasks closed, which Cockpit refused and why, and which the user left unticked."""
+    def named(item_id: int) -> str:
+        return f"item {item_id}, {get_item(conn, item_id)['title']}"
+
+    done = set(finished) | {entry["item_id"] for entry in refused}
+    parts = [f"{user_name()} pressed Close on your list of tasks on step {step['id']}, and Cockpit completed these:"]
+    parts += [f"- {named(item_id)}" for item_id in finished]
+    if refused:
+        parts += ["Cockpit kept these open, since they changed after you listed them:"]
+        parts += [f"- {named(entry['item_id'])}: {entry['error']}" for entry in refused]
+    kept = [entry["item_id"] for entry in step["closes"] or [] if entry["item_id"] not in done]
+    if kept:
+        parts += [f"{user_name()} unticked these, so they stay open:"]
+        parts += [f"- {named(item_id)}" for item_id in kept]
+    parts.append(
+        f"Each completed task's session heard it from Cockpit. Cockpit closed step {step['id']}. Undo on"
+        f" {user_name()}'s page reopens the tasks and the step. End this turn without a question for {user_name()}."
+    )
+    return "\n".join(parts)
 
 
 def get_finish(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:
@@ -2528,7 +2589,7 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -
 
 def finish_item(
     conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
-    seen_session: str | None, session: Session | None, checkouts_dir: Path, alone: bool,
+    seen_session: str | None, session: Session | None, checkouts_dir: Path,
 ) -> dict[str, Any]:
     """The user completes or closes the item (SPEC CONTROL-15) from its open step `step_id`.
 
@@ -2539,9 +2600,6 @@ def finish_item(
     session shown. `session` is the step's session as Cockpit lists it, None when there is none to tell (or it
     is the sweep's): with no other open steps it is archived as under
     SESSION-4, after its turn on the answer or on Cockpit's message; otherwise Cockpit's message only tells it.
-    `alone`: Close finished tasks (CONTROL-23) finishes only an item whose one open step is `step_id`, a finish
-    step with no Run or Allow waiting; any other open step (withdrawn ones aside) refuses it, checked inside the
-    transaction.
     Returns {item, steps (the ids it closed), message (the answer), send (Cockpit's message to deliver now),
     session_end ({name, how: archiving|kept, other_steps}, or None)}.
     """
@@ -2573,12 +2631,6 @@ def finish_item(
                 (item_id,),
             ).fetchall()
         )
-        if alone and not FINISH_NEED.match(step["need"]):
-            raise Conflict(f"step {step_id} is not a finish step")
-        if alone and (step["command"] or step["permission"]):
-            raise Conflict(f"step {step_id} has a {'Run' if step['command'] else 'Allow'} waiting")
-        if alone and sum(1 for record in closing if not record["withdrawn_at"]) > 1:
-            raise Conflict(f"item {item_id} has other open steps")
         message = None
         if answer is not None:
             if not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):

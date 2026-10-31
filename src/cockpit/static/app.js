@@ -1110,8 +1110,10 @@ function itemOthers(step, state) {
 
 // Whether this step's key is Task done: it is a finish step (need `complete…`, which also stands
 // for an agent's close of the item, CONTROL-17), the item's last open step, or a result to read (need `read:…`,
-// VIEW-16) that offers no answers.
+// VIEW-16) that offers no answers. A step that lists tasks to close (CONTROL-23) has its own plum key for those, so
+// its item does not finish from it.
 function finishesItem(step, state) {
+  if (step.closes) return false;
   if (/^read:/.test(step.need)) return step.answers.length === 0;
   return /^complete(:|$)/.test(step.need) || itemOthers(step, state) === 0;
 }
@@ -1274,70 +1276,103 @@ function reopenItem(step, finishing, before) {
   });
 }
 
-// The most tasks one press closes: the server takes at most this many in one request.
-const FINISHES_MAX = 100;
-
-// Close finished tasks (CONTROL-23): the tasks whose one open step on the page is their finish step ("Is this task
-// done?"), with no Run or Allow waiting on it, in the order given, the first FINISHES_MAX of them. One press
-// completes them all, each as its Task done would.
-function finishedTasks(steps, state) {
-  return steps.filter((step) => !step.left && /^complete(:\d+)?$/.test(step.need) && !step.command && !step.permission
-    && itemOthers(step, state) === 0 && !ui.finishing.has(step.item_id)).slice(0, FINISHES_MAX);
+// Close these tasks (CONTROL-23, the user on item 381, 31 Oct: "I want a session to close other sessions if I
+// confirm with a visually clear button showing I am closing multiple tasks, but the session decides which and
+// why"): a session lists the tasks it judges done on a step of its own, each with why. The step's card shows them
+// all ticked; the user unticks any to keep open, and one plum key with the stack icon closes the rest, each as its
+// Task done would, with the close animation and one notice whose Undo brings them back with the step.
+function closesBlock(step, state) {
+  const skips = ui.closesSkip || (ui.closesSkip = new Map());
+  const skip = skips.get(step.id) || new Set();
+  const items = new Map(state.items.filter((item) => item.stage !== "done").map((item) => [item.id, item]));
+  // A task that closed since the session listed it leaves the list.
+  const listed = step.closes.filter((entry) => items.has(entry.item_id));
+  const ticked = listed.filter((entry) => !skip.has(entry.item_id));
+  const row = (entry) => {
+    const kept = skip.has(entry.item_id);
+    return h("li", { class: `close-list-row${kept ? " kept" : ""}` },
+      h("label", { class: "close-list-pick" },
+        h("input", {
+          type: "checkbox", checked: kept ? null : true, "data-key": `closes:${step.id}:${entry.item_id}`,
+          onchange: (event) => {
+            if (event.currentTarget.checked) skip.delete(entry.item_id); else skip.add(entry.item_id);
+            skips.set(step.id, skip);
+            render(false);
+          },
+        }),
+        h("span", { class: "close-list-title", text: items.get(entry.item_id).title }),
+        h("span", { class: "close-list-why", text: entry.why })));
+  };
+  return h("div", { class: "close-list", role: "group", "aria-label": "Tasks to close" },
+    h("ul", { class: "close-list-rows" }, listed.map(row)),
+    h("div", { class: "step-keys close-list-keys" },
+      h("button", {
+        class: "button task-done close-list-go", type: "button", disabled: ticked.length ? null : true,
+        onclick: (event) => closeListed(step, ticked.map((entry) => items.get(entry.item_id)), event.currentTarget.closest(".card"), event.currentTarget),
+      }, icon("stack"), h("span", { class: "label", text: ticked.length ? `Close ${plural(ticked.length, "task", "tasks")}` : "Close" }))));
 }
 
-// Completes the ticked tasks with one press: the close plays on `card` from the key `pressed`, and the plum notice
-// counts them and offers one Undo for all. A task that changed since the page showed it (another step came, or its
-// session moved) stays open, and the notice says how many did.
-function finishTasks(steps, card, pressed) {
-  const key = `finish:many:${steps.map((step) => step.id).join(",")}`;
-  if (ui.busy.has(key) || !steps.length) return Promise.resolve(false);
+// The state with the step gone from the lists, as Done shows it.
+function withoutStep(state, stepId) {
+  const shown = { ...state };
+  for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.id !== stepId);
+  return recount(shown);
+}
+
+// Completes the ticked tasks of the step's list with one press: the close plays on `card` from the key `pressed`,
+// the step closes with them, and the plum notice counts them and offers one Undo for all. A task that changed
+// since the session listed it stays open, and the notice says how many did; when none closed, the step stays.
+function closeListed(step, items, card, pressed) {
+  const key = `close-tasks:${step.id}`;
+  if (ui.busy.has(key) || !items.length) return Promise.resolve(false);
+  followQueue(step);
   const now = drawn(ui.state);
-  const befores = steps.map((step) => beforeFinish(now, step));
+  const tasks = items.map((item) => ({ item_id: item.id, item }));
+  const befores = tasks.map((task) => beforeFinish(now, task));
+  const own = { lists: Object.fromEntries(STEP_LISTS.map((name) => [name, now[name].filter((other) => other.id === step.id)])), itemId: step.item_id, item: null };
   closeAnimation(card, pressed, true);
-  for (const before of befores) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
-  for (const step of steps) {
-    ui.finishing.add(step.item_id);
-    followQueue(step);
-  }
-  const result = { finished: [], refused: [] };
+  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const task of tasks) ui.finishing.add(task.item_id);
+  const result = { finished: [], refused: [], step: null };
   const finishing = run(key, async () => {
     try {
-      const body = { tasks: steps.map((step) => ({ item_id: step.item_id, step_id: step.id, session_id: step.target ? step.target.session_id : null })) };
       Object.assign(result, await optimistic(
-        (state) => steps.reduce((shown, step) => finished(shown, step, "complete", null, ""), state),
-        () => inTurn(() => api("POST", "/api/finishes", body))));
+        (state) => withoutStep(tasks.reduce((shown, task) => finished(shown, task, "complete", null, ""), state), step.id),
+        () => inTurn(() => api("POST", `/api/steps/${step.id}/close-tasks`, { item_ids: tasks.map((task) => task.item_id) }))));
     } catch (error) {
       throw refused("Not closed", error);
     } finally {
-      for (const step of steps) ui.finishing.delete(step.item_id);
+      for (const task of tasks) ui.finishing.delete(task.item_id);
+      if (ui.closesSkip) ui.closesSkip.delete(step.id);
     }
   });
-  const titles = steps.map((step) => `- ${step.item.title}`).join("\n");
-  const tip = `Completed ${plural(steps.length, "task", "tasks")}:\n${titles}`;
-  const shown = closedToast(`Closed ${steps.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
-    () => reopenTasks(befores, finishing, result), null, tip);
+  const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
+  const shown = closedToast(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
+    () => reopenTasks(befores, own, finishing, result), null, tip);
   finishing.then((done) => {
     if (!done || !result.refused.length) return;
     const stayed = new Set(result.refused.map((entry) => entry.item_id));
     for (const before of befores) if (stayed.has(before.itemId)) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
-    const open = steps.filter((step) => stayed.has(step.item_id)).map((step) => `- ${step.item.title}: ${result.refused.find((entry) => entry.item_id === step.item_id).error}`);
+    if (!result.finished.length) for (const id of beforeIds(own)) ui.removedByUser.delete(id);
+    const open = items.filter((item) => stayed.has(item.id)).map((item) => `- ${item.title}: ${result.refused.find((entry) => entry.item_id === item.id).error}`);
     const words = result.finished.length
-      ? `Closed ${result.finished.length} of ${steps.length}! ${result.refused.length} changed and stay open`
-      : `None closed: the ${plural(steps.length, "task", "tasks")} changed and stay open`;
-    retoast(shown, words,
-      `${tip}\nStayed open, since they changed after your page showed them:\n${open.join("\n")}`);
+      ? `Closed ${result.finished.length} of ${tasks.length}! ${result.refused.length} changed and stay open`
+      : `None closed: the ${plural(tasks.length, "task", "tasks")} changed and stay open`;
+    retoast(shown, words, `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`);
   });
   return finishing;
 }
 
-// Undo of Close finished tasks: the tasks show again at once; once the close went through, the server reopens each
-// task it completed (`result.finished`, read once the close answered), one after the other, so each step gets its
-// place back. A reopen the server refuses does not stop the others; the notice names the tasks that stayed closed
-// and offers to try those again. Each batch's Undo is its own action, so one batch's does not swallow another's.
-function reopenTasks(befores, finishing, result) {
-  for (const before of befores) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
-  return run(`reopen:many:${befores.map((before) => before.itemId).join(",")}`, async () => {
+// Undo of Close these tasks: the tasks and the step (`own`) show again at once; once the close went through, the
+// server reopens each task it completed (`result.finished`, read once the close answered), one after the other, so
+// each step gets its place back, and then the step, when the press closed it (`result.step`). A reopen the server
+// refuses does not stop the others; the notice names what stayed closed and offers to try that again. Each press's
+// Undo is its own action, so one's does not swallow another's.
+function reopenTasks(befores, own, finishing, result) {
+  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
+  return run(`reopen:tasks:${beforeIds(own).join(",")}:${befores.map((before) => before.itemId).join(",")}`, async () => {
     const failed = [];
+    let stepFailed = false;
     const sending = inTurn(async () => {
       if (!(await finishing)) return;
       for (const itemId of result.finished) {
@@ -1347,16 +1382,25 @@ function reopenTasks(befores, finishing, result) {
           failed.push({ itemId, error });
         }
       }
+      if (result.step && result.step.status === "done") {
+        try {
+          await api("POST", `/api/steps/${result.step.id}/reopen`, {});
+        } catch (error) {
+          stepFailed = true;
+          failed.push({ itemId: null, error });
+        }
+      }
       if (failed.length) throw new Error(failed.map((entry) => entry.error.message).join("; "));
     });
     holdLeave(sending);
     try {
-      await optimistic((state) => befores.reduce((shown, before) => unfinished(shown, before), state), () => sending);
+      await optimistic((state) => [...befores, own].reduce((shown, before) => unfinished(shown, before), state), () => sending);
     } catch (error) {
-      const again = failed.map((entry) => entry.itemId);
+      const again = failed.filter((entry) => entry.itemId !== null).map((entry) => entry.itemId);
+      const count = again.length + (stepFailed ? 1 : 0);
       const words = again.length ? `${plural(again.length, "task", "tasks")} not undone` : "Not undone";
-      throw Object.assign(refused(words, error), again.length
-        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), Promise.resolve(true), { finished: again }) } }
+      throw Object.assign(refused(words, error), count
+        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), own, Promise.resolve(true), { finished: again, step: stepFailed ? result.step : null }) } }
         : {});
     }
   });
@@ -3880,6 +3924,7 @@ function stepBody(step, state, group) {
     shownContent,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    !step.left && step.closes && closesBlock(step, state),
     !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the

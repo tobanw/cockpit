@@ -1185,13 +1185,18 @@ MIGRATIONS: list[str] = [
         recorded_at TEXT NOT NULL
     );
     """,
+    # The tasks a session proposes the user closes with one press, each with why it is done (SPEC CONTROL-23,
+    # 2026-10-31): [{item_id, why}], or null on any other step.
+    """
+    ALTER TABLE steps ADD COLUMN closes TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills", "anchor", "new_options", "start_options",
+        "usage", "skills", "anchor", "new_options", "start_options", "closes",
     }
 )
 
