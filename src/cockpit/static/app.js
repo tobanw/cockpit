@@ -373,6 +373,8 @@ function takeReopened() {
 
 function saveDrafts() {
   writeStored(DRAFTS_KEY, [...ui.drafts].filter(([, text]) => text));
+  // The list at the left marks an item holding a draft; typing, sending and a refused send's words coming back all pass here.
+  if (typeof showItemDraftMarks === "function") showItemDraftMarks();
   // A blocked call's card keeps its list choice under the card, its drafts under the card and list.
   writeStored(TARGETS_KEY, [...ui.choices].filter(([key, choice]) =>
     ui.drafts.get(key) || ui.drafts.get(`${key}:${choice}`) || ui.replacing.has(`${key}:${choice}`)));
@@ -3699,7 +3701,6 @@ function draftArea(key, placeholder, rows, initial) {
     ui.drafts.set(key, el.value);
     saveDrafts();
     if (stepId) showDraftMarks(stepId);
-    if (typeof showItemDraftMarks === "function") showItemDraftMarks();
   });
   return el;
 }
