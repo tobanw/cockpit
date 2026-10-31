@@ -207,6 +207,8 @@ body[data-layout="sidebar"] .primary > .banner-area { max-width: none; margin: 0
 body[data-layout="sidebar"] .primary > .banner-area > :is(.banner, .warn-card) { margin-top: 0; }
 body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
+/* The copy a close or Send moves off the page (to-do 406) is laid out as the card was, its reply box at the bottom. */
+body[data-layout="sidebar"] .close-copy.next-card { display: flex; flex-direction: column; }
 /* The main column is the page itself, not a card on it (to-do 389): no frame and no lift, on the page's own colour,
    set apart from the rail by the rail's colour. The reply box is the one framed field in it. */
 body[data-layout="sidebar"] :is(.next-card, .session-card) { border-radius: 0; background: none; box-shadow: none; }

@@ -612,6 +612,10 @@
   // Longest the scroll position follows a redraw's motion.
   const HOLD_MS = 2000;
   let painted = false;
+  // Set by coverNext(): the next redraw the user's action brings swaps Next up's card in place, when it comes
+  // within COVER_MS of the call (an action that drew nothing leaves no cover behind for a later one).
+  let coveredAt = -Infinity;
+  const COVER_MS = 1000;
   let wasHidden = document.hidden;
   let keyAt = -Infinity;
   let pressed = null;
@@ -1050,9 +1054,17 @@
     { duration: POP_MS, easing: EASE_OUT, fill: "backwards" });
   }
 
-  function play(before, carried, ghosts) {
+  // Next up drops out of both snapshots when `covered`: the card that left and the card that came stay as drawn,
+  // with no fade, glide or change of height, since the action's own animation plays over them.
+  function uncover(snap) {
+    for (const [key, item] of snap.items) if (item.section && item.section.id === "next") snap.items.delete(key);
+    for (const [key, frame] of snap.frames) if (frame.el.closest("#next")) snap.frames.delete(key);
+  }
+
+  function play(before, carried, ghosts, covered) {
     const motion = !reduced();
     const after = snapshot(false);
+    if (covered) { uncover(before); uncover(after); }
     const started = [];
     adoptStandIns(before, after, carried);
 
@@ -1552,6 +1564,8 @@
     if (cause !== "poll" && cause !== "action") logError("motion", new Error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`));
     const first = !painted;
     const returned = wasHidden;
+    const covered = cause === "action" && performance.now() - coveredAt < COVER_MS;
+    if (cause === "action") coveredAt = -Infinity;
     const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
@@ -1581,7 +1595,7 @@
     }
     draw();
     try {
-      const started = before ? play(before, carried, ghosts) : [];
+      const started = before ? play(before, carried, ghosts, covered) : [];
       if (anchor.length) holdAnchor(anchor, started, cause);
     } catch (error) {
       logError("motion: the redraw animation failed", error);
@@ -1593,5 +1607,12 @@
     }
   }
 
-  window.Motion = Object.freeze({ redraw });
+  // A close or a Send on Next up plays its own animation over a copy of the card (app.js's closeAnimation and
+  // sendAway), so the step after it is drawn under that copy at once (to-do 406): the next redraw the user's action
+  // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
+  function coverNext() {
+    coveredAt = performance.now();
+  }
+
+  window.Motion = Object.freeze({ redraw, coverNext });
 })();
