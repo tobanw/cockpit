@@ -8,7 +8,13 @@
 // - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or
 //   the keyboard does, all through selectItem) stops it on that step with "Paused: you left the step" (the shown
 //   item's step may start its own timer, on its own card, as opening a step does), and its Continue shows the
-//   timed item again with its timer running, so no timer runs out of sight.
+//   timed item again with its timer running, so no timer runs out of sight; on a phone, the browser's back gesture
+//   from the item screen to the list stops it the same way, and Continue brings the item screen back; an ask for the
+//   list taken back before its slide lands leaves the item screen and its timer as they are; feedback that ends on
+//   the list leaves the step it held paused; Return on the question after a stretch without activity, asked while
+//   the list shows, brings the item screen back with the timer running; an opening that focuses shows the item screen at once during a slide,
+//   with one history entry for both; at laptop width,
+//   narrowing the window onto a list screen kept from before stops the timer too.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -143,9 +149,114 @@ async function main() {
         const back = await user("GET", "/api/state");
         check(`${name}: Continue shows the timed item with its timer running`,
           back.timer && back.timer.step_id === answer.step.id, JSON.stringify(back.timer));
+        // Opening another item's session (Search and the keyboard do it without a press on the page) puts its
+        // conversation in the card's place, which leaves the step as showing that item does.
+        await page.evaluate(([session, id]) => openSessionView(session, id), [SESSION_B, second.step.item_id]);
+        await sleep(1200);
+        const conversing = await user("GET", "/api/state");
+        check(`${name}: another item's conversation stops the timer`, !conversing.timer, JSON.stringify(conversing.timer));
+        await page.evaluate((id) => { closeSessionView(true); selectItem(id); }, answer.step.item_id);
+        await user("POST", `/api/steps/${answer.step.id}/timer/start`);
+        await running.waitFor({ timeout: 15000 });
+        if (width < 600) {
+          // On a phone the browser's back gesture goes from the item screen to the list, which hides the card: that
+          // pauses its timer as the bar's key does, with no press on the page (CODEX-171). The last toast's words are
+          // blanked first, so the words read below are the back gesture's.
+          await page.evaluate(() => { for (const el of document.querySelectorAll("#toast .toast-text")) el.textContent = ""; });
+          await page.goBack();
+          await page.waitForFunction(() => document.body.classList.contains("phone-list"));
+          await sleep(1200);
+          const listed = await user("GET", "/api/state");
+          check(`${name}: back to the list stops the timer`, !listed.timer, JSON.stringify(listed.timer));
+          const listToast = await page.locator("#toast .toast-text").textContent();
+          check(`${name}: back to the list says the step was left`, listToast === "Paused: you left the step", listToast);
+          await page.locator("#toast button", { hasText: "Continue" }).click();
+          await running.waitFor();
+          await sleep(800);
+          const resumed = await user("GET", "/api/state");
+          check(`${name}: Continue from the list shows the item with its timer running`,
+            resumed.timer && resumed.timer.step_id === answer.step.id && !(await page.evaluate(() => document.body.classList.contains("phone-list"))),
+            JSON.stringify(resumed.timer));
+          // An ask for the list that a second ask takes back before its slide lands changes nothing: the item screen
+          // stays and its timer runs (CODEX-173).
+          await page.evaluate(() => { setPhoneScreen(true, true); setPhoneScreen(false, true); });
+          await sleep(1200);
+          const kept = await user("GET", "/api/state");
+          const listShown = await page.evaluate(() => document.body.classList.contains("phone-list"));
+          check(`${name}: a list taken back before its slide leaves the item screen and its timer`,
+            !listShown && kept.timer && kept.timer.step_id === answer.step.id, JSON.stringify({ listShown, timer: kept.timer }));
+          // Writing feedback holds the step's timer and runs it again when the feedback ends; the list hiding the card
+          // meanwhile leaves the step, so it stays paused.
+          await page.evaluate(() => holdForFeedback());
+          await sleep(800);
+          await page.goBack();
+          await page.waitForFunction(() => document.body.classList.contains("phone-list"));
+          await page.evaluate(() => releaseFeedbackHold());
+          await sleep(1200);
+          const afterFeedback = await user("GET", "/api/state");
+          check(`${name}: feedback ended on the list leaves the hidden step paused`, !afterFeedback.timer, JSON.stringify(afterFeedback.timer));
+          await page.goForward();
+          await page.waitForFunction(() => !document.body.classList.contains("phone-list"));
+          await user("POST", `/api/steps/${answer.step.id}/timer/start`);
+          await running.waitFor({ timeout: 15000 });
+          // The question after a stretch without activity can wait while the back gesture shows the list behind it;
+          // Return runs the timer on with its item screen in sight again.
+          const counted = (await user("GET", "/api/state")).input.count;
+          await sleep(1200);
+          await page.evaluate((seen) => {
+            const timer = drawn(ui.state).timer;
+            ui.idleStop = stopIdle(timer, Date.parse(timer.started_at) + 500, seen);
+          }, counted);
+          await page.locator("dialog#idle[open]").waitFor();
+          await page.goBack();
+          await page.waitForFunction(() => document.body.classList.contains("phone-list"));
+          await page.locator("dialog#idle[open] button", { hasText: "Return" }).click();
+          const itemAgain = await page.waitForFunction(() => !document.body.classList.contains("phone-list"), null, { timeout: 5000 })
+            .then(() => true, () => false);
+          await sleep(800);
+          const returned = await user("GET", "/api/state");
+          check(`${name}: Return from the list shows the item with its timer running`,
+            itemAgain && returned.timer && returned.timer.step_id === answer.step.id, JSON.stringify({ itemAgain, timer: returned.timer }));
+          if (!itemAgain) await page.goForward();
+          await running.waitFor({ timeout: 15000 });
+        } else {
+          // A list screen kept from a phone-width moment shows nothing at this width, so the timer runs on; narrowing
+          // the window then hides the card under the list, which pauses it (CODEX-171).
+          await page.evaluate(() => setPhoneScreen(true, false));
+          await sleep(800);
+          const wide = await user("GET", "/api/state");
+          check(`${name}: a list kept at this width leaves the timer running`,
+            wide.timer && wide.timer.step_id === answer.step.id, JSON.stringify(wide.timer));
+          await page.setViewportSize({ width: 390, height: 900 });
+          await sleep(1200);
+          const narrowed = await user("GET", "/api/state");
+          check(`${name}: narrowing to the phone's list stops the timer`, !narrowed.timer, JSON.stringify(narrowed.timer));
+          await page.setViewportSize({ width, height: 900 });
+          await page.evaluate(() => setPhoneScreen(false, false));
+          await user("POST", `/api/steps/${answer.step.id}/timer/start`);
+          await running.waitFor({ timeout: 15000 });
+        }
         await user("POST", `/api/steps/${answer.step.id}/timer/pause`);
         await stopped.waitFor({ timeout: 15000 });
         await user("POST", `/api/steps/${second.step.id}/snooze`, { until: "2099-01-01T08:00:00Z" });
+        if (width < 600) {
+          // An opening that focuses at once (the keyboard's) shows the item screen at once, also while a press's
+          // slide to it is on its way, and the two make one history entry, so one back shows the list again.
+          await page.evaluate(() => showPhoneList());
+          await page.waitForFunction(() => document.body.classList.contains("phone-list"));
+          const atOnce = await page.evaluate(() => {
+            showPhoneItem(true);
+            showPhoneItem(false);
+            return !document.body.classList.contains("phone-list");
+          });
+          await sleep(800);
+          const stays = await page.evaluate(() => !document.body.classList.contains("phone-list"));
+          check(`${name}: an opening that focuses shows the item screen during a slide`, atOnce && stays, JSON.stringify({ atOnce, stays }));
+          await page.goBack();
+          const backed = await page.waitForFunction(() => document.body.classList.contains("phone-list"), null, { timeout: 3000 })
+            .then(() => true, () => false);
+          check(`${name}: one back from that opening shows the list`, backed, "the list did not show");
+        }
       }
 
       check(`${name}: no page errors`, errors.length === 0, errors.join(" | "));

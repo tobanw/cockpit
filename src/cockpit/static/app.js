@@ -2852,7 +2852,7 @@ function holdForFeedback() {
   if (ui.feedbackHold) return;
   const ran = ui.state && drawn(ui.state).timer;
   const stepId = ran ? ran.step_id : null;
-  ui.feedbackHold = { since: Date.now(), stepId };
+  ui.feedbackHold = { since: Date.now(), stepId, itemId: ran ? ran.item_id : null };
   if (stepId !== null) sendTimer(stepId, false);
   render(false);
 }
@@ -2873,6 +2873,13 @@ function backToStep(stepId) {
   ui.feedbackHold.stepId = null;
   sendTimer(stepId, true);
   render(false);
+}
+
+// The page leaves the step that waits for the feedback: it shows another item (`itemId`), or the phone's list hides
+// every card (null). The step then stays paused when the feedback ends, as a step left while its timer ran does
+// (TRACK-8).
+function leaveFeedbackHoldStep(itemId) {
+  if (ui.feedbackHold && ui.feedbackHold.itemId !== itemId) ui.feedbackHold.stepId = null;
 }
 
 function heldForFeedback(step) {
@@ -5378,6 +5385,9 @@ async function answerIdle(add) {
   const stopped = await ui.idleStop;
   const question = away.id || stopped;
   if (!question) return;
+  // The timer runs on with its step in sight, as Continue brings it back: the phone's back gesture may have shown
+  // the list behind the question (TRACK-8).
+  if (SIDEBAR) selectItem(away.item_id);
   const answered = await run(`away:${away.step_id}`, async () => {
     try {
       await optimistic((state) => state.away && state.away.step_id === away.step_id
@@ -5597,7 +5607,7 @@ function timerRuns(step) {
 
 // The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
-  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission]);
+  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes]);
 }
 
 // The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the

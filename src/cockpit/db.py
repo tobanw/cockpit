@@ -1205,6 +1205,13 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE items ADD COLUMN fire_and_forget INTEGER NOT NULL DEFAULT 0 CHECK (fire_and_forget IN (0, 1));
     """,
+    # A step's list of tasks to close (SPEC CONTROL-23) is part of its text, so a rewrite of only a task or its why is
+    # a new version (CODEX-172). Each step's latest version takes the list the step holds now.
+    """
+    ALTER TABLE step_versions ADD COLUMN closes TEXT;
+    UPDATE step_versions SET closes = (SELECT closes FROM steps WHERE steps.id = step_versions.step_id)
+        WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

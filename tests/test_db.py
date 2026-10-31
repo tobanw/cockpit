@@ -824,7 +824,9 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
             " permission) VALUES (?, 4, ?, 'agent:a', ?, 'Why', '', ?, ?, '[]', 'null', 'null')",
             (version, at, ask, json.dumps(details), draft),
         )
-    old_text = store._step_markdown({"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft"})
+    old_text = store._step_markdown(
+        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None}
+    )
     for example, text in ((5, old_text), (6, "# Marked before step history")):
         old.execute(
             "INSERT INTO writing_examples (id, kind, title, target, text, format, note, step_id, session_name, written_by,"
@@ -839,5 +841,32 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
         assert [tuple(row) for row in conn.execute("SELECT id, step_version_id FROM writing_examples ORDER BY id")] == [
             (5, 1), (6, None),
         ]
+    finally:
+        conn.close()
+
+
+def test_the_closes_migration_gives_each_steps_latest_version_its_list(tmp_path: Path) -> None:
+    """CODEX-172: a step's list of tasks to close became part of its text; the latest version takes the step's list,
+    so the next put that leaves it as it is adds no version."""
+    migration = next(n for n, script in enumerate(db.MIGRATIONS) if "step_versions ADD COLUMN closes" in script)
+    old = database_at(tmp_path / "old.db", migration)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    closes = json.dumps([{"item_id": 9, "why": "merged"}])
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, closes, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'close:done', 'Close these?', ?, 'x', 'x', 'agent:a')",
+        (closes,),
+    )
+    for version in (1, 2):
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, 'x', 'agent:a', 'Close these?', '', '', '[]', '', '[]', 'null', 'null')",
+            (version,),
+        )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [row[0] for row in conn.execute("SELECT closes FROM step_versions ORDER BY id")] == [None, closes]
     finally:
         conn.close()

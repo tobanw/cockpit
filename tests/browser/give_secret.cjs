@@ -112,6 +112,27 @@ async function main() {
     await box.waitFor();
     check("the box keeps its value after the pick", (await box.locator(".secret-value").inputValue()) === VALUE, "the value is gone");
 
+    // A GPU close of the card (close-gpu.js) paints the value field as the page shows it, masked, never its value
+    // (CODEX-170): the close copies the card, the copy's field holds the value, and the painter draws its words.
+    const gpu = await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).then(() => true, () => false);
+    if (gpu) {
+      const painted = await card.evaluate(async (el, value) => {
+        const words = [];
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { words.push(String(text)); return fillText.call(this, text, ...rest); };
+        const random = Math.random;
+        lastClose = null;
+        Math.random = () => (Object.keys(CLOSES).indexOf("burn") + 0.5) / Object.keys(CLOSES).length;
+        try { closeAnimation(el, null, false); } finally { Math.random = random; }
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        CanvasRenderingContext2D.prototype.fillText = fillText;
+        return { leaked: words.some((word) => word.includes(value)), masked: words.some((word) => /^•+$/.test(word)), count: words.length };
+      }, VALUE);
+      check("a GPU close paints the value field masked", !painted.leaked && painted.masked, JSON.stringify(painted));
+    } else {
+      console.error("  skip a GPU close paints the value field masked: no WebGL2 in this Chromium");
+    }
+
     // Phone width, dark.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });

@@ -84,18 +84,40 @@ const ONE_COLUMN = matchMedia("(max-width: 1000px)");
 const PHONE_SCREEN_KEY = "cockpit.phone.screen";
 const onPhone = () => document.body.dataset.layout === "sidebar" && ONE_COLUMN.matches;
 
+// The screen last asked for, true for the list; null until the first ask, when the page's class says which shows. A
+// slide changes the screen a frame or more after the ask, so a second ask within that time compares with this and
+// the first one's change, superseded, does nothing (CODEX-173). An ask without a slide, whose caller focuses
+// something on the screen at once, shows it at once, also while a slide to it is on its way.
+let phoneScreenAsked = null;
+const phoneListShown = () => document.body.classList.contains("phone-list");
+const phoneListAsked = () => phoneScreenAsked ?? phoneListShown();
+
 // Shows one screen; `slide` slides it in, and is false where the caller slides the page itself.
 function setPhoneScreen(list, slide) {
-  if (document.body.classList.contains("phone-list") === list) return;
+  if (phoneListAsked() === list && (slide || phoneListShown() === list)) return;
+  phoneScreenAsked = list;
   const change = () => {
+    if (phoneScreenAsked !== list || phoneListShown() === list) return;
     document.body.classList.toggle("phone-list", list);
     window.scrollTo({ top: 0 });
+    if (list) pauseHiddenTimer();
     // The cards of the screen left go by the user's own move, which flashes.js does not report.
     document.dispatchEvent(new Event("cockpit:screen"));
   };
   try { sessionStorage.setItem(PHONE_SCREEN_KEY, list ? "list" : "item"); } catch { /* blocked storage: this tab keeps it */ }
   if (slide && onPhone()) slideView(list ? "back" : "in", change);
   else change();
+}
+
+// The list hides the item's card, so a timer on it pauses as leaving the step does (TRACK-6, TRACK-8): when the list
+// shows, also by the browser's back gesture, which presses nothing on the page (CODEX-171), and when narrowing the
+// window to phone width hides the card under a list shown before. A step that waits for the feedback being written
+// stays paused when the feedback ends.
+function pauseHiddenTimer() {
+  if (!onPhone() || !document.body.classList.contains("phone-list")) return;
+  leaveFeedbackHoldStep(null);
+  const timer = ui.state && drawn(ui.state).timer;
+  if (timer) pauseLeftStep(timer);
 }
 
 // From the item screen to the list: back through history when the list screen is the entry before, so the phone's
@@ -106,11 +128,13 @@ function showPhoneList() {
   setPhoneScreen(true, true);
 }
 
-// From the list to the item screen: a new history entry, which the back gesture leaves.
+// From the list to the item screen: a new history entry, which the back gesture leaves. One already asked for and
+// on its way keeps its entry.
 function showPhoneItem(slide) {
-  if (!document.body.classList.contains("phone-list")) return;
-  history.replaceState({ ...history.state, cockpitScreen: "list" }, "");
-  history.pushState({ ...history.state, cockpitScreen: "item" }, "");
+  if (phoneListAsked()) {
+    history.replaceState({ ...history.state, cockpitScreen: "list" }, "");
+    history.pushState({ ...history.state, cockpitScreen: "item" }, "");
+  } else if (!phoneListShown()) return;
   setPhoneScreen(false, slide);
 }
 
@@ -143,7 +167,10 @@ if (document.body.dataset.layout === "sidebar") {
   window.addEventListener("pointerdown", () => { phoneRestoring = false; phonePress.pointer = performance.now(); }, true);
   window.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
   // Narrowing the window to phone width hides one screen's cards, and widening it shows them, by the user's move.
-  ONE_COLUMN.addEventListener("change", () => document.dispatchEvent(new Event("cockpit:screen")));
+  ONE_COLUMN.addEventListener("change", () => {
+    pauseHiddenTimer();
+    document.dispatchEvent(new Event("cockpit:screen"));
+  });
 }
 
 // Shows the item screen for what the user opened in the list. `focuses` is true where the caller then focuses
@@ -183,8 +210,9 @@ if (document.body.dataset.layout === "sidebar") document.addEventListener("DOMCo
 function selectItem(itemId) {
   // Showing another item leaves the step on the clock, however the user got there (a row, Search, the keyboard): it
   // pauses, as a click outside it does, since only the step's own card shows its timer (TRACK-8).
-  const timer = ui.state && !ui.feedbackHold && drawn(ui.state).timer;
+  const timer = ui.state && drawn(ui.state).timer;
   if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  leaveFeedbackHoldStep(itemId);
   phoneOpen(false);
   closeSessionView(false);
   keepSelected(itemId);
@@ -682,7 +710,12 @@ function slideView(direction, change) {
 
 function openSessionView(sessionId, itemId) {
   // From a session's line in the phone's list: the conversation shows on the item screen.
-  const fromList = onPhone() && document.body.classList.contains("phone-list");
+  const fromList = onPhone() && phoneListAsked();
+  // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
+  // that item does (selectItem, TRACK-8), however the user opened it (a line, Search, the keyboard).
+  const timer = ui.state && drawn(ui.state).timer;
+  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  leaveFeedbackHoldStep(itemId);
   return slideView("in", () => {
     if (fromList) showPhoneItem(false);
     clearTimeout(sessionView.timer);

@@ -224,3 +224,30 @@ def test_undo_sets_the_message_to_the_listing_session_aside(world: World) -> Non
     finally:
         conn.close()
     assert told == [{"state": "failed", "dismissed_by": "user"}]
+
+
+def test_a_rewrite_of_only_a_tasks_why_is_new_text_with_its_own_writing_mark(world: World) -> None:
+    # CODEX-172: the list of tasks to close is part of a step's text, so rewriting only a why is a new version: the
+    # user's mark on the old list stays with the old one, and a marked step keeps the list it showed.
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first, second]).json()["step"]
+    marked = world.client.post("/api/writing", headers=world.user(), json={
+        "verdict": "bad", "kind": "step", "target": "", "quote": "", "note": "", "step_id": listing["id"], "item_id": None,
+        "page_id": None, "session_id": None,
+    })
+    assert marked.status_code == 200, marked.text
+    assert f"## Close these tasks\n\n- Item {first}: merged, item {first}\n- Item {second}: merged, item {second}" in marked.json()["text"]
+    closes = [{"item_id": first, "why": "merged and live on prod"}, {"item_id": second, "why": f"merged, item {second}"}]
+    rewritten = _agent(world).post("/api/steps", headers=world.agent(), json={
+        "item_key": "note:cleanup", "need": "close:done", "ask": "Close these finished tasks?", "closes": closes,
+    })
+    assert rewritten.status_code == 200, rewritten.text
+    conn = db.connect(world.db_path)
+    try:
+        versions = db.rows(conn.execute("SELECT closes FROM step_versions WHERE step_id = ? ORDER BY id", (listing["id"],)).fetchall())
+    finally:
+        conn.close()
+    assert [version["closes"][0]["why"] for version in versions] == [f"merged, item {first}", "merged and live on prod"]
+    state = world.client.get("/api/state", headers=world.user()).json()
+    shown = next(step for step in state["queue"] + state["ready_next"] if step["id"] == listing["id"])
+    assert shown["writing_verdict"] is None
