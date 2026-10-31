@@ -503,7 +503,7 @@ def test_sweeps_keep_running_when_the_user_comes_back_while_the_pause_check_laun
     launch = sweeper.launch
 
     def user_returns(*args, **kwargs):
-        assert world.client.post("/api/presence", headers=world.user()).json() == {"sweeps_paused": None}
+        assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"] is None
         return launch(*args, **kwargs)
 
     monkeypatch.setattr(sweeper, "launch", user_returns)
@@ -530,7 +530,7 @@ def test_wake_ups_wait_the_slow_gap_once_user_has_been_away_an_hour(world: World
 def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_user_writes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     steps = put_steps(world, 3)
-    assert world.client.post("/api/presence", headers=world.user()).json() == {"sweeps_paused": None}
+    assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"] is None
     assert agent.post("/api/presence", headers=world.agent()).status_code == 403
     assert pause(world, lambda session_id: False) is None  # The user is here
     assert world.client.get("/api/state").json()["sweeps_paused"] is None

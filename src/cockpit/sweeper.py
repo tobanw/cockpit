@@ -467,11 +467,13 @@ def wake_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int
         return None  # a sweep started between the check and the launch
 
 
-def user_input(conn: sqlite3.Connection, now: datetime) -> None:
-    """Note input from the user on a page (a key, a click or tap, the wheel, the pointer moving); at most once a minute."""
+def user_input(conn: sqlite3.Connection, now: datetime) -> int | None:
+    """Note input from the user on a page (a key, a click or tap, the wheel, the pointer moving); at most once a minute.
+    Returns the count of the user's inputs it made (`store.note_input`); None when it noted none."""
     noted = db.kv_get(conn, "user_input")
     if noted is None or now - rank.parse_time(noted) >= timedelta(minutes=1):  # ty: ignore[unsupported-operator]
-        db.kv_set(conn, "user_input", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return store.note_input(conn, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return None
 
 
 def user_last_active(conn: sqlite3.Connection) -> datetime | None:

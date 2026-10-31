@@ -222,10 +222,14 @@ const ui = {
   // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
   // state's `away`) while it shows; the stretch the page saw, until it read a state asked after (`idleGap`); the
-  // page's last stop of the timer for the stretch, which an answer waits for; and the first input before the page's
-  // first state (ms, 0 for none).
-  earlyInput: 0,
+  // page's last stop of the timer for the stretch, which settles to its question's id, and whether it is on its way;
+  // and the first and last input before the page's first state (ms; null for none).
+  earlyInput: null,
+  stopping: false,
   lastInput: 0,
+  // The counts of the user's inputs that this page's own presence reports, starts and answers made (`input_count`),
+  // each with when Cockpit's answer came (ms): the latest few.
+  ownInputs: [],
   autoStarted: null,
   idle: null,
   gap: null,
@@ -4289,6 +4293,7 @@ function sendTimer(stepId, running) {
     // A pause that failed leaves the start before it as the one a next pause names.
     const pressed = running ? { stepId, press } : null;
     ui.timerSent = sent.then(() => pressed, () => running ? pressed : before);
+    if (running) sent.then((data) => noteOwnInput(data.input_count), () => {});
     holdLeave(sent);
     try {
       await optimistic((state) => timedState(state, stepId, running, at),
@@ -4574,7 +4579,7 @@ function timeCorrected(state, itemId, seconds, at) {
 
 // Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a Cockpit page that has focus: a key, a
 // press, the wheel or the pointer moving (presence.js). It counts from this page, from another Cockpit tab
-// (ACTIVITY_KEY) and from another device (the timer's `last_input`, which pages report at most once a minute); time
+// (ACTIVITY_KEY) and from another device (the state's `input.last`, which pages report at most once a minute); time
 // in another window or app counts as none. A step opens with its timer running (`startOpened`). While a timer runs
 // and FADE_AFTER_MS pass without activity, a veil fades in slowly over the whole page through FADE_MS, and any
 // activity clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page
@@ -4586,16 +4591,36 @@ const FADE_AFTER_MS = 2 * 60 * 1000;
 const FADE_MS = 60 * 1000;
 const ACTIVITY_KEY = "cockpit.activity";
 
-function lastActivity(timer) {
-  const times = [ui.lastInput, readStored(ACTIVITY_KEY, 0), Date.parse(timer.started_at)];
-  if (timer.last_input) times.push(Date.parse(timer.last_input));
+// The state's `input` sits beside the timer, not in it: a timer the page draws before Cockpit confirmed it keeps it.
+function lastActivity(shown) {
+  const times = [ui.lastInput, readStored(ACTIVITY_KEY, 0), Date.parse(shown.timer.started_at)];
+  if (shown.input.last) times.push(Date.parse(shown.input.last));
   return Math.max(...times);
 }
 
 // The stretch without activity the page saw at `at`, taken before anything that ends it counts: `since` its start,
-// on the step whose timer ran.
-function idleGap(timer, at) {
-  return { stepId: timer.step_id, since: lastActivity(timer), at };
+// on the step whose timer ran, and `seen` the count of the user's inputs it went by (`input.count`).
+function idleGap(shown, at) {
+  return { stepId: shown.timer.step_id, since: lastActivity(shown), at, seen: shown.input.count };
+}
+
+// A count of the user's inputs that this page's own input made, as Cockpit answered it: a presence report, a start,
+// an answer. A page that slept before its state had it still stops the timer for the stretch after it. Timed by the
+// answer, not the request: a request that waited through the stretch (a retry after sleep) counts what came
+// meanwhile too.
+function noteOwnInput(count) {
+  // A start Cockpit took before it counted inputs replays its answer without one (actions.py).
+  if (!Number.isInteger(count)) return;
+  ui.ownInputs = [...ui.ownInputs.slice(-19), { at: Date.now(), count }];
+}
+addEventListener("cockpit:counted", (event) => noteOwnInput(event.detail));
+
+// The count of the user's inputs the stop of a stretch names: the state's it was measured by, or a later one that
+// Cockpit gave this page's own input before the page saw the stretch. One it gave later (a start while the stop
+// waited) is news to the stretch, as anything from another page is.
+function gapSeen(gap) {
+  const own = ui.ownInputs.filter((input) => input.at <= gap.at).map((input) => input.count);
+  return Math.max(gap.seen, ...own);
 }
 
 // Each second: the question shows while Cockpit holds one, the veil follows the time without activity, and the step
@@ -4603,14 +4628,21 @@ function idleGap(timer, at) {
 function checkIdle() {
   const shown = ui.state && drawn(ui.state);
   if (!shown) return;
-  if (ui.earlyInput) {
-    // Input before the first state: the stretch before it is measured now.
+  // Input before the first state: the stretch before its first input is measured now, and the one after its last
+  // below, both before the input is let go, which counts as activity from then on.
+  const early = ui.earlyInput;
+  if (early) {
     const timer = !shown.away && shown.timer;
-    if (timer && ui.earlyInput - lastActivity(timer) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, ui.earlyInput);
-    ui.lastInput = Math.max(ui.lastInput, ui.earlyInput);
-    ui.earlyInput = 0;
+    if (timer && early.first - lastActivity(shown) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, early.first);
+    ui.lastInput = Math.max(ui.lastInput, early.last);
+    ui.earlyInput = null;
   }
   if (shown.away) {
+    // The question Cockpit holds takes the stretch this page measured too.
+    if (early || ui.gap) {
+      ui.gap = null;
+      settle();
+    }
     showIdle(shown.away);
     // A tab in the background polls nothing: it still learns when the question was answered elsewhere.
     if (document.hidden && !ui.refreshing && Date.now() - ui.stateAskedAt >= POLL_MS) refresh();
@@ -4619,8 +4651,9 @@ function checkIdle() {
   // Answered here or on another page, or a timer started.
   if (ui.idle) closeIdle();
   const timer = shown.timer;
-  const quiet = timer ? Date.now() - lastActivity(timer) : 0;
-  if (timer && !ui.gap && quiet >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, Date.now());
+  const quiet = timer ? Date.now() - lastActivity(shown) : 0;
+  if (timer && !ui.gap && quiet >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, Date.now());
+  if (early && !ui.gap) settle();
   if (ui.gap) askIdle();
   else if (quiet >= FADE_AFTER_MS) fadeIdle(quiet - FADE_AFTER_MS);
   else clearIdleVeil();
@@ -4643,9 +4676,11 @@ function clearIdleVeil() {
 
 // The timer stops at the start of the stretch (`ui.gap`) and the page asks how to go on. A page in the background
 // polls nothing, so it first needs a state asked after it saw the stretch, for input another page reported in it
-// (`last_input`; this page reports none while the stretch waits): the user may have been working there. Until one
+// (`input.last`; this page reports none while the stretch waits): the user may have been working there. Until one
 // came, each check asks for it; a refresh already on its way was asked too early, and one that fails leaves the
-// stretch waiting.
+// stretch waiting. The stop names the `input.count` the stretch was measured by, not the newer state's, and Cockpit
+// refuses it when input, a start or an answer came since: a page whose clock runs ahead cannot tell those from its
+// stretch by their times.
 function askIdle() {
   const gap = ui.gap;
   if (ui.stateAskedAt < gap.at) {
@@ -4655,26 +4690,45 @@ function askIdle() {
   ui.gap = null;
   const shown = drawn(ui.state);
   const timer = shown.timer;
+  const since = timer && Math.max(gap.since, shown.input.last ? Date.parse(shown.input.last) : 0);
   // A timer started in the stretch (Return on another page) has activity in it.
-  if (shown.away || !timer || timer.step_id !== gap.stepId || Date.parse(timer.started_at) > gap.since) return;
-  const since = Math.max(gap.since, timer.last_input ? Date.parse(timer.last_input) : 0);
-  if (gap.at - since < FADE_AFTER_MS + FADE_MS) return;
-  ui.idleStop = stopIdle(timer, since);
+  if (shown.away || !timer || timer.step_id !== gap.stepId || Date.parse(timer.started_at) > gap.since
+    || gap.at - since < FADE_AFTER_MS + FADE_MS) {
+    settle();
+    return;
+  }
+  ui.idleStop = stopIdle(timer, since, gapSeen(gap));
 }
 
-// The timer stops at `since` (ms), and the question shows at once; a refused stop takes it away again.
-function stopIdle(timer, since) {
+// The timer stops at `since` (ms), and the question shows at once; once Cockpit answers, the box carries the
+// question's id, and a stop Cockpit refused or that asks nothing takes it (and the stop) away again. Settles to the
+// id of the stop's question, or null.
+async function stopIdle(timer, since, seen) {
   const at = isoUtc(new Date(since));
   const seconds = timer.seconds + Math.max(0, since - Date.parse(timer.started_at)) / 1000;
   const away = { step_id: timer.step_id, item_id: timer.item_id, item_title: timer.item_title, since: at, seconds };
-  return run(`away:${timer.step_id}`, async () => {
+  let made = { stopped: true, asked: true };
+  ui.stopping = true;
+  await run(`away:${timer.step_id}`, async () => {
     try {
-      await optimistic((state) => ({ ...timedState(state, timer.step_id, false, since), away }),
-        () => api("POST", `/api/steps/${timer.step_id}/timer/away`, { since: at }));
+      const answer = await optimistic((state) => made.stopped
+        ? { ...timedState(state, timer.step_id, false, since), away: made.asked ? away : state.away } : state,
+      () => api("POST", `/api/steps/${timer.step_id}/timer/away`, { since: at, seen }));
+      away.id = answer.away;
+      made = { stopped: answer.stopped, asked: Boolean(answer.away) };
+      render(false);
     } catch (error) {
       throw refused("Timer not stopped", error);
     }
   });
+  ui.stopping = false;
+  settle();
+  return away.id || null;
+}
+
+// Input held back while the page checked a stretch without activity counts now (presence.js).
+function settle() {
+  dispatchEvent(new Event("cockpit:settled"));
 }
 
 // The question Cockpit holds (`away`), drawn again only when it is another one.
@@ -4709,23 +4763,31 @@ function closeIdle() {
 
 // Return or Add. Cockpit takes the first answer to the question from any page and runs the step's timer on: from
 // now for Return, from where it stopped for Add, so the time without activity counts once. A later answer, from
-// another page or after a timer started, does nothing. The answer waits for this page's stop, so it cannot arrive
-// first, and then names the question as Cockpit has it; a refused answer (Add after more than a day) keeps the
-// question, with Cockpit's reason in the toast.
+// another page or after a timer started, does nothing. The answer names the question the user saw: one this page
+// asks before its stop went through gets its id from that stop, so it cannot arrive first. A refused answer (Add
+// after more than a day) keeps the question, with Cockpit's reason in the toast.
 async function answerIdle(add) {
-  await ui.idleStop;
-  const away = drawn(ui.state).away;
+  const away = ui.idle;
   if (!away) return;
+  // The press is the activity, not the end of the wait for Cockpit: the page may sleep meanwhile.
+  const pressed = Date.now();
+  // This page's stop holds the question's action until its refresh is through, even once it has the id.
+  const stopped = await ui.idleStop;
+  const question = away.id || stopped;
+  if (!question) return;
   const answered = await run(`away:${away.step_id}`, async () => {
     try {
       await optimistic((state) => state.away && state.away.step_id === away.step_id
         ? { ...timedState(state, away.step_id, true, add ? Date.parse(away.since) : Date.now()), away: null } : state,
-      () => api("POST", `/api/steps/${away.step_id}/timer/answer`, { since: away.since, add }));
+      () => api("POST", `/api/steps/${away.step_id}/timer/answer`, { question, add }).then((data) => {
+        noteOwnInput(data.input_count);
+        return data;
+      }));
     } catch (error) {
       throw refused(add ? "Time not added" : "Timer not started", error);
     }
   });
-  if (answered) ui.lastInput = Date.now();
+  if (answered) ui.lastInput = Math.max(ui.lastInput, pressed);
 }
 
 // Opening a step starts its timer (UI-19, TRACK-2): the step on the card, once the user is active on the page and no
@@ -4745,22 +4807,25 @@ function startOpened(shown) {
 }
 
 // An input first takes the stretch without activity before it, so a page that slept or reloaded stops the timer at
-// the stretch's start and asks, however long its check of Cockpit's state takes. Until that check, and before the
-// page's first state, the input is cancelled for presence.js: it does not count for other tabs or the server.
+// the stretch's start and asks, however long its check of Cockpit's state takes. Before the page's first state, and
+// until the check and its stop are through (`settle`), presence.js holds the input back from other tabs and the
+// server, so a stop is not refused for this page's own input.
 addEventListener("cockpit:input", (event) => {
+  const now = Date.now();
   if (!ui.state) {
-    ui.earlyInput = ui.earlyInput || Date.now();
+    ui.earlyInput = { first: ui.earlyInput ? ui.earlyInput.first : now, last: now };
     event.preventDefault();
     return;
   }
   const shown = drawn(ui.state);
   const timer = !shown.away && shown.timer;
-  if (timer && !ui.gap && Date.now() - lastActivity(timer) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(timer, Date.now());
-  ui.lastInput = Date.now();
+  if (timer && !ui.gap && now - lastActivity(shown) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, now);
+  ui.lastInput = now;
   if (ui.gap) {
     event.preventDefault();
     askIdle();
-  } else if (!ui.idle) clearIdleVeil();
+  } else if (ui.stopping) event.preventDefault();
+  else if (!ui.idle) clearIdleVeil();
 });
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 

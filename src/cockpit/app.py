@@ -398,8 +398,8 @@ class ItemFinish(Body):
 
 
 class AwayAnswer(Body):
-    # When the timer stopped, as the state's `away` names the question.
-    since: str
+    # The question answered: the `id` of the state's `away`.
+    question: str
     # Add: the time without activity counts too; otherwise Return.
     add: bool
 
@@ -407,6 +407,9 @@ class AwayAnswer(Body):
 class AwayStop(Body):
     # The end of the user's last activity the page saw before the stretch without any.
     since: str
+    # How many of the user's inputs the page knew of: the state's `input.count` it measured the stretch by, or a later
+    # count its own input made (`input_count` in the answer to a presence report, a start or an answer).
+    seen: Annotated[int, Field(ge=0)]
 
     _since = field_validator("since")(_utc_time)
 
@@ -1497,11 +1500,11 @@ def create_app(
     # The page saw no activity while the step's timer ran: it stops at the last activity (SPEC TRACK-5).
     @app.post("/api/steps/{step_id}/timer/away", dependencies=[Depends(user_only)])
     def stop_away(step_id: int, body: AwayStop, conn: Conn) -> dict[str, Any]:
-        return store.stop_away(conn, step_id, body.since)
+        return store.stop_away(conn, step_id, body.since, body.seen)
 
     @app.post("/api/steps/{step_id}/timer/answer", dependencies=[Depends(user_only)])
     def answer_away(step_id: int, body: AwayAnswer, conn: Conn) -> dict[str, Any]:
-        return store.answer_away(conn, step_id, body.since, body.add)
+        return store.answer_away(conn, step_id, body.question, body.add)
 
     @app.post("/api/items/{item_id}/time", dependencies=[Depends(user_only)])
     def set_item_time(item_id: int, body: ItemTime, conn: Conn) -> dict[str, Any]:
@@ -2025,9 +2028,9 @@ def create_app(
     @app.post("/api/presence", dependencies=[Depends(user_only)])
     def presence(conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
-        sweeper.user_input(conn, now)
+        counted = sweeper.user_input(conn, now)
         timesheet.note_input(conn, now)
-        return {"sweeps_paused": sweeper.paused(conn)}
+        return {"sweeps_paused": sweeper.paused(conn), "input_count": counted}
 
     @app.post("/api/sweeps/resume", dependencies=[Depends(user_only)])
     def sweep_resume(conn: Conn) -> dict[str, bool]:

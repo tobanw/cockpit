@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from cockpit import db, store
 from tests.conftest import ORIGIN, SESSION_A, World
@@ -47,7 +48,7 @@ def test_a_step_starts_paused_until_user_presses_play(world: World) -> None:
 
 def test_play_starts_the_timer_and_the_header_shows_it(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    assert _start(world, step) == {"started": True}
+    assert _start(world, step)["started"] is True
     assert _start(world, step) == {"started": False}
     state = _state(world)
     assert state["timer"]["step_id"] == step and state["timer"]["item_title"] == "PR 7"
@@ -82,7 +83,7 @@ def test_pause_then_play(world: World) -> None:
     assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
     assert _state(world)["timer"] is None
     assert next(entry for entry in _state(world)["queue"] if entry["id"] == step)["timer"]["started_at"] is None
-    assert _start(world, step) == {"started": True}
+    assert _start(world, step)["started"] is True
     assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
     assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 409
     assert _spans(world) == [(step, "pause"), (step, "pause")]
@@ -204,9 +205,9 @@ def test_a_repeated_start_begins_no_second_span(world: World) -> None:
     # The play's answer was lost; the phone paused the timer before the laptop sent the play again. The repeat
     # gets the first answer and starts nothing.
     (step,) = _steps(world, "review@a1")
-    assert _start_pressed(world, step, "play-press-4") == {"started": True}
+    assert _start_pressed(world, step, "play-press-4")["started"] is True
     assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
-    assert _start_pressed(world, step, "play-press-4") == {"started": True}
+    assert _start_pressed(world, step, "play-press-4")["started"] is True
     assert len(_span_times(world)) == 1
     assert _state(world)["timer"] is None
     # A repeat Cockpit kept no answer for (its first try failed after the span began) starts nothing either.
@@ -422,14 +423,25 @@ def _item(world: World) -> dict:
     return next(entry for entry in _state(world)["items"] if entry["key"] == ITEM)
 
 
-def test_the_timer_carries_the_last_input_any_page_reported(world: World) -> None:
+def test_the_state_carries_the_last_input_any_page_reported(world: World) -> None:
     """The page counts input on other pages and devices as activity (TRACK-5): the presence report's time."""
     (step,) = _steps(world, "review@a1")
     _start(world, step)
-    assert _state(world)["timer"]["last_input"] is None
+    assert _state(world)["input"] == {"last": None, "count": 1}
     before = _ago(0)
     assert world.client.post("/api/presence", headers=world.user()).status_code == 200
-    assert before <= _state(world)["timer"]["last_input"] <= _ago(0)
+    reported = _state(world)["input"]
+    assert before <= reported["last"] <= _ago(0) and reported["count"] == 2
+
+
+def _seen(world: World) -> int:
+    """How many of the user's inputs Cockpit counted, as a page that just read the state knows it."""
+    return _state(world)["input"]["count"]
+
+
+def _stop(world: World, step: int, since: str) -> Response:
+    """A page's stop of the step's timer for no activity from `since`, going by the state it just read."""
+    return world.client.post(f"/api/steps/{step}/timer/away", json={"since": since, "seen": _seen(world)}, headers=world.user())
 
 
 def test_away_ends_the_timer_at_the_last_activity(world: World) -> None:
@@ -437,7 +449,7 @@ def test_away_ends_the_timer_at_the_last_activity(world: World) -> None:
     _start(world, step)
     _running_since(world, 120)
     since = _ago(100)
-    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"since": since}, headers=world.user())
+    answer = _stop(world, step, since)
     assert answer.status_code == 200, answer.text
     assert _state(world)["timer"] is None
     ((_, started, ended, ended_by),) = _span_rows(world)
@@ -455,8 +467,9 @@ def test_away_takes_the_time_back_from_a_step_closed_since(world: World) -> None
     finish = {"step_id": step, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
     done = world.client.post(f"/api/items/{_item(world)['id']}/finish", json=finish, headers=world.user())
     assert done.status_code == 200, done.text
-    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"since": since}, headers=world.user())
+    answer = _stop(world, step, since)
     assert answer.status_code == 200, answer.text
+    assert answer.json()["away"] is None
     ((_, _, ended, ended_by),) = _span_rows(world)
     assert (ended, ended_by) == (since, "away")
 
@@ -466,7 +479,7 @@ def test_away_ends_the_newest_span_when_two_start_in_the_same_second(world: Worl
     (step,) = _steps(world, "review@a1")
     started = _ago(60)
     _put_spans(world, (step, started, started), (step, started, None))
-    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"since": started}, headers=world.user())
+    answer = _stop(world, step, started)
     assert answer.status_code == 200, answer.text
     assert _state(world)["timer"] is None
     assert [row[2:] for row in _span_rows(world)] == [(started, "pause"), (started, "away")]
@@ -477,7 +490,7 @@ def test_away_at_a_time_still_to_come_stops_the_timer_now(world: World) -> None:
     (step,) = _steps(world, "review@a1")
     _start(world, step)
     _running_since(world, 10)
-    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(-5)}, headers=world.user())
+    answer = _stop(world, step, _ago(-5))
     assert answer.status_code == 200, answer.text
     ((_, _, ended, ended_by),) = _span_rows(world)
     assert _near(ended, 0) and ended_by == "away"
@@ -485,26 +498,25 @@ def test_away_at_a_time_still_to_come_stops_the_timer_now(world: World) -> None:
 
 def test_away_at_a_time_the_timer_did_not_run_is_refused(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    paused = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(5)}, headers=world.user())
-    assert paused.status_code == 409
+    assert _stop(world, step, _ago(5)).status_code == 409
     _start(world, step)
-    before = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(60)}, headers=world.user())
-    assert before.status_code == 409
+    assert _stop(world, step, _ago(60)).status_code == 409
     assert _span_rows(world)[0][2:] == (None, None)
 
 
-def _stopped_away(world: World, step: int) -> str:
-    """The step's timer ran three minutes and stopped for no activity a minute after it started; returns when."""
+def _stopped_away(world: World, step: int) -> dict:
+    """The step's timer ran three minutes and stopped for no activity a minute after it started; the question."""
     _start(world, step)
     _running_since(world, 3)
-    since = _ago(2)
-    answer = world.client.post(f"/api/steps/{step}/timer/away", json={"since": since}, headers=world.user())
+    answer = _stop(world, step, _ago(2))
     assert answer.status_code == 200, answer.text
-    return since
+    away = _state(world)["away"]
+    assert away["id"] == answer.json()["away"]
+    return away
 
 
-def _answer(world: World, step: int, since: str, add: bool) -> dict:
-    response = world.client.post(f"/api/steps/{step}/timer/answer", json={"since": since, "add": add}, headers=world.user())
+def _answer(world: World, step: int, question: str, add: bool) -> dict:
+    response = world.client.post(f"/api/steps/{step}/timer/answer", json={"question": question, "add": add}, headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -512,43 +524,46 @@ def _answer(world: World, step: int, since: str, add: bool) -> dict:
 def test_every_page_asks_after_a_stop_for_no_activity_until_answered(world: World) -> None:
     (step,) = _steps(world, "review@a1")
     assert _state(world)["away"] is None
-    since = _stopped_away(world, step)
-    away = _state(world)["away"]
-    assert {key: away[key] for key in ("step_id", "item_id", "item_title", "since")} == {
-        "step_id": step, "item_id": _item(world)["id"], "item_title": "PR 7", "since": since,
+    away = _stopped_away(world, step)
+    assert {key: away[key] for key in ("step_id", "item_id", "item_title")} == {
+        "step_id": step, "item_id": _item(world)["id"], "item_title": "PR 7",
     }
-    assert 55 <= away["seconds"] <= 65
-    assert _answer(world, step, since, False) == {"answered": True}
+    assert _near(away["since"], 2) and 55 <= away["seconds"] <= 65
+    assert _answer(world, step, away["id"], False)["answered"] is True
     assert _state(world)["away"] is None
 
 
 def test_return_runs_the_timer_on_from_now(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    since = _stopped_away(world, step)
-    assert _answer(world, step, since, False) == {"answered": True}
+    away = _stopped_away(world, step)
+    assert _answer(world, step, away["id"], False)["answered"] is True
     (stopped, running) = _span_rows(world)
-    assert stopped[2:] == (since, "away")
+    assert stopped[2:] == (away["since"], "away")
     assert _near(running[1], 0) and running[2:] == (None, None)
 
 
 def test_add_runs_the_stopped_timer_on_once_however_many_pages_answer(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    since = _stopped_away(world, step)
+    away = _stopped_away(world, step)
     ((_, started, _, _),) = _span_rows(world)
-    assert _answer(world, step, since, True) == {"answered": True}
-    assert _answer(world, step, since, True) == {"answered": False}
-    assert _answer(world, step, since, False) == {"answered": False}
+    assert _answer(world, step, away["id"], True)["answered"] is True
+    assert _answer(world, step, away["id"], True) == {"answered": False}
+    assert _answer(world, step, away["id"], False) == {"answered": False}
     assert _span_rows(world) == [(step, started, None, None)]
     assert _state(world)["timer"]["started_at"] == started
 
 
 def test_a_stop_from_before_the_answer_does_nothing(world: World) -> None:
-    # Two pages saw the same stretch; one's stop arrives after the user answered Add on the other.
+    # Two pages saw the same stretch; one's stop arrives after the user answered Add on the other, its page's clock
+    # ahead of the server's, so its time would be clamped to now. The input count tells them apart even when the
+    # answer comes in the second of the last presence report.
     (step,) = _steps(world, "review@a1")
-    since = _stopped_away(world, step)
-    assert _answer(world, step, since, True) == {"answered": True}
-    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": since}, headers=world.user())
-    assert late.json() == {"stopped": False}
+    assert world.client.post("/api/presence", headers=world.user()).status_code == 200
+    away = _stopped_away(world, step)
+    seen = _seen(world)
+    assert _answer(world, step, away["id"], True)["answered"] is True
+    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(-60), "seen": seen}, headers=world.user())
+    assert late.json() == {"stopped": False, "away": None}
     assert _state(world)["away"] is None and _state(world)["timer"]["step_id"] == step
 
 
@@ -556,22 +571,46 @@ def test_a_stop_from_before_input_on_another_device_does_nothing(world: World) -
     (step,) = _steps(world, "review@a1")
     _start(world, step)
     _running_since(world, 5)
+    seen = _seen(world)
     assert world.client.post("/api/presence", headers=world.user()).status_code == 200
-    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(4)}, headers=world.user())
-    assert late.json() == {"stopped": False}
+    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(4), "seen": seen}, headers=world.user())
+    assert late.json() == {"stopped": False, "away": None}
     assert _state(world)["timer"]["step_id"] == step and _state(world)["away"] is None
+
+
+def test_a_stop_from_before_a_start_does_nothing(world: World) -> None:
+    # A page whose clock runs ahead worked out its stop before the user paused and played on another device.
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 5)
+    seen = _seen(world)
+    assert world.client.post(f"/api/steps/{step}/timer/pause", headers=world.user()).status_code == 200
+    _start(world, step)
+    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(-60), "seen": seen}, headers=world.user())
+    assert late.json() == {"stopped": False, "away": None}
+    assert _state(world)["timer"]["step_id"] == step and _state(world)["away"] is None
+
+
+def test_a_second_page_stopping_the_same_stretch_gets_the_first_question(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    away = _stopped_away(world, step)
+    ((_, _, ended, _),) = _span_rows(world)
+    again = _stop(world, step, _ago(1))
+    assert again.json() == {"stopped": True, "away": away["id"]}
+    assert _span_rows(world)[0][2] == ended and _state(world)["away"]["id"] == away["id"]
 
 
 def test_an_answer_names_its_question(world: World) -> None:
     # An answer to an earlier question, delayed, does not answer a later one on the same step.
     (step,) = _steps(world, "review@a1")
     first = _stopped_away(world, step)
-    assert _answer(world, step, first, True) == {"answered": True}
-    _running_since(world, 3)
-    world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(0)}, headers=world.user())
-    assert _state(world)["away"]["since"] != first
-    assert _answer(world, step, first, False) == {"answered": False}
-    assert _state(world)["away"] is not None
+    assert _answer(world, step, first["id"], False)["answered"] is True
+    assert _stop(world, step, _ago(0)).status_code == 200
+    second = _state(world)["away"]
+    assert second["id"] != first["id"]
+    assert _answer(world, step, first["id"], True) == {"answered": False}
+    assert _answer(world, step, second["id"], True)["answered"] is True
+    assert _state(world)["timer"]["step_id"] == step
 
 
 def test_correcting_the_time_settles_the_question(world: World) -> None:
@@ -581,24 +620,34 @@ def test_correcting_the_time_settles_the_question(world: World) -> None:
     assert _state(world)["away"] is None
 
 
+def test_closing_the_item_settles_the_question(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _stopped_away(world, step)
+    item = _item(world)
+    assert world.client.patch(f"/api/items/{item['id']}", json={"archived": True}, headers=world.user()).status_code == 200
+    assert _state(world)["away"] is None
+    assert world.client.patch(f"/api/items/{item['id']}", json={"archived": False}, headers=world.user()).status_code == 200
+    assert _state(world)["away"] is None
+
+
 def test_a_start_answers_the_question(world: World) -> None:
     first, second = _steps(world, "review@a1", "reply:b")
-    since = _stopped_away(world, first)
+    away = _stopped_away(world, first)
     _start(world, second)
     assert _state(world)["away"] is None
     world.client.post(f"/api/steps/{second}/timer/pause", headers=world.user())
     assert _state(world)["away"] is None
-    assert _answer(world, first, since, True) == {"answered": False}
+    assert _answer(world, first, away["id"], True) == {"answered": False}
 
 
 def test_no_question_on_a_step_that_left_the_user(world: World) -> None:
     (step,) = _steps(world, "review@a1")
-    since = _stopped_away(world, step)
+    away = _stopped_away(world, step)
     world.client.post(f"/api/steps/{step}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     assert _state(world)["away"] is None
     world.client.post(f"/api/steps/{step}/snooze", json={"until": None}, headers=world.user())
     assert _state(world)["away"] is None
-    assert _answer(world, step, since, False) == {"answered": False}
+    assert _answer(world, step, away["id"], False) == {"answered": False}
     assert _state(world)["timer"] is None
 
 
@@ -606,12 +655,12 @@ def test_add_after_more_than_a_day_is_refused_and_the_question_stays(world: Worl
     (step,) = _steps(world, "review@a1")
     _start(world, step)
     _running_since(world, 25 * 60 + 1)
-    world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(25 * 60)}, headers=world.user())
-    since = _state(world)["away"]["since"]
-    refused = world.client.post(f"/api/steps/{step}/timer/answer", json={"since": since, "add": True}, headers=world.user())
+    _stop(world, step, _ago(25 * 60))
+    away = _state(world)["away"]
+    refused = world.client.post(f"/api/steps/{step}/timer/answer", json={"question": away["id"], "add": True}, headers=world.user())
     assert refused.status_code == 400 and "24 hours" in refused.text
-    assert _state(world)["away"]["step_id"] == step
-    assert _answer(world, step, since, False) == {"answered": True}
+    assert _state(world)["away"]["id"] == away["id"]
+    assert _answer(world, step, away["id"], False)["answered"] is True
 
 
 def test_correcting_the_time_takes_the_newest_time_first(world: World) -> None:
@@ -676,7 +725,7 @@ def test_raising_a_running_timer_keeps_it_running_and_asks_nothing(world: World)
     assert running == (step, started, None, None)
     assert added[2:] == (started, "corrected")
     assert (datetime.fromisoformat(added[2]) - datetime.fromisoformat(added[1])).total_seconds() == pytest.approx(60 * 60, abs=2)
-    assert _state(world)["timer"]["step_id"] == step
+    assert _state(world)["timer"]["step_id"] == step and _state(world)["away"] is None
 
 
 def test_added_time_overlaps_no_timer_so_the_timesheet_counts_it_all(world: World) -> None:
@@ -747,8 +796,8 @@ def test_time_goes_up_only_on_a_timed_item_and_only_user_sets_it(world: World) -
     assert agent.post(f"/api/items/{item_id}/time", json={"seconds": 0}, headers=world.agent()).status_code == 403
     assert agent.post(f"/api/items/{item_id}/time/add", json={"seconds": 60}, headers=world.agent()).status_code == 403
     assert world.client.post(f"/api/items/{item_id}/time/add", json={"seconds": 0}, headers=world.user()).status_code == 400
-    away = {"since": _ago(1)}
+    away = {"since": _ago(1), "seen": 0}
     assert agent.post(f"/api/steps/{step}/timer/away", json=away, headers=world.agent()).status_code == 403
-    answer = {"since": _ago(1), "add": True}
+    answer = {"question": "0" * 32, "add": True}
     assert agent.post(f"/api/steps/{step}/timer/answer", json=answer, headers=world.agent()).status_code == 403
     assert _span_rows(world) == [(step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause")]

@@ -61,7 +61,11 @@ async function main() {
     const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
-    const itemSeconds = async (key) => (await user("GET", "/api/state")).items.find((item) => item.key === key).time_spent.seconds;
+    // The item's time, with the running span up to now (`seconds` counts the ended spans only).
+    const itemSeconds = async (key) => {
+      const spent = (await user("GET", "/api/state")).items.find((item) => item.key === key).time_spent;
+      return spent.seconds + (spent.started_at ? (Date.now() - Date.parse(spent.started_at)) / 1000 : 0);
+    };
     // The server's timer, polled until `done` holds or five seconds pass.
     const timerUntil = async (done) => {
       let state = null;
@@ -156,7 +160,10 @@ async function main() {
       check(`${width}: Add runs the stopped timer on, so the time without activity counts`,
         added && added.started_at === started.started_at, `${JSON.stringify(added)} after ${started.started_at}`);
 
-      // The page sleeps ten minutes with no check run, and wakes to a move of the mouse.
+      // The page sleeps ten minutes with no check run, and wakes to a move of the mouse: first its state has Add's
+      // input, as it would after the three minutes a stretch takes.
+      const counted = (await user("GET", "/api/state")).input.count;
+      await page.waitForFunction((count) => ui.state.input.count >= count, counted);
       const now = await page.evaluate(() => Date.now());
       await page.clock.pauseAt(now + 1000);
       await page.clock.setSystemTime(now + 10 * 60 * 1000);
@@ -180,8 +187,10 @@ async function main() {
       const latePage = await late.newPage();
       latePage.setDefaultTimeout(30000);
       await latePage.clock.install({ time: Date.now() + 10 * 60 * 1000 });
+      // Only the first state comes late: taking the route away while a request waits on it fails in Playwright.
+      let slow = true;
       await late.route("**/api/state", async (route) => {
-        await sleep(3000);
+        if (slow) await sleep(3000);
         await route.continue();
       });
       await latePage.goto(`${info.origin}/classic`, { waitUntil: "domcontentloaded" });
@@ -189,7 +198,7 @@ async function main() {
       await latePage.mouse.move(90, 240);
       const lateAsked = await box(latePage).waitFor().then(() => true, () => false);
       check(`${width}: an input before the page's first state still asks about the time before it`, lateAsked, "no box");
-      await late.unroute("**/api/state");
+      slow = false;
       if (lateAsked) await box(latePage).getByRole("button", { name: "Return" }).click();
       await timerUntil((timer) => timer && timer.step_id === id);
       await late.close();
@@ -214,6 +223,9 @@ async function main() {
       const closed = await Promise.all([second.page, other].map((tab) => tab.waitForFunction(() => !document.querySelector("dialog#idle[open]"))
         .then(() => true, () => false)));
       check(`${width}: Add closes the question in both tabs`, closed.every(Boolean), JSON.stringify(closed));
+      // Both tabs' states have the Add, as they would after the three minutes the next stretch takes.
+      const addCounted = (await user("GET", "/api/state")).input.count;
+      await Promise.all([second.page, other].map((tab) => tab.waitForFunction((count) => ui.state.input.count >= count, addCounted)));
 
       // Cockpit takes the next stops (one from each tab) only once the test lets them through, and the test notes what
       // reaches it.
@@ -247,7 +259,8 @@ async function main() {
       // The test's clock moved 3:10 in the page only, so the server's timer ran just the real seconds that passed.
       const returnedSeconds = (await itemSeconds(key)) - beforeReturn;
       const passed = (Date.now() - returnedAt) / 1000;
-      check(`${width}: Return counts only the time that passed`, returnedSeconds <= passed + 2, `${Math.round(returnedSeconds)} s in ${Math.round(passed)} s`);
+      check(`${width}: Return counts only the time that passed`, returnedSeconds >= -5 && returnedSeconds <= passed + 2,
+        `${Math.round(returnedSeconds)} s in ${Math.round(passed)} s`);
       check(`${width}: no page errors on the second browser`, second.errors.length === 0, second.errors.join(" | "));
       await second.context.close();
 

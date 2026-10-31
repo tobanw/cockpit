@@ -439,6 +439,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         archived_now = item["archived"] and not (existing and existing["archived"])
         on = running_step(conn) if archived_now and actor == "user" else None
         stopped = on is not None and get_step(conn, on)["item_id"] == item_id and _stop_timer(conn, on, "dismiss", now) > 0
+        if archived_now:
+            _drop_away(conn, item_id)  # ty: ignore[invalid-argument-type]
         # Archiving or restoring an item changes which steps count for the queue.
         fill_queue(conn, datetime.now(UTC))
         if finish_step:  # a new or returned finish step takes a place by its score, as a step put does
@@ -533,6 +535,7 @@ def _close_merged(conn: sqlite3.Connection, item_id: int, pull: str, actor: str,
     steps close as done."""
     _record_closure(conn, "item", item_id, item_id, "stage done", actor, now, note)
     patterns.record(conn, "item.merged", actor, item_id, None, None, {"pull": pull, "note": note})
+    _drop_away(conn, item_id)
     finishing = [
         step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open'", (item_id,)).fetchall())
         if rank.finishing(step)
@@ -1640,11 +1643,13 @@ def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> di
         conn.execute(
             "INSERT INTO time_spans (step_id, started_at, start_press) VALUES (?, ?, ?)", (step_id, now, press)
         )
-        # A start anywhere answers the question after a stop for no activity, as Return would (`_away`).
+        # A start anywhere answers the question after a stop for no activity, as Return would (`_away`). It counts
+        # as the user's input, so a stop a page worked out before it, for the span it ended, is refused (`stop_away`).
         db.kv_set(conn, "away", None)
+        count = _count_input(conn)
         patterns.mark_seen(conn, step["item_id"], now, False)
     release_held(conn)
-    return {"started": True}
+    return {"started": True, "input_count": count}
 
 
 def _untimeable(conn: sqlite3.Connection, step: dict[str, Any]) -> str | None:
@@ -1709,26 +1714,56 @@ def pause_timer_at(
     return {"paused": True}
 
 
-def _last_input(conn: sqlite3.Connection) -> str | None:
-    """When a Cockpit page last reported the user's input (`/api/presence`, at most once a minute; SPEC SWEEP-11). The
-    page counts it as activity beside its own when it asks whether the user left the running timer (SPEC TRACK-5),
-    so input on another device keeps the timer going. None before any input."""
-    return db.kv_get(conn, "user_input")
+def note_input(conn: sqlite3.Connection, at: str) -> int:
+    """The user's input reached Cockpit at `at` (kv `user_input`), counted (`_count_input`). One transaction, so a stop
+    never sees the time without the count. Returns the count."""
+    with db.transaction(conn):
+        db.kv_set(conn, "user_input", at)
+        return _count_input(conn)
 
 
-def stop_away(conn: sqlite3.Connection, step_id: int, since: str) -> dict[str, Any]:
+def _count_input(conn: sqlite3.Connection) -> int:
+    """kv `input_count` counts the user's inputs that reached Cockpit (`note_input`, and each timer start), so a page's
+    stop of the timer can tell input came after the state it went by, even within one second (`stop_away`). Returns
+    the new count, which the page that sent the input goes by too: its own input is not news to it."""
+    count = _input_count(conn) + 1
+    db.kv_set(conn, "input_count", count)
+    return count
+
+
+def _input_count(conn: sqlite3.Connection) -> int:
+    return db.kv_get(conn, "input_count") or 0
+
+
+def _input(conn: sqlite3.Connection) -> dict[str, Any]:
+    """When a Cockpit page last reported the user's input (`/api/presence`, at most once a minute; SPEC SWEEP-11; None
+    before any), and the count of inputs up to it (`note_input`). The page counts it as activity beside its own when
+    it asks whether the user left the running timer (SPEC TRACK-5), so input on another device keeps the timer going.
+    One statement reads both, so they belong together: a page that went by a newer count with an older time would
+    stop the timer despite the input between them."""
+    stored = {row["key"]: json.loads(row["value"]) for row in conn.execute("SELECT key, value FROM kv WHERE key IN ('user_input', 'input_count')")}
+    return {"last": stored.get("user_input"), "count": stored.get("input_count") or 0}
+
+
+def stop_away(conn: sqlite3.Connection, step_id: int, since: str, seen: int) -> dict[str, Any]:
     """The page saw no activity from `since` on while the step's timer ran (SPEC TRACK-5): the span that ran at
     `since` ends then, as if the user had paused it then; also when a close, a hand-off or another step's timer
     ended it later (feedback 267). When the timer ran until now, every page asks whether the time away counts
-    (`_away`). {"stopped": False} when the user's input reached Cockpit after `since` (`_last_input`): from another
-    device, or an answer to that question, such as Add, that a delayed stop from another page would undo."""
+    (`_away`), and `away` names that question. `seen` is the count of the user's inputs the page knew of
+    (the state's `input.count`): {"stopped": False} when input reached Cockpit since, from another device, a start or an answer to
+    the question, such as Add, that a delayed stop from another page would undo. When another page's stop of the same
+    stretch came first, its question is this stop's too."""
     with db.transaction(conn):
         step = get_step(conn, step_id)
+        if _input_count(conn) != seen:
+            return {"stopped": False, "away": None}
         # A page whose clock runs ahead of the server's names a time still to come: the timer stops now.
         since = min(since, db.now_iso())
-        last = _last_input(conn)
-        if last is not None and since < last:
-            return {"stopped": False}
+        asked = _away(conn)
+        if asked is not None and asked["step_id"] == step_id:
+            stopped = conn.execute("SELECT started_at FROM time_spans WHERE id = ?", (db.kv_get(conn, "away")["span_id"],)).fetchone()
+            if stopped is not None and stopped["started_at"] <= since:
+                return {"stopped": True, "away": asked["id"]}
         span = conn.execute(
             "SELECT id, ended_at FROM time_spans WHERE step_id = ? AND started_at <= ?"
             " AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at DESC, id DESC LIMIT 1",
@@ -1737,26 +1772,30 @@ def stop_away(conn: sqlite3.Connection, step_id: int, since: str) -> dict[str, A
         if span is None:
             raise Conflict(f"step {step_id}'s timer did not run at {since}")
         conn.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'away' WHERE id = ?", (since, span["id"]))
+        question = None
         if span["ended_at"] is None and _untimeable(conn, step) is None:
-            db.kv_set(conn, "away", {"step_id": step_id, "since": since})
+            question = uuid.uuid4().hex
+            db.kv_set(conn, "away", {"id": question, "span_id": span["id"], "step_id": step_id, "since": since})
     release_held(conn)
-    return {"stopped": True}
+    return {"stopped": True, "away": question}
 
 
 def _away(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """The question every page asks after a timer stopped for no activity (SPEC TRACK-5), while it waits for the
-    user's answer (kv `away`, which `stop_away` sets): the step and when its timer stopped. A start anywhere answers
-    it, as Return would; the step leaving the user (`_stop_timer`) or a correction of its item's time drops it. None
-    also while the step cannot be timed (its item closed)."""
+    user's answer (kv `away`, which `stop_away` sets): its `id`, the step and when its timer stopped. A start
+    anywhere answers it, as Return would; the step leaving the user (`_stop_timer`), its item's close or a correction
+    of its item's time drops it (`_drop_away`). None also while the step cannot be timed or is gone."""
     away = db.kv_get(conn, "away")
     if away is None:
         return None
-    step = get_step(conn, away["step_id"])
-    if _untimeable(conn, step) is not None:
+    record = conn.execute("SELECT * FROM steps WHERE id = ?", (away["step_id"],)).fetchone()
+    step = db.rows([record])[0] if record else None
+    if step is None or _untimeable(conn, step) is not None:
         return None
     now = datetime.now(UTC).replace(microsecond=0)
     item = get_item(conn, step["item_id"])
     return {
+        "id": away["id"],
         "step_id": step["id"],
         "item_id": item["id"],
         "item_title": item["title"],
@@ -1766,36 +1805,35 @@ def _away(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 def _drop_away(conn: sqlite3.Connection, item_id: int) -> None:
-    """A correction of the item's time settles the question about its step's time without activity."""
+    """A correction of the item's time, or its close, settles the question about its step's time without activity."""
     away = db.kv_get(conn, "away")
-    if away is not None and get_step(conn, away["step_id"])["item_id"] == item_id:
+    if away is None:
+        return
+    step = conn.execute("SELECT item_id FROM steps WHERE id = ?", (away["step_id"],)).fetchone()
+    if step is None or step["item_id"] == item_id:
         db.kv_set(conn, "away", None)
 
 
-def answer_away(conn: sqlite3.Connection, step_id: int, since: str, add: bool) -> dict[str, Any]:
-    """The user's answer to the question after the step's timer stopped for no activity at `since` (SPEC TRACK-5).
-    Return (`add` false) starts the timer from now; Add runs the stopped span on, so the time without activity
-    counts once. Cockpit takes the first answer: {"answered": False} when that question is no longer open
-    (answered on another page, a timer started, the step left the user, or a later question on the step)."""
+def answer_away(conn: sqlite3.Connection, step_id: int, question: str, add: bool) -> dict[str, Any]:
+    """The user's answer to the question (`_away`, by its id) after the step's timer stopped for no activity (SPEC
+    TRACK-5). Return (`add` false) starts the timer from now; Add runs the stopped span on, so the time without
+    activity counts once. Cockpit takes the first answer: {"answered": False} when that question is no longer open
+    (answered on another page, a timer started, the step left the user, or a later question)."""
     with db.transaction(conn):
         away = _away(conn)
-        if away is None or (away["step_id"], away["since"]) != (step_id, since):
+        if away is None or (away["step_id"], away["id"]) != (step_id, question):
             return {"answered": False}
         if not add:
             start_timer(conn, step_id, None)
         else:
-            if datetime.now(UTC) - rank.parse_time(since) > timedelta(seconds=ADD_LIMIT):  # ty: ignore[unsupported-operator]
+            if datetime.now(UTC) - rank.parse_time(away["since"]) > timedelta(seconds=ADD_LIMIT):  # ty: ignore[unsupported-operator]
                 raise Invalid(f"adds at most {ADD_LIMIT // 3600} hours at once")
-            reopened = conn.execute(
-                "UPDATE time_spans SET ended_at = NULL, ended_by = NULL WHERE step_id = ? AND ended_at = ? AND ended_by = 'away'",
-                (step_id, since),
-            ).rowcount
-            if reopened != 1:
-                raise Conflict(f"step {step_id}'s timer did not stop at {since}")
+            span_id = db.kv_get(conn, "away")["span_id"]
+            conn.execute("UPDATE time_spans SET ended_at = NULL, ended_by = NULL WHERE id = ?", (span_id,))
             db.kv_set(conn, "away", None)
         # The answer is the user's input, which a stop from before it must not undo (`stop_away`).
-        db.kv_set(conn, "user_input", db.now_iso())
-    return {"answered": True}
+        count = note_input(conn, db.now_iso())
+    return {"answered": True, "input_count": count}
 
 
 def _item_spans(conn: sqlite3.Connection, item_id: int, now: datetime) -> list[tuple[sqlite3.Row, int]]:
@@ -4195,16 +4233,16 @@ def page_state(
             )
         ],
         "unread_feedback": len(feedback_list(conn, unread_only=True)),
-        # The running timer for the header: its step and item, the item's time before this span, and the end of
-        # the user's last input on any page, which the page counts as activity (SPEC TRACK-5).
+        # The running timer for the header: its step and item, and the item's time before this span.
         "timer": {
             "step_id": running_timer[0],
             "item_id": running_timer[1]["item_id"],
             "item_title": get_item(conn, running_timer[1]["item_id"])["title"],
             "started_at": running_timer[1]["started_at"],
             "seconds": item_time[running_timer[1]["item_id"]]["seconds"],
-            "last_input": _last_input(conn),
         } if running_timer else None,
+        # The user's last input on any page, which the page counts as activity, and the count of inputs (SPEC TRACK-5).
+        "input": _input(conn),
         # The question after a timer stopped for no activity, while the user has not answered it (SPEC TRACK-5).
         "away": _away(conn),
         "last_sweep": sweep,
