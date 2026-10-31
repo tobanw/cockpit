@@ -19,6 +19,16 @@ class FakeRpc:
         self.calls = []
         self.writes = []
         self.process = SimpleNamespace(pid=999)
+        self.updated = False
+        self.closed = 0
+
+    def outdated(self):
+        return self.updated
+
+    def close(self):
+        self.closed += 1
+        self.updated = False
+        self.agent.event({"method": "cockpit/disconnected", "params": {}})
 
     def request(self, method, params):
         self.calls.append((method, params))
@@ -106,6 +116,19 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
     assert restarted.rpc.calls[0][0] == "thread/resume"
     restarted.send(SESSION_B, "new direction", restart=True)
     assert [m for m, _ in restarted.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
+
+
+def test_an_update_restarts_the_app_server_once_no_turn_needs_it(world, agent):
+    # SPEC SESSION-15: new threads and messages run on the Codex version installed, not the one Cockpit started.
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
+    agent.rpc.updated = True
+    with pytest.raises(CodexError, match="still working"):
+        agent.send(SESSION_B, "too soon")
+    assert agent.rpc.closed == 0
+    finish(agent)
+    agent.send(SESSION_B, "continue")
+    assert agent.rpc.closed == 1
+    assert [m for m, _ in agent.rpc.calls][-2:] == ["thread/resume", "turn/start"]
 
 
 def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
@@ -330,5 +353,33 @@ for line in sys.stdin:
     try:
         assert rpc.request("ping", {}) == {"ok": True}
         assert events[0]["id"] == 99 and events[0]["method"] == "approve"
+        assert rpc.version is None and not rpc.outdated()
     finally:
         rpc.close()
+
+
+def test_an_app_server_is_outdated_once_npm_installs_another_codex(tmp_path):
+    package = tmp_path / "node_modules" / "@openai" / "codex"
+    (package / "bin").mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "0.165.0"}')
+    script = package / "bin" / "codex.js"
+    script.write_text(f"#!{sys.executable}\n" + '''import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" in msg:
+        print(json.dumps({"id": msg["id"], "result": {}}), flush=True)
+''')
+    script.chmod(0o700)
+    (tmp_path / "codex").symlink_to(script)
+    rpc = AppServer(str(tmp_path / "codex"), lambda event: None)
+    try:
+        assert not rpc.outdated()
+        rpc.request("ping", {})
+        assert rpc.version == "0.165.0" and not rpc.outdated()
+        (package / "package.json").unlink()  # npm moves the old package aside before unpacking the new one
+        assert not rpc.outdated()
+        (package / "package.json").write_text('{"version": "0.166.0"}')
+        assert rpc.outdated()
+    finally:
+        rpc.close()
+    assert not rpc.outdated()
