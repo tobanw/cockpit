@@ -87,8 +87,6 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
 .rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
-.rail-keys > #counts { flex: none; margin: 0; padding: 0; }
-.rail-keys > #counts:empty { display: none; }
 .rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
 .rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
@@ -199,6 +197,9 @@ body[data-layout="sidebar"] .layout > .primary {
   min-height: 100dvh;
   padding: 12px 20px;
 }
+/* Warnings sit above the card in its column, one compact line each, so the rail stays at the top of the page. */
+body[data-layout="sidebar"] .primary > .banner-area { max-width: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+body[data-layout="sidebar"] .primary > .banner-area > .banner { margin-top: 0; }
 body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }

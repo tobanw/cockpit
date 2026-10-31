@@ -29,7 +29,7 @@ function mount(area) {
   if (!binding) return;
   let entry = entries.get(key);
   if (!entry) {
-    entry = { area, submit: binding.submit, keep: binding.keep };
+    entry = { area, submit: binding.submit };
     const view = new EditorView({
       state: EditorState.create({
         doc: area.value,
@@ -38,15 +38,12 @@ function mount(area) {
           EditorView.cspNonce.of(nonce),
           // Sending belongs to the composer in every Vim mode. The highest
           // priority keymap also prevents Vim from consuming Cmd/Ctrl+Enter.
-          Prec.highest(keymap.of([{ key: "Mod-Enter", run(view) {
+          // Shift adds nothing to Send, as in the plain box.
+          Prec.highest(keymap.of(["Mod-Enter", "Shift-Mod-Enter"].map((key) => ({ key, run(view) {
             // compositionStarted covers the start of a composition, before composing turns true.
             if (!view.composing && !view.compositionStarted && entry.area.value.trim()) entry.submit();
             return true;
-          } }, { key: "Shift-Mod-Enter", run(view) {
-            // Send, keep step, on a step's reply box; elsewhere Shift adds nothing to Send.
-            if (!view.composing && !view.compositionStarted && entry.area.value.trim()) (entry.keep || entry.submit)();
-            return true;
-          } }])),
+          } })))),
           vim({ status: true }),
           drawSelection(), history(), keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(), syntaxHighlighting(classHighlighter), EditorView.lineWrapping,
@@ -70,7 +67,6 @@ function mount(area) {
   } else {
     entry.area = area;
     entry.submit = binding.submit;
-    entry.keep = binding.keep;
     if (entry.view.state.doc.toString() !== area.value) {
       entry.view.dispatch({
         changes: { from: 0, to: entry.view.state.doc.length, insert: area.value },
@@ -153,12 +149,11 @@ document.body.append(hint);
 
 window.CockpitEditor = {
   get: () => enabled, set, focus, captureFocus,
-  // `keep`: Send, keep step for Ctrl+Shift+Enter on a step's reply box, or null.
-  create(area, { submit, keep }) {
+  create(area, { submit }) {
     const field = document.createElement("div");
     field.className = "prompt-field";
     field.append(area);
-    bindings.set(area, { submit, keep });
+    bindings.set(area, { submit });
     if (enabled) mount(area);
     return field;
   },

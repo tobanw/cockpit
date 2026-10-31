@@ -17,6 +17,7 @@ const accountsBox = document.getElementById("accounts");
 const agentsBox = document.getElementById("agents");
 const modelBox = document.getElementById("model");
 const effortBox = document.getElementById("effort");
+const effortBarsBox = document.getElementById("effort-bars");
 const form = document.getElementById("compose");
 const textBox = document.getElementById("text");
 const sendButton = document.getElementById("send");
@@ -50,6 +51,27 @@ function element(tag, className, text) {
   return node;
 }
 
+// The agent's mark and the effort's bars, drawn as icons.js draws them for the main page, which this page does not
+// load: Claude's spark, Codex's terminal prompt, and one to five lit bars for low to max.
+const MARKS = {
+  claude: `<path d="M8 1.75v12.5M1.75 8h12.5M3.6 3.6l8.8 8.8M12.4 3.6l-8.8 8.8"/>`,
+  codex: `<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25" fill="currentColor" fill-opacity=".16"/><path d="M4.75 6.25L6.75 8l-2 1.75M8.75 10h2.5"/>`,
+};
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const effortMarks = (lit) => [10.5, 8.5, 6.5, 4.5, 2.5].map((y, i) =>
+  `<rect x="${1.25 + 3 * i}" y="${y}" width="2" height="${13.5 - y}" rx=".75" fill="currentColor" stroke="none"${i < lit ? "" : ` opacity=".3"`}/>`).join("");
+
+function mark(markup) {
+  const template = document.createElement("template");
+  template.innerHTML = `<svg class="mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${markup}</svg>`;
+  return template.content.firstChild;
+}
+
+// The effort's bars beside its list, for the effort it shows.
+function drawEffortBars() {
+  effortBarsBox.replaceChildren(mark(effortMarks(EFFORTS.indexOf(effortBox.value) + 1)));
+}
+
 function say(text, problem) {
   statusLine.textContent = text;
   statusLine.className = problem ? "problem" : "";
@@ -76,7 +98,7 @@ function renderAgents(view) {
     input.value = name;
     input.checked = name === picked;
     input.addEventListener("change", () => { remember(AGENT_KEY, name); render(lastView); });
-    label.append(input, AGENT_NAMES[name] || name);
+    label.append(input, mark(MARKS[name]), AGENT_NAMES[name]);
     agentsBox.append(label);
   }
 }
@@ -103,6 +125,7 @@ function renderPicks(view) {
   };
   fill(modelBox, offered.models.map((model, at) => [model.name, `${model.label}${at === 0 ? " (default)" : ""}`]), MODEL_KEY, offered.models[0].name);
   fill(effortBox, offered.efforts.map((effort) => [effort, `${effort}${effort === offered.effort ? " (default)" : ""}`]), EFFORT_KEY, offered.effort);
+  drawEffortBars();
   accountsBox.hidden = agent !== "claude";
   return agent;
 }
@@ -122,7 +145,7 @@ function renderAccounts(view) {
     input.value = account.name;
     input.checked = account.name === choice;
     input.addEventListener("change", () => remember(ACCOUNT_KEY, account.name));
-    label.append(input, account.name);
+    label.append(input, element("span", "account-letter", account.letter), account.name);
     if (!account.signed_in) label.append(element("span", "signed-out", "signed out"));
     accountsBox.append(label);
   }
@@ -274,7 +297,7 @@ textBox.addEventListener("keydown", (event) => {
 });
 
 modelBox.addEventListener("change", () => remember(`${MODEL_KEY}-${modelBox.dataset.agent}`, modelBox.value));
-effortBox.addEventListener("change", () => remember(`${EFFORT_KEY}-${effortBox.dataset.agent}`, effortBox.value));
+effortBox.addEventListener("change", () => { remember(`${EFFORT_KEY}-${effortBox.dataset.agent}`, effortBox.value); drawEffortBars(); });
 
 stopButton.addEventListener("click",() => act("POST", "/api/emergency/stop", seen, "Stopping…"));
 

@@ -136,6 +136,8 @@ const ui = {
   lastOk: null,
   // When the page asked for the state it holds (ms; 0 before the first), which may be well before it came.
   stateAskedAt: 0,
+  // The server's clock less the browser's, in ms, as of the last state.
+  clockOffset: 0,
   error: "",
   // The queue order the last redraw drew (step ids).
   order: [],
@@ -153,10 +155,9 @@ const ui = {
   closed: new Set(reopened.closed),
   drafts: new Map(readStored(DRAFTS_KEY, [])),
   choices: new Map(readStored(TARGETS_KEY, [])),
-  // Per box: what a new session from it starts with (startPicks), kept with the box's draft, and whether its
-  // settings row is open. A send takes the picks with it, and a refused send puts them back with its words.
+  // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
+  // picks with it, and a refused send puts them back with its words.
   starts: new Map(readStored(STARTS_KEY, [])),
-  startsOpen: new Set(),
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
@@ -271,8 +272,6 @@ const ui = {
   // unarchive on its way (see `patchItem`).
   patching: new Map(),
   archiving: new Map(),
-  // Per step: its latest Send, keep step on its way, settling either way; a hand-off from the step waits for it.
-  keeping: new Map(),
   // Per step: the last message the user sent from its composer ({text, at, version}), shown as a
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
@@ -471,14 +470,26 @@ function drawStartLines() {
   }
 }
 
-// One start line draws again, its focused control keeping focus.
+// One start line draws again, its focused button, or the button of the list focus is in, keeping focus.
 function drawStartLine(holder) {
   const focused = holder.contains(document.activeElement) ? document.activeElement : null;
-  const again = focused && (focused.dataset.key ? `[data-key="${CSS.escape(focused.dataset.key)}"]` : ".start-summary");
+  const button = focused && focused.closest(".start-pick")?.querySelector(":scope > .start-button");
+  const again = focused && (button ? `[data-key="${CSS.escape(button.dataset.key)}"]` : ".start-button");
   holder.draw();
   // A control the new picks took away (Account, once the agent is Codex) hands focus to the line's first one; a
   // line still waiting for the page's state has none.
-  if (again) (holder.querySelector(again) || holder.querySelector("select, .start-summary"))?.focus();
+  if (again) (holder.querySelector(again) || holder.querySelector(".start-button"))?.focus();
+}
+
+// An open list holds back the page's keyboard shortcuts, so the lists of a line that hides close, also in ui.open
+// so the next box drawn does not open them again. Whether one was open, so Escape closes it before the box around it.
+function closeStartPicks(holder) {
+  const open = [...holder.querySelectorAll(".start-pick[open]")];
+  for (const each of open) {
+    ui.open.delete(each.dataset.menu);
+    each.open = false;
+  }
+  return open.length > 0;
 }
 
 // What the page offers a new session, as drawn: a start line drawn with other choices draws again (render).
@@ -753,6 +764,7 @@ async function refresh() {
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
     ui.stateAskedAt = askedAt;
+    ui.clockOffset = Date.parse(now) - Date.now();
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
@@ -1107,8 +1119,10 @@ function itemOthers(step, state) {
 
 // Whether this step's key is Task done: it is a finish step (need `complete…`, which also stands
 // for an agent's close of the item, CONTROL-17), the item's last open step, or a result to read (need `read:…`,
-// VIEW-16) that offers no answers.
+// VIEW-16) that offers no answers. A step that lists tasks to close (CONTROL-23) has its own plum key for those, so
+// its item does not finish from it.
 function finishesItem(step, state) {
+  if (step.closes) return false;
   if (/^read:/.test(step.need)) return step.answers.length === 0;
   return /^complete(:|$)/.test(step.need) || itemOthers(step, state) === 0;
 }
@@ -1173,6 +1187,15 @@ function unfinished(state, before) {
   return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
+// Closes and their Undos, of one task or many, send their requests in the order the user pressed them: a close
+// pressed while an Undo's reopens are still on their way waits for them, so it does not reach the server first.
+let finishRequests = Promise.resolve();
+function inTurn(send) {
+  const sending = finishRequests.then(send);
+  finishRequests = sending.catch(() => {});
+  return sending;
+}
+
 // `answer`: the closing answer's text, or null for Task done and Close item.
 function finishItem(step, how, answer, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
@@ -1195,7 +1218,7 @@ function finishItem(step, how, answer, reason, words, pressed) {
         () => {
           // The session the page showed: the server refuses the finish when the step goes elsewhere now.
           const body = { step_id: step.id, how, answer, reason, session_id: step.target ? step.target.session_id : null };
-          return words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body);
+          return inTurn(() => (words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body)));
         });
       answered(true);
     } catch (error) {
@@ -1253,11 +1276,141 @@ function reopenItem(step, finishing, before) {
   for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
-      const sending = (async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null))();
+      const sending = inTurn(async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
       holdLeave(sending);
       await optimistic((state) => unfinished(state, before), () => sending);
     } catch (error) {
       throw refused("Not undone", error);
+    }
+  });
+}
+
+// Close these tasks (CONTROL-23, the user on item 381, 31 Oct: "I want a session to close other sessions if I
+// confirm with a visually clear button showing I am closing multiple tasks, but the session decides which and
+// why"): a session lists the tasks it judges done on a step of its own, each with why. The step's card shows them
+// all ticked; the user unticks any to keep open, and one plum key with the stack icon closes the rest, each as its
+// Task done would, with the close animation and one notice whose Undo brings them back with the step.
+function closesBlock(step, state) {
+  const skips = ui.closesSkip || (ui.closesSkip = new Map());
+  const skip = skips.get(step.id) || new Set();
+  const items = new Map(state.items.filter((item) => item.stage !== "done").map((item) => [item.id, item]));
+  // A task that closed since the session listed it leaves the list.
+  const listed = step.closes.filter((entry) => items.has(entry.item_id));
+  const ticked = listed.filter((entry) => !skip.has(entry.item_id));
+  const row = (entry) => {
+    const kept = skip.has(entry.item_id);
+    return h("li", { class: `close-list-row${kept ? " kept" : ""}` },
+      h("label", { class: "close-list-pick" },
+        h("input", {
+          type: "checkbox", checked: kept ? null : true, "data-key": `closes:${step.id}:${entry.item_id}`,
+          onchange: (event) => {
+            if (event.currentTarget.checked) skip.delete(entry.item_id); else skip.add(entry.item_id);
+            skips.set(step.id, skip);
+            render(false);
+          },
+        }),
+        h("span", { class: "close-list-title", text: items.get(entry.item_id).title }),
+        h("span", { class: "close-list-why", text: entry.why })));
+  };
+  return h("div", { class: "close-list", role: "group", "aria-label": "Tasks to close" },
+    h("ul", { class: "close-list-rows" }, listed.map(row)),
+    h("div", { class: "step-keys close-list-keys" },
+      h("button", {
+        class: "button task-done close-list-go", type: "button", disabled: ticked.length ? null : true,
+        onclick: (event) => closeListed(step, ticked.map((entry) => items.get(entry.item_id)), event.currentTarget.closest(".card"), event.currentTarget),
+      }, icon("stack"), h("span", { class: "label", text: ticked.length ? `Close ${plural(ticked.length, "task", "tasks")}` : "Close" }))));
+}
+
+// The state with the step gone from the lists, as Done shows it.
+function withoutStep(state, stepId) {
+  const shown = { ...state };
+  for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.id !== stepId);
+  return recount(shown);
+}
+
+// Completes the ticked tasks of the step's list with one press: the close plays on `card` from the key `pressed`,
+// the step closes with them, and the plum notice counts them and offers one Undo for all. A task that changed
+// since the session listed it stays open, and the notice says how many did; when none closed, the step stays.
+function closeListed(step, items, card, pressed) {
+  const key = `close-tasks:${step.id}`;
+  if (ui.busy.has(key) || !items.length) return Promise.resolve(false);
+  followQueue(step);
+  const now = drawn(ui.state);
+  const tasks = items.map((item) => ({ item_id: item.id, item }));
+  const befores = tasks.map((task) => beforeFinish(now, task));
+  const own = { lists: Object.fromEntries(STEP_LISTS.map((name) => [name, now[name].filter((other) => other.id === step.id)])), itemId: step.item_id, item: null };
+  closeAnimation(card, pressed, true);
+  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const task of tasks) ui.finishing.add(task.item_id);
+  const result = { finished: [], refused: [], step: null };
+  const finishing = run(key, async () => {
+    try {
+      Object.assign(result, await optimistic(
+        (state) => withoutStep(tasks.reduce((shown, task) => finished(shown, task, "complete", null, ""), state), step.id),
+        () => inTurn(() => api("POST", `/api/steps/${step.id}/close-tasks`, { item_ids: tasks.map((task) => task.item_id) }))));
+    } catch (error) {
+      throw refused("Not closed", error);
+    } finally {
+      for (const task of tasks) ui.finishing.delete(task.item_id);
+      if (ui.closesSkip) ui.closesSkip.delete(step.id);
+    }
+  });
+  const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
+  const shown = closedToast(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
+    () => reopenTasks(befores, own, finishing, result), null, tip);
+  finishing.then((done) => {
+    if (!done || !result.refused.length) return;
+    const stayed = new Set(result.refused.map((entry) => entry.item_id));
+    for (const before of befores) if (stayed.has(before.itemId)) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
+    if (!result.finished.length) for (const id of beforeIds(own)) ui.removedByUser.delete(id);
+    const open = items.filter((item) => stayed.has(item.id)).map((item) => `- ${item.title}: ${result.refused.find((entry) => entry.item_id === item.id).error}`);
+    const words = result.finished.length
+      ? `Closed ${result.finished.length} of ${tasks.length}! ${result.refused.length} changed and stay open`
+      : `None closed: the ${plural(tasks.length, "task", "tasks")} changed and stay open`;
+    retoast(shown, words, `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`);
+  });
+  return finishing;
+}
+
+// Undo of Close these tasks: the tasks and the step (`own`) show again at once; once the close went through, the
+// server reopens each task it completed (`result.finished`, read once the close answered), one after the other, so
+// each step gets its place back, and then the step, when the press closed it (`result.step`). A reopen the server
+// refuses does not stop the others; the notice names what stayed closed and offers to try that again. Each press's
+// Undo is its own action, so one's does not swallow another's.
+function reopenTasks(befores, own, finishing, result) {
+  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
+  return run(`reopen:tasks:${beforeIds(own).join(",")}:${befores.map((before) => before.itemId).join(",")}`, async () => {
+    const failed = [];
+    let stepFailed = false;
+    const sending = inTurn(async () => {
+      if (!(await finishing)) return;
+      for (const itemId of result.finished) {
+        try {
+          await api("POST", `/api/items/${itemId}/reopen`);
+        } catch (error) {
+          failed.push({ itemId, error });
+        }
+      }
+      if (result.step && result.step.status === "done") {
+        try {
+          await api("POST", `/api/steps/${result.step.id}/reopen`, {});
+        } catch (error) {
+          stepFailed = true;
+          failed.push({ itemId: null, error });
+        }
+      }
+      if (failed.length) throw new Error(failed.map((entry) => entry.error.message).join("; "));
+    });
+    holdLeave(sending);
+    try {
+      await optimistic((state) => [...befores, own].reduce((shown, before) => unfinished(shown, before), state), () => sending);
+    } catch (error) {
+      const again = failed.filter((entry) => entry.itemId !== null).map((entry) => entry.itemId);
+      const count = again.length + (stepFailed ? 1 : 0);
+      const words = again.length ? `${plural(again.length, "task", "tasks")} not undone` : "Not undone";
+      throw Object.assign(refused(words, error), count
+        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), own, Promise.resolve(true), { finished: again, step: stepFailed ? result.step : null }) } }
+        : {});
     }
   });
 }
@@ -1361,14 +1514,12 @@ function sendSecret(step, replyKey, key, name, value, target) {
   // Settles with whether Cockpit took the secret: a Take back or other press on the step waits for it (`track`).
   let answered;
   const taken = new Promise((resolve) => { answered = resolve; });
-  const keeping = ui.keeping.get(step.id);
-  if (keeping) holdLeave(keeping);
   let back = true;
   const giving = run(key, async () => {
     try {
       await optimistic((state) => handedOff(state, step, handoff),
-        async () => (await keeping, apiCredential(`/api/steps/${step.id}/secret`,
-          { name, value, text: sent.trim(), session_id: step.target.session_id })),
+        () => apiCredential(`/api/steps/${step.id}/secret`,
+          { name, value, text: sent.trim(), session_id: step.target.session_id }),
         () => {
           back = putBack(replyKey, sent, choice, picks) !== false;
           if (!secretFields.has(key)) secretFields.set(key, { name, value });
@@ -1423,89 +1574,473 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays this one animation. The key
-// that closed it presses in, floods with light and springs back, and a ring leaves it, with sparks when the
-// task is done (`sparks`); then the card, or the All work row, tears from the key and breaks into many
-// pieces that spin and fall away. Copies
-// do the moving, so the page redraws underneath at once. The key goes down as the pointer does (its
-// `:active` look), so the press shows before the page redraws; the pieces are built a few a frame while the
-// key springs back, and only transform and opacity move, so the compositor runs it. `torn`: the step's card
-// or the row, or null; `pressed`: the key in it, or null. With reduced motion, the copy fades.
+// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of seven animations from the
+// close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
+// press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
+// or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
+// confetti, turned into coins, spun on slot reels, or poured into a portal. Copies do the moving, so the page
+// redraws underneath at once, and mostly only transform and opacity move, so the compositor runs it. The key
+// goes down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
+// step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
+const CLOSES = { tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal };
+const CLOSE_IN = "cubic-bezier(0.5, 0, 0.75, 0)";
+const CLOSE_SPRING = "cubic-bezier(0.2, 0.9, 0.3, 1.35)";
+let lastClose = null;
+
 function closeAnimation(torn, pressed, sparks) {
   const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
+  const names = Object.keys(CLOSES).filter((name) => name !== lastClose);
+  const name = REDUCED.matches ? "fade" : names[Math.floor(Math.random() * names.length)];
+  if (name !== "fade") lastClose = name;
   const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
-  // How far down the key is now: the pointer's press, or none from the keyboard.
-  const down = key ? new DOMMatrixReadOnly(getComputedStyle(pressed).transform.replace("none", "matrix(1, 0, 0, 1, 0, 0)")).a : 1;
+  // Read before the copies go in, so the press forces no style work: how far down the key is now (the
+  // pointer's press, or none from the keyboard) and its corners, for the ring.
+  const look = key && getComputedStyle(pressed);
+  const down = key ? new DOMMatrixReadOnly(look.transform.replace("none", "matrix(1, 0, 0, 1, 0, 0)")).a : 1;
+  const corners = key && look.borderRadius;
+  const ground = Pick.ground(torn);
   if (key) pressed.dataset.pressed = "";
-  const sheet = tornCopy(torn, from);
+  const copy = closeCopy(torn, from, ground);
   if (key) delete pressed.dataset.pressed;
-  document.body.append(sheet);
-  if (REDUCED.matches) {
+  const close = {
+    name, from, key, sparks, copy,
+    // Where the key's middle is, in the page and in the card's own pixels; the card's middle without a key.
+    x: key ? key.left + key.width / 2 : from.left + from.width / 2,
+    y: key ? key.top + key.height / 2 : from.top + from.height / 2,
+    pressIn: key && down > 0.99 ? 90 : 0,
+  };
+  close.kx = close.x - from.left;
+  close.ky = close.y - from.top;
+  if (name === "fade") {
+    const sheet = closePiece(close, from, copy);
     sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
     return;
   }
-  const copy = sheet.firstChild;
-  const keyCopy = copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]");
-  const tearAt = document.timeline.currentTime + (key && keyCopy ? pressKey(keyCopy, key, down, sparks) : 0);
-  const at = key ? { x: key.left + key.width / 2 - from.left, y: key.top + key.height / 2 - from.top } : { x: from.width / 2, y: from.height / 2 };
-  // The pieces wait, still, under the copy; once the last is built they all start together, and the copy goes.
-  const pieces = tearPieces(sheet, from, at);
-  const built = [];
-  const build = () => {
-    const batch = pieces.splice(0, 3).map((make) => make());
-    sheet.before(...batch.map(({ piece }) => piece));
-    built.push(...batch);
-    if (pieces.length) { requestAnimationFrame(build); return; }
-    const start = Math.max(tearAt, document.timeline.currentTime);
-    for (const { flight } of built) flight.startTime = start;
-    const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
-    gone.startTime = start;
-    gone.finished.catch(() => {}).then(() => sheet.remove());
-  };
-  requestAnimationFrame(build);
+  CLOSES[name](close);
+  if (key) pressKey(copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"), key, corners, down, close.pressIn, sparks);
 }
 
-// A copy of `el` where it stands (`from`), out of the page's reach: no ids, no step, no pointer.
-function tornCopy(el, from) {
+// A copy of `el` at its size (`from`), out of the page's reach: no ids, no step, no pointer. A row is
+// see-through on its list; its copy takes the colour it stands on (`ground`).
+function closeCopy(el, from, ground) {
   const copy = el.cloneNode(true);
   copy.removeAttribute("data-step");
   for (const inner of copy.querySelectorAll("[id]")) inner.removeAttribute("id");
-  copy.classList.add("tear-copy");
-  // A row is see-through on its list; its copy takes the colour it stands on.
-  Object.assign(copy.style, { width: `${from.width}px`, height: `${from.height}px`, background: Pick.ground(el) });
-  const sheet = h("div", { class: "tear-piece", "aria-hidden": "true" }, copy);
-  sheet.inert = true;
-  Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  return sheet;
+  copy.classList.add("close-copy");
+  Object.assign(copy.style, { width: `${from.width}px`, height: `${from.height}px`, background: ground });
+  return copy;
 }
 
-// The key springs back from its press while light floods it from the middle, and a ring leaves it. `down`:
-// the key's scale as it is now; pressed from the keyboard it is 1, and the key first goes down here.
-// Returns the milliseconds until the tear starts: as the key settles.
-function pressKey(button, at, down, sparks) {
-  const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
-  const reach = Math.hypot(at.width, at.height);
-  Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
-  button.classList.add("pressing");
-  button.append(flood);
-  const pressIn = down < 0.99 ? 0 : 90;
+// A box fixed over the page at `rect`, holding `child`, that leaves once its animations end.
+function closePiece(close, rect, child, style) {
+  const piece = h("div", { class: "close-fx", "aria-hidden": "true", "data-close": close.name }, ...(child ? [child] : []));
+  piece.inert = true;
+  Object.assign(piece.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }, style || {});
+  document.body.append(piece);
+  return piece;
+}
+
+function closeEnd(animation, piece) {
+  animation.finished.catch(() => {}).then(() => piece.remove());
+}
+
+// Where the closed notice counts the close: its check, once the notice shows. Read a frame after the press,
+// when the notice is in; without one, the corner it shows in. The notice is still lifting and growing into
+// place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
+function noticeMark() {
+  const toastEl = document.getElementById("toast");
+  const mark = !toastEl.hidden && toastEl.classList.contains("closed") ? toastEl.querySelector(":scope > .icon") : null;
+  if (!mark) return { x: innerWidth - 48, y: innerHeight - 40, el: null };
+  const rect = mark.getBoundingClientRect();
+  const drawn = toastEl.getBoundingClientRect();
+  if (!drawn.width || !drawn.height) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, el: mark };
+  return {
+    x: toastEl.offsetLeft + ((rect.left + rect.width / 2 - drawn.left) * toastEl.offsetWidth) / drawn.width,
+    y: toastEl.offsetTop + ((rect.top + rect.height / 2 - drawn.top) * toastEl.offsetHeight) / drawn.height,
+    el: mark,
+  };
+}
+
+// The notice's check swells as something lands in it, `after` ms from now.
+function noticePop(mark, after, size = 1.7) {
+  if (!mark.el) return;
+  mark.el.animate([{ transform: "scale(1)" }, { transform: `scale(${size})`, offset: 0.3, easing: CLOSE_SPRING }, { transform: "scale(1)" }],
+    { duration: 380, delay: after, easing: EASE_OUT });
+}
+
+// Tear: the card tears from the key and breaks into many pieces that spin and fall away. The pieces are built
+// a few a frame while the key springs back, and start together as it settles.
+function closeTear(close) {
+  const { from } = close;
+  const sheet = closePiece(close, from, close.copy);
+  sheet.classList.add("tear-piece");
+  const tearAt = document.timeline.currentTime + close.pressIn + 200;
+  requestAnimationFrame(() => {
+    const pieces = tearPieces(sheet, from, { x: close.kx, y: close.ky });
+    const built = [];
+    const build = () => {
+      const batch = pieces.splice(0, 3).map((make) => make());
+      for (const { piece } of batch) piece.dataset.close = close.name;
+      sheet.before(...batch.map(({ piece }) => piece));
+      built.push(...batch);
+      if (pieces.length) { requestAnimationFrame(build); return; }
+      const start = Math.max(tearAt, document.timeline.currentTime);
+      for (const { flight } of built) flight.startTime = start;
+      const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
+      gone.startTime = start;
+      closeEnd(gone, sheet);
+    };
+    build();
+  });
+}
+
+// Stamp: a plum DONE stamp falls onto the card and slams down; the card squashes under it and jolts, ink rings
+// out, a beat of stillness, then the stamped card drops away.
+function closeStamp(close) {
+  const { from, pressIn } = close;
+  const { copy } = close;
+  const sheet = closePiece(close, from, copy);
+  const fit = Math.min(1, (from.height - 8) / 60, (from.width - 32) / 210);
+  const half = 105 * fit;
+  const sx = Math.max(16 + half, Math.min(from.width - 16 - half, from.width * 0.58));
+  const sy = from.height * 0.45;
+  const stamp = h("div", { class: "close-stamp", text: "Done" });
+  Object.assign(stamp.style, { left: `${sx}px`, top: `${sy}px` });
+  const ring = h("div", { class: "close-ring" });
+  Object.assign(ring.style, { left: `${sx - 30}px`, top: `${sy - 30}px` });
+  sheet.append(stamp, ring);
+  const tilt = -9 + jitterOf(4);
+  const fall = 110;
+  const hit = pressIn + fall;
+  stamp.animate([
+    { transform: `translate(-50%, -50%) rotate(${tilt - 8}deg) scale(${2.6 * fit})`, opacity: 0 },
+    { opacity: 1, offset: 0.4 },
+    { transform: `translate(-50%, -50%) rotate(${tilt}deg) scale(${fit})`, opacity: 1 },
+  ], { duration: fall, delay: pressIn, easing: CLOSE_IN, fill: "both" });
+  // The impact: the card squashes and jolts, and an ink ring leaves the stamp.
+  const jolt = [5, 3.4, 2, 1, 0.4].map((px) => `translate(${jitterOf(2 * px).toFixed(1)}px, ${jitterOf(2 * px).toFixed(1)}px)`);
+  copy.animate([
+    { transform: "none" }, { transform: `${jolt[0]} scale(1.012, 0.965)` }, { transform: `${jolt[1]} scale(0.995, 1.008)` },
+    { transform: jolt[2] }, { transform: jolt[3] }, { transform: jolt[4] }, { transform: "none" },
+  ], { duration: 220, delay: hit, easing: "ease-out" });
+  ring.animate([{ transform: "scale(0.6)", opacity: 0.9 }, { transform: `scale(${(half * 2 / 60) * 1.6})`, opacity: 0 }],
+    { duration: 340, delay: hit, easing: EASE_OUT });
+  closeEnd(sheet.animate([
+    { transform: "none", opacity: 1 },
+    { transform: "translateY(-6px) scale(1.01)", opacity: 1, offset: 0.25 },
+    { transform: "translateY(60px) scale(0.94) rotate(1.5deg)", opacity: 0 },
+  ], { duration: 300, delay: hit + 90, easing: CLOSE_IN, fill: "both" }), sheet);
+}
+
+// The stamp's worn ink: a mask of specks, drawn once while the page is idle.
+(window.requestIdleCallback || setTimeout)(() => {
+  const canvas = h("canvas", { width: "160", height: "160" });
+  const paint = canvas.getContext("2d");
+  paint.fillRect(0, 0, 160, 160);
+  paint.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 900; i += 1) {
+    paint.fillStyle = `rgba(0, 0, 0, ${Math.random() * 0.9})`;
+    paint.beginPath();
+    paint.arc(Math.random() * 160, Math.random() * 160, Math.random() * 1.8, 0, Math.PI * 2);
+    paint.fill();
+  }
+  document.documentElement.style.setProperty("--close-grunge", `url(${canvas.toDataURL()})`);
+});
+
+// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks into the closed
+// notice, whose check swells as it lands.
+function closeSlingshot(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
+  const pull = 10;
+  const pullFor = 90;
+  const fly = 260;
+  requestAnimationFrame(() => {
+    const mark = noticeMark();
+    const dx = mark.x - (from.left + from.width / 2);
+    const dy = mark.y - (from.top + from.height / 2);
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const total = pullFor + fly;
+    const back = pullFor / total;
+    const stretch = `rotate(${angle}deg) scale(1.08, 0.94) rotate(${-angle}deg)`;
+    closeEnd(sheet.animate([
+      { transform: "none", easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
+      { transform: `translate(${-ux * pull}px, ${-uy * pull}px) scale(0.975)`, offset: back, easing: "cubic-bezier(0.6, 0, 0.9, 0.6)" },
+      { transform: `translate(${dx * 0.35}px, ${dy * 0.35}px) ${stretch} scale(0.66)`, offset: back + (1 - back) * 0.4, opacity: 1 },
+      { transform: `translate(${dx}px, ${dy}px) scale(0.03)`, opacity: 0 },
+    ], { duration: total, delay: pressIn, fill: "both" }), sheet);
+    // Streaks behind it.
+    for (let i = 0; i < 3; i += 1) {
+      const sx = from.left + from.width / 2 + jitterOf(from.width * 0.6);
+      const sy = from.top + from.height / 2 + jitterOf(from.height * 0.5);
+      const reach = Math.min(length, 260);
+      const streak = closePiece(close, { left: sx - reach, top: sy - 1, width: reach, height: 2 }, null, { transformOrigin: "100% 50%" });
+      streak.classList.add("close-streak");
+      const turn = `rotate(${angle}deg)`;
+      closeEnd(streak.animate([
+        { transform: `${turn} translateX(0) scaleX(0)`, opacity: 0 },
+        { transform: `${turn} translateX(${length * 0.4}px) scaleX(1)`, opacity: 0.8, offset: 0.4 },
+        { transform: `${turn} translateX(${length}px) scaleX(0.2)`, opacity: 0 },
+      ], { duration: fly * 0.9, delay: pressIn + pullFor + i * 25, easing: "cubic-bezier(0.4, 0, 0.6, 1)", fill: "both" }), streak);
+    }
+    noticePop(mark, pressIn + total - 10);
+  });
+}
+
+// Confetti: the card swells a touch, then shrinks into the key as a confetti cannon fires from it: paper
+// pieces flip in three dimensions, slow in the air and fall.
+function closeConfetti(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
+  closeEnd(sheet.animate([
+    { transform: "scale(1)", opacity: 1 },
+    { transform: "scale(1.02)", offset: 0.25, opacity: 1, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)" },
+    { transform: "scale(0.02)", opacity: 0 },
+  ], { duration: 260, delay: pressIn, fill: "both" }), sheet);
+  const width = close.key ? close.key.width : 40;
+  const pieces = [];
+  for (let i = 0; i < 90; i += 1) {
+    const angle = ((-90 + jitterOf(70)) * Math.PI) / 180;
+    const speed = 850 * (0.45 + Math.random() * 0.55);
+    pieces.push({ kind: "paper", x: close.x + jitterOf(width * 0.6), y: close.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      g: 1500, drag: 3.2, w: 6 + Math.random() * 4, h: 3 + Math.random() * 2, rot: Math.random() * 6, vr: jitterOf(14),
+      flip: Math.random() * 6, vf: 8 + Math.random() * 10, c: CONFETTI_COLOURS[i % CONFETTI_COLOURS.length], life: 0.9 + Math.random() * 0.5, t: -(pressIn + 140) / 1000 });
+  }
+  for (let i = 0; i < 10; i += 1) {
+    const angle = (i / 10) * Math.PI * 2 + jitterOf(0.4);
+    const speed = 260 + Math.random() * 260;
+    pieces.push({ kind: "spark", x: close.x, y: close.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      g: 300, drag: 6, w: 2.4, c: CONFETTI_COLOURS[i % CONFETTI_COLOURS.length], life: 0.32 + Math.random() * 0.18, t: -(pressIn + 120) / 1000 });
+  }
+  throwConfetti(close, pieces);
+}
+
+const CONFETTI_COLOURS = ["oklch(0.5 0.16 318)", "oklch(0.62 0.17 318)", "oklch(0.78 0.11 318)", "oklch(0.555 0.145 52)", "oklch(0.85 0.12 85)"];
+const confetti = { canvas: null, pieces: [], last: 0, scale: 1 };
+
+// Confetti and sparks on one canvas over the page, drawn only while pieces fly, and gone once they land.
+function throwConfetti(close, pieces) {
+  confetti.pieces.push(...pieces);
+  if (confetti.canvas) return;
+  const canvas = h("canvas", { class: "close-fx close-confetti", "aria-hidden": "true", "data-close": close.name });
+  confetti.scale = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(innerWidth * confetti.scale);
+  canvas.height = Math.round(innerHeight * confetti.scale);
+  document.body.append(canvas);
+  confetti.canvas = canvas;
+  confetti.last = performance.now();
+  requestAnimationFrame(drawConfetti);
+}
+
+function drawConfetti(now) {
+  const { canvas, scale } = confetti;
+  const dt = Math.min(0.05, (now - confetti.last) / 1000);
+  confetti.last = now;
+  const paint = canvas.getContext("2d");
+  paint.setTransform(1, 0, 0, 1, 0, 0);
+  paint.clearRect(0, 0, canvas.width, canvas.height);
+  paint.setTransform(scale, 0, 0, scale, 0, 0);
+  confetti.pieces = confetti.pieces.filter((piece) => {
+    piece.t += dt;
+    if (piece.t < 0) return true;
+    if (piece.t > piece.life) return false;
+    piece.vy += piece.g * dt;
+    const slow = Math.exp(-piece.drag * dt);
+    piece.vx *= slow;
+    piece.vy *= slow;
+    piece.x += piece.vx * dt;
+    piece.y += piece.vy * dt;
+    const s = piece.t / piece.life;
+    paint.globalAlpha = s < 0.6 ? 1 : 1 - (s - 0.6) / 0.4;
+    if (piece.kind === "spark") {
+      paint.strokeStyle = piece.c;
+      paint.lineWidth = piece.w * (1 - s * 0.7);
+      paint.lineCap = "round";
+      paint.beginPath();
+      paint.moveTo(piece.x, piece.y);
+      paint.lineTo(piece.x - piece.vx * 0.035, piece.y - piece.vy * 0.035);
+      paint.stroke();
+    } else {
+      piece.rot += piece.vr * dt;
+      piece.flip += piece.vf * dt;
+      const cos = Math.cos(piece.rot);
+      const sin = Math.sin(piece.rot);
+      const tilt = Math.cos(piece.flip);
+      paint.setTransform(scale * cos, scale * sin, -scale * sin * tilt, scale * cos * tilt, scale * piece.x, scale * piece.y);
+      paint.fillStyle = piece.c;
+      paint.fillRect(-piece.w / 2, -piece.h / 2, piece.w, piece.h);
+      paint.setTransform(scale, 0, 0, scale, 0, 0);
+    }
+    return true;
+  });
+  paint.globalAlpha = 1;
+  if (confetti.pieces.length) { requestAnimationFrame(drawConfetti); return; }
+  canvas.remove();
+  confetti.canvas = null;
+}
+
+// Coin: the card collapses into the key, and three plum coins pop out of it, spin as they arc up and drop
+// into the closed notice, whose check swells at each catch.
+function closeCoin(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
+  closeEnd(sheet.animate([
+    { transform: "scale(1)", opacity: 1, easing: "cubic-bezier(0.55, 0, 0.8, 0.4)" },
+    { transform: "scale(0.04)", opacity: 0 },
+  ], { duration: 200, delay: pressIn, fill: "both" }), sheet);
+  const size = 26;
+  const coins = 3;
+  const fly = 300;
+  requestAnimationFrame(() => {
+    const mark = noticeMark();
+    for (let i = 0; i < coins; i += 1) {
+      const coin = closePiece(close, { left: close.x - size / 2, top: close.y - size / 2, width: size, height: size }, null);
+      coin.classList.add("close-coin");
+      coin.textContent = "+";
+      const dx = mark.x - close.x + jitterOf(10);
+      const dy = mark.y - close.y;
+      const side = (i - (coins - 1) / 2) * 34;
+      const delay = pressIn + 120 + i * 55;
+      const frames = [];
+      for (let j = 0; j <= 12; j += 1) {
+        const u = j / 12;
+        // Out from the key to the side first, then a curve into the notice.
+        const pop = Math.sin((Math.min(1, u * 3) * Math.PI) / 2) * (1 - u);
+        const x = dx * u * u + side * pop;
+        const y = dy * u - 70 * 4 * u * (1 - u) - 18 * pop;
+        const grow = u < 0.15 ? 0.3 + (u / 0.15) * 0.95 : 1.25 - 0.75 * u;
+        frames.push({ offset: u, transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotateY(${(u * 540).toFixed(0)}deg) scale(${grow.toFixed(3)})`, opacity: u > 0.92 ? 0 : 1 });
+      }
+      closeEnd(coin.animate(frames, { duration: fly, delay, easing: "cubic-bezier(0.3, 0, 0.6, 1)", fill: "both" }), coin);
+      noticePop(mark, delay + fly - 20, i ? 1.35 : 1.7);
+    }
+  });
+}
+
+// Reels: four slot-machine reels open over the card, spin, and stop one after another on D-O-N-E with a
+// little overshoot; a beat on the word, then the card drops away.
+function closeReels(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
+  const word = "DONE";
+  const cell = 64;
+  const gap = 8;
+  const boxWidth = word.length * cell + (word.length - 1) * gap + 24;
+  const boxHeight = cell + 24;
+  const fit = Math.min(1, (from.height - 8) / boxHeight, (from.width - 16) / boxWidth);
+  const box = h("div", { class: "close-reels" });
+  Object.assign(box.style, { left: `${(from.width - boxWidth) / 2}px`, top: `${(from.height - boxHeight) / 2}px`, width: `${boxWidth}px`, height: `${boxHeight}px`, gap: `${gap}px` });
+  const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789★";
+  const rows = 7;
+  const strips = [...word].map((letter) => {
+    const strip = h("div", { class: "close-reel-strip" },
+      ...Array.from({ length: rows }, (_, row) => h("div", { class: row === rows - 1 ? "close-glyph landed" : "close-glyph",
+        text: row === rows - 1 ? letter : glyphs[Math.floor(Math.random() * glyphs.length)] })));
+    box.append(h("div", { class: "close-reel" }, strip));
+    return strip;
+  });
+  sheet.append(box);
+  box.animate([{ transform: `scale(${0.6 * fit})`, opacity: 0 }, { transform: `scale(${1.04 * fit})`, opacity: 1, offset: 0.7 }, { transform: `scale(${fit})`, opacity: 1 }],
+    { duration: 140, delay: pressIn, easing: EASE_OUT, fill: "both" });
+  let land = 0;
+  strips.forEach((strip, i) => {
+    const spin = 170 + i * 35;
+    const end = -(rows - 1) * cell;
+    strip.animate([{ transform: "translateY(0)" }, { transform: `translateY(${end - 10}px)`, offset: 0.85 }, { transform: `translateY(${end}px)` }],
+      { duration: spin, delay: pressIn + 60, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)", fill: "both" });
+    land = Math.max(land, pressIn + 60 + spin);
+    box.children[i].animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
+      { duration: 160, delay: pressIn + 40 + spin, easing: EASE_OUT });
+  });
+  closeEnd(sheet.animate([
+    { transform: "none", opacity: 1 },
+    { transform: "translateY(-6px) scale(1.01)", offset: 0.25, opacity: 1 },
+    { transform: "translateY(50px) scale(0.94)", opacity: 0 },
+  ], { duration: 260, delay: land + 110, easing: CLOSE_IN, fill: "both" }), sheet);
+}
+
+// Portal: a plum portal opens at the key and the card pours into it like cloth through a ring: slices of it
+// nearest the key narrow and vanish first, the far ones follow. Each slice is a clipped copy that moves; one
+// whole copy holds the card while the slices are built a few a frame, with the key's spring going on in each.
+function closePortal(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy);
+  const slices = Math.max(4, Math.min(14, Math.round(from.height / 18)));
+  const tall = from.height / slices;
+  const mouth = 34;
+  const pour = 300;
+  const lag = 110;
+  const portal = closePiece(close, { left: close.x - mouth, top: close.y - mouth * 0.35, width: mouth * 2, height: mouth * 0.7 }, null);
+  portal.classList.add("close-portal");
+  closeEnd(portal.animate([
+    { transform: "scale(0)" }, { transform: "scale(1.1)", offset: 0.18, easing: "ease-out" }, { transform: "scale(1)", offset: 0.8 }, { transform: "scale(0)" },
+  ], { duration: pour + lag + 120, delay: pressIn, easing: "cubic-bezier(0.3, 0.7, 0.4, 1)", fill: "both" }), portal);
+  const pourAt = document.timeline.currentTime + pressIn + 40;
+  const far = Math.max(close.ky, from.height - close.ky) || 1;
+  requestAnimationFrame(() => {
+    const twin = movingClone(sheet.firstChild);
+    const left = Array.from({ length: slices }, (_, i) => i);
+    const pours = [];
+    const build = () => {
+      for (const i of left.splice(0, 4)) {
+        const top = i * tall;
+        const copy = twin();
+        copy.style.top = `${-top}px`;
+        const slice = closePiece(close, { left: from.left, top: from.top + top, width: from.width, height: tall + 0.6 }, copy,
+          { transformOrigin: `${close.kx}px ${tall / 2}px` });
+        slice.classList.add("close-slice");
+        sheet.before(slice);
+        const rise = close.ky - (top + tall / 2);
+        const flow = slice.animate([
+          { transform: "none", opacity: 1, easing: "cubic-bezier(0.5, 0, 0.75, 0)" },
+          { transform: `translateY(${rise * 0.35}px) scale(0.55, 0.8)`, offset: 0.55, opacity: 1, easing: "cubic-bezier(0.2, 0, 0.6, 1)" },
+          { transform: `translateY(${rise}px) scale(0.02, 0.2)`, opacity: 0.3 },
+        ], { duration: pour, delay: (Math.abs(rise) / far) * lag, fill: "both" });
+        flow.pause();
+        closeEnd(flow, slice);
+        pours.push(flow);
+      }
+      if (left.length) { requestAnimationFrame(build); return; }
+      const start = Math.max(pourAt, document.timeline.currentTime);
+      for (const flow of pours) flow.startTime = start;
+      const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
+      gone.startTime = start;
+      closeEnd(gone, sheet);
+    };
+    build();
+  });
+}
+
+// The key in the copy (`button`, or null) springs back from the press while light floods it from the
+// middle, and a ring with the key's `corners` leaves the key at `at`. `down`: the key's scale as it is now;
+// pressed from the keyboard it is 1, and the key first goes down here, for `pressIn` ms.
+function pressKey(button, at, corners, down, pressIn, sparks) {
   const spring = "cubic-bezier(0.2, 0.9, 0.3, 1.3)";
-  button.animate([
-    { transform: `scale(${down})`, easing: pressIn ? "cubic-bezier(0.3, 0, 0.2, 1)" : spring },
-    ...(pressIn ? [{ transform: "scale(0.93)", offset: pressIn / (pressIn + 250), easing: spring }] : []),
-    { transform: "scale(1.035)", offset: (pressIn + 150) / (pressIn + 250), easing: "ease-in-out" },
-    { transform: "scale(1)" },
-  ], { duration: pressIn + 250, fill: "both" });
-  flood.animate([{ transform: "scale(0)", opacity: 0.6 }, { transform: "scale(1)", opacity: 0.6, offset: 0.4 }, { transform: "scale(1)", opacity: 0 }],
-    { duration: 460, delay: pressIn * 0.6, easing: EASE_OUT, fill: "both" });
+  const reach = Math.hypot(at.width, at.height);
+  if (button) {
+    const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
+    Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
+    button.classList.add("pressing");
+    button.append(flood);
+    button.animate([
+      { transform: `scale(${down})`, easing: pressIn ? "cubic-bezier(0.3, 0, 0.2, 1)" : spring },
+      ...(pressIn ? [{ transform: "scale(0.93)", offset: pressIn / (pressIn + 250), easing: spring }] : []),
+      { transform: "scale(1.035)", offset: (pressIn + 150) / (pressIn + 250), easing: "ease-in-out" },
+      { transform: "scale(1)" },
+    ], { duration: pressIn + 250, fill: "both" });
+    flood.animate([{ transform: "scale(0)", opacity: 0.6 }, { transform: "scale(1)", opacity: 0.6, offset: 0.4 }, { transform: "scale(1)", opacity: 0 }],
+      { duration: 460, delay: pressIn * 0.6, easing: EASE_OUT, fill: "both" });
+  }
   const ring = h("div", { class: "press-ring", "aria-hidden": "true" });
-  Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: getComputedStyle(button).borderRadius });
+  Object.assign(ring.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: corners });
   document.body.append(ring);
   ring.animate([{ transform: "scale(1)", opacity: 0.9 }, { transform: `scale(${1 + 28 / at.width}, ${1 + 28 / at.height})`, opacity: 0 }],
     { duration: 600, delay: pressIn + 20, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(() => ring.remove());
   if (sparks) burst(at.left + at.width / 2, at.top + at.height / 2, pressIn + 20);
-  return pressIn + 200;
 }
 
 // The pieces the copy in `sheet` (at `from`) tears into, as functions that each build one piece and return it
@@ -1552,8 +2087,7 @@ function tearPieces(sheet, from, at) {
   const open = Math.min(9, (40 / Math.max(foot[0], w - foot[0])) * (180 / Math.PI));
   const reachFromKey = Math.hypot(Math.max(tearX, w - tearX), Math.max(at.y, tall - at.y)) || 1;
   // What moves inside the copy (the key's spring, its flood of light) goes on moving inside every piece.
-  const inside = [sheet.firstChild, ...sheet.firstChild.querySelectorAll("*")];
-  const moving = inside.flatMap((el, n) => el.getAnimations().map((anim) => ({ n, anim })));
+  const twin = movingClone(sheet.firstChild);
   const pieces = [];
   for (let i = 0; i < cols; i += 1) {
     for (let j = 0; j < rows; j += 1) pieces.push(() => {
@@ -1571,13 +2105,7 @@ function tearPieces(sheet, from, at) {
       const pw = box.right - box.left;
       const ph = box.bottom - box.top;
       const local = ([x, y]) => `${(x - box.left).toFixed(1)}px ${(y - box.top).toFixed(1)}px`;
-      const copy = sheet.firstChild.cloneNode(true);
-      const twins = moving.length ? [copy, ...copy.querySelectorAll("*")] : [];
-      for (const { n, anim } of moving) {
-        const twin = twins[n].animate(anim.effect.getKeyframes(), anim.effect.getTiming());
-        if (anim.startTime === null) twin.currentTime = anim.currentTime;
-        else twin.startTime = anim.startTime;
-      }
+      const copy = twin();
       Object.assign(copy.style, { left: `${-box.left}px`, top: `${-box.top}px` });
       const piece = h("div", { class: "tear-piece tear-shard", "aria-hidden": "true" }, copy);
       piece.inert = true;
@@ -1593,6 +2121,22 @@ function tearPieces(sheet, from, at) {
     });
   }
   return pieces;
+}
+
+// Makes copies of `source` in which what moves inside it (the key's spring, its flood of light) goes on
+// moving, in step with it.
+function movingClone(source) {
+  const moving = [source, ...source.querySelectorAll("*")].flatMap((el, n) => el.getAnimations().map((anim) => ({ n, anim })));
+  return () => {
+    const copy = source.cloneNode(true);
+    const twins = moving.length ? [copy, ...copy.querySelectorAll("*")] : [];
+    for (const { n, anim } of moving) {
+      const twin = twins[n].animate(anim.effect.getKeyframes(), anim.effect.getTiming());
+      if (anim.startTime === null) twin.currentTime = anim.currentTime;
+      else twin.startTime = anim.startTime;
+    }
+    return copy;
+  };
 }
 
 // One piece's flight. `middle`: its middle in the copy's pixels; `dir`: its side of the tear. Until it goes,
@@ -1791,7 +2335,6 @@ function takeDraft(key) {
   ui.drafts.delete(key);
   ui.choices.delete(key);
   ui.starts.delete(key);
-  ui.startsOpen.delete(key);
   saveDrafts();
   const el = document.activeElement;
   if (el && el.dataset && el.dataset.key === key) { el.blur(); ui.focusLost = true; }
@@ -1803,7 +2346,7 @@ function stepVersion(step) {
 }
 
 // Rows that stay drawn after their step left (held now, or kept) keep their mark.
-// A side chat question the last state showed as asking and this one shows answered gets a toast (MSG-11).
+// An Ask the last state showed as asking and this one shows answered gets a toast (MSG-11).
 function noticeSideAnswers(state) {
   const chats = state.side_chats || [];
   const was = ui.sideAsking;
@@ -1813,13 +2356,13 @@ function noticeSideAnswers(state) {
   if (!done.length) return;
   if (done.length > 1) {
     const failed = done.filter((chat) => chat.state === "failed").length;
-    toast(`${done.length} side chat questions came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
+    toast(`${done.length} quick answers came back${failed ? `, ${failed} without an answer` : ""}`, failed > 0);
     return;
   }
   const item = state.items.find((each) => each.id === done[0].item_id);
   const where = item ? ` on “${clip(item.title, 60)}”` : "";
-  if (done[0].state === "answered") toast(`The side chat has an answer${where}`);
-  else toast(`The side chat got no answer${where}: ${done[0].error}`, true);
+  if (done[0].state === "answered") toast(`Your quick question has an answer${where}`);
+  else toast(`Your quick question got no answer${where}: ${done[0].error}`, true);
 }
 
 function forgetSentMarks(state) {
@@ -1851,8 +2394,7 @@ function sentMark(step) {
 // sending, and the step (when it is from a step) gets a sent mark. If the server
 // refuses, the words go back into the box and the toast says why.
 // `context`: {item_id, step_id} or {}; `where`: {session_id} or {new_cwd}; `label`: the target's name.
-// `keep`: Send, keep step (CONTROL-22): the session starts on the message while the step stays open and in its place.
-function sendMessage(key, context, where, label, step, keep) {
+function sendMessage(key, context, where, label, step) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
@@ -1872,24 +2414,11 @@ function sendMessage(key, context, where, label, step, keep) {
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id, earlier };
   if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
   let back = true;
-  // Sends, keep step from one step go in the order pressed, and a hand-off goes after them.
-  const before = keep ? ui.keeping.get(step.id) : undefined;
-  if (before) holdLeave(before);
-  let settled;
-  if (keep) {
-    const keeping = new Promise((resolve) => { settled = resolve; });
-    ui.keeping.set(step.id, keeping);
-    keeping.then(() => { if (ui.keeping.get(step.id) === keeping) ui.keeping.delete(step.id); });
-  }
   return run(`${key}:${local.id}`, async () => {
     try {
       const words = { key, text: sent, choice, picks };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        async () => {
-          if (!keep) return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
-          await before;
-          return apiWritten("POST", `/api/steps/${step.id}/send-keep`, { text, ...where }, words);
-        },
+        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words),
         () => {
           back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
@@ -1910,11 +2439,8 @@ function sendMessage(key, context, where, label, step, keep) {
       mark.id = answer.id;
       mark.state = answer.state;
       if (step) saveSent();
-      if (keep) toast(`Sent to ${label}; the step stays with you`);
     } catch (error) {
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
-    } finally {
-      if (settled) settled();
     }
   }, () => setTimeout(refresh, 2500));
 }
@@ -1924,24 +2450,22 @@ function keptInNotice(error, back, text) {
   return back ? error : Object.assign(error, { message: `${error.message}. ${NOT_PUT_BACK}`, tip: `${error.tip}\nYour words, not sent: ${text}` });
 }
 
-// Ask a fork (MSG-11): the box empties at once and the question shows in the item's side chat
-// while a copy of the session answers. If the server refuses, the words go back into the box and the
-// toast says why.
-function askSideChat(key, itemId, sessionId, label) {
-  const sent = ui.drafts.get(key) || "";
-  const text = sent.trim();
+// Ask (MSG-11): the words in the box go to a read-only copy of the session, and stay in the box for the user to
+// go on writing. The question shows above the box at once, and the copy's answer under it; the server then sends
+// both to the session (sidechat.answer).
+function askQuestion(key, itemId, stepId, sessionId, label) {
+  const text = (ui.drafts.get(key) || "").trim();
   if (!text) return null;
   const local = {
-    id: `local-${++ui.sendCount}`, item_id: itemId, session_id: sessionId, question: text, answer: null,
-    answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), sent_message_id: null, sent_state: null,
+    id: `local-${++ui.sendCount}`, item_id: itemId, step_id: stepId, session_id: sessionId, question: text, answer: null,
+    answer_html: "", error: null, state: "asking", asked_at: new Date().toISOString(), answered_at: null,
+    sent_message_id: null, sent_state: null, sent_at: null,
   };
-  takeDraft(key);
   return run(`${key}:${local.id}`, async () => {
     try {
       const asked = optimistic((state) => ({ ...state, side_chats: [...(state.side_chats || []), local] }),
-        () => apiWritten("POST", `/api/items/${itemId}/side-chat`, { session_id: sessionId, text }, { key, text: sent }),
-        () => restoreDraft(key, sent));
-      toast(`Asked ${label}; the answer shows above the box`);
+        () => api("POST", `/api/items/${itemId}/ask`, { session_id: sessionId, step_id: stepId, text }), null);
+      toast(`Asked a copy of ${label}; the answer shows above the box`);
       // A copy can answer before any state shows its question asking; the next state still toasts the answer.
       const chat = await asked;
       const seen = (ui.state.side_chats || []).find((each) => each.id === chat.id);
@@ -1952,57 +2476,68 @@ function askSideChat(key, itemId, sessionId, label) {
   });
 }
 
-// The side chat's question goes on to the session itself as the user's message, which waits for its turn.
-function sendSideChat(chat, label) {
-  return run(`side-send:${chat.id}`, async () => {
+// Fork (MSG-11): the words start a new item, whose session starts from this session's conversation and works on
+// its own; nothing goes back, and the step stays as it was. The box empties at once, and if the server refuses,
+// the words and the box's To and start picks go back into it, as Send's do (`putBack`, CODEX-161).
+function forkSession(key, itemId, sessionId, label) {
+  const sent = ui.drafts.get(key) || "";
+  const text = sent.trim();
+  if (!text) return null;
+  const choice = ui.choices.get(key) || null;
+  const picks = ui.starts.get(key) || null;
+  takeDraft(key);
+  render(false);
+  return run(`${key}:fork:${++ui.sendCount}`, async () => {
     try {
-      await optimistic((state) => ({
-        ...state, side_chats: (state.side_chats || []).map((other) => other.id === chat.id ? { ...other, sent_message_id: -1, sent_state: "sending" } : other),
-      }), () => api("POST", `/api/side-chats/${chat.id}/send`, {}), null);
-      toast(`Sent to ${label}`);
+      const forked = await apiWritten("POST", `/api/items/${itemId}/fork`, { session_id: sessionId, text },
+        { key, text: sent, choice, picks });
+      toast(`Forked ${label}: the new session works on “${clip(forked.item.title, 60)}”`);
     } catch (error) {
-      throw refused(`Not sent to ${label}`, error);
+      const back = putBack(key, sent, choice, picks);
+      throw keptInNotice(refused(`Not forked from ${label}`, error), back, text);
     }
-  });
+  }, () => setTimeout(refresh, 2500));
 }
 
-// An item's side chat (MSG-11): the user's questions to copies of its session, each with the copy's answer.
-// The last few show; the older ones fold under Earlier. Each question can go on to the session itself.
-const SIDE_CHAT_SHOWN = 3;
-
-function sideChatBlock(item, state) {
-  const chats = (state.side_chats || []).filter((chat) => chat.item_id === item.id);
-  if (!chats.length) return null;
+// Above a box: the quick questions the user asked from it with Ask (MSG-11), each with the copy's answer and where
+// the two stand on their way to the session. A Send from the box after the answer took them along, and they leave
+// (sidechat.recent). `step`: the box's step, or null for the item's own box.
+function askBlock(itemId, stepId, state) {
+  const chats = (state.side_chats || []).filter((chat) => chat.item_id === itemId && (chat.step_id ?? null) === stepId);
   const sessions = sessionMap(state);
-  const label = (sessionId) => sessionLabel(sessions.get(sessionId), "") || sessionId.slice(0, 8);
   const entry = (chat) => {
-    const name = label(chat.session_id);
-    const sent = chat.sent_message_id !== null && chat.sent_state !== "failed";
-    const again = chat.sent_state === "failed";
-    return h("li", { class: `side-entry ${chat.state}`, "data-side-chat": chat.id },
-      h("div", { class: "side-q" },
-        h("span", { class: "side-who", text: "You" }),
-        h("span", { class: "side-text", text: chat.question }),
-        h("span", { class: "side-when", "data-time": chat.asked_at, text: ago(chat.asked_at) }),
-        sent ? h("span", { class: "side-sent" }, icon("check"), "Sent to the session")
-          : typeof chat.id !== "number" ? null
-          : [again && h("span", { class: "side-unsent fail-text", text: "Did not arrive" }), h("button", {
-            class: "button small ghost side-send", type: "button",
-            "aria-label": `${again ? "Send again" : "Send to the session"}: ${clip(chat.question, 80)}`,
-            onclick: () => (again ? retryMessage({ id: chat.sent_message_id }) : sendSideChat(chat, name)),
-          }, icon("send"), again ? "Send again" : "Send to the session")]),
-      chat.state === "asking" ? h("div", { class: "side-a asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is reading…`)
-        : chat.state === "failed" ? h("div", { class: "side-a failed fail-text", text: `No answer: ${chat.error}` })
-        : prose(`side:${chat.id}`, "side-a prose", chat.answer_html));
+    const name = sessionLabel(sessions.get(chat.session_id), "") || chat.session_id.slice(0, 8);
+    const message = chat.sent_message_id !== null ? state.messages.find((each) => each.id === chat.sent_message_id) : null;
+    const answer = chat.answer_html && prose(`ask:${chat.id}`, "ask-line prose", chat.answer_html);
+    let status = null;
+    if (chat.state === "failed") status = h("p", { class: "ask-state fail-text", text: `No answer: ${chat.error}` });
+    else if (chat.sent_state === "sent") status = h("p", { class: "ask-state", "data-time": chat.sent_at, text: `Reached ${name} at ${clock(chat.sent_at)}.` });
+    else if (chat.sent_state === "failed") {
+      status = h("p", { class: "ask-state fail-text" }, `Did not reach ${name}${message && message.detail ? `: ${message.detail}` : ""}. `,
+        h("button", { class: "button small ghost", type: "button", onclick: () => retryMessage({ id: chat.sent_message_id }) }, "Send again"));
+    } else if (chat.state === "answered") status = h("p", { class: "ask-state", text: `Goes to ${name} with your reply, or when its current turn ends.` });
+    return h("div", { class: `ask-entry ${chat.state}`, "data-side-chat": chat.id },
+      h("p", { class: "ask-who", "data-time": chat.asked_at, text: `You asked · ${clock(chat.asked_at)}` }),
+      h("p", { class: "ask-line ask-question", text: chat.question }),
+      chat.state === "asking"
+        ? h("p", { class: "ask-who asking" }, h("span", { class: "state-dot sending", role: "img", "aria-label": "Answering" }), `A copy of ${name} is answering…`)
+        : answer && h("p", { class: "ask-who", "data-time": chat.answered_at, text: `Quick answer from a copy of ${name} · ${clock(chat.answered_at)}` }),
+      answer,
+      status);
   };
-  const older = chats.slice(0, -SIDE_CHAT_SHOWN);
-  const names = [...new Set(chats.map((chat) => label(chat.session_id)))];
-  return h("section", { class: "side-chat", "aria-label": "Side chat", "data-item": item.id },
-    h("p", { class: "side-head" },
-      `Side chat with ${names.join(", ")}`, h("span", { class: "side-note", text: "the session does not see this" })),
-    older.length > 0 && disclosure(`side:${item.id}:earlier`, "side-fold", `Earlier (${older.length})`,
-      h("ol", { class: "side-list" }, older.map(entry))),
-    h("ol", { class: "side-list" }, chats.slice(-SIDE_CHAT_SHOWN).map(entry)));
+  return h("section", { class: "ask-block", "aria-label": "Quick questions", "data-ask-item": itemId, "data-ask-step": stepId ?? "" },
+    chats.map(entry));
+}
+
+// A section the poll leaves alone while the user types in it still shows each answer as it arrives: its Ask
+// blocks are drawn again in place, and the reply box beside them stays as it is.
+function redrawAskBlocks(ids, state) {
+  for (const id of ids) {
+    for (const old of document.querySelectorAll(`#${id} .ask-block`)) {
+      const stepId = old.dataset.askStep === "" ? null : Number(old.dataset.askStep);
+      old.replaceWith(askBlock(Number(old.dataset.askItem), stepId, state));
+    }
+  }
 }
 
 function handedOff(state, step, handoff) {
@@ -2052,12 +2587,10 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
   let back = true;
-  const keeping = ui.keeping.get(step.id);
-  if (keeping) holdLeave(keeping);
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        async () => (await keeping, words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -2588,7 +3121,8 @@ function markWriting(body, words, reopen) {
 // Good writing or Hard to understand pressed on a step card (FEEDBACK-8, feedback 358): the key shows pressed at once,
 // settles once Cockpit keeps the mark (the step's `writing_verdict` in the next state), and comes back up with a
 // short error when it refuses. A mark replaces the one the step's text had. The other key pressed while the first is
-// on its way shows at once too, and is sent once the first has its answer.
+// on its way shows at once too, and is sent once the first has its answer. The settled key is the whole confirmation:
+// no notice, since pressing again changes the mark (feedback 366).
 function markStepWriting(step, verdict) {
   const name = WRITING_WORDS[verdict];
   const body = { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null };
@@ -2599,7 +3133,6 @@ function markStepWriting(step, verdict) {
     } catch (error) {
       throw new Error(`Not saved as ${name}: ${error.message}`, { cause: error });
     }
-    toast(`Saved as ${name}`, false, { label: "See all", run: () => { location.href = "/writing"; } });
   });
 }
 
@@ -3293,13 +3826,21 @@ function startPicks(key, saved) {
     provider: picks.provider,
     model: choices.models.some((each) => each.name === picks.model) ? picks.model : null,
     effort: choices.efforts.includes(picks.effort) ? picks.effort : null,
-    account: provider === "claude" && (ui.state.session_accounts || []).includes(picks.account) ? picks.account : null,
+    account: provider === "claude" && (ui.state.session_accounts || []).some((each) => each.name === picks.account) ? picks.account : null,
   };
 }
 
-// The settings a new session starts with: a summary of them, which opens one row of labelled selects (SPEC
-// SESSION-22). Agent shows while both Claude and Codex are on, Account while a Claude session has two accounts to
-// pick from. Picking another agent puts the rest back to that agent's defaults.
+// The efforts in rising order: an effort's place is how many of its icon's five bars are lit (icons.js).
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+// An account's letter, as its button shows it: K for Keeper (work), N for personal (config.ACCOUNTS).
+function accountLetter(account) {
+  return h("span", { class: "account-letter", "aria-hidden": "true", text: account.letter });
+}
+
+// The settings a new session starts with (SPEC SESSION-22): one small button per choice beside the target, each with
+// its icon, which opens that choice's own list. Agent shows while both Claude and Codex are on, Account while a
+// Claude session has two accounts to pick from. Picking another agent puts the rest back to that agent's defaults.
 function startOptions(key, saved) {
   const holder = h("div", { class: "start-options" });
   const draw = () => {
@@ -3315,43 +3856,65 @@ function startOptions(key, saved) {
     const model = choices.models.find((each) => each.name === picks.model) || choices.models[0];
     const effort = picks.effort || choices.effort;
     const accounts = provider === "claude" ? state.session_accounts || [] : [];
+    const account = accounts.find((each) => each.name === picks.account) || null;
     const agents = Object.keys(offered);
     const agentName = (name) => (name === "codex" ? "Codex" : "Claude");
-    const summary = [agents.length > 1 ? `${agentName(provider)} ${model.label}` : model.label, `${effort} effort`,
-      picks.account ? `${picks.account} account` : null].filter(Boolean).join(", ");
-    const open = ui.startsOpen.has(key);
+    const effortIcon = (name) => icon(`effort-${EFFORTS.indexOf(name) + 1}`);
     const set = (field, value) => {
-      const next = field === "provider"
-        ? { provider: value, model: null, effort: null, account: null }
-        : { ...picks, [field]: value };
-      ui.starts.set(key, next);
-      saveDrafts();
-      draw();
+      // The agent already picked keeps the other picks; focus goes back to the button either way.
+      if (field !== "provider" || value !== provider) {
+        const next = field === "provider"
+          ? { provider: value, model: null, effort: null, account: null }
+          : { ...picks, [field]: value };
+        ui.starts.set(key, next);
+        saveDrafts();
+        draw();
+      }
       const again = holder.querySelector(`[data-key="${CSS.escape(`${key}:${field}`)}"]`);
       if (again) again.focus();
     };
-    const pick = (field, label, values, current) => h("label", { class: "start-pick" },
-      h("span", { text: label }),
-      h("select", { "data-key": `${key}:${field}`, onchange: (event) => set(field, event.target.value || null) },
-        values.map(([value, words]) => h("option", { value, selected: value === current }, words))));
-    const mark = (isDefault) => (isDefault ? " (default)" : "");
-    holder.replaceChildren(
-      h("button", {
-        class: `start-summary${open ? " open" : ""}`, type: "button", "aria-expanded": String(open),
-        title: open ? "Hide the new session's settings" : "Change the agent, model, effort or account the new session starts with",
-        onclick: () => {
-          if (open) ui.startsOpen.delete(key); else ui.startsOpen.add(key);
-          draw();
-          holder.querySelector(".start-summary").focus();
-        },
-      }, h("span", { text: summary }), icon("chevron")),
-      open && h("div", { class: "start-picks" },
-        agents.length > 1 && pick("provider", "Agent",
-          agents.map((name) => [name, agentName(name) + mark(name === (state.default_provider || "claude"))]), provider),
-        pick("model", "Model", choices.models.map((each, at) => [each.name, each.label + mark(at === 0)]), model.name),
-        pick("effort", "Effort", choices.efforts.map((each) => [each, each + mark(each === choices.effort)]), effort),
-        accounts.length > 1 && pick("account", "Account",
-          [["", "Automatic: favours soonest reset"], ...accounts.map((name) => [name, name])], picks.account || "")));
+    // One choice's button and its list. `shown`: the button's icon and words; `entries`: [value, icon, words, hint]
+    // per line of the list, the value null for the default where the pick is stored as null (Automatic).
+    const pick = (field, label, shown, current, entries) => {
+      const menuKey = `start:${key}:${field}`;
+      const el = h("details", { class: "menu start-pick", "data-menu": menuKey });
+      el.open = ui.open.has(menuKey);
+      rememberOpen(el, (isOpen) => { if (isOpen) ui.open.add(menuKey); else ui.open.delete(menuKey); });
+      // Escape closes the open list alone, back on its button; in Add it leaves the dialog open.
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !el.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        ui.open.delete(menuKey);
+        el.open = false;
+        el.querySelector(".start-button").focus();
+      });
+      el.append(
+        h("summary", { class: "start-button", "data-key": `${key}:${field}`, title: `${label}: ${shown.title}`, "aria-label": `${label}: ${shown.title}` },
+          shown.icon, shown.words && h("span", { class: "start-words", text: shown.words }), icon("chevron")),
+        h("div", { class: "menu-list" }, entries.map(([value, mark, words, hint]) => h("button", {
+          type: "button", class: value === current ? "picked" : "", "data-value": value || "", "aria-current": value === current ? "true" : null,
+          onclick: () => { ui.open.delete(menuKey); el.open = false; set(field, value); },
+        }, h("span", { class: "menu-label" }, mark, words), h("span", { class: "when" }, hint, value === current && icon("check"))))));
+      return el;
+    };
+    const isDefault = (yes) => (yes ? "default" : "");
+    const defaultAgent = state.default_provider || "claude";
+    // Agent and Account show only with more than one to pick from; replaceChildren would write a false as text.
+    holder.replaceChildren(...[
+      agents.length > 1 && pick("provider", "Agent", { icon: icon(provider), words: agentName(provider), title: agentName(provider) }, provider,
+        agents.map((name) => [name, icon(name), agentName(name), isDefault(name === defaultAgent)])),
+      pick("model", "Model", { icon: null, words: model.label, title: model.label }, model.name,
+        choices.models.map((each, at) => [each.name, null, each.label, isDefault(at === 0)])),
+      pick("effort", "Effort", { icon: effortIcon(effort), words: effort, title: `${effort} effort` }, effort,
+        choices.efforts.map((each) => [each, effortIcon(each), each, isDefault(each === choices.effort)])),
+      accounts.length > 1 && pick("account", "Account",
+        account ? { icon: accountLetter(account), words: "", title: `${account.name} account` }
+          : { icon: icon("meter"), words: "Auto", title: "Automatic, favours the account whose week resets soonest" },
+        picks.account,
+        [[null, icon("meter"), "Automatic", "favours soonest reset"],
+          ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]),
+    ].filter(Boolean));
   };
   holder.draw = draw;
   draw();
@@ -3369,9 +3932,9 @@ function startOptions(key, saved) {
 // `step`: the step this composer answers (its receipt shows under the box), or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// While an item's Claude session works, the menu of the arrow attached to Send has Ask a fork (MSG-11, feedback 274, 360):
-// it puts the words to a read-only copy of the session, which answers in the side chat above the box, and
-// never hands off the step.
+// When the box writes to the item's Claude session, the menu of the arrow attached to Send has Ask and Fork (MSG-11,
+// step 793): Ask puts the words to a read-only copy of the session, which answers above the box while the words stay
+// in it; Fork starts a new item whose session starts from this one's conversation. Neither hands off the step.
 // Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
 // `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
 function composer(key, { session, context, project, step, handOff, toSession }) {
@@ -3379,13 +3942,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const sessions = sessionMap(state);
   // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
   const options = [];
-  // The working session a copy of which answers Ask a fork, with its name, or null.
+  // The item's Claude session that Ask and Fork copy, with its name, or null.
   let side = null;
   if (session) {
     const known = sessions.get(session.session_id) || session;
     const name = sessionLabel(known, "");
     options.push([`session:${session.session_id}`, name, name, sessionStatus(known)]);
-    if (context.item_id && (known.provider || "claude") === "claude" && known.alive && known.working_now) side = { id: session.session_id, name };
+    if (context.item_id && (known.provider || "claude") === "claude") side = { id: session.session_id, name };
   }
   const stored = ui.choices.get(key);
   if (stored && stored.startsWith("session:") && ui.drafts.get(key) && !options.some(([value]) => value === stored)) {
@@ -3427,28 +3990,29 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     // exactly those and does not fill in the item's picks itself (store.create_message).
     return { new_cwd: select.selectedOptions[0].dataset.cwd, ...picks, provider: picks.provider || ui.state.default_provider || "claude" };
   };
-  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step, false));
-  // Send, keep step (CONTROL-22): a head start for the session while the user goes on with the step.
-  const sendKeeping = () => sendMessage(key, context, where(), name(), step, true);
+  const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const comments = handOff ? stepPageComments(step, state) : [];
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
-  // The arrow attached to Send opens the other ways to send (feedback 360): Send and keep working on it
-  // (CONTROL-22) in a step's box, and Ask a fork while the item's session works.
+  // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
   ways.open = ui.open.has(waysKey);
   rememberOpen(ways, (open) => { if (open) ui.open.add(waysKey); else ui.open.delete(waysKey); });
   const closeWays = () => { ui.open.delete(waysKey); ways.open = false; };
-  const keepButton = handOff && h("button", {
-    class: "send-keep", type: "button", disabled: !area.value.trim(), onclick: () => { closeWays(); sendKeeping(); },
-  }, h("span", { class: "menu-label" }, icon("send"), "Send and keep working on it"), h("span", { class: "when", text: "Ctrl+Shift+Enter" }));
   const askButton = side && h("button", {
-    class: "side-ask", type: "button", disabled: !area.value.trim(),
-    title: `A read-only copy of ${side.name} answers above this box in under a minute.`,
-    onclick: () => { closeWays(); askSideChat(key, context.item_id, side.id, `while ${side.name} works`); },
-  }, h("span", { class: "menu-label" }, icon("chat"), "Ask a fork"), h("span", { class: "when", text: `${side.name} keeps working` }));
+    class: "ask-way", type: "button", disabled: !area.value.trim(),
+    title: `Ask: a read-only copy of ${side.name} answers above this box in about a minute, and your words stay here.`
+      + ` The question and answer go to ${side.name} with your reply, or when its current turn ends.`,
+    onclick: () => { closeWays(); askQuestion(key, context.item_id, context.step_id ?? null, side.id, side.name); },
+  }, h("span", { class: "menu-label" }, icon("chat"), "Ask"), h("span", { class: "when", text: "quick answer; keep writing" }));
+  const forkButton = side && h("button", {
+    class: "fork-way", type: "button", disabled: !area.value.trim(),
+    title: `Fork: a new item, whose session starts from ${side.name}'s conversation with your words and works on its own.`
+      + ` Nothing goes back to ${side.name}${step ? ", and this step stays as it is" : ""}.`,
+    onclick: () => { closeWays(); forkSession(key, context.item_id, side.id, side.name); },
+  }, h("span", { class: "menu-label" }, icon("fork"), "Fork"), h("span", { class: "when", text: "new item from this conversation" }));
   const waysSummary = h("summary", { class: "button send-more", "aria-label": "Other ways to send", title: "Other ways to send" }, icon("chevron"));
-  ways.append(waysSummary, h("div", { class: "menu-list" }, keepButton, askButton));
+  ways.append(waysSummary, h("div", { class: "menu-list" }, askButton, forkButton));
   area.addEventListener("input", () => {
     ui.choices.set(key, select.value);
     saveDrafts();
@@ -3456,14 +4020,14 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     box.classList.toggle("filled", filled);
     box.classList.toggle("drafted", filled);
     sendButton.disabled = !filled && !comments.length;
+    if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
-    if (keepButton) keepButton.disabled = !filled;
+    if (forkButton) forkButton.disabled = !filled;
   });
   area.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
-    if (event.shiftKey && keepButton) { if (area.value.trim()) sendKeeping(); }
-    else send();
+    send();
   });
   // The hover texts say what Send does, for the target shown.
   const explain = () => {
@@ -3471,10 +4035,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     const fresh = select.value.startsWith("new:");
     select.title = `To ${name()}: ${option.dataset.status}`;
     starting.hidden = !fresh;
-    // Ask a fork goes with the item's own session, so it shows while the box writes to that session; the arrow
-    // shows while the menu has a way to offer.
-    if (askButton) askButton.hidden = select.value !== `session:${side.id}`;
-    ways.hidden = !keepButton && (!askButton || askButton.hidden);
+    // The buttons show only for a new session and once the box has words (an empty box drawn after Send too).
+    if (!fresh || !area.value.trim()) closeStartPicks(starting);
+    // Ask and Fork go with the item's own session, so the arrow shows while the box writes to that session.
+    ways.hidden = !side || select.value !== `session:${side.id}`;
     // An open menu holds back the page's keyboard shortcuts, so a menu that leaves the page closes.
     if (ways.hidden) closeWays();
     const gets = fresh
@@ -3485,17 +4049,13 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
       : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
     sendButton.title = words;
     sendButton.setAttribute("aria-label", "Send");
-    if (keepButton) {
-      keepButton.title = `Send and keep working on it: ${name()} gets your message now and starts on it; the step stays`
-        + " open and in its place, so you can go on reading and answer it later (Ctrl+Shift+Enter).";
-    }
   };
   select.addEventListener("change", explain);
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
-    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send, keep: keepButton ? () => area.value.trim() && sendKeeping() : null }) : area,
+    window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
   return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
 }
@@ -3854,6 +4414,7 @@ function stepBody(step, state, group) {
     content,
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    !step.left && step.closes && closesBlock(step, state),
     !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
@@ -3872,7 +4433,7 @@ function stepBody(step, state, group) {
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     !step.left && full && taskFold(full, step, state),
-    sideChatBlock(item, state),
+    askBlock(item.id, step.id, state),
     !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
       session: step.target,
@@ -5083,9 +5644,9 @@ function showMessages() {
 }
 
 // The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and
-// who works. It keeps one red alert, only while something failed: a call auto mode blocked or a message
-// that did not arrive, one number for both. A click opens the failed messages when there are any, else
-// Blocked; the tooltip names both counts.
+// who works. A failed message or a blocked call goes to the sweeper first, and what needs the user comes
+// as a step (MSG-5, feedback 367), so the header has no alert either. What it marks: a step waiting for the
+// user, an unread briefing and feedback no sweep has picked up.
 function renderCounts(state) {
   const counts = state.counts;
   // The brand key lights amber while a step waits for the user (style.css); the spec and skills pages set it too.
@@ -5106,43 +5667,27 @@ function renderCounts(state) {
   document.getElementById("feedback-mode").title = feedback > 0
     ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
     : "Feedback on a part of the page";
-  const asked = state.permission_requests.filter((request) => request.kind === "asked").length;
-  const denied = counts.blocked - asked;
-  const failed = counts.failed_messages;
-  const chips = [];
-  if (denied + failed) {
-    chips.push(h("span", {
-      class: "count fail",
-      title: [
-        denied && plural(denied, "blocked call", "blocked calls"),
-        failed && plural(failed, "failed message", "failed messages"),
-      ].filter(Boolean).join(" · "),
-      onclick: failed ? openFailures : () => scrollToId("blocked"),
-    }, icon("alert"), h("b", { text: denied + failed })));
-  }
-  fill("counts", chips);
 }
 
-// Above 1000 px the counts share one line with the tabs, the timer and the usage. When they do not fit
-// there, the header makes room in steps until they do (style.css, "tight-"): the usage wells shorten,
-// then four tabs move into the brand menu. At 1000 px and below the brand, the tabs and the keys share the
-// first line; when the keys would wrap to a line of their own (a zoomed-in screen, UI-5), the four tabs move
-// into the brand menu instead.
-// Each fit starts from the full header, so a wider window or fewer counts give the room back.
+// Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
+// header makes room in steps until they do (style.css, "tight-"): the usage wells shorten, then four tabs
+// move into the brand menu. At 1000 px and below the brand, the tabs and the keys share the first line; when
+// the keys would wrap to a line of their own (a zoomed-in screen, UI-5), the four tabs move into the brand
+// menu instead.
+// Each fit starts from the full header, so a wider window gives the room back.
 const WIDE_HEADER = window.matchMedia("(min-width: 1001px)");
 const TIGHT_STEPS = ["tight-usage", "tight-tabs"];
 function fitHeader() {
   // The page with the rail has no top bar (sidebar.js).
   if (SIDEBAR) return;
   const inner = document.querySelector(".top-inner");
-  const counts = document.getElementById("counts");
   inner.classList.remove(...TIGHT_STEPS);
   if (!WIDE_HEADER.matches) {
     if (inner.querySelector(".top-right").offsetTop > inner.querySelector(".brand-menu").offsetTop) inner.classList.add("tight-tabs");
     return;
   }
   for (const step of TIGHT_STEPS) {
-    if (counts.scrollWidth <= counts.clientWidth) return;
+    if (inner.scrollWidth <= inner.clientWidth) return;
     inner.classList.add(step);
   }
 }
@@ -5683,7 +6228,22 @@ function wrongModelBanner(wrong) {
       h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
       " ",
       h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })));
+        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })),
+    h("button", {
+      class: "button small ghost icon-only banner-close", type: "button", "aria-label": "Close this warning",
+      title: "Close: it comes back only if the session answers on this model again",
+      disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
+    }, icon("x")));
+}
+
+// The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
+// answers on that model again (SPEC SESSION-20).
+function dismissWrongModel(wrong) {
+  return run(`wrong-model:${wrong.session_id}:${wrong.model}`, async () => {
+    await api("POST", "/api/wrong-models/dismiss", { session_id: wrong.session_id, model: wrong.model, calls: wrong.calls });
+    ui.state.wrong_models = ui.state.wrong_models.filter((row) => row !== wrong);
+    renderBanner(ui.state);
+  });
 }
 
 function renderBanner(state) {
@@ -6093,10 +6653,12 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
+// when there are any.
 function ruleListOf(request) {
   const chosen = ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
-  return request.suggested_rules.length ? "allow" : "auto";
+  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -6109,7 +6671,10 @@ function ruleDraft(request, list) {
   if (ui.drafts.has(key)) return ui.drafts.get(key);
   const rules = request.suggested_rules;
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
-  return request.suggested_sentences[0] || "";
+  // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
+  // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
+  const sentences = request.suggested_sentences;
+  return sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || sentences[0] || "";
 }
 
 function withoutRequest(state, id) {
@@ -6224,19 +6789,7 @@ function allowWithRule(request) {
   });
 }
 
-// PERM-7: this one call runs. Cockpit adds allow rules for exactly this call's commands for 15 minutes
-// (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them.
-function allowOnce(request) {
-  const shown = toast("Allowed for 15 minutes");
-  const note = takeNote(request);
-  answerRequest(request, "allow", { once: true, note: note.text }, note.putBack, note.words).then((answered) => {
-    const late = withdrawnLine(answered);
-    if (late) retoast(shown, late, request.summary);
-    else if (answered && answered.rule_expires_at) retoast(shown, `Allowed until ${clock(answered.rule_expires_at)}`, request.summary);
-  });
-}
-
-// PERM-7: a short note the user adds to an Allow of a blocked call. It goes with the retry, which then comes as
+// PERM-7: a short note the user adds to a rule for a blocked call. It goes with the retry, which then comes as
 // the user's own message, so the note can say what to do or watch for.
 function noteKey(request) {
   return `perm:req:${request.id}:note`;
@@ -6260,7 +6813,7 @@ function noteBox(request) {
   const key = noteKey(request);
   const field = h("input", {
     type: "text", class: "field", maxlength: 300, "data-key": key, "aria-label": "Note for the session",
-    placeholder: "A note for the session, sent with the retry",
+    placeholder: "A note for the session, sent with your answer",
   });
   field.value = ui.drafts.get(key) || "";
   field.addEventListener("input", () => {
@@ -6282,15 +6835,15 @@ function toggleNote(request) {
   if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
-// PERM-13: auto mode wants this work asked for in the user's own words. The card's box holds a message that
-// asks for it; Send as you delivers it as the user's own prompt, and the card closes.
+// PERM-13: the user asks for a blocked call in their own words, which auto mode counts as a request. The card's
+// box holds a message that asks for it; Send as you delivers it as the user's own prompt, and the card closes.
 function tellKey(request) {
   return `perm:req:${request.id}:tell`;
 }
 
 function tellSession(request) {
   const key = tellKey(request);
-  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.cause.draft;
+  const sent = ui.drafts.has(key) ? ui.drafts.get(key) : request.ask_draft;
   const text = sent.trim();
   if (!text) {
     showRequestError(request, "Write the message first.");
@@ -6298,15 +6851,20 @@ function tellSession(request) {
     return;
   }
   clearDraft(key, sent);
+  // A note the user wrote beside it goes at the message's end, so nothing they wrote is lost.
+  const note = takeNote(request);
   const shown = toast("Sent as your message");
-  answerRequest(request, "tell", { text }, () => { ui.drafts.set(key, sent); saveDrafts(); }, { key, text: sent }).then((answered) => {
+  const putBack = () => { ui.drafts.set(key, sent); saveDrafts(); note.putBack(); };
+  // After a reload the message box takes back the whole message, the note in it, so the note comes back once.
+  const words = { key, text: note.text ? `${sent}\n\n${note.text}` : sent };
+  answerRequest(request, "tell", { text: note.text ? `${text}\n\n${note.text}` : text }, putBack, words).then((answered) => {
     const late = withdrawnLine(answered);
     if (late) retoast(shown, `Sent. ${late}`, text);
   });
 }
 
 function tellBox(request) {
-  const area = draftArea(tellKey(request), "Your message to the session", 4, request.cause.draft);
+  const area = draftArea(tellKey(request), "Your message to the session", 4, request.ask_draft);
   area.classList.add("field");
   area.setAttribute("aria-label", "Your message to the session");
   return h("div", { class: "tell" },
@@ -6556,10 +7114,11 @@ function blockedLine(request, sessions) {
 // the session's rule is in place already: then Retry is all the call needs, and a quiet line beside it
 // says so and opens the editor. Another card's editor opens on "Add rule…". The second press applies
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
-// that message instead, with Send as you as its first answer and the rule editor closed.
+// that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
+// but one that may read production's secrets.
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
-  const tell = !asked && Boolean(request.cause && request.cause.draft);
+  const tell = !asked && Boolean(request.ask_draft);
   const list = ruleListOf(request);
   const key = ruleDraftKey(request, list);
   const ruleKey = `rule:${request.id}`;
@@ -6588,10 +7147,10 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Change the rule as edited below, then tell the session to retry the call")
+        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Add the rule below, then tell the session to retry the call")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Write a rule that lets calls like this run, then retry this one"),
+          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
+          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
@@ -6611,32 +7170,26 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: ended
-            ? "Allow once: Cockpit restarts the session, which makes the call again, and allows that call at once"
-            : "Allow once: this one call runs. The session's own dialog stays open too; the first answer counts.",
+            ? "Allow: only this call runs; nothing is saved.\nCockpit restarts the session, which makes the call again."
+            : "Allow: only this call runs; nothing is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("check"), h("span", { class: "label", text: "Allow" })),
         ruleButton,
-        iconButton("ban", ended ? "Deny: Cockpit restarts the session and tells it you refused the call" : "Deny: the session is told you refused the call",
+        iconButton("ban", ended
+          ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
+          : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
           { class: "button ghost push", onclick: () => answerQuietly(request, "deny", undefined) }),
       ]
     : [
         tell && h("button", { class: "button primary", type: "button",
-          title: "Send the message above to the session as your own words, which auto mode counts as your request",
+          title: "Send as you: your settings stay the same.\nThe session gets the message above as yours, when its task ends.",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
-        // PERM-7: where exact allow rules cannot cover the call, auto mode may still judge the retry. No other
-        // button does better then, so the tooltip says it rather than the card. A call that may read production
-        // secrets is never allowed from Cockpit, not even once (CODEX-86); the card says why.
-        !request.once_refused && h("button", { class: tell ? "button" : "button primary", type: "button",
-          title: "Allow this call: Cockpit adds allow rules for its exact commands for 15 minutes (a sentence naming the call where rules cannot cover it), tells the session to retry, then removes them"
-            + (request.once_reason ? `.\nIt may fall short: the call ${request.once_reason.replaceAll("`", "")}.` : ""),
-          onclick: () => allowOnce(request) },
-          icon("check"), h("span", { class: "label", text: "Allow this call" })),
         ruleButton,
         ruleNote,
-        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note",
+        !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note: a line sent with your answer.\nAfter Add rule, the retry then waits until the session's task ends.",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
-        iconButton("x", "Dismiss: leave it blocked and take it off this list", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
+        iconButton("x", "Dismiss: nothing changes and the session is not told.\nThe call stays blocked and leaves this list.", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
       ];
   // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
   // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
@@ -6654,7 +7207,9 @@ function blockedCard(request, sessions, top) {
   const error = ui.requestErrors.get(request.id);
   // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
   // feedback numbers and times. The session's line stays in the tooltip.
-  const what = h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary });
+  const heading = request.explanation?.heading || request.description;
+  // A heading in words is set in the serif; the call itself, when it is the heading, stays in the sans (look.css).
+  const what = h("b", { class: `what${heading ? " words" : ""}`, title: request.description || request.summary, text: heading || request.summary });
   const head = h("div", { class: "blocked-head", onclick: top ? null : (event) => { if (!event.target.closest("a, button")) toggle(`req:${request.id}`); } },
     requestIcon(request),
     top ? what : opens(what, `req:${request.id}`),
@@ -6669,7 +7224,7 @@ function blockedCard(request, sessions, top) {
     callChanges(request),
     coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
-    !asked && request.once_refused && h("p", { class: "request-note" }, h("span", { text: request.once_refused })),
+    !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),
@@ -6678,6 +7233,29 @@ function blockedCard(request, sessions, top) {
     })),
     error && h("p", { class: "request-error", role: "alert" }, icon("alert"), h("span", { text: error })),
     h("div", { class: "actions" }, buttons));
+}
+
+// A dialog that closed in its session without an answer from here (PERM-23): answered in the terminal, or closed on its
+// own, as Claude Code's removal safety check does after two minutes in a background session. The card the user may be
+// reading stays a minute, with nothing to press, and fades over that minute; the server then leaves it out. The
+// negative delay keeps the fade where it was across redraws.
+function settledCard(request, sessions) {
+  const card = h("div", { class: "card blocked-card settled", "data-session": request.session_id, "data-request": request.id },
+    h("div", { class: "blocked-head" },
+      h("span", { class: "kind settled", role: "img", "aria-label": "Dialog closed", title: "The dialog closed in its session" }, icon("check")),
+      h("b", { class: "what", title: request.description || request.summary, text: request.explanation?.heading || request.description || request.summary }),
+      sessionName(sessions.get(request.session_id), request.session_id, request.cwd, "who"),
+      h("span", { class: "row-age", "data-time": request.last_at, text: age(request.last_at) })),
+    // Claude's reading when it is in; a reading still to come or one that failed is moot now.
+    request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
+    clampedText(`call:${request.id}`, request.tool_name === "Bash"
+      ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    h("p", { class: "request-note settled-note" }, h("span", {
+      text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
+    })));
+  // The server's clock, so a browser clock that runs off does not start the fade late or end it early.
+  card.style.animationDelay = `${-Math.max(0, (Date.now() + ui.clockOffset - new Date(request.resolved_at).getTime()) / 1000)}s`;
+  return card;
 }
 
 // A session at a dialog in its terminal that Cockpit cannot answer (its hook gave up, or it came before
@@ -6781,7 +7359,7 @@ function codexRequestCard(request) {
     await refresh();
   });
   const title = request.method === "item/tool/requestUserInput" ? "Codex needs your answer" : "Codex requests permission";
-  const content = h("div", { class: "blocked-card" },
+  const content = h("div", { class: "blocked-card", "data-codex": request.id },
     h("h3", { text: title }), h("p", { text: session?.name || p.threadId }),
     p.reason && h("p", { text: p.reason }));
   if (request.method === "item/tool/requestUserInput") {
@@ -6829,6 +7407,23 @@ function cardSessions(state) {
   return sessions;
 }
 
+// The shown requests with the closed dialogs among them, in the server's order (dialogs first, newest first), so a
+// card that closes stays where the user saw it (PERM-23).
+function inPlace(shown, settled) {
+  const rank = (request) => [request.kind === "asked" ? 0 : 1, -Date.parse(request.last_at), -request.id];
+  const before = (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    const at = x.findIndex((value, index) => value !== y[index]);
+    return at >= 0 && x[at] < y[at];
+  };
+  const out = [...shown];
+  for (const request of settled) {
+    const at = out.findIndex((other) => before(request, other));
+    out.splice(at < 0 ? out.length : at, 0, request);
+  }
+  return out;
+}
+
 function renderBlocked(state) {
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -6836,7 +7431,8 @@ function renderBlocked(state) {
   // Refusals the sessions got past without the user fold under one line at the end (PERM-18). The page with the rail
   // leaves them to the classic page: nothing in them waits on the user (feedback on step 758).
   const past = SIDEBAR ? [] : state.moved_past || [];
-  if (!requests.length && !waiting.length && !codex.length && !past.length) { fill("blocked"); return; }
+  const settled = state.settled_requests || [];
+  if (!requests.length && !waiting.length && !codex.length && !past.length && !settled.length) { fill("blocked"); return; }
   // The sentence options mark the ones already allowed, from the rules as last read.
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = cardSessions(state);
@@ -6851,9 +7447,9 @@ function renderBlocked(state) {
   fill("blocked",
     h("div", { class: "blocked-list" },
       codex.map(codexRequestCard),
-      shown.map((request, index) => (index === 0 || ui.expanded.has(`req:${request.id}`)
-        ? blockedCard(request, sessions, index === 0)
-        : blockedLine(request, sessions))),
+      inPlace(shown, settled).map((request) => (request.settled ? settledCard(request, sessions)
+        : request === top || ui.expanded.has(`req:${request.id}`) ? blockedCard(request, sessions, request === top)
+          : blockedLine(request, sessions))),
       requests.length > BLOCKED_TOP && h("button", {
         class: "link-button more-row", type: "button", onclick: () => { ui.showAllBlocked = !ui.showAllBlocked; render(false); },
       }, ui.showAllBlocked ? "Show fewer" : `+${hidden} more`),
@@ -7303,7 +7899,7 @@ function itemRow(item, state, sessions, line) {
         class: "button close-item", type: "button",
         onclick: (event) => closeItemRow(item, event.currentTarget),
       }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-      sideChatBlock(item, state),
+      askBlock(item.id, null, state),
       composer(`msg:item:${item.id}`, {
         session: primary ? {
           session_id: primary[0],
@@ -7797,6 +8393,8 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  // A list left open in Add does not open again with the next Add.
+  for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
   if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
@@ -7870,7 +8468,11 @@ function renderAddBox() {
   area.setAttribute("aria-label", target ? "More words" : "New item");
   area.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
-    else if (event.key === "Escape") { event.preventDefault(); if (lightboxOpen()) closeLightbox(); else closeAddBox(); }
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      if (lightboxOpen()) closeLightbox();
+      else if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox();
+    }
   });
   area.addEventListener("paste", (event) => {
     const files = imageFiles(event.clipboardData);
@@ -7994,7 +8596,6 @@ function addItem() {
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
-  ui.startsOpen.delete(ADD_KEY);
   saveDrafts();
   ui.addImages = [];
   ui.addPart = null;
@@ -8723,15 +9324,14 @@ function sendNow(message) {
 }
 
 // A failed message set aside (MSG-5): its work was done another way or is no longer needed.
-// It turns quiet at once and leaves the failure count; Undo restores it first, because the
-// server refuses a retry of a dismissed message.
+// It turns quiet at once; Undo restores it first, because the server refuses a retry of a dismissed
+// message.
 function dismissMessage(message) {
   const dismissing = run(`message:dismiss:${message.id}`, async () => {
     try {
       await optimistic((shown) => ({
         ...shown,
         messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: new Date().toISOString(), dismissed_by: "user" } : other),
-        counts: { ...shown.counts, failed_messages: Math.max(0, shown.counts.failed_messages - 1) },
       }), () => api("POST", `/api/messages/${message.id}/dismiss`, { reason: null }), null);
     } catch (error) {
       throw refused("Not dismissed", error);
@@ -8746,7 +9346,6 @@ function restoreMessage(message) {
       await optimistic((shown) => ({
         ...shown,
         messages: shown.messages.map((other) => other.id === message.id ? { ...other, dismissed_at: null, dismissed_by: null, dismiss_reason: null } : other),
-        counts: { ...shown.counts, failed_messages: shown.counts.failed_messages + 1 },
       }), () => api("POST", `/api/messages/${message.id}/restore`), null);
     } catch (error) {
       throw refused("Not restored", error);
@@ -9408,7 +10007,8 @@ function render(keepFocused) {
     fitHeader();
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
-      if ((keepFocused && holdsField(ids)) || ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals"))) { ui.pendingRender = true; continue; }
+      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; redrawAskBlocks(ids, state); continue; }
+      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -9508,7 +10108,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
-  if (event.key === "Escape" && ui.adding) { closeAddBox(); return; }
+  if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }
   // The Add dialog is modal: the page's keys wait until it closes.
   if (ui.adding && !ui.picking) return;
   if (event.key === "a") {
@@ -9630,12 +10230,11 @@ markScrolled();
 // The header's height as --top-h: it wraps to two lines on a narrow screen and grows with the Add box, and
 // a section scrolled into view, the pick bar and toasts placed under the header use it (UI-20).
 new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${header.offsetHeight}px`)).observe(header);
-// The counts fit again when the window or a font changes the room beside them; in the next
-// frame, as a fit resizes the counts it observes.
+// The header fits again when the window or a font changes its room; in the next frame, as a fit resizes
+// what it observes.
 let fitFrame = 0;
 const headerRoom = new ResizeObserver(() => { cancelAnimationFrame(fitFrame); fitFrame = requestAnimationFrame(fitHeader); });
 headerRoom.observe(document.querySelector(".top-inner"));
-headerRoom.observe(document.getElementById("counts"));
 // On a phone the gauges stretch to fill the header's second line, so their fill is placed again
 // whenever the timer beside them comes or goes or the screen turns.
 

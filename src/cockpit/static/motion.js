@@ -600,12 +600,12 @@
 
   // `data-glide` keys an element that has no step, item or session of its own but moves with them: a heading of the
   // sidebar's groups.
-  const KEYED = "[data-step], [data-item], [data-session], [data-glide]";
+  const KEYED = "[data-step], [data-item], [data-request], [data-session], [data-glide]";
   // The sidebar's groups are one frame, so a row glides from one group to another.
   const FRAMES = "main section, details.group, .list, .closed-list, .sidebar-groups";
   const ACROSS = ".sidebar-groups";
   const FIELDS = "input, textarea, select, [contenteditable]";
-  const LOOSE = ["id", "data-step", "data-item", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
+  const LOOSE = ["id", "data-step", "data-item", "data-request", "data-session", "data-glide", "data-key", "data-tip", "data-time"];
   const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
   // A pointerdown this recent marks the element it hit as the one acted on.
   const ACTED_MS = 1500;
@@ -679,6 +679,7 @@
     const section = el.closest("section");
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
+      : el.dataset.request !== undefined ? `request ${el.dataset.request}`
       : el.dataset.session !== undefined ? `session ${el.dataset.session}`
       : `glide ${el.dataset.glide}`;
     const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
@@ -1475,14 +1476,12 @@
   }
 
   // What a poll changed. After a poll's redraw, each step, item and session whose words or
-  // state dots differ from before it, or that is new, and each header count whose number
-  // changed, gets the class `changed`: a grey wash that fades (motion.css). Next up is left
-  // out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
+  // state dots differ from before it, or that is new, gets the class `changed`: a grey wash that
+  // fades (motion.css). Next up is left out: nothing in it moves or flashes while the user reads it (UI-16), and its "Updated" mark
   // says what an agent changed. Times ("just now", "3 min ago", "08:15"), a running timer's
   // clock ("1:02:09"), the rank and the fields leave the comparison, so a clock ticking, a rank
   // drifting or the user's own typing tints nothing. It moves nothing, so it also runs with reduced
   // motion.
-  const COUNTS = "#counts > .count";
   const UNCOMPARED = "input, textarea, select, .prompt-field, [data-time], [data-timer-start], .rank";
   const COMPARED_MARKS = ".dot, .state-dot";
   const TIMES = /\bjust now\b|\b\d+\s?(?:s|sec|min|m|h|d|w)\b(?:\s?ago)?|\b\d{1,2}:\d{2}(?:\s?[ap]\.?m\.?)?/gi;
@@ -1502,7 +1501,7 @@
     return parts.join("").replace(TIMES, "#").replace(/\s+/g, " ").trim();
   }
 
-  // Each keyed element's and header count's words, by key; a key drawn twice is left out.
+  // Each keyed element's words, by key; a key drawn twice is left out.
   function contents() {
     const seen = new Map();
     const twice = new Set();
@@ -1513,14 +1512,6 @@
     for (const el of document.querySelectorAll(KEYED)) {
       if (el.parentElement.closest(KEYED) || el.closest(".motion-ghost, #next")) continue;
       add(keyOf(el), el, wordsOf(el));
-    }
-    // A count by its kind (you, allow, fail, minor) and its mark; its number alone counts.
-    for (const el of document.querySelectorAll(COUNTS)) {
-      const mark = el.firstElementChild;
-      const key = `count ${el.classList[1] || ""} ${mark ? mark.getAttribute("class") || mark.tagName : ""}`;
-      const number = el.querySelector("b");
-      if (seen.has(key)) twice.add(key);
-      else seen.set(key, { el, words: (number || el).textContent.trim() });
     }
     for (const key of twice) seen.delete(key);
     return seen;

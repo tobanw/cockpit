@@ -1,9 +1,9 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/production_secrets.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// CODEX-86: a blocked call that may read production secrets offers no "Allow this call", since its exact rules would
-// let any session make that read until they expire, and says why; a card for another call still offers it. So does a
-// secrets read from gcloud's configured project, and a card shows a long call whole once opened, a shell command or
+// CODEX-86: a blocked call that may read production secrets offers no Send as you, since the user's words would let
+// the session make that read, and says why; so does a secrets read from gcloud's configured project, which can be
+// production's; a card for another call offers it (PERM-13, 2026-10-30), and a card shows a long call whole once opened, a shell command or
 // another tool's input (a Write's content too, which its summary leaves out, even when empty, an Edit's replace_all, a NotebookEdit's edit_mode), and a shell call's options, since Allow lets the whole call run, a short call too
 // when the heading is the call itself (the fix reviews of CODEX-86 and CODEX-87). Checked at desktop width in light mode and at phone
 // width in dark mode.
@@ -28,8 +28,8 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The fixture's session (tests/conftest.py) and agent token.
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "secrets-test", "content-type": "application/json" };
-const NOTE = "It may read production secrets, which stay with you: Cockpit allows it no rule, not even once.";
-const UNPINNED = "It reads secrets, and Cockpit cannot tell that each gcloud command names its own project";
+const NOTE = "It may read production secrets, which stay with you: Cockpit sends no request for it.";
+const UNPINNED = "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project";
 let browser;
 
 // Ages a refusal past the hold (permissions.HOLD_SECONDS) and stores Claude's explanation, as explain_next would have.
@@ -100,16 +100,16 @@ function explained(id) {
     };
     const card = await open(secret);
     await card.getByText(NOTE).waitFor();
-    assert.equal(await card.getByRole("button", { name: "Allow this call" }).count(), 0, `${width}: no Allow this call`);
+    assert.equal(await card.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: no Send as you`);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the card fits the page`);
     await card.screenshot({ path: path.join(work, `secrets-${width}-${colorScheme}.png`) });
     const other = await open(plain);
-    await other.getByRole("button", { name: "Allow this call" }).waitFor();
+    await other.getByRole("button", { name: "Send as you" }).waitFor();
     assert.equal(await other.getByText(NOTE).count(), 0, `${width}: another card has no note`);
     const configured = await open(unpinned);
     await configured.getByText(UNPINNED).waitFor();
-    assert.equal(await configured.getByRole("button", { name: "Allow this call" }).count(), 0, `${width}: unpinned`);
+    assert.equal(await configured.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: unpinned`);
     const longCard = await open(long);
     const call = longCard.locator("pre.call");
     assert.equal((await call.textContent()).includes(`end-of-call-${width}`), true, `${width}: the whole call is on the card`);
@@ -139,7 +139,7 @@ function explained(id) {
     assert.equal(fitsOptions, true, `${width}: the options fit the page`);
     await unboxedCard.screenshot({ path: path.join(work, `options-${width}-${colorScheme}.png`) });
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Allow this call and says why;`
+    console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Send as you and says why;`
       + " a long call, shell or not, shows whole");
     await context.close();
   }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import hmac
 import html
@@ -12,7 +14,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,6 +40,7 @@ from cockpit import (
     db,
     delivery,
     emergency,
+    flashes,
     gcloud,
     history,
     logins,
@@ -55,7 +58,7 @@ from cockpit import (
     timesheet,
     usage,
 )
-from cockpit.codex_agent import ProviderSessions
+from cockpit.codex_agent import CodexError, ProviderSessions
 from cockpit.config import Account, user_name
 from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running, session_log
 
@@ -306,8 +309,14 @@ class StepPermission(Body):
     rule: RuleText
 
 
+class StepClose(Body):
+    item_id: int
+    # What shows the task is done, in the session's words.
+    why: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+
+
 class StepPut(Body):
-    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission"})
+    nullable = frozenset({"item_id", "item_key", "session_id", "command", "permission", "closes"})
 
     item_id: int | None = None
     item_key: str | None = None
@@ -328,6 +337,8 @@ class StepPut(Body):
     answers: Annotated[list[Answer], Field(max_length=store.ANSWERS_MAX)] | None = None
     command: StepCommand | None = None
     permission: StepPermission | None = None
+    # The tasks the session proposes the user closes with one press (SPEC CONTROL-23); null clears the list.
+    closes: Annotated[list[StepClose], Field(min_length=1, max_length=store.CLOSES_MAX)] | None = None
     # An early result or question while the session works on (SPEC NEXT-42): it takes a place only when no other
     # step waits for one.
     early: bool | None = None
@@ -397,6 +408,11 @@ class ItemFinish(Body):
     session_id: SessionId | None
 
 
+class StepCloseTasks(Body):
+    # The tasks on the step's list that the user left ticked.
+    item_ids: Annotated[list[int], Field(min_length=1, max_length=store.CLOSES_MAX)]
+
+
 class AwayAnswer(Body):
     # The question answered: the `id` of the state's `away`.
     question: str
@@ -446,6 +462,12 @@ class GoalIn(Body):
 
 class GoalMove(Body):
     position: Annotated[int, Field(ge=1)]
+
+
+class WrongModelDismissal(Body):
+    session_id: str
+    model: str
+    calls: int
 
 
 class AccountPreference(Body):
@@ -607,7 +629,15 @@ class MessageIn(Body):
     from_session: SessionId | None = None
 
 
-class SideChatIn(Body):
+class AskIn(Body):
+    nullable: ClassVar[frozenset[str]] = frozenset({"step_id"})
+    session_id: SessionId
+    # The step whose box the user asked from, or null for the item's own box.
+    step_id: int | None
+    text: Text
+
+
+class ForkIn(Body):
     session_id: SessionId
     text: Text
 
@@ -674,6 +704,23 @@ class ControlUsesIn(Body):
     uses: list[ControlUse] = Field(max_length=500)
 
 
+class FlashIn(Body):
+    kind: Literal["request", "session", "codex", "step"]
+    ref: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")]
+    label: Line
+    page: Line
+    shown_at: Line
+    gone_at: Line
+
+    _times = field_validator("shown_at", "gone_at")(_past_time)
+
+    @model_validator(mode="after")
+    def _numbered(self) -> FlashIn:
+        if self.kind in ("request", "step") and not self.ref.isdigit():
+            raise ValueError(f"a {self.kind} is named by its number")
+        return self
+
+
 class PageErrorIn(Body):
     page: Line
     place: Line
@@ -737,6 +784,8 @@ class InProgressIn(Body):
 
 
 class BriefingIn(Body):
+    # The day Cockpit's request named (YYYY-MM-DD); briefing.put refuses an earlier one.
+    day: str
     # Markdown; briefing.put names the limit when it is too long.
     body: str
 
@@ -859,7 +908,16 @@ def create_app(
     finally:
         setup.close()
 
-    app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None)
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        # Stopping, such as for a deploy's restart: the deliveries under way finish first (SPEC MSG-5). Here, since
+        # uvicorn raises the stop signal again once it has stopped, so nothing after `uvicorn.run` runs.
+        cut = await asyncio.to_thread(deliverer.drain, delivery.DRAIN_SECONDS)
+        if cut:
+            log.error("%d delivery(ies) still ran after %d s; the restart cuts them off", cut, delivery.DRAIN_SECONDS)
+
+    app = FastAPI(title="Cockpit", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db_path = settings.db_path
     key = settings.cookie_key
     # The page compares this with the version it loaded with and offers Reload when they differ.
@@ -1188,8 +1246,12 @@ def create_app(
             conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
         )
         # A refusal waits a while before the page shows it, and one the session got past folds away under its own
-        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three.
-        result["permission_requests"] = [card for card in cards if not card["held"] and not card["moved_past"]]
+        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three. A dialog that closed
+        # in its session stays a minute, marked closed, out of the Blocked count (PERM-23).
+        result["permission_requests"] = [
+            card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
+        ]
+        result["settled_requests"] = [card for card in cards if card["settled"]]
         result["moved_past"] = [card for card in cards if not card["held"] and card["moved_past"]]
         result["held_requests"] = [card for card in cards if card["held"]]
         result["account_problems"] = [
@@ -1208,7 +1270,9 @@ def create_app(
             }
             for provider in settings.providers
         }
-        result["session_accounts"] = [account.name for account in accounts.in_use(settings.claude_accounts, [])]
+        result["session_accounts"] = [
+            {"name": account.name, "letter": account.letter} for account in accounts.in_use(settings.claude_accounts, [])
+        ]
         result["codex_requests"] = deliverer.codex.requests() if deliverer.codex is not None else []
         # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
         # Codex approvals and questions show under Blocked from codex_requests.
@@ -1238,7 +1302,7 @@ def create_app(
         names = {session.session_id: session.name for session in sessions if session.name}
         result["wrong_models"] = [
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
-            for row in spend_index.wrong_models(now, store.chosen_models(conn))
+            for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
         ]
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         waiting = claude_sign_in.waiting()
@@ -1428,17 +1492,6 @@ def create_app(
                   "model": body.model, "effort": body.effort, "account": body.account}
         return store.hand_off_step(conn, step_id, body.text, target, settings.checkouts_dir)
 
-    # Send, keep step (SPEC CONTROL-22): the session starts on the user's message; the step stays with the user.
-    @app.post("/api/steps/{step_id}/send-keep", dependencies=[Depends(user_only)])
-    def send_keeping_step(step_id: int, body: HandOff, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "wrote a message")
-        target = {"session_id": body.session_id, "new_cwd": body.new_cwd, "provider": body.provider,
-                  "model": body.model, "effort": body.effort, "account": body.account}
-        message = store.send_keeping_step(conn, step_id, body.text, target, settings.checkouts_dir)
-        # Delivered at once, as Send now: a busy session stops its turn to start on it (SPEC CONTROL-22).
-        background.add_task(deliverer.restart, message["id"])
-        return message
-
     # A secret for the step's session (SPEC MSG-15): its value goes to a file of its own, and the step goes to the
     # session with a message that says only where the file is. It goes at once: Take back could not unwrite the file.
     @app.post("/api/steps/{step_id}/secret", dependencies=[Depends(user_only)])
@@ -1460,12 +1513,10 @@ def create_app(
     def run_command(step_id: int, body: StepRun, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "ran a step's command")
         run, message = commands.start(conn, step_id, body.command, body.cwd, body.session_id, settings.checkouts_dir)
-        threading.Thread(
-            target=commands.execute,
-            args=(settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send),
-            name=f"command-run-{run['id']}",
-            daemon=True,
-        ).start()
+        deliverer.start(
+            f"command-run-{run['id']}",
+            commands.execute, settings.db_path, settings.checkouts_dir, run["id"], message["id"], deliverer.send,
+        )
         return {"run": run, "message": message}
 
     @app.post("/api/steps/{step_id}/allow", dependencies=[Depends(user_only)])
@@ -1514,6 +1565,44 @@ def create_app(
     def add_item_time(item_id: int, body: AddedTime, conn: Conn) -> dict[str, Any]:
         return store.add_item_time(conn, item_id, body.seconds)
 
+    # Close these tasks (SPEC CONTROL-23): a session lists the tasks it judges done, each with why, on a step of its
+    # own, and the user's one press completes the ones left ticked, each as its Task done would, from its finish
+    # step (`store.finish_step_for`). One transaction holds the press: a task that changed since the session listed
+    # it (closed, or gone) is refused in its own savepoint and the others still close, and any other failure closes
+    # none. Once one closes, the step is done, and its session hears what closed and what stayed open. Undo is each
+    # item's reopen route, then the step's.
+    @app.post("/api/steps/{step_id}/close-tasks", dependencies=[Depends(user_only)])
+    def close_tasks(step_id: int, body: StepCloseTasks, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed tasks a session listed")
+        finished: list[int] = []
+        refused: list[dict[str, Any]] = []
+        with db.transaction(conn):
+            step = store.get_step(conn, step_id)
+            if step["status"] != "open" or step["withdrawn_at"]:
+                raise store.Conflict(f"step {step_id} is not open")
+            whys = {entry["item_id"]: entry["why"] for entry in step["closes"] or []}
+            for item_id in body.item_ids:
+                if item_id not in whys:
+                    raise store.Invalid(f"step {step_id} does not list item {item_id}")
+                try:
+                    with db.transaction(conn):
+                        finishing = store.finish_step_for(conn, item_id, whys[item_id], step["prepared_by"])
+                        seen = store.target_session(conn, item_id, finishing)
+                        finish(conn, item_id, finishing, "complete", None, whys[item_id], seen, background)
+                except (store.Conflict, store.Invalid, store.NotFound) as error:
+                    refused.append({"item_id": item_id, "error": str(error)})
+                else:
+                    finished.append(item_id)
+            if finished:
+                step = store.step_action(conn, step_id, "done", {}, "user")
+                session_id = store.target_session(conn, step["item_id"], step_id)
+                if session_id is not None:
+                    told = store.cockpit_prompt(
+                        conn, session_id, step_id, store.closed_tasks_text(conn, step, finished, refused), settings.checkouts_dir
+                    )
+                    background.add_task(deliverer.send, told["id"])
+        return {"finished": finished, "refused": refused, "step": step}
+
     @app.post("/api/steps/{step_id}/checked")
     def checked_step(step_id: int, body: StepChecked, request: Request, conn: Conn) -> dict[str, Any]:
         return store.check_step(conn, step_id, body.note, request.state.actor)
@@ -1530,6 +1619,11 @@ def create_app(
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
             if message is not None:
                 background.add_task(deliverer.send, message["id"])
+            if step["closes"] and request.state.actor == "user":
+                with db.transaction(conn):
+                    undone = store.undo_closed_tasks(conn, step_id, settings.checkouts_dir)
+                if undone is not None:
+                    background.add_task(deliverer.send, undone["id"])
         return step
 
     # The user's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
@@ -1557,21 +1651,26 @@ def create_app(
     # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
     # A closing answer (`answer`) goes to the session as the user's message and waits for Take back like a
     # hand-off; the page releases it. Undo is the reopen route.
-    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
-    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
-        session_id = store.target_session(conn, item_id, body.step_id)
-        store.check_seen_target(body.step_id, session_id, body.session_id)
+    def finish(
+        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
+        seen_session: str | None, background: BackgroundTasks,
+    ) -> dict[str, Any]:
+        session_id = store.target_session(conn, item_id, step_id)
+        store.check_seen_target(step_id, session_id, seen_session)
         session = deliverer.lookup(session_id) if session_id else None
         if session is not None and session.name in store.SWEEP_SESSION_NAMES:
             session = None
         finished = store.finish_item(
-            conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, session,
-            settings.checkouts_dir,
+            conn, item_id, step_id, how, answer, reason, seen_session, session, settings.checkouts_dir,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
         return finished
+
+    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
+    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
+        return finish(conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, background)
 
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
@@ -1746,34 +1845,39 @@ def create_app(
         background.add_task(deliverer.send, message["id"])
         return message
 
-    # A question about an item's work to a read-only copy of its session, which keeps working (SPEC MSG-11).
-    @app.post("/api/items/{item_id}/side-chat", dependencies=[Depends(user_only)])
-    def side_chat(item_id: int, body: SideChatIn, conn: Conn) -> dict[str, Any]:
-        listed = session_cache.snapshot(wait=True).sessions
-        session = next((entry for entry in listed if entry.session_id == body.session_id), None)
-        if session is None:
-            raise store.NotFound(f"session {body.session_id[:8]} is not on this machine")
-        chat = sidechat.ask(conn, item_id, session, body.text)
+    def listed_session(session_id: str) -> Session:
+        found = next((entry for entry in session_cache.snapshot(wait=True).sessions if entry.session_id == session_id), None)
+        if found is None:
+            raise store.NotFound(f"session {session_id[:8]} is not on this machine")
+        return found
+
+    # Ask: a quick question about an item's work to a read-only copy of its session, which keeps working; the
+    # question and answer then go to the session (SPEC MSG-11).
+    @app.post("/api/items/{item_id}/ask", dependencies=[Depends(user_only)])
+    def ask(item_id: int, body: AskIn, conn: Conn) -> dict[str, Any]:
+        session = listed_session(body.session_id)
+        chat = sidechat.ask(conn, item_id, body.step_id, session, body.text)
         threading.Thread(
             target=sidechat.answer,
-            args=(settings.db_path, chat["id"], session, sidechat.ask_copy),
-            name=f"side-chat-{chat['id']}",
+            args=(settings.db_path, chat["id"], session, sidechat.ask_copy, settings.checkouts_dir, deliverer.send),
+            name=f"ask-{chat['id']}",
             daemon=True,
         ).start()
         return chat
 
-    # The side chat's question goes to the session itself, as a normal message from the user (SPEC MSG-11).
-    @app.post("/api/side-chats/{side_chat_id}/send", dependencies=[Depends(user_only)])
-    def send_side_chat(side_chat_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "wrote a message")
-        chat, message = sidechat.send_on(conn, side_chat_id, "user", settings.checkouts_dir)
-        background.add_task(deliverer.send, message["id"])
-        return {"side_chat": chat, "message": message}
+    # Fork: a new line of work as a new item, its session forked from this item's session (SPEC MSG-11).
+    @app.post("/api/items/{item_id}/fork", dependencies=[Depends(user_only)])
+    def fork(item_id: int, body: ForkIn, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "forked a session")
+        session = listed_session(body.session_id)
+        if session.provider != "claude":
+            raise store.Invalid("Fork copies a Claude session; this one runs on Codex")
+        forked = store.fork(conn, item_id, session.session_id, session.cwd, body.text, settings.checkouts_dir)
+        background.add_task(deliverer.send, forked["message"]["id"])
+        return forked
 
     @app.post("/api/codex/requests/{request_id}/answer", dependencies=[Depends(user_only)])
     def answer_codex(request_id: str, body: dict[str, Any]) -> dict[str, bool]:
-        from cockpit.codex_agent import CodexError
-
         if deliverer.codex is None:
             raise store.NotFound("Codex is not enabled")
         try:
@@ -1853,8 +1957,15 @@ def create_app(
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
     # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
-    def read_session_log(session_id: SessionId) -> dict[str, Any]:
-        log = session_log(session_id)
+    def read_session_log(session_id: SessionId) -> Any:
+        # A Codex thread's conversation is Codex's to give (CODEX-141); a Claude session's is its transcript.
+        if deliverer.codex is not None and deliverer.codex.owns(session_id):
+            try:
+                log = deliverer.codex.log(session_id)
+            except CodexError as exc:
+                return _error(502, str(exc))
+        else:
+            log = session_log(session_id)
         log["parts"] = [part | {"html": render.markdown_html(part["text"])} if part["kind"] == "says" else part for part in log["parts"]]
         return log
 
@@ -1927,6 +2038,14 @@ def create_app(
         preference = accounts.preference(conn, now)
         return {"account": preference and preference.account, "until": preference and preference.until.isoformat()}
 
+    # The user's close on a wrong-model banner: it stays away until the session answers on that model again (SESSION-20).
+    @app.post("/api/wrong-models/dismiss", dependencies=[Depends(user_only)])
+    def dismiss_wrong_model(body: WrongModelDismissal, conn: Conn) -> dict[str, Any]:
+        store.dismiss_wrong_model(
+            conn, body.session_id, body.model, body.calls, datetime.now(UTC), spend.WRONG_MODEL_HOURS
+        )
+        return {"ok": True}
+
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "gave feedback")
@@ -1970,7 +2089,7 @@ def create_app(
 
     @app.post("/api/briefings")
     def put_briefing(body: BriefingIn, request: Request, conn: Conn) -> dict[str, Any]:
-        return briefing.put(conn, request.state.actor, body.body)
+        return briefing.put(conn, request.state.actor, body.day, body.body)
 
     # The people the briefing follows: the page asks the user, and an agent may set them on the user's word.
     @app.put("/api/team")
@@ -2108,6 +2227,19 @@ def create_app(
     @app.get("/api/control-uses")
     def get_control_uses(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
         return control_uses.report(conn, days, datetime.now(UTC))
+
+    # Cards that left the user's page within a minute of showing (SPEC PERM-24).
+
+    @app.post("/api/flashes", dependencies=[Depends(user_only)])
+    def post_flash(body: FlashIn, conn: Conn) -> dict[str, Any]:
+        stored = flashes.record(
+            conn, body.kind, body.ref, body.label, body.page, body.shown_at, body.gone_at, datetime.now(UTC)
+        )
+        return {"id": stored["id"] if stored else None}
+
+    @app.get("/api/flashes")
+    def get_flashes(conn: Conn, days: Annotated[int, Query(ge=1, le=365)]) -> dict[str, Any]:
+        return {"flashes": flashes.listing(conn, days, datetime.now(UTC))}
 
     # Errors Cockpit's own pages met (SPEC CODE-2).
 

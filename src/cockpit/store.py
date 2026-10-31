@@ -92,7 +92,7 @@ AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
 # The fields the user reads on a step; a put that carries one records a check.
-STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission"})
+STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes"})
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
@@ -107,6 +107,7 @@ STEP_DEFAULTS: dict[str, Any] = {
     "answers": [],
     "command": None,
     "permission": None,
+    "closes": None,
     "early": False,
 }
 # One-click buttons (SPEC NEXT-21, NEXT-18): at most four answers of one short
@@ -202,7 +203,7 @@ class TooLarge(Exception):
 
 
 ITEM_JSON = ("waiting_on", "sessions", "links", "user_fields")
-STEP_JSON = ("details", "reasons", "answers", "command", "permission")
+STEP_JSON = ("details", "reasons", "answers", "command", "permission", "closes")
 
 
 def _iso(moment: datetime) -> str:
@@ -483,6 +484,46 @@ def _require_finish_step(conn: sqlite3.Connection, item: dict[str, Any] | None) 
     raise Invalid(NO_FINISH_STEP.format(first=first, need=need, user=user_name()))
 
 
+def _check_closes(conn: sqlite3.Connection, item_id: int, closes: list[dict[str, Any]]) -> None:
+    """A step's list of tasks to close (SPEC CONTROL-23) names open tasks, each once and with why it is done. The
+    step's own item is not on it: its finish step closes it."""
+    listed: set[int] = set()
+    for entry in closes:
+        other = entry["item_id"]
+        if other == item_id:
+            raise Invalid(f"the list names the step's own item {item_id}; its finish step closes it")
+        if other in listed:
+            raise Invalid(f"the list names item {other} twice")
+        listed.add(other)
+        if not entry["why"].strip():
+            raise Invalid(f"item {other} needs a why: what shows the task is done")
+        try:
+            _check_step_text({"body": entry["why"]})
+        except Invalid as error:
+            raise Invalid(f"the why for item {other} becomes its finish step's body: {error}") from None
+        item = get_item(conn, other)
+        if item["archived"] or item["stage"] == "done":
+            raise Invalid(f"item {other} is already {'closed' if item['archived'] else 'complete'}")
+
+
+def finish_step_for(conn: sqlite3.Connection, item_id: int, why: str, actor: str) -> int:
+    """The step a task on a list to close (SPEC CONTROL-23) finishes from: its open finish step, or else a new one
+    that `actor`, the session that listed it, writes from its why. The finish and its Undo then keep a step as Task
+    done's do. A task closed or completed since the list, also by a merge (CONTROL-15), is refused."""
+    item = get_item(conn, item_id)
+    if item["archived"] or item["stage"] == "done":
+        raise Conflict(f"item {item_id} is already {'closed' if item['archived'] else 'complete'}")
+    steps = db.rows(conn.execute("SELECT id, need, status, withdrawn_at FROM steps WHERE item_id = ? ORDER BY id", (item_id,)).fetchall())
+    finishing = [step for step in steps if rank.finishing(step)]
+    ready = next((step["id"] for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
+    if ready is not None:
+        return ready
+    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
+    need = withdrawn or _free_finish_need({step["need"] for step in finishing})
+    fields = {"item_id": item_id, "need": need, "ask": "Is this task done?", "body": why}
+    return upsert_step(conn, fields, actor)["step"]["id"]
+
+
 def _free_finish_need(taken: set[str]) -> str:
     """The first finish need an item has free: complete, then complete:2 and on (a closed need stays closed)."""
     return next(need for need in ("complete", *(f"complete:{n}" for n in range(2, len(taken) + 2))) if need not in taken)
@@ -517,14 +558,13 @@ def _pull_of(item: dict[str, Any], fields: dict[str, Any]) -> str | None:
 def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     """Whether the merge of the item's PR closes it now: no step but a finish step is open on it, the user handed
     none of those back to an agent (what they asked may go beyond the merge, SPEC CONTROL-15), and the user is not
-    on one of its steps or keeps one (`_kept_by_user`). Otherwise the user finishes it on a finish step, which shows
-    what is still open."""
+    on one of its steps. Otherwise the user finishes it on a finish step, which shows what is still open."""
     open_steps = db.rows(
         conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL", (item["id"],)).fetchall()
     )
     on = running_step(conn)
     return all(
-        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on and not _kept_by_user(conn, step)
+        rank.finishing(step) and step["handoff_message_id"] is None and step["id"] != on
         for step in open_steps
     )
 
@@ -851,6 +891,25 @@ def add_item(
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
         return _with_attachments(conn, [item])[0]
+
+
+def fork(
+    conn: sqlite3.Connection, item_id: int, session_id: str, cwd: str, text: str, checkouts_dir: Path
+) -> dict[str, Any]:
+    """Fork (SPEC MSG-11): the user starts a new line of work from the conversation of item `item_id`'s session
+    `session_id`, which works in `cwd`. The words become a to-do item, as Add makes one (`add_item`), on the same
+    project; its session starts as a writable fork of that session (delivery.Deliverer._fork). Nothing goes back
+    to the first session, and the step the user wrote on stays as it was. The fork runs on the first session's
+    model and effort, which the delivery records on the message once it reads them (CODEX-162). Returns the item
+    and the queued message that starts the fork."""
+    with db.transaction(conn):
+        project = get_item(conn, item_id)["project"]
+        item = add_item(conn, text, None, False, dict.fromkeys(("provider", *START_OPTION_KEYS)))
+        conn.execute("UPDATE items SET project = ? WHERE id = ?", (project, item["id"]))
+        message = create_message(
+            conn, "user", text, {"item_id": item["id"], "new_cwd": cwd, "fork_of": session_id}, checkouts_dir
+        )
+    return {"item": item | {"project": project}, "message": message}
 
 
 def add_more(conn: sqlite3.Connection, item_id: int, text: str, checkouts_dir: Path) -> dict[str, Any]:
@@ -1364,6 +1423,8 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if (existing is None or existing["withdrawn_at"] is not None) and not fields.get("ask"):
             raise Invalid("a new step needs an ask")
         _check_step_text(sent)
+        if sent.get("closes"):
+            _check_closes(conn, item_id, sent["closes"])
         if ACTION_NEED.match(fields["need"]) and (existing is None or existing["withdrawn_at"] or "answers" in sent):
             answers = sent.get("answers") or []
             if not any(not answer["closes"] for answer in answers):
@@ -1543,23 +1604,6 @@ def _hold(conn: sqlite3.Connection, step_id: int, kind: str, actor: str, data: d
         f"{user_name()}'s timer runs on step {step_id}. This change waits until {user_name()} pauses the timer or"
         f" the step leaves them. Until then `cockpit get` marks the step {user_name().upper()} IS ON IT."
     )
-
-
-def _kept_by_user(conn: sqlite3.Connection, step: dict[str, Any]) -> bool:
-    """Whether the user sent a head start on the step with Send, keep step since it last went to an agent.
-
-    Such a step stays the user's until they hand it off or close it (SPEC CONTROL-22), so an agent's close,
-    withdraw or yield of it is refused rather than held, and the merge of its item's PR leaves the item to the user
-    (`_merge_closes`). Cockpit's own closes go by their own rule: a question step asks a new question in place of
-    the one the user kept it for, and closes as any question step once the session moves on (`questions._kept`).
-    """
-    if step["handoff_message_id"] is not None:
-        return False
-    return conn.execute(
-        "SELECT 1 FROM messages WHERE step_id = ? AND keeps_step = 1"
-        " AND id > COALESCE((SELECT MAX(id) FROM messages WHERE step_id = ? AND hands_off = 1), 0)",
-        (step["id"], step["id"]),
-    ).fetchone() is not None
 
 
 def _waits(conn: sqlite3.Connection, step_id: int) -> bool:
@@ -2197,12 +2241,6 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
-        if actor.startswith("agent:") and action in HELD_ACTIONS and step["status"] == "open" and _kept_by_user(conn, step):
-            raise Forbidden(
-                f"{user_name()} keeps step {step_id}: they sent a first answer with Send, keep step and will answer it"
-                " in full later. Leave the step as it is; share what you learn in the item's summary, or put a new"
-                " ask on its own step."
-            )
         if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
@@ -2345,25 +2383,6 @@ def hand_off_step(
         until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
         conn.execute("UPDATE messages SET take_back_until = ? WHERE id = ?", (until, message["id"]))
     release_held(conn)
-    return get_message(conn, message["id"])
-
-
-def send_keeping_step(
-    conn: sqlite3.Connection, step_id: int, text: str, target: dict[str, Any], checkouts_dir: Path
-) -> dict[str, Any]:
-    """The user's message gives the step's session a head start while the user keeps the step (SPEC CONTROL-22).
-
-    `target` is {session_id, new_cwd}, both None for the step's own session. The step stays open, in its place and
-    with its timer as it was; the delivery tells the session that the user still works on the step and answers on it
-    later. Nothing leaves the user's queue, so the message goes at once, without a wait for Take back.
-    Returns the queued message.
-    """
-    with db.transaction(conn):
-        step = get_step(conn, step_id)
-        check_open_for_hand_off(step)
-        target = target | {"item_id": step["item_id"], "step_id": step_id}
-        message = create_message(conn, "user", text, target, checkouts_dir)
-        conn.execute("UPDATE messages SET keeps_step = 1 WHERE id = ?", (message["id"],))
     return get_message(conn, message["id"])
 
 
@@ -2558,6 +2577,8 @@ def cockpit_prompt(
 # item's lamp leaves the status lights. The step's session hears it and, on its last open step, is archived
 # as under SESSION-4. Each finish keeps what it changed, so Undo (`reopen_item`) puts it all back.
 FINISH_HOWS = ("complete", "close")
+# The most tasks one step lists to close (SPEC CONTROL-23).
+CLOSES_MAX = 50
 
 
 def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) -> str:
@@ -2581,6 +2602,57 @@ def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) ->
         " If work on the item is left after all, such as a PR still waiting on CI or a release, put the item back"
         " at the stage the work is in. Say what is left in its summary, and put a step if"
         f" {user_name()} has to act on it."
+    )
+
+
+def closed_tasks_text(
+    conn: sqlite3.Connection, step: dict[str, Any], finished: list[int], refused: list[dict[str, Any]]
+) -> str:
+    """Cockpit's message to the session whose list of tasks to close (SPEC CONTROL-23) the user pressed: which
+    tasks closed, which Cockpit refused and why, and which the user left unticked."""
+    def named(item_id: int) -> str:
+        found = conn.execute("SELECT title FROM items WHERE id = ?", (item_id,)).fetchone()
+        return f"item {item_id}, {found['title']}" if found else f"item {item_id}, no longer on Cockpit"
+
+    done = set(finished) | {entry["item_id"] for entry in refused}
+    parts = [f"{user_name()} pressed Close on your list of tasks on step {step['id']}, and Cockpit completed these:"]
+    parts += [f"- {named(item_id)}" for item_id in finished]
+    if refused:
+        parts += ["Cockpit kept these open, since they changed after you listed them:"]
+        parts += [f"- {named(entry['item_id'])}: {entry['error']}" for entry in refused]
+    kept = [entry["item_id"] for entry in step["closes"] or [] if entry["item_id"] not in done]
+    if kept:
+        parts += [f"{user_name()} unticked these, so they stay open:"]
+        parts += [f"- {named(item_id)}" for item_id in kept]
+    parts.append(
+        f"Each completed task's session heard it from Cockpit. Cockpit closed step {step['id']}. Undo on"
+        f" {user_name()}'s page reopens the tasks and the step. End this turn without a question for {user_name()}."
+    )
+    return "\n".join(parts)
+
+
+def undo_closed_tasks(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
+    """Undo of a list of tasks to close (SPEC CONTROL-23) reopens its step last: Cockpit's message that named the
+    closed tasks is set aside while it still waits, or, once the session has it, a second message says the user
+    undid it. Returns that second message, to deliver now, or None."""
+    told = conn.execute(
+        "SELECT id, state, session_id FROM messages WHERE step_id = ? AND author = 'cockpit' AND as_prompt = 1"
+        " ORDER BY id DESC LIMIT 1",
+        (step_id,),
+    ).fetchone()
+    if told is None:
+        return None
+    now = _iso(datetime.now(UTC))
+    if told["state"] == "queued":
+        _set_aside_unsent(conn, told["id"], now)
+        return None
+    if told["state"] not in ("sending", "sent") or told["session_id"] is None:
+        return None
+    return cockpit_prompt(
+        conn, told["session_id"], step_id,
+        f"{user_name()} undid the close of your list on step {step_id}: the tasks on it are open again, and so is"
+        " the step. Carry on as before.",
+        checkouts_dir,
     )
 
 
@@ -3124,10 +3196,15 @@ def create_message(
     step_id = target.get("step_id")
     session_id = target.get("session_id")
     new_cwd = target.get("new_cwd")
+    # Fork (SPEC MSG-11): the new session starts from this session's conversation, in its folder (`new_cwd`) and on
+    # its account and model.
+    fork_of = target.get("fork_of")
     provider = target.get("provider")
     chosen = {key: target.get(key) for key in START_OPTION_KEYS}
-    if (provider is not None or any(chosen.values())) and new_cwd is None:
-        raise Invalid("provider, model, effort and account are only set when starting a new session")
+    if (provider is not None or any(chosen.values())) and (new_cwd is None or fork_of is not None):
+        raise Invalid("provider, model, effort and account are only set when starting a new session, not a fork")
+    if fork_of is not None and new_cwd is None:
+        raise Invalid("a fork starts in the folder of the session it forks")
     new_name = None
     step_ask = None
     step_version = None
@@ -3140,7 +3217,7 @@ def create_message(
         step_version = conn.execute("SELECT MAX(id) FROM step_versions WHERE step_id = ?", (step_id,)).fetchone()[0]
     # A to-do's first session starts with what the user picked on Add, unless the start names its own; once a
     # session starts on the item (delivery's _after_send clears them), later ones start at the defaults (SPEC SESSION-22).
-    if new_cwd is not None and item_id is not None and provider is None and not any(chosen.values()):
+    if new_cwd is not None and fork_of is None and item_id is not None and provider is None and not any(chosen.values()):
         kept = conn.execute("SELECT start_options FROM items WHERE id = ?", (item_id,)).fetchone()
         if kept is not None and kept[0] is not None:
             stored = json.loads(kept[0])
@@ -3157,7 +3234,7 @@ def create_message(
     if new_cwd is not None:
         if session_id is not None:
             raise Invalid("a message goes to one session or a new session, not both")
-        if new_cwd not in checkouts(checkouts_dir):
+        if fork_of is None and new_cwd not in checkouts(checkouts_dir):
             raise Invalid(f"{new_cwd} is not a checkout under {checkouts_dir}")
         title = get_item(conn, item_id)["title"] if item_id is not None else text.strip().splitlines()[0]
         new_name = title[:NEW_SESSION_NAME_CHARS]
@@ -3165,10 +3242,10 @@ def create_message(
         get_item(conn, item_id)
     cursor = conn.execute(
         "INSERT INTO messages (author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text,"
-        " state, created_at, as_prompt, provider, new_options) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
+        " state, created_at, as_prompt, provider, new_options, fork_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
         (
             author, item_id, step_id, step_ask, step_version, session_id, new_cwd, new_name, text, db.now_iso(),
-            author == "user", provider, json.dumps(new_options) if new_options is not None else None,
+            author == "user", provider, json.dumps(new_options) if new_options is not None else None, fork_of,
         ),
     )
     if session_id is not None:
@@ -3176,13 +3253,41 @@ def create_message(
     return get_message(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
 
 
-def chosen_models(conn: sqlite3.Connection) -> dict[str, str]:
-    """The model the user picked for each session started on another than config.MAIN_MODEL (SPEC SESSION-22), by
-    session id: the wrong-model warning counts it as the session's intended model (SESSION-20)."""
+def started_models(conn: sqlite3.Connection) -> dict[str, str]:
+    """The model each session Cockpit started was started on, by session id: the one the user picked (SPEC
+    SESSION-22), else config.MAIN_MODEL. The wrong-model warning counts it as the session's intended model (SESSION-20)."""
     return dict(conn.execute(
-        "SELECT session_id, json_extract(new_options, '$.model') FROM messages WHERE via = 'new'"
-        " AND session_id IS NOT NULL AND json_extract(new_options, '$.model') IS NOT NULL"
+        "SELECT session_id, COALESCE(json_extract(new_options, '$.model'), ?) FROM messages WHERE via = 'new'"
+        " AND session_id IS NOT NULL", (config.MAIN_MODEL,)
     ).fetchall())
+
+
+WRONG_MODELS_DISMISSED_KEY = "wrong_models_dismissed"
+
+
+def dismiss_wrong_model(
+    conn: sqlite3.Connection, session_id: str, model: str, calls: int, now: datetime, keep_hours: int
+) -> None:
+    """The user's close on a wrong-model banner that showed `calls` calls (SPEC SESSION-20): it stays away until the
+    session answers on that model again, so its count grows. Closes older than `keep_hours`, the time a banner shows
+    for, are dropped."""
+    since = (now - timedelta(hours=keep_hours)).isoformat()
+    with db.transaction(conn):
+        kept = (db.kv_get(conn, WRONG_MODELS_DISMISSED_KEY) or {}).items()
+        dismissed = {key: close for key, close in kept if close["at"] >= since}
+        dismissed[f"{session_id} {model}"] = {"at": now.isoformat(), "calls": calls}
+        db.kv_set(conn, WRONG_MODELS_DISMISSED_KEY, dismissed)
+
+
+def not_dismissed(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The wrong-model rows without those the user closed with no call on that model since (dismiss_wrong_model)."""
+    dismissed = db.kv_get(conn, WRONG_MODELS_DISMISSED_KEY) or {}
+
+    def closed(row: dict[str, Any]) -> bool:
+        close = dismissed.get(f"{row['session_id']} {row['model']}")
+        return close is not None and row["calls"] <= close["calls"]
+
+    return [row for row in rows if not closed(row)]
 
 
 def chosen_effort(conn: sqlite3.Connection, session_id: str) -> str | None:

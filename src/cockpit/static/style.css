@@ -427,8 +427,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 /* Each number is right-aligned in a slot of two digits, so 9 turning 10 moves nothing beside it. */
 .count b { min-width: 2ch; color: var(--shield-text); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; text-align: right; }
 .count .icon { width: 16px; height: 16px; }
-/* The header's one count: a blocked call or a failed message, in red. */
-.count.fail, .count.fail b { color: var(--lamp-red); }
 
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 /* The keys sit at the header's right edge on every tab; on the Cockpit page the usage meter stands left of them. */
@@ -1131,6 +1129,8 @@ summary.button::-webkit-details-marker { display: none; }
 .banner.action .button { flex-shrink: 0; }
 .banner.action .banner-text + .button { margin-left: auto; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
+/* A banner the user may close: the close key at its right end, in the banner's own colour. */
+.banner.action .banner-close { margin-left: auto; color: currentColor; }
 /* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }
 .banner.team-ask > .icon { margin-top: 3px; }
@@ -1556,6 +1556,23 @@ details.more > .prose { padding: 0 0 12px 16px; }
 .draft-fold { display: block; margin: 0 12px 12px; font-size: var(--fs-meta); }
 
 /* A command the user runs or a permission the user allows (NEXT-18): shown whole, with its button under it. */
+/* Close these tasks (CONTROL-23): the tasks a session lists to close, a tick, the title and the session's why each,
+   and the plum key with the stack icon under them that closes the ticked ones. */
+.close-list { margin-top: 16px; }
+.close-list-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.close-list-row { border-bottom: 1px solid var(--line); }
+.close-list-pick {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: baseline;
+  padding: 8px 0; cursor: pointer;
+}
+.close-list-pick input { grid-row: span 2; align-self: center; width: 16px; height: 16px; margin: 0; accent-color: var(--complete); cursor: pointer; }
+.close-list-title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.close-list-why { color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.close-list-row.kept :is(.close-list-title, .close-list-why) { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line); }
+.close-list-keys { --bar-key: 36px; display: flex; margin-top: 12px; }
+.close-list-keys > .button.task-done { gap: 6px; padding: 0 14px; font-weight: 600; }
+.close-list-keys > .button.task-done:disabled { opacity: .5; cursor: default; }
+
 .step-run {
   margin: 16px 0;
   padding: 12px;
@@ -2049,6 +2066,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 :is(.blocked-head, .blocked-line) > .kind { margin: 0 -4px; }
 .kind.asked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind.denied { background: var(--fail-bg); color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+.kind.settled { background: var(--chip); color: var(--ok); }
 /* A session waiting for the user's answer: one line; Reply opens its last message and a box. */
 .waiting-card { padding: 8px 8px 8px 12px; cursor: pointer; }
 .waiting-card.open { padding-bottom: 12px; cursor: default; }
@@ -2158,6 +2176,13 @@ details.menu:not([open]) > .menu-list { display: none; }
   background: var(--fail-bg); box-shadow: inset 0 0 0 1px var(--fail-line); border-radius: 0;
 }
 .request-error .icon { width: 12px; height: 12px; margin-top: 5px; }
+/* A dialog that closed in its session (PERM-23): muted, nothing to press, fading over the minute it stays. */
+:root #blocked > .blocked-list > .blocked-card.settled { box-shadow: var(--shadow-flat); color: var(--text-2); }
+.blocked-card.settled .what { font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) {
+  .blocked-card.settled { animation: settled-fade 60s linear forwards; }
+}
+@keyframes settled-fade { 0%, 75% { opacity: .85; } 100% { opacity: .25; } }
 /* The session took the call back while the user worked on its card (PERM-9). */
 .blocked-card .request-note {
   display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 12px;
@@ -2706,7 +2731,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   a:hover { text-decoration-color: currentColor; }
   .ask a:hover { text-decoration-thickness: 2px; }
   .page-tabs a:not([aria-current="page"]):hover { color: var(--shield-text); }
-  .count.fail:hover, .count.filter:not(.on):hover { background: var(--shield-well-hover); }
+  .count.filter:not(.on):hover { background: var(--shield-well-hover); }
   .brand:hover { background: var(--shield-hover); }
   .blocked-line:hover, .waiting-card:not(.open):hover { background: var(--hover); }
   :is(.prose details, .detail) > summary:hover { color: var(--text); }
@@ -2743,10 +2768,8 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 @media (max-width: 640px) {
   :root { --header-h: 48px; }
 
-  /* The two header lines come from the 1000 px block; a phone has less side room and fewer counts. */
-  /* The Cockpit page's counts are the alert alone, at the second line's start, its own width. Spec's
-     filters keep the room left and scroll sideways (spec.css). */
-  .top-inner > #counts { flex: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  /* The two header lines come from the 1000 px block; a phone has less side room. Spec's filters keep the
+     room left on the second line and scroll sideways (spec.css). */
   .top-right { gap: 4px; }
   .page-tabs a { padding: 0 8px; }
   /* The header's keys are 32 px (marks.css); each tap area reaches the header line's full height. */
@@ -3199,31 +3222,23 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   .hist-fold > .hist-list { margin-left: -72px; }
 }
 
-/* An item's side chat (MSG-11): the user's questions to read-only copies of its session, set apart in the
-   margin's colour as an aside to the work, right above the box the user asks from. "You" wears the user's
-   amber, as in the history; the copy's answer reads as prose. */
-.side-chat { max-width: var(--measure); margin: 16px 0 0; padding: 8px 12px 10px; background: var(--margin); box-shadow: inset 3px 0 0 var(--margin-line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
-.side-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0 0 4px; color: var(--text-2); font-weight: 500; cursor: help; }
-.side-note { color: var(--text-3); font-weight: 400; }
-.side-list { margin: 0; padding: 0; list-style: none; }
-.side-entry { padding: 6px 0; }
-.side-entry + .side-entry { border-top: 1px solid var(--margin-line); }
-.side-q { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.side-who { color: var(--accent-text); font-weight: 600; }
-.side-text { flex: 1 1 16em; min-width: 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; white-space: pre-line; overflow-wrap: anywhere; }
-.side-when { color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.side-send, .side-sent { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
-.side-sent { color: var(--text-3); }
-.side-unsent { flex-shrink: 0; }
-.side-sent svg, .side-send svg { width: 12px; height: 12px; }
-.side-a { margin: 4px 0 0; color: var(--text); font-size: var(--fs-body); line-height: 21px; }
-.side-a.asking { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-meta); }
-.side-a.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
-.side-a.failed { font-size: var(--fs-meta); }
-.side-fold > summary { color: var(--text-3); cursor: pointer; padding: 2px 0; }
-.side-chat + .composer { margin-top: 8px; }
-/* Send with its arrow attached (feedback 360): the arrow opens Send and keep working on it (CONTROL-22) and Ask a
-   fork. The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+/* Quick questions with Ask (MSG-11), right above the box they were asked from: the working blue of a session at
+   work, as a tinted aside with a bar at its left edge, so it reads apart from a drafted box (a full blue outline).
+   The question and the copy's answer read as text; who said them, and where they stand, as small blue lines. */
+.ask-block { max-width: var(--measure); margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.ask-entry { padding: 8px 12px 10px; border-radius: var(--radius-sm); background: var(--working-bg); box-shadow: inset 3px 0 0 var(--working); }
+.ask-who { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ask-who.asking { font-weight: 400; }
+.ask-who.asking .state-dot { animation: lamp-pulse 1.6s ease-in-out infinite; }
+.ask-line { margin: 0 0 6px; color: var(--text); font-size: var(--fs-body); line-height: 21px; overflow-wrap: anywhere; }
+.ask-question { white-space: pre-line; }
+.ask-line.prose > :last-child { margin-bottom: 0; }
+.ask-state { margin: 6px 0 0; color: var(--working); font-size: var(--fs-meta); line-height: 18px; }
+.ask-state.fail-text { color: var(--fail); }
+.ask-state .button { margin-left: 4px; }
+.ask-block:empty { display: none; }
+.ask-block:not(:empty) + .composer { margin-top: 8px; }
+/* Send with its arrow attached (feedback 360): the arrow opens Ask and Fork (MSG-11). The menu opens upward and to the left, since the box sits at the bottom right of its card. */
 .send-split { display: inline-flex; align-items: stretch; }
 .send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .send-split > .send-ways > summary.send-more {
@@ -3244,7 +3259,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
 /* A finger-sized arrow on a phone. */
 @media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
-@media (prefers-reduced-motion: reduce) { .side-a.asking .state-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ask-who.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */
 .row > .row-msgs { padding: 0 16px 8px 36px; }
@@ -3261,30 +3276,44 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .msg.inline > .msg-text { grid-column: 2; grid-row: 1; }
 .msg.inline > .msg-error, .msg.inline > .msg-wait { grid-column: 2 / -1; }
 
-/* A new session's settings (SPEC SESSION-22): a quiet summary beside the target, which opens one row of labelled
-   selects under it. */
+/* A new session's settings (SPEC SESSION-22): one small button per choice beside the target, each with its icon,
+   which opens that choice's own list. They wrap under the target where the line is too narrow. */
 .start-options { display: contents; }
 .start-options[hidden] { display: none; }
-.composer-target:has(.start-picks) { flex-wrap: wrap; }
+.composer-target:has(.start-pick) { flex-wrap: wrap; row-gap: 2px; }
 .add-starts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--fs-meta); color: var(--text-3); margin-right: auto; min-width: 0; }
-.add-starts:has(.start-picks) { flex-basis: 100%; }
-.start-summary {
-  display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex: 0 1 auto;
-  padding: 2px 4px; border: 0; border-radius: var(--radius-xs); background: transparent;
-  color: var(--text-3); font: inherit; cursor: pointer; white-space: nowrap;
+details.menu.start-pick { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.start-options > .start-pick + .start-pick { margin-left: -4px; }
+.start-button {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+  padding: 2px 5px; border-radius: var(--radius-xs); color: var(--text-2); font: inherit; cursor: pointer; white-space: nowrap;
 }
-.start-summary span { overflow: hidden; text-overflow: ellipsis; }
-.start-summary:hover, .start-summary.open { color: var(--text-2); background: var(--hover); }
-.start-summary .icon { width: 12px; height: 12px; flex: none; transition: transform 120ms ease; }
-.start-summary.open .icon { transform: rotate(180deg); }
-.start-picks { flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 0 4px; }
-.start-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-3); }
-.start-pick select {
-  border: 0; border-radius: var(--radius-xs); background-color: transparent; color: var(--text-2);
-  min-width: 0; padding: 2px 16px 2px 0; font-size: var(--fs-meta); text-overflow: ellipsis; cursor: pointer;
-  -webkit-appearance: none; appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 9px) 55%, calc(100% - 5px) 55%; background-size: 4px 4px; background-repeat: no-repeat;
+.start-button:hover, details.menu[open] > .start-button { color: var(--text); background: var(--hover); }
+.start-button .icon { width: 12px; height: 12px; flex: none; }
+.start-button > .icon-chevron { width: 10px; height: 10px; color: var(--text-3); transition: transform 120ms ease; }
+details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); }
+.start-words { overflow: hidden; text-overflow: ellipsis; }
+.start-pick > .menu-list { min-width: 180px; font-size: var(--fs-body); }
+.start-pick > .menu-list button { align-items: center; }
+.start-pick > .menu-list .menu-label { align-items: center; }
+.start-pick > .menu-list .when { display: inline-flex; align-items: center; gap: 6px; }
+.start-pick > .menu-list .when .icon { width: 12px; height: 12px; color: var(--text); }
+.start-pick > .menu-list button.picked { background: var(--hover); }
+/* An account's letter in a small square, the size of an icon: K for Keeper (work), N for personal. */
+.account-letter {
+  display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none;
+  border: 1px solid currentColor; border-radius: 3px; font-size: 9px; font-weight: 650; line-height: 1;
 }
-@media (prefers-reduced-motion: reduce) { .start-summary .icon { transition: none; } }
-@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-pick select { font-size: 16px; height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .start-button > .icon-chevron { transition: none; } }
+@media (max-width: 640px), (pointer: coarse), (hover: none) { .start-button { min-height: 32px; padding: 4px 8px; } }
+/* The last button's list opens leftwards from its right edge, so it stays inside a narrow box or dialog. */
+.start-pick:last-child > .menu-list { left: auto; right: 0; }
+/* On a phone a list opens from the start of its line, so the last button's list stays on screen; in Add the
+   buttons take a row of their own above the others. */
+@media (max-width: 640px) {
+  details.menu.start-pick { position: static; }
+  .start-pick:last-child > .menu-list { left: 0; right: auto; }
+  .add-foot:has(.start-pick) { flex-wrap: wrap; }
+  .add-starts { order: -1; flex-basis: 100%; }
+  :is(.composer-target, .add-starts):has(.start-pick) { position: relative; }
+}

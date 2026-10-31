@@ -462,6 +462,35 @@ It prints one line per check, exits 0 when all passed, and saves a screenshot of
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
 options.
 
+## A dialog that closed in its session
+
+`settled_card.cjs` checks the card of a dialog that closed in its session without the user's answer (PERM-23), at
+laptop and phone width, on the keyboard fixture's isolated database:
+
+- a dialog shows at once as a card with Allow and counts in Blocked;
+- once the hook settles it, the card stays in place, marked closed, with nothing to press, out of the count;
+- a minute after it closed, it has gone;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/settled_card.cjs
+```
+
+## Cards that went within a minute
+
+`flashes.cjs` checks the recorder of cards that leave the page soon after showing (PERM-24), on the classic and the
+sidebar page, on the keyboard fixture's isolated database:
+
+- a refusal that shows and is withdrawn by its session within a minute is noted, with what took it away, and so
+  is one already there when the page loaded, since it came into view then;
+- one the user pressed in before it went is not, and neither are the cards "Show fewer" folds away;
+- a step that takes a queue place and is withdrawn by an agent within a minute is noted;
+- the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/flashes.cjs
+```
+
 ## Blocked calls the session got past
 
 `moved_past.cjs` checks how Blocked and waiting holds back and folds refusals (PERM-18), at laptop and phone width,

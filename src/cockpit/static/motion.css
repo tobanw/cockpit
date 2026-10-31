@@ -242,14 +242,48 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-/* The close (CONTROL-17, feedback 242). The torn card is a copy; each piece is a copy clipped to its shape, in a box
+/* The close (CONTROL-17, feedback 242): one of seven animations, each built from copies of the card and a few small
+   pieces in boxes fixed over the page (.close-fx). The torn card's pieces are each a copy clipped to its shape, in a box
    the size of that shape, with a torn edge a shade off the card. */
+.close-fx { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
+.close-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
 .tear-shard { contain: strict; }
-.tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-edge {
   position: absolute; left: 0; top: 0; overflow: visible;
   fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
+}
+.close-stamp {
+  position: absolute; padding: 6px 18px 4px; border: 4px double var(--complete); border-radius: 10px;
+  color: var(--complete); font: 800 44px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap;
+  background: color-mix(in oklab, var(--surface) 30%, transparent);
+  -webkit-mask: var(--close-grunge) 0 0 / 160px 160px; mask: var(--close-grunge) 0 0 / 160px 160px;
+}
+.close-ring { position: absolute; opacity: 0; width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--complete); box-sizing: border-box; }
+.close-streak { border-radius: 2px; background: linear-gradient(90deg, transparent, var(--complete)); }
+.close-confetti { inset: 0; width: 100vw; height: 100vh; will-change: auto; }
+.close-coin {
+  display: grid; place-items: center; border-radius: 50%; color: white; font: 700 13px/1 var(--sans);
+  background: radial-gradient(circle at 35% 30%, oklch(0.78 0.12 318), var(--complete) 55%, var(--complete-edge));
+  box-shadow: inset 0 0 0 2px oklch(1 0 0 / .35), 0 2px 6px oklch(0.3 0.1 318 / .35);
+}
+.close-reels {
+  position: absolute; display: flex; padding: 12px; box-sizing: border-box; border-radius: 12px; background: var(--complete);
+  box-shadow: 0 0 0 1px var(--complete-edge), 0 12px 30px -10px oklch(0.3 0.12 318 / .5);
+}
+.close-reel {
+  position: relative; width: 64px; height: 64px; overflow: hidden; border-radius: 6px; background: var(--surface);
+  box-shadow: inset 0 6px 8px -6px oklch(0 0 0 / .35), inset 0 -6px 8px -6px oklch(0 0 0 / .35);
+}
+.close-reel-strip { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
+.close-glyph { height: 64px; display: grid; place-items: center; font: 800 38px/1 var(--sans); color: var(--text-3); }
+.close-glyph.landed { color: var(--complete-text); }
+/* Clipped, not a scroll box, so the card's sticky keys stay where they are in each slice. */
+.close-slice { overflow: clip; contain: strict; }
+.close-portal {
+  border-radius: 50%;
+  background: radial-gradient(closest-side, oklch(0.2 0.08 318), var(--complete) 70%, transparent);
+  box-shadow: 0 0 18px 4px color-mix(in oklab, var(--complete) 55%, transparent);
 }
 /* The key as it is pressed: light floods it from the middle, and a ring leaves it. */
 .pressing { position: relative; overflow: hidden; will-change: transform; }

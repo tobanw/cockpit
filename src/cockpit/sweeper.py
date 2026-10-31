@@ -73,7 +73,7 @@ SLOW_GAP_MINUTES = 30
 PAUSE_AFTER_MINUTES = 120
 # Events that say nothing new about the board: delivery and the dismissal of a
 # failed message (and its undo; a failure itself counts, see unseen_changes), sweep bookkeeping (a pause too), an agent rewording a step it
-# already put, permissions (tool calls the hooks report and the user answers on the
+# already put, permissions (tool calls the hooks report, except a call auto mode refused, see unseen_changes; the user answers on the
 # page, the rules they change, a temporary sentence expiring, and a session
 # withdrawing its own call or proposing a sentence for it), pages on items, and images on items,
 # The user's or an agent's. An image added to an item still waiting for the sweeper
@@ -287,10 +287,11 @@ def request(conn: sqlite3.Connection, actor: str, reason: str) -> None:
 def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Events after the last sweep started that the sweeper did not write itself, oldest first.
 
-    Quiet kinds are left out, except an image added to an item that still waits for the sweeper, and a message that
-    failed, which the sweeper resends or dismisses (SPEC MSG-5) so the user's failed list holds only what needs
-    them. That counts the sweeper's own messages too, which can fail after its sweep ended. Cockpit's own are left
-    out: a failed sweep launch waits its gap in wake_due.
+    Quiet kinds are left out, except an image added to an item that still waits for the sweeper; a message that
+    failed, which the sweeper resends or dismisses (SPEC MSG-5); and a call auto mode refused, which the sweeper gets
+    the session past or turns into a step (MSG-5). The user sees neither on their own, so these count whoever wrote
+    them: the sweeper's own messages can fail after its sweep ended, and Cockpit's own on an item, such as a Run's
+    result. Cockpit's messages on no item are left out: a failed sweep launch waits its gap in wake_due.
     """
     sweep = db.kv_get(conn, "last_sweep")
     marks = ", ".join("?" for _ in QUIET_KINDS)
@@ -299,7 +300,8 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         conn.execute(
             f"SELECT * FROM events WHERE id > ? AND ((actor != ? AND (kind NOT IN ({marks})"
             f" OR (kind = 'item.image_added' AND item_id IN ({untriaged}))))"
-            " OR (kind = 'message.failed' AND actor != 'cockpit')) ORDER BY id",
+            " OR (kind = 'message.failed' AND (actor != 'cockpit' OR item_id IS NOT NULL))"
+            " OR (kind = 'permission.requested' AND json_extract(data, '$.kind') = 'denied')) ORDER BY id",
             (db.kv_get(conn, "sweep_seen_event"), sweep["by"] if sweep else "", *QUIET_KINDS),
         ).fetchall()
     )
@@ -355,7 +357,7 @@ def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | 
 
 def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     user = user_name()
-    who = user if event["actor"] == "user" else f"agent {event['actor'].removeprefix('agent:')}"
+    who = {"user": user, "cockpit": "Cockpit"}.get(event["actor"], f"agent {event['actor'].removeprefix('agent:')}")
     at = rank.parse_time(event["at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
     kind, data = event["kind"], event["data"]
     if kind.startswith("step."):
@@ -376,6 +378,13 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return (
             f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS).rstrip('.')}."
             ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
+        )
+    if kind == "permission.requested":
+        # Refusals recorded before 30 Oct 2026 name no request or session; `cockpit get` lists the open ones.
+        which = f" (request {data['request_id']}, session {data['session_id']})" if "request_id" in data else ""
+        return (
+            f"{at} auto mode refused a {data['tool']} call{which}. Get the session past it, or have it put a step,"
+            ' as sweep step 8 says ("Blocked calls").'
         )
     if kind == "sweep.resumed":
         stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]

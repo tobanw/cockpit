@@ -245,3 +245,13 @@ def test_a_session_wakes_at_the_reset_its_stop_names_without_a_new_record(world:
     stopped[SESSION_A] = LimitStop(at=STOP_A, resets=NOW - timedelta(minutes=1))
     assert len(sync(world)) == 1
     assert "the limit it stopped on ended at" in messages(world)[0]["text"]
+
+
+@pytest.mark.parametrize("resets_at", [None, "soon", {}])
+def test_a_used_up_window_without_a_readable_reset_is_no_sign(resets_at, caplog) -> None:
+    """The status line writes the record; a bad window is logged and the stop waits for another sign."""
+    now = datetime(2026, 10, 24, 12, 30, tzinfo=UTC)
+    window = {"used_percentage": 100} | ({} if resets_at is None else {"resets_at": resets_at})
+    record = {"rate_limits": {"seven_day": window}}
+    assert limits.usage_back(record, now - timedelta(hours=1), now, None) is None
+    assert "reading Claude usage from a record failed" in caplog.text

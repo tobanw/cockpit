@@ -16,7 +16,7 @@ The page shows the account problems in <work>/account-problems.json when the che
 ([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
 Claude is the only agent offered, or the ones in <work>/providers.json when the check wrote it before the start
 (["claude", "codex"]; Claude stays the default).
-Nothing reaches a real session (FakeRunner); a side chat's copy is a fake that answers after FAKE_COPY_SECONDS
+Nothing reaches a real session (FakeRunner); Ask's copy is a fake that answers after FAKE_COPY_SECONDS
 (fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
 The database copy lives only as long as the server: the server removes it when it stops, also on SIGTERM, SIGHUP,
@@ -81,7 +81,7 @@ class SlowWrites:
 
 
 def fake_copy(session: sessions.Session, text: str) -> tuple[str, dict]:
-    """Stands in for a side chat's copy of a session (sidechat.ask_copy): it answers with the question it got."""
+    """Stands in for Ask's copy of a session (sidechat.ask_copy): it answers with the question it got."""
     time.sleep(FAKE_COPY_SECONDS)
     question = text.rsplit("question:\n", 1)[-1]
     return f"A fake copy of **{session.name}** got: {question}", {"output_tokens": 12}
@@ -97,7 +97,7 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
         oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        accounts.append(config.Account(name=name, folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+        accounts.append(config.Account(name=name, letter={"personal": "N", "work": "K", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
 
 

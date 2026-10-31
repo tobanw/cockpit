@@ -143,6 +143,11 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               its output to the step's session. null clears it.
   permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
               Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
+  closes      [{"item_id": 123, "why": "<what shows it is done>"}, ...]: other tasks you judge done, at most
+              50, for $user to close with one press. The step lists them with your why, all ticked; $user
+              unticks any to keep open, and the plum key completes the rest, each as its Task done would,
+              from its finish step (Cockpit writes one from your why where none is open). Each task's
+              session hears it; your session hears what closed. null clears it.
   early       true for an early look: an early result, or a question or request for feedback, that the
               session asks while it keeps working. It takes a place in ${user}'s queue only when no other
               step waits for one, and gives that place up when another step does. false makes it an
@@ -224,6 +229,7 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "permission_requests": [request(entry) for entry in state["permission_requests"]],
         "moved_past": [request(entry) for entry in state["moved_past"]],
         "held_requests": [request(entry) for entry in state["held_requests"]],
+        "settled_requests": [request(entry) for entry in state["settled_requests"]],
         "permission_allowed_once": [request(entry) for entry in state["permission_allowed_once"]],
     }
 
@@ -519,6 +525,20 @@ def page_errors_text(listing: dict[str, Any]) -> str:
     if left:
         blocks.append(f"and {left} more seen earlier")
     return "\n\n".join(blocks)
+
+
+def flashes_text(found: list[dict[str, Any]]) -> str:
+    """One line per card that left the page soon after showing, newest first."""
+    if not found:
+        return f"No card left {user_name()}'s page within a minute of showing."
+    lines = []
+    for flash in found:
+        seconds = (datetime.fromisoformat(flash["gone_at"]) - datetime.fromisoformat(flash["shown_at"])).total_seconds()
+        lines.append(
+            f"{flash['gone_at']}  {flash['kind']} {flash['ref']}, gone after {seconds:.0f} s on {flash['page']}:"
+            f" {flash['outcome']}\n    {flash['label']}"
+        )
+    return "\n".join(lines)
 
 
 def transcript_path(session_id: str) -> str:
@@ -1144,6 +1164,11 @@ def main(argv: list[str] | None = None) -> int:
     uses.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
     uses.add_argument("--json", action="store_true")
 
+    flashed = commands.add_parser(
+        "flashes", help=f"cards that left {user_name()}'s page within a minute of showing, and what took them away"
+    )
+    flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
+
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1168,10 +1193,11 @@ def main(argv: list[str] | None = None) -> int:
 
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
-    briefing_commands.add_parser(
+    briefing_put = briefing_commands.add_parser(
         "put", parents=[agent],
         help="store the briefing Cockpit asked for today, Markdown on stdin; a second put that day replaces it",
     )
+    briefing_put.add_argument("--day", required=True, help="the day Cockpit's request names, YYYY-MM-DD")
     briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
 
     progress = commands.add_parser(
@@ -1361,6 +1387,8 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "ui-usage":
         report = call("GET", f"/api/control-uses?days={args.days}", None, None)
         return report if args.json else control_uses_text(report)
+    if args.command == "flashes":
+        return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)
@@ -1410,7 +1438,7 @@ def run(args: argparse.Namespace) -> Any:
 
 def briefing_command(args: argparse.Namespace) -> str:
     if args.action == "put":
-        stored = call("POST", "/api/briefings", {"body": sys.stdin.read()}, args.agent)
+        stored = call("POST", "/api/briefings", {"day": args.day, "body": sys.stdin.read()}, args.agent)
         return (
             f"stored the briefing for {stored['day']} ({len(stored['body'])} characters);"
             f" {user_name()} reads it on Cockpit's Briefing tab"

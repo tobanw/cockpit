@@ -1158,6 +1158,38 @@ MIGRATIONS: list[str] = [
             = writing_examples.text
     ) WHERE kind = 'step';
     """,
+    # Send, Ask and Fork (SPEC MSG-11, 2026-10-30, step 793 of item 220). Ask: a side chat's question and answer go
+    # to the session (`sent_message_id` now names that message) and show above the box they were asked from, a
+    # step's (`step_id`) or the item's (null), placed among the messages by `after_message_id`, the newest message
+    # when it was asked (for a failed ask, when it failed). Fork: a message that starts a session forked from another (`fork_of`). Send, keep step
+    # (CONTROL-22) is gone with its column.
+    """
+    ALTER TABLE side_chats ADD COLUMN step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL;
+    ALTER TABLE side_chats ADD COLUMN after_message_id INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE messages ADD COLUMN fork_of TEXT;
+    ALTER TABLE messages DROP COLUMN keeps_step;
+    """,
+    # Cards that left the user's page within a minute of showing, without the user's press (SPEC PERM-24, flashes.py):
+    # a request, waiting session or Codex question in Blocked and waiting, or a step in the user's queue. `ref` is
+    # its id, `label` what the card said, `outcome` what took it away as Cockpit's records tell.
+    """
+    CREATE TABLE flashes (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'session', 'codex', 'step')),
+        ref TEXT NOT NULL,
+        label TEXT NOT NULL,
+        page TEXT NOT NULL,
+        shown_at TEXT NOT NULL,
+        gone_at TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    """,
+    # The tasks a session proposes the user closes with one press, each with why it is done (SPEC CONTROL-23,
+    # 2026-10-31): [{item_id, why}], or null on any other step.
+    """
+    ALTER TABLE steps ADD COLUMN closes TEXT;
+    """,
     # The page stops a timer itself once it sees no activity for three minutes (SPEC TRACK-5, 2026-10-30, item 364),
     # so "Forgot to pause the timer?" and its "No, keep it", which `away_kept_until` held, are gone.
     """
@@ -1169,7 +1201,7 @@ JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills", "anchor", "new_options", "start_options",
+        "usage", "skills", "anchor", "new_options", "start_options", "closes",
     }
 )
 

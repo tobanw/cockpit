@@ -153,9 +153,9 @@ def claude_accounts(monkeypatch, tmp_path: Path) -> tuple[config.Account, config
     """The Claude accounts are folders of the test's own, never this machine's: personal (the default one) and work,
     whose folder does not exist until a test makes it."""
     folder = tmp_path / "accounts"
-    personal = config.Account(name="personal", folder=folder / "claude", state=folder / "claude.json", default=True)
+    personal = config.Account(name="personal", letter="N", folder=folder / "claude", state=folder / "claude.json", default=True)
     work = config.Account(
-        name="work", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
+        name="work", letter="K", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
     )
     monkeypatch.setattr(config, "ACCOUNTS", (personal, work))
     return personal, work

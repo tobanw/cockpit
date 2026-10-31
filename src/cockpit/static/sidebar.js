@@ -49,9 +49,11 @@ function buildRail() {
     byId("goals"), byId("pinned"), byId("sidebar"),
     div("rail-foot", byId("resume-sweeps"),
       div("rail-line", byId("usage"),
-        div("rail-keys", byId("live"), byId("counts"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
+        div("rail-keys", byId("live"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
   byId("next").before(byId("timer"));
+  // Warnings head the card's column, so the rail keeps the top of the page.
+  document.querySelector(".layout > .primary").prepend(byId("banner"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.
   byId("add").hidden = true;
   // Feedback leaves the foot for the list's head, beside Add, so the foot is one line (feedback 365); renderSidebar
@@ -191,7 +193,7 @@ function itemCard(item, state, handed) {
       class: "button close-item", type: "button",
       onclick: (event) => closeItemRow(item, event.currentTarget),
     }, icon("archive"), h("span", { class: "label", text: "Close" }))),
-    sideChatBlock(item, state),
+    askBlock(item.id, null, state),
     composer(`msg:item:${item.id}`, {
       session: primary ? {
         session_id: primary[0],
@@ -239,8 +241,13 @@ function renderSidebar(state) {
     shown.add(itemId);
     return true;
   };
+  // Each row names its step, which flashes.js reads (SPEC PERM-24).
   const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
-    .map((step) => sidebarRow(items.get(step.item_id), mark, sessions));
+    .map((step) => {
+      const row = sidebarRow(items.get(step.item_id), mark, sessions);
+      row.dataset.step = step.id;
+      return row;
+    });
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
   // Every item shows once, in its first group: the queue, Ready next, Handed to agents, Snoozed, then by who moves
   // next. Snoozed takes its items before the groups by who moves next, and shows last.
@@ -600,20 +607,19 @@ async function loadSessionLog() {
   const { id, turn } = sessionView;
   if (!id) return;
   const session = viewedSession();
-  if (session.provider !== "codex") {
-    try {
-      const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
-      if (sessionView.turn !== turn) return;
-      sessionView.log = log;
-      sessionView.error = "";
-    } catch (error) {
-      if (sessionView.turn !== turn) return;
-      console.error("a session's conversation did not load", error);
-      sessionView.error = error.message;
-    }
-    drawSessionHead();
-    drawSessionLog(false);
+  // A Codex session's conversation comes from Codex, a Claude session's from its transcript (CODEX-141).
+  try {
+    const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
+    if (sessionView.turn !== turn) return;
+    sessionView.log = log;
+    sessionView.error = "";
+  } catch (error) {
+    if (sessionView.turn !== turn) return;
+    console.error("a session's conversation did not load", error);
+    sessionView.error = error.message;
   }
+  drawSessionHead();
+  drawSessionLog(false);
   const wait = session.working_now ? SESSION_LOG_MS : SESSION_LOG_IDLE_MS;
   clearTimeout(sessionView.timer);
   sessionView.timer = setTimeout(function again() {
@@ -649,12 +655,11 @@ function drawSessionLog(first) {
   // A redraw replaces the tool calls; the one the keyboard was on takes the focus back.
   const focused = el.contains(document.activeElement) ? document.activeElement.closest("details[data-call]")?.dataset.call : null;
   const nodes = [];
-  if (session.provider === "codex") nodes.push(h("p", { class: "note", text: "This is a Codex session; its conversation does not show here yet. The box below still writes to it." }));
-  else if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
+  if (sessionView.error) nodes.push(h("p", { class: "note fail-text", text: `Could not read its conversation: ${sessionView.error}` }));
   else if (!log) nodes.push(h("p", { class: "note", text: "Reading its conversation…" }));
   else if (!log.parts.length) nodes.push(h("p", { class: "note", text: "Send a message to start" }));
   else {
-    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Last ${log.parts.length} entries; open iTerm2 for earlier messages` }));
+    if (log.total > log.parts.length) nodes.push(h("p", { class: "note log-start", text: `Last ${log.parts.length} entries; ${session.provider === "codex" ? "Codex keeps the earlier ones" : "open iTerm2 for earlier messages"}` }));
     let calls = [];
     const flush = () => { if (calls.length) nodes.push(callRun(calls)); calls = []; };
     for (const part of log.parts) {
@@ -672,11 +677,15 @@ function drawSessionLog(first) {
     }
     flush();
   }
-  for (const chat of chats) {
+  // A quick question with Ask (MSG-11) shows here until its question and answer reach the session, whose own log
+  // then holds them.
+  for (const chat of chats.filter((each) => each.sent_state !== "sent")) {
     nodes.push(h("div", { class: "log-aside" },
-      h("span", { class: "log-who", text: "Asked aside: a copy of the session answered; the session did not see it" }),
+      h("span", { class: "log-who", text: chat.state === "answered"
+        ? "Asked with Ask: a copy of the session answered; the session gets both when its current turn ends"
+        : "Asked with Ask: a copy of the session answers" }),
       h("p", { class: "log-question", text: chat.question }),
-      chat.state === "asking" ? h("p", { class: "note", text: "A copy is reading…" })
+      chat.state === "asking" ? h("p", { class: "note", text: "A copy is answering…" })
         : chat.state === "failed" ? h("p", { class: "note fail-text", text: `No answer: ${chat.error}` })
           : h("div", { class: "prose", html: chat.answer_html || "" })));
   }
@@ -714,8 +723,9 @@ const CALL_KINDS = {
 // A call's line: its title, or the first line of its input (a command run without a description).
 const callTitle = (call) => call.title || (call.text || "").split("\n", 1)[0];
 
-// A tool call's key, so a redraw keeps the reader's open calls open.
-const callKey = (call) => `${call.at || ""}|${call.tool_name}|${call.title || ""}`;
+// A tool call's key, so a redraw keeps the reader's open calls open: its id, since two calls can share a second,
+// a tool and a title.
+const callKey = (call) => call.id;
 
 function keptOpen(key, el) {
   el.dataset.call = key;

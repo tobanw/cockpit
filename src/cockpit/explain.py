@@ -316,10 +316,15 @@ def _after(request: dict[str, Any]) -> str:
 
 
 def _global_instructions(home: Path) -> str:
-    """The user's global instructions; a missing file raises, so the card shows the error rather than an
-    explanation written without the user's rules."""
+    """The user's global instructions; a missing file, or one Cockpit may not hand to Claude (a link to a credential
+    file, `permissions.showable`), raises, so the card shows the error rather than an explanation written without
+    the user's rules."""
     path = home / GLOBAL_INSTRUCTIONS
-    text = path.read_text(errors="replace")[:GLOBAL_INSTRUCTIONS_CHARS]
+    # A missing file reads as missing: showable has no file to check.
+    shown = permissions.showable(path, home) if path.exists() else path
+    if shown is None:
+        raise ValueError(f"{path} leads to a file Cockpit does not hand to Claude, such as a credential file")
+    text = shown.read_text(errors="replace")[:GLOBAL_INSTRUCTIONS_CHARS]
     return f"# {user_name()}'s instructions for every session ({path})\n\n{text}"
 
 
@@ -350,6 +355,8 @@ def ask_claude(account: Account, text: str) -> dict[str, str]:
         result = json.loads(done.stdout)
     except ValueError as exc:
         raise ExplainError("Claude's answer came back garbled", f"{account.name}: claude printed no JSON: {done.stdout.strip()[-400:]}") from exc
+    if not isinstance(result, dict):
+        raise ExplainError("Claude's answer came back garbled", f"{account.name}: claude printed no JSON object: {done.stdout.strip()[-400:]}")
     answer = result.get("structured_output")
     if result.get("is_error"):
         output = str(result.get("result"))

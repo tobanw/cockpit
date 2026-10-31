@@ -34,6 +34,7 @@ from cockpit import (
     removals,
     resets,
     sessions,
+    sidechat,
     spend,
     store,
     sweeper,
@@ -97,7 +98,7 @@ def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
         conn.close()
     if message_id is not None:
         log.info("asking for the morning briefing with message %s", message_id)
-        threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
+        deliverer.start(f"send-{message_id}", deliverer.send, message_id)
 
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
@@ -162,6 +163,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                     conn, claude_sure, sweeper.sweeper_session(conn), datetime.now(UTC), config.setup().checkouts
                 )
                 to_send += lost_ids
+                sidechat.expire(conn, datetime.now(UTC))
                 if not failed:
                     to_send += delivery.waiting_due(conn, listed, datetime.now(UTC))
                     to_archive = delivery.archives_due(conn, listed, datetime.now(UTC))
@@ -217,13 +219,14 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 # Also when a later part of the poll failed: each list's messages are committed as due, and
                 # nothing else sends them (a queued message that waits for nothing is failed only at restart).
                 for send_id in to_send:
-                    threading.Thread(target=deliverer.send, args=(send_id,), daemon=True).start()
+                    deliverer.start(f"send-{send_id}", deliverer.send, send_id)
                 for archive_id in to_archive:
                     threading.Thread(target=deliverer.archive, args=(archive_id,), daemon=True).start()
                 for session_id in to_stop:
                     threading.Thread(target=stop_idle, args=(deliverer, session_id, idle_after), daemon=True).start()
                 for waiting in to_move:
-                    threading.Thread(target=move_waiting, args=(deliverer, session_cache, waiting), daemon=True).start()
+                    # Counted from the start: the move queues its message to the session before it sends it.
+                    deliverer.start(f"move-{waiting['session_id']}", move_waiting, deliverer, session_cache, waiting)
                 if to_remove and REMOVING.acquire(blocking=False):
                     threading.Thread(
                         target=remove_finished, args=(deliverer, session_cache, to_remove), daemon=True
@@ -426,7 +429,7 @@ def end_interrupted_runs(deliverer: delivery.Deliverer) -> None:
         conn.close()
     for message_id in message_ids:
         log.warning("a command run stopped when the server restarted; telling its session with message %s", message_id)
-        threading.Thread(target=deliverer.send, args=(message_id,), daemon=True).start()
+        deliverer.start(f"send-{message_id}", deliverer.send, message_id)
 
 
 def find_session(session_id: str) -> sessions.Session | None:

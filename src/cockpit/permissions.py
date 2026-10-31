@@ -296,6 +296,11 @@ DENIED_SHOWN_HOURS = 24
 HOLD_SECONDS = 60
 # A refusal Claude has not read by then shows anyway.
 HOLD_MAX_SECONDS = 4 * 60
+# A dialog that closed in its session without the user's answer keeps its card this long, marked closed, so it does
+# not vanish while the user reads it (SPEC PERM-23). Claude Code's removal safety check closes its dialog in a
+# background session on its own after 120 s, and the session goes on without the removal: all 4 dialogs that closed
+# on their own between 16 and 30 Oct 2026 were that check, and each card went in the middle of the page.
+SETTLED_SHOWN_SECONDS = 60
 # The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
 # longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
 TOOL_INPUT_MAX = 100_000
@@ -1068,6 +1073,22 @@ def once_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
     return None
 
 
+def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
+    """Why the card offers no Send as you for a blocked call, as the user reads it; None when it does (SPEC PERM-13).
+    The user's own words let the session make the call, so a secrets read gets them only when each of its secrets
+    commands names its own dev or staging project, as with exact rules (`once_refusal`): one that names none reads
+    from gcloud's configured project, which a session can switch to production's (from the review of this change)."""
+    if may_read_production_secrets(tool_name, tool_input):
+        return "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed."
+    if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
+        return (
+            "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project, so it"
+            " may read production's: Cockpit sends no request for it. The session can name each project with a plain"
+            " --project and no quotes, or you can run it yourself."
+        )
+    return None
+
+
 def _pinned(command: str) -> bool:
     """Whether the call is plain enough to read word by word (PLAIN_CALL) and each gcloud command in it names its
     project in its own words: a `--project` word, or CLOUDSDK_CORE_PROJECT set in front of it, and no flags file,
@@ -1275,29 +1296,37 @@ def report(
             )
         return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
     with db.transaction(conn):
+        existing = None
         if kind == "denied":
             existing = conn.execute(
                 "SELECT id FROM permission_requests WHERE kind = 'denied' AND state = 'open'"
                 " AND session_id = ? AND tool_name = ? AND tool_input = ?",
                 (session_id, tool_name, text),
             ).fetchone()
-            if existing is not None:
-                conn.execute(
-                    "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
-                    " asked_by = ?, earlier_call = ? WHERE id = ?",
-                    (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(earlier), existing["id"]),
-                )
-                return get_request(conn, existing["id"])
-        cursor = conn.execute(
-            "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id, reason,"
-            " asked_by, earlier_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-            (
-                kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by), json.dumps(earlier),
-                now, now,
-            ),
+        if existing is not None:
+            conn.execute(
+                "UPDATE permission_requests SET count = count + 1, last_at = ?, reason = ?, tool_use_id = ?,"
+                " asked_by = ?, earlier_call = ? WHERE id = ?",
+                (now, reason, tool_use_id, json.dumps(asked_by), json.dumps(earlier), existing["id"]),
+            )
+            request_id = existing["id"]
+        else:
+            cursor = conn.execute(
+                "INSERT INTO permission_requests (kind, state, session_id, cwd, tool_name, tool_input, tool_use_id,"
+                " reason, asked_by, earlier_call, count, created_at, last_at) VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?,"
+                " 1, ?, ?)",
+                (
+                    kind, session_id, cwd, tool_name, text, tool_use_id, reason, json.dumps(asked_by),
+                    json.dumps(earlier), now, now,
+                ),
+            )
+            request_id = cursor.lastrowid
+        # A repeat is recorded too: the same call refused again wakes the sweeper like the first (CODEX-163, MSG-5).
+        patterns.record(
+            conn, "permission.requested", actor, None, None, None,
+            {"kind": kind, "tool": tool_name, "request_id": request_id, "session_id": session_id},
         )
-        patterns.record(conn, "permission.requested", actor, None, None, None, {"kind": kind, "tool": tool_name})
-    return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
+    return get_request(conn, request_id)  # ty: ignore[invalid-argument-type]
 
 
 def label_of(reason: str) -> str | None:
@@ -1663,8 +1692,9 @@ def open_requests(
     conn: sqlite3.Connection, now: datetime, home: Path, auto_allowed: list[str], dialogs: dict[str, datetime]
 ) -> list[dict[str, Any]]:
     """Open requests the user can still act on, waiting dialogs first, each with suggestions, `held` (true for a
-    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it) and `moved_past` (true for a
-    refusal the session got past without the user) (SPEC PERM-18). `auto_allowed` is the auto-mode list as
+    refusal younger than HOLD_SECONDS, or HOLD_MAX_SECONDS while Claude has not read it), `moved_past` (true for a
+    refusal the session got past without the user) (SPEC PERM-18) and `settled` (true for a dialog that closed in its
+    session without the user's answer in the last SETTLED_SHOWN_SECONDS, which the page shows closed, PERM-23). `auto_allowed` is the auto-mode list as
     it stands, to tell which calls a sentence should already have allowed. `dialogs`: session UUID to when its open
     dialog came (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped
     waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
@@ -1674,16 +1704,23 @@ def open_requests(
     requests = db.rows(
         conn.execute(
             "SELECT * FROM permission_requests WHERE (kind = 'asked' AND state IN ('open', 'expired') AND created_at >= ?)"
+            " OR (kind = 'asked' AND state = 'answered' AND resolved_at >= ?)"
             " OR (kind = 'denied' AND state = 'open' AND last_at >= ?)"
             " ORDER BY kind = 'asked' DESC, last_at DESC, id DESC",
-            (_iso(asked_since), _iso(now - timedelta(hours=DENIED_SHOWN_HOURS))),
+            (
+                _iso(asked_since), _iso(now - timedelta(seconds=SETTLED_SHOWN_SECONDS)),
+                _iso(now - timedelta(hours=DENIED_SHOWN_HOURS)),
+            ),
         ).fetchall()
     )
     return [
         request | shown(conn, request, home, auto_allowed)
-        | {"hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request)}
+        | {
+            "hook_ended_at": hook_ended_at(request, now), "held": held(request, now), "moved_past": moved_past(request),
+            "settled": request["state"] == "answered",
+        }
         for request in requests
-        if on_page(request, now, dialogs)
+        if request["state"] == "answered" or on_page(request, now, dialogs)
     ]
 
 
@@ -1718,15 +1755,23 @@ def on_page(request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]
 def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:
     """The sessions at a dialog the user answered in the last ANSWER_SETTLE_SECONDS: the hook passes the answer on, or
     the answer restarts the session, so the dialog is about to close and the page offers no Restart for it
-    (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
+    (SPEC PERM-8). A dialog the hook saw close in its session counts too: the session listing can still show it for
+    a while, and a Restart card would flash up (PERM-23). Only a dialog that came before the answer counts: one that
+    came after it is the session's next dialog; `resolved_at` keeps whole seconds, so one in the same second counts.
+    `dialogs`: session UUID to when its open dialog came."""
     answered = db.rows(
         conn.execute(
-            "SELECT session_id, created_at FROM permission_requests"
-            " WHERE kind = 'asked' AND state IN ('allowed', 'denied') AND resolved_at >= ?",
+            "SELECT session_id, created_at, resolved_at FROM permission_requests"
+            " WHERE kind = 'asked' AND state IN ('allowed', 'denied', 'answered') AND resolved_at >= ?",
             (_iso(now - timedelta(seconds=ANSWER_SETTLE_SECONDS)),),
         ).fetchall()
     )
-    return {request["session_id"] for request in answered if at_dialog(request, dialogs)}
+    return {
+        request["session_id"]
+        for request in answered
+        if at_dialog(request, dialogs)
+        and dialogs[request["session_id"]].replace(microsecond=0) <= datetime.fromisoformat(request["resolved_at"])
+    }
 
 
 def hook_waits(request: dict[str, Any], now: datetime) -> bool:
@@ -1832,6 +1877,8 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
     rules = suggest_rules(tool_name, tool_input, cwd, home)
     covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
+    cause = block_cause(conn, request, credentials, bool(covered_by), rules)
+    ask_refused = ask_refusal(tool_name, tool_input) if request["kind"] == "denied" else None
     return {
         "summary": call_summary(tool_name, tool_input),
         "description": call_description(tool_input),
@@ -1841,12 +1888,22 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         "suggested_sentences": first + [sentence for sentence in suggested if sentence != proposed],
         "action_sentence": action,
         "covered_by": covered_by,
-        "cause": block_cause(conn, request, credentials, bool(covered_by), rules),
+        "cause": cause,
+        # Send as you, on every blocked call but a secrets read that may reach production's (SPEC PERM-13): the
+        # cause's own message when Cockpit words one for it, else the ask for the call itself.
+        "ask_draft": (cause and cause["draft"]) or ask_for_call(request) if request["kind"] == "denied" and ask_refused is None else None,
+        "ask_refused": ask_refused,
         "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
         "production_secrets": production_secrets,
         # Why the page offers no Allow this call for it, as `allow_once` refuses it; None when it does.
         "once_refused": once_refusal(tool_name, tool_input),
     }
+
+
+def ask_for_call(request: dict[str, Any]) -> str:
+    """The message in the user's own words that asks a blocked call's session to make the call (SPEC PERM-13)."""
+    summary = call_summary(request["tool_name"], request["tool_input"])
+    return f"I want this done: go ahead with this call, which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\n{summary}\n```"
 
 
 def author_words(author: str) -> str:
@@ -1892,13 +1949,14 @@ def block_cause(
 ) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message the user can send the session in their own words
-    when the work is what auto mode wants the user to ask for (REQUEST_LABELS), else None; `help`, for a call an
+    when Cockpit words one for this cause (the work someone else asked for, under REQUEST_LABELS, or the retry of a
+    call allowed once), else None, and the card's Send as you then asks for the call itself (`ask_for_call`); `help`, for a call an
     auto-mode sentence already allows (`covered`), what changes which button the user should press: an earlier block
     to answer first, an instruction to hold off, or that no tool rule of `rules` (suggest_rules) fits; else None.
     The rule editor shows the tool rule that would help and the commands it leaves to auto mode, and Claude's
     reading of the call (explain.py) says the cause, so the card shows `text` only until that reading is in.
-    None for a dialog and for a block without a label. A covered call gets no draft
-    unless someone else's message explains the block, as its card offers exact tool rules (SPEC PERM-11).
+    None for a dialog and for a block without a label. A covered call gets no draft of its own unless someone
+    else's message explains the block.
 
     A credentials block (CREDENTIAL_LABELS) names the `credentials` the call reaches for (credentials_in), or
     else the session's earlier call that did (`earlier_call`), which auto mode judged this one with. For another
@@ -1916,7 +1974,7 @@ def block_cause(
     stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
     summary = call_summary(request["tool_name"], request["tool_input"])
     blocked_at = request["last_at"][11:16]
-    call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
+    call_draft = ask_for_call(request)
     retried = _allowed_once_before(conn, request)
     # A retry whose message carried the user's note (SPEC PERM-7) followed words of theirs; the reading below fits it.
     if retried is not None and _message_author(conn, retried["message_id"]) != "user":
@@ -2651,6 +2709,9 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
         raise store.Invalid("a dialog waits for its answer in the session; allow or deny it")
+    refused = ask_refusal(request["tool_name"], request["tool_input"])
+    if refused is not None:
+        raise store.Invalid(refused)
     with db.transaction(conn):
         if taken_back(request):
             _close_taken_back(conn, request_id, None, None)

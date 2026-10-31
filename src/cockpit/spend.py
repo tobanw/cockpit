@@ -630,11 +630,13 @@ class SpendIndex:
                         per_hour.setdefault(turn.start[:13] + ":00:00Z", Use()).add(turn.use, 1)
         return [{"hour": hour, "use": per_hour[hour].as_dict()} for hour in sorted(per_hour)]
 
-    def wrong_models(self, now: datetime, chosen: dict[str, str]) -> list[dict[str, Any]]:
+    def wrong_models(self, now: datetime, started: dict[str, str]) -> list[dict[str, Any]]:
         """Each session whose own conversation answered on a model other than its intended one in the last
         WRONG_MODEL_HOURS, one row per model, the latest first (SPEC SESSION-20), with `intended` and `back`: whether the session's
-        latest own call was on its intended model again. The intended model is config.MAIN_MODEL, or the one the user
-        picked when the session started (`chosen`, by session id, SPEC SESSION-22). Subagents and the turns of `claude -p` runs name their own
+        latest own call was on its intended model again. For a session Cockpit started, the intended model is the one
+        it was started on (`started`, by session id: the user's pick or config.MAIN_MODEL, SPEC SESSION-22); a
+        session another session, a script or a terminal started was started on its model on purpose, so for it the
+        intended model is the one its first own call ran on. Subagents and the turns of `claude -p` runs name their own
         model, so their calls are left out. A session resumed in another folder repeats its replies there; each
         reply counts once."""
         since = (now - timedelta(hours=WRONG_MODEL_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
@@ -647,7 +649,9 @@ class SpendIndex:
                         into = per_model.setdefault(model, ModelCalls(first=wrong.first, last=wrong.last))
                         into.first, into.last = min(into.first, wrong.first), max(into.last, wrong.last)
                         into.ids |= wrong.ids
-                intended = chosen.get(session_id, config.MAIN_MODEL)
+                if not per_model:
+                    continue
+                intended = started.get(session_id) or min(per_model, key=lambda model: per_model[model].first)
                 recent = {
                     model: wrong for model, wrong in per_model.items() if wrong.last >= since and model != intended
                 }

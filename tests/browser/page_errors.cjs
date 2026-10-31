@@ -158,7 +158,11 @@ async function main() {
       served += 1;
       return route.fulfill({ status: 200, contentType: "text/html", body: "<html>not Cockpit</html>" });
     });
-    while (served === 0) await sleep(100);
+    const pollBy = Date.now() + 15e3;
+    while (served === 0) {
+      if (Date.now() > pollBy) throw new Error("the page sent no /api/state poll within 15 s");
+      await sleep(100);
+    }
     await page.unroute("**/api/state");
     await sleep(1e3);
     const notJson = await page.evaluate(() => ui.error);

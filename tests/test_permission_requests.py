@@ -10,7 +10,7 @@ import pytest
 
 from cockpit import cli, db, permissions, sweeper
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client
+from tests.test_api import agent_client, at_dialog
 from tests.test_cli import route_cli_to
 
 PUSH = {"command": "git push origin user/x", "description": "Push the branch"}
@@ -152,6 +152,63 @@ def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: Wor
         f"/api/permissions/requests/{denial['id']}/settle", json={"state": "answered"}, headers=world.agent()
     )
     assert refused.status_code == 400
+
+
+
+def test_a_dialog_that_closes_in_its_session_stays_a_minute_marked_closed(world: World) -> None:
+    # PERM-23, item 379: Claude Code's removal safety check closed its dialog on its own after two minutes, and the card
+    # went from under the user's eyes; for a moment the session's Restart card came up in its place.
+    removal = {"command": 'rm -rf "$CLAUDE_JOB_DIR/tmp/clone"'}
+    request = report(world, "asked", removal)
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=request["created_at"])]
+    assert [card["id"] for card in state(world)["permission_requests"]] == [request["id"]]
+    settled = agent_client(world).post(
+        f"/api/permissions/requests/{request['id']}/settle", json={"state": "answered"}, headers=world.agent()
+    )
+    assert settled.json()["state"] == "answered"
+    # The session listing still shows the dialog: neither the card nor a Restart card for the session leaves a gap.
+    page = state(world)
+    assert page["permission_requests"] == [] and page["counts"]["blocked"] == 0
+    assert [(card["id"], card["settled"]) for card in page["settled_requests"]] == [(request["id"], True)]
+    assert page["waiting_sessions"] == [] and page["counts"]["sessions_waiting"] == 0
+    # A minute on, the card has gone, and the Restart card still keeps away while the listing catches up.
+    now = datetime.now(UTC)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "UPDATE permission_requests SET created_at = ?, resolved_at = ? WHERE id = ?",
+            (permissions._iso(now - timedelta(seconds=90)), permissions._iso(now - timedelta(seconds=61)), request["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=permissions._iso(now - timedelta(seconds=90)))]
+    page = state(world)
+    assert page["settled_requests"] == [] and page["permission_requests"] == [] and page["waiting_sessions"] == []
+    # A dialog that came after the close is the session's next one, and its Restart card shows.
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=permissions._iso(now - timedelta(seconds=50)))]
+    assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_A]
+    # An answer from the page leaves at once: the user knows where it went.
+    answered = report(world, "asked", {"command": "git push --tags"})
+    answer(world, answered["id"], "allow", {"rule": None, "list": None})
+    assert state(world)["settled_requests"] == []
+
+
+def test_an_answer_in_the_dialogs_own_second_keeps_its_restart_card_away(world: World) -> None:
+    # The session listing gives the dialog's time to the millisecond; an answer keeps whole seconds.
+    request = report(world, "asked", PUSH)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "UPDATE permission_requests SET state = 'allowed', created_at = ?, resolved_at = ? WHERE id = ?",
+            ("2026-10-30T12:00:00Z", "2026-10-30T12:00:00Z", request["id"]),
+        )
+        opened = datetime(2026, 10, 30, 12, 0, 0, 37000, tzinfo=UTC)
+        now = datetime(2026, 10, 30, 12, 0, 5, tzinfo=UTC)
+        assert permissions.just_answered(conn, now, {SESSION_A: opened}) == {SESSION_A}
+        assert permissions.just_answered(conn, now, {SESSION_A: opened + timedelta(seconds=1)}) == set()
+    finally:
+        conn.close()
 
 
 def test_only_user_answers_requests(world: World) -> None:

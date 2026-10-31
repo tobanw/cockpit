@@ -36,13 +36,13 @@ base = Path(sys.argv[1])
 home = base / "claude"
 for name in SHARED_ENTRIES:
     (home / name).mkdir(parents=True)
-folders = [Account(name="personal", folder=home, state=base / "p.json", default=True)]
+folders = [Account(name="personal", letter="N", folder=home, state=base / "p.json", default=True)]
 for name in ("work", "lab"):
     folder = base / f"claude-{name}"
     folder.mkdir()
     for entry in SHARED_ENTRIES:
         (folder / entry).symlink_to(home / entry)
-    folders.append(Account(name=name, folder=folder, state=base / f"{name}.json", default=False))
+    folders.append(Account(name=name, letter={"work": "K", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
 (base / "claude-work" / "projects").unlink()
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()

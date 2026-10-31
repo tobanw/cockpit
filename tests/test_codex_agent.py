@@ -267,6 +267,52 @@ def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
     assert world.runner.calls == []
 
 
+def test_the_session_view_shows_a_codex_threads_conversation(world, agent, monkeypatch):
+    # CODEX-141: the sidebar's session view read only Claude transcripts, so a Codex session showed no conversation.
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
+    finish(agent)
+    at = 1793340600000
+    prompt = ("Message from Sam via Cockpit:\nRun the tests\n---\nCockpit context: step 9"
+              f"\n\nCockpit is your control plane. Your session UUID is {SESSION_B}.")
+    newest_first = [
+        {"startedAtMs": at + 4000, "item": {"type": "agentMessage", "text": "All **green**"}},
+        {"startedAtMs": at + 3500, "item": {"type": "mcpToolCall", "id": "c3", "server": "linear", "tool": "get_issue",
+                                            "arguments": {"id": "AI-1"}, "status": "failed", "error": None,
+                                            "result": {"content": [{"type": "text", "text": "not found"}]}}},
+        {"startedAtMs": at + 3000, "item": {"type": "reasoning", "summary": [], "content": []}},
+        {"startedAtMs": at + 2000, "item": {"type": "commandExecution", "id": "c2", "command": "pytest -q",
+                                            "aggregatedOutput": "1 failed", "exitCode": 1, "status": "completed"}},
+        {"startedAtMs": at + 1500, "item": {"type": "fileChange", "id": "c1", "status": "declined",
+                                            "changes": [{"path": "src/b.py", "diff": "-y = 2", "kind": {"type": "delete"}}]}},
+        {"startedAtMs": at + 1000, "item": {"type": "fileChange", "id": "c0", "status": "completed",
+                                            "changes": [{"path": "src/a.py", "diff": "+x = 1", "kind": {"type": "add"}}]}},
+        {"startedAtMs": at, "item": {"type": "userMessage", "content": [{"type": "text", "text": prompt}]}},
+    ]
+    pages = {None: (newest_first[:3], "next"), "next": (newest_first[3:], None)}
+    request = agent.rpc.request
+
+    def listing(method, params):
+        if method != "thread/items/list":
+            return request(method, params)
+        assert (params["threadId"], params["sortDirection"]) == (SESSION_B, "desc")
+        data, cursor = pages[params["cursor"]]
+        return {"data": data, "nextCursor": cursor}
+
+    monkeypatch.setattr(agent.rpc, "request", listing)
+    log = world.client.get(f"/api/sessions/{SESSION_B}/log", headers=world.user()).json()
+    assert [part["kind"] for part in log["parts"]] == ["instruction", "call", "call", "call", "call", "says"]
+    first, edit, declined, command, tool, says = log["parts"]
+    assert (first["author"], first["text"], first["at"]) == ("user", "Run the tests", "2026-10-30T06:10:00Z")
+    assert (edit["tool_name"], edit["title"], edit["result"], edit["error"]) == ("Edit", "src/a.py", "+x = 1", False)
+    # A change the user refused shows as refused, not as made; each call keeps Codex's id for the view's open state.
+    assert (declined["result"], declined["error"]) == ("Declined; not run.\n\n-y = 2", True)
+    assert (command["tool_name"], command["text"], command["result"], command["error"]) == ("Bash", "pytest -q", "1 failed", True)
+    # A tool that reported its own failure has status "failed" and no error: it shows as failed.
+    assert (tool["tool_name"], tool["text"], tool["error"]) == ("linear.get_issue", '{"id": "AI-1"}', True)
+    assert [edit["id"], declined["id"], command["id"], tool["id"]] == ["c0", "c1", "c2", "c3"]
+    assert "<strong>green</strong>" in says["html"]
+
+
 def test_stdio_transport_handshake_responses_and_server_requests(tmp_path):
     executable = tmp_path / "fake-codex"
     executable.write_text(f"#!{sys.executable}\n" + '''import json, sys
