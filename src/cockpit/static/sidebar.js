@@ -20,8 +20,7 @@ const sidebar = { restored: false };
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
 // 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand
 // menu and the pages as icons, Search, Priorities, Pinned, the list of items, and a foot with both accounts' use,
-// gcloud, the light, Feedback and the sweep. Add and a new session are the two keys beside Next up, and the timer
-// sits above the card (UI-50). The parts move here whole, so every script that fills or reads them by id keeps
+// gcloud, the light, Feedback and the sweep. Add and a new session are the two keys beside Next up (UI-50). The parts move here whole, so every script that fills or reads them by id keeps
 // working; keyboard.js has put Search into the top bar before this runs.
 const PAGE_ICONS = { "/": "step", "/classic#sessions": "terminal", "/briefing": "log", "/pages": "chart", "/usage": "meter", "/spec": "doc", "/skills": "bolt" };
 function buildRail() {
@@ -51,7 +50,6 @@ function buildRail() {
       div("rail-line", byId("usage"),
         div("rail-keys", byId("live"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
   document.querySelector("main.layout").prepend(rail);
-  byId("next").before(byId("timer"));
   // Warnings head the card's column, so the rail keeps the top of the page.
   document.querySelector(".layout > .primary").prepend(byId("banner"));
   // The header's Add stays hidden in the header: Next up's + opens the same box.
@@ -62,18 +60,6 @@ function buildRail() {
   byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
-
-// The timer above the card shows only while the card shows another step than the one it times; the timed step's own
-// card has its clock and Pause (feedback on item 369, 30 Oct: "the timing doesn't need to be here can be in the main
-// content only").
-function placeTimer() {
-  const timer = document.getElementById("timer");
-  const chip = timer.firstElementChild;
-  const step = chip?.dataset.timedStep;
-  const onCard = !sessionView.id && Boolean(step && document.querySelector(`#next .next-card[data-step="${CSS.escape(step)}"]`));
-  timer.hidden = !step || onCard;
-}
-if (document.body.dataset.layout === "sidebar") document.addEventListener("cockpit:redraw", placeTimer);
 
 // The item the user picked in the sidebar, kept for this tab across a reload; null shows the first step in the queue.
 function selectedItem() {
@@ -195,6 +181,10 @@ function buildPhoneBar() {
 if (document.body.dataset.layout === "sidebar") document.addEventListener("DOMContentLoaded", buildPhoneBar);
 
 function selectItem(itemId) {
+  // Showing another item leaves the step on the clock, however the user got there (a row, Search, the keyboard): it
+  // pauses, as a click outside it does, since only the step's own card shows its timer (TRACK-8).
+  const timer = ui.state && !ui.feedbackHold && drawn(ui.state).timer;
+  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
   phoneOpen(false);
   closeSessionView(false);
   keepSelected(itemId);

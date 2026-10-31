@@ -92,16 +92,6 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 :root .rail-foot #usage .gcloud-word { display: none; }
 
-/* The timer above the card, while the card shows another step: the timed item's name, which opens it, and Pause. */
-:root body[data-layout="sidebar"] .primary > #timer { display: flex; order: 0; width: auto; max-width: 100%; margin: 0 0 8px; padding: 0; }
-:root body[data-layout="sidebar"] .primary > #timer[hidden] { display: none; }
-:root body[data-layout="sidebar"] .primary > #timer > .timer-chip { flex: 0 1 auto; height: 32px; }
-.timer-item {
-  min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: 500 var(--fs-meta)/20px var(--sans);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-}
-.timer-item:hover { text-decoration: underline; }
-
 .sidebar-head { display: flex; align-items: center; gap: 4px; }
 .sidebar-head > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
 .sidebar-top {

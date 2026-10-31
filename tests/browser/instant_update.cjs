@@ -393,8 +393,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Timer: play and pause on the card's clock, then pause from the header chip, which then turns into the
-  // paused chip (TRACK-6).
+  // Timer: play and pause on the card's clock.
   await control("Timer: play (step card)", async () => {
     const el = await card(steps.timer);
     await press("Timer: play (step card)", el.locator(".step-timer:not(.running) .timer-button"),
@@ -405,13 +404,6 @@ async function pressAll(browser, info, { run, steps, requests }) {
     const el = await card(steps.timer);
     await press("Timer: pause (step card)", el.locator(".step-timer.running .timer-button"),
       `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0`, {});
-  });
-  await settle();
-  await control("Timer: pause (header chip)", async () => {
-    const el = await card(steps.timer);
-    await el.locator(".step-timer:not(.running) .timer-button").click();
-    await settle();
-    await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip:not(.paused)')", {});
   });
   await settle();
 

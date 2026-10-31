@@ -227,7 +227,7 @@ const ui = {
   // True while a redraw puts keyboard focus back on the control it replaced: that focus is not the user
   // working on a step or a card.
   refocusing: false,
-  // The step the user last paused on this page, which the header shows as paused (TRACK-6).
+  // The step the user last paused on this page, which the page then does not start again on its own (TRACK-6).
   pausedStepId: null,
   // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
@@ -4847,15 +4847,6 @@ function wakeAndStart(step) {
   return act(step, "snooze", { until: null }).then((woken) => woken && setTimer(step.id, true));
 }
 
-// The step whose timer stands paused, for the header (TRACK-6): the one the user last paused on this page,
-// else Next up once it ran; null when that step left the user's lists or went to an agent.
-function pausedStep(state) {
-  const steps = [...state.queue, ...state.ready_next];
-  const next = shownOrder(state.queue)[0];
-  const paused = steps.find((step) => step.id === ui.pausedStepId) || steps.find((step) => step.id === next);
-  return paused && paused.timer && !paused.timer.started_at && !paused.handoff_message_id ? paused : null;
-}
-
 // A step card's class for its timer (TRACK-6): " on-clock" while it runs, " paused-clock" once it ran and
 // stopped, nothing before its first play or while feedback holds it.
 function clockClass(step) {
@@ -4943,48 +4934,6 @@ function tickTimers() {
     el.textContent = ago(el.dataset.ago);
     showFresh(el);
   }
-}
-
-// The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
-// clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
-// step while one waits. With the sidebar, the chip sits above the card and shows only while the card shows another
-// step (sidebar.js placeTimer): it names the timed item, which opens it with focus on its card, and a paused step
-// shows nothing, as its own card plays (UI-50).
-function renderTimer(state) {
-  const hold = ui.feedbackHold;
-  const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
-    title: `Open ${title}`, onclick: () => {
-      selectItem(itemId);
-      const card = document.querySelector("#next .next-card");
-      if (card) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
-    } });
-  if (hold && (hold.stepId !== null || !state.timer)) {
-    document.body.classList.remove("timing");
-    const held = hold.stepId !== null ? [...state.queue, ...state.ready_next].find((step) => step.id === hold.stepId) : null;
-    const heldItem = held && stepItem(held, state);
-    fill("timer", h("span", { class: "timer-chip held", "data-timed-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
-      icon("feedback"),
-      heldItem && named(heldItem.id, heldItem.title),
-      hold.stepId !== null && iconButton("play", "Resume step",
-        { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
-    return;
-  }
-  const timer = state.timer;
-  document.body.classList.toggle("timing", Boolean(timer));
-  if (!timer && SIDEBAR) { fill("timer"); return; }
-  if (!timer) {
-    const paused = pausedStep(state);
-    const item = paused && stepItem(paused, state);
-    fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}` },
-      icon("pause"),
-      h("span", { class: "timer-word", text: "Paused" }),
-      iconButton("play", "Resume step", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
-    return;
-  }
-  fill("timer", h("span", { class: "timer-chip", "data-timed-step": timer.step_id,
-    title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
-    named(timer.item_id, timer.item_title),
-    iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
 }
 
 // The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
@@ -10088,7 +10037,6 @@ function render(keepFocused) {
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
   Motion.redraw(() => {
     renderCounts(state);
-    renderTimer(state);
     renderUsage(state);
     renderSweep(state);
     fitHeader();
@@ -10255,12 +10203,12 @@ for (const type of ["pointerdown", "focusin"]) {
   });
 }
 // A press or keyboard focus outside the step whose timer runs pauses it (TRACK-6), as working elsewhere on
-// the page is leaving the step. The header's clock and page tabs (on a phone in the brand menu, which also
+// the page is leaving the step. The page tabs (on a phone in the brand menu, which also
 // starts feedback there), the time dialog, the toast and writing feedback (which holds the timer on its own)
 // leave it running. The pause waits for the press to land, so a redraw does not take the pressed key from
 // under it.
 const KEEPS_TIMER = [
-  "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
+  ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
   ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
@@ -10277,9 +10225,20 @@ function pauseOutside(event) {
   setTimeout(() => {
     const now = ui.state && drawn(ui.state).timer;
     if (!now || now.step_id !== timer.step_id) return;
-    setTimer(timer.step_id, false);
-    toast("Paused: you left the step", false, { label: "Continue", run: () => setTimer(timer.step_id, true) });
+    pauseLeftStep(timer);
   });
+}
+
+// Leaving the step on the clock pauses it, with Continue to go back to it (TRACK-6). The page has no timer outside
+// the step's own card (TRACK-8, feedback 370), so with the list at the left Continue shows the timed item again
+// before it starts the timer: a timer never runs on a step out of sight. The pause shows at once (optimistic), so a
+// click on a row, which reaches both pauseOutside and selectItem, pauses once: pauseOutside's later look finds no timer.
+function pauseLeftStep(timer) {
+  setTimer(timer.step_id, false);
+  toast("Paused: you left the step", false, { label: "Continue", run: () => {
+    if (SIDEBAR) selectItem(timer.item_id);
+    return setTimer(timer.step_id, true);
+  } });
 }
 document.addEventListener("click", pauseOutside, true);
 document.addEventListener("focusin", pauseOutside, true);
@@ -10587,13 +10546,7 @@ window.addEventListener("focus", () => {
   if (field && !field.readOnly) field.focus();
 });
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
-// Closed unanswered, the question about time counted after the user left waits on the header's timer; a
-// click beside the panel closes the dialog as Escape does.
-timeDialog().addEventListener("close", () => {
-  if (!ui.state) return;
-  renderTimer(drawn(ui.state));
-  if (SIDEBAR) placeTimer();
-});
+// A click beside the panel closes the time dialog as Escape does.
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
 
 // Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.

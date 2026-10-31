@@ -585,30 +585,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   mask-image: var(--mark-cloud-alert);
   clip-path: none;
 }
-/* The running timer (TRACK-2, UI-26): a readout like a count, a still amber light and the amber clock,
-   then Pause at its end; the item is in its tooltip. The light stays still: the ticking clock says it
+/* A step's running clock (TRACK-2): the amber clock; the light stays still, as the ticking clock says it
    runs (UI-23). */
-#timer { display: inline-flex; flex-shrink: 0; }
-#timer:empty { display: none; }
-.timer-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 0 0 8px;
-  border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
-  color: var(--shield-label);
-  white-space: nowrap;
-  cursor: default;
-}
 .timer-clock { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .running > .timer-clock { color: var(--accent-text); }
 /* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
-.timer-chip > .icon { width: 16px; height: 16px; }
-.timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -624,8 +606,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .timer-button .icon { width: 16px; height: 16px; }
 .timer-button:hover { background: var(--hover); color: var(--text); }
-.timer-chip .timer-button { color: var(--shield-label); }
-.timer-chip .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
 /* The clock is a key that opens the time's correction (TRACK-4); it takes the timer's left end. */
 .timer-edit {
   display: inline-flex;
@@ -660,12 +640,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 #usage:empty { display: none; }
 #usage ~ .top-right { margin-left: 0; }
 /* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
-   with the timer and the usage at the line's end. The empty flex item breaks the line. */
+   with the usage at the line's end. The empty flex item breaks the line. */
 @media (max-width: 1000px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
   .top-inner > .counts:empty { display: none; }
-  #timer { order: 3; margin: 0; padding-bottom: 8px; }
   /* A margin, so the space stays outside the usage's box. */
   #usage { order: 3; margin: 0 0 8px; }
   #usage ~ .top-right { margin-left: auto; }
@@ -1735,9 +1714,6 @@ body.pulse-dim .paused-time { opacity: .5; }
   .next-card.on-clock:focus-visible::after, .row.on-clock:focus-visible::before { border-left-width: 6px; }
 }
 
-/* The header while paused: a grey pause mark, "Paused", and play. */
-.timer-chip.paused { color: var(--lamp-grey); }
-.timer-word { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
 .actions {
   display: flex;
