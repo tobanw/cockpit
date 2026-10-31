@@ -1216,7 +1216,7 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
-  closeAnimation(document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
+  closeAnimation(stepCard(step.id, pressed), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const said = answer || note;
@@ -1608,10 +1608,14 @@ function closeAnimation(torn, pressed, sparks) {
   close.kx = close.x - from.left;
   close.ky = close.y - from.top;
   if (name === "fade") {
+    if (torn.closest("#next")) Motion.coverNext();
     const sheet = closePiece(close, from, copy);
     sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
     return;
   }
+  // On Next up the step after this one is drawn under the copy at once, so the card burns, tears or flies off
+  // the page with the next step already there (to-do 406).
+  if (torn.closest("#next")) Motion.coverNext();
   CLOSES[name](close);
   if (key) pressKey(copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"), key, corners, down, close.pressIn, sparks);
 }
@@ -2541,10 +2545,20 @@ function handedOff(state, step, handoff) {
   return recount(shown);
 }
 
+// Where the user acts on a step: the card or row that holds the key they pressed; else Next up's card, then the
+// step's row in the queue, and the list on the left only when the step shows nowhere else (to-do 406: the close
+// played on the left list's row while Next up's card only changed).
+function stepCard(stepId, pressed) {
+  const own = pressed && pressed.closest(`[data-step="${stepId}"]`);
+  if (own) return own;
+  const shown = [...document.querySelectorAll(`[data-step="${stepId}"]`)].filter((el) => !el.closest(".motion-ghost, .close-copy, #toast"));
+  return shown.find((el) => el.closest("#next")) || shown.find((el) => el.closest("#queue")) || shown.find((el) => !el.closest("#sidebar")) || shown[0] || null;
+}
+
 // Where the copy of a step's ask starts its flight: the step, or what the user pressed or wrote in
 // when the step's top is off screen.
 function flightStart(step, pressed) {
-  const card = document.querySelector(`[data-step="${step.id}"]`);
+  const card = stepCard(step.id, null);
   const stepRect = card ? card.getBoundingClientRect() : null;
   return stepRect && stepRect.top < 0 && pressed ? pressed.getBoundingClientRect() : stepRect;
 }
@@ -2568,6 +2582,8 @@ function handOffDraft(key, step, where, label) {
 // (`putBack`).
 function handOffStep(step, text, where, label, fromRect, words, undo) {
   followQueue(step);
+  // Before the redraw takes Next up's card away: a copy of it leaves for Busy while the next step shows under it.
+  const away = sendAway(step);
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
@@ -2605,7 +2621,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
   offerFollowUp(shown, handing, mark, label, step.id);
-  flyToAgents(step, fromRect);
+  if (away) away(); else flyToAgents(step, fromRect);
   return handing;
 }
 
@@ -2760,6 +2776,47 @@ function outputTail(run) {
 
 // A copy of the step's ask flies from where the step was to its row under Busy in All work, or to that group's
 // heading when the group is closed; the count there bumps.
+// Send on Next up (to-do 406, the user on 31 Oct: "similarly when clicking send, a simpler animation should
+// happen"): the card lifts off the page and flies into Busy in the list on the left, shrinking as it goes, while the
+// step after it already stands where it was. Simpler than a close: one glide of transform and opacity. Called before
+// the redraw, it copies the card and asks motion.js to draw the next card in place (Motion.coverNext); the function
+// it returns starts the flight once the redraw drew Busy with the step in it. Null when the step is not on Next up.
+function sendAway(step) {
+  const card = document.querySelector(`#next > [data-step="${step.id}"]:not(.motion-ghost)`);
+  const from = card && card.getBoundingClientRect();
+  if (!from || !from.width || from.bottom <= 0 || from.top >= innerHeight) return null;
+  const sheet = h("div", { class: "close-fx send-away", "aria-hidden": "true" }, closeCopy(card, from, Pick.ground(card)));
+  sheet.inert = true;
+  Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.body.append(sheet);
+  Motion.coverNext();
+  return () => {
+    const group = document.querySelector("#sidebar .sidebar-group.busy");
+    const row = group && group.querySelector(`li[data-step="${step.id}"]`);
+    const target = row && row.getBoundingClientRect().height ? row : group && group.querySelector(":scope > summary");
+    const to = target && target.getBoundingClientRect();
+    const count = group && group.querySelector(".group-count");
+    const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT }); };
+    const done = () => { sheet.remove(); bump(); };
+    if (REDUCED.matches) {
+      sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "both" }).finished.catch(() => {}).then(done);
+      return;
+    }
+    // The card's top, the part the user reads, heads for Busy; without the list on the left it lifts up and away.
+    const toBusy = Boolean(to && to.width);
+    const scale = toBusy ? Math.max(0.12, Math.min(0.5, to.width / from.width)) : 0.9;
+    const dx = toBusy ? to.left + to.width / 2 - (from.left + (from.width * scale) / 2) : (from.width * (1 - scale)) / 2;
+    const dy = toBusy ? to.top + to.height / 2 - (from.top + (Math.min(from.height, 120) * scale) / 2) : -48;
+    sheet.style.transformOrigin = "0 0";
+    sheet.animate([
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: "translate(0, -10px) scale(0.98)", opacity: 1, offset: 0.22, easing: CLOSE_IN },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0 },
+    ], { duration: SEND_AWAY_MS, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(done);
+  };
+}
+const SEND_AWAY_MS = 420;
+
 function flyToAgents(step, from) {
   const group = document.querySelector("#work .group.busy");
   if (!group || !from || !from.width) return;
@@ -3462,8 +3519,8 @@ function sessionMark(session) {
 // (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
 // session no longer on this machine has neither, so the bar leaves the key out.
 function stepSession(step, state) {
-  // The page with the list of items shows the conversation in the page, which needs only the session's id.
-  if (!step.target || !(step.target.id || (SIDEBAR && step.target.session_id))) return null;
+  // The page with the list of items names the session in the card's head instead (`stepSessionKeys`, feedback 369).
+  if (SIDEBAR || !step.target || !step.target.id) return null;
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
   const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
@@ -4420,7 +4477,7 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
+      h("span", { class: "context-marks" }, SIDEBAR && !step.left && stepSessionKeys(step, state), isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -7527,7 +7584,9 @@ function sessionList(linked, item, step, state) {
     const talks = Boolean(home) && home.item.id === item.id && (home.step?.id ?? null) === (step?.id ?? null) && !ui.heldKeys.has(key);
     const name = sessionName(session, sessionId, "", "name");
     if (talks) { opens(name, key); name.addEventListener("click", () => toggle(key)); }
-    else if (session) {
+    // The page with the list of items opens any session's conversation by its id, also one no longer listed in
+    // the state's sessions, as the list at the left did before its sessions moved to the card (feedback 369).
+    else if (session || SIDEBAR) {
       name.setAttribute("role", "button");
       name.tabIndex = 0;
       name.addEventListener("click", () => openKeyboardSession(sessionId));

@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,6 +41,19 @@ class CodexError(Exception):
         self.session_id = session_id
 
 
+def installed_version(command: str) -> str | None:
+    """The version of the npm package that `command` runs; None for a Codex installed another way, which Cockpit's
+    daily update does not change either."""
+    found = shutil.which(command)
+    manifest = Path(os.path.realpath(found)).parent.parent / "package.json" if found else None
+    if manifest is None:
+        return None
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    except FileNotFoundError:
+        return None
+
+
 class AppServer:
     """Multiplex responses, notifications and server requests without blocking the reader."""
 
@@ -51,6 +65,7 @@ class AppServer:
         self._next_id = 0
         self._waiting: dict[int, queue.Queue] = {}
         self.process: subprocess.Popen | None = None
+        self.version: str | None = None
         self._reader: threading.Thread | None = None
 
     def start(self) -> None:
@@ -62,6 +77,7 @@ class AppServer:
                 if self._reader.is_alive():
                     raise CodexError("Codex is still cleaning up its previous connection; try again shortly")
             try:
+                self.version = installed_version(self.command)
                 self.process = subprocess.Popen(
                     [self.command, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, text=True, bufsize=1,
@@ -77,6 +93,13 @@ class AppServer:
             except Exception:
                 self.close()
                 raise
+
+    def outdated(self) -> bool:
+        """Whether another Codex was installed since this app-server started: it keeps the version it started on. A
+        missing manifest, as midway through npm's install, is no new version yet."""
+        installed = installed_version(self.command)
+        running = self.process is not None and self.process.poll() is None
+        return running and installed is not None and installed != self.version
 
     def write(self, message: dict) -> None:
         with self._write_lock:
@@ -220,6 +243,9 @@ class CodexAgent:
         self._pending: dict[str, dict] = {}
         self._items: dict[str, dict] = {}
         self._ended = threading.Condition(self._lock)
+        # Starts, messages and their interrupts go one at a time, so none uses the app-server between
+        # _restart_if_updated finding Codex idle and its close. Not self._lock: the reader thread needs that to handle the close's disconnect.
+        self._sending = threading.RLock()
         self.rpc = AppServer(command, self.event)
 
     def _save(self, session_id: str, **changes) -> None:
@@ -265,8 +291,22 @@ class CodexAgent:
     def lookup(self, session_id: str) -> Session | None:
         return next((s for s in self.sessions() if s.session_id == session_id), None)
 
+    def _restart_if_updated(self) -> None:
+        """Restart an app-server older than the installed Codex while no turn or request of Codex waits on it, so each
+        new thread and message runs on the new version (SPEC SESSION-15). Its threads resume on their next message."""
+        with self._lock:
+            idle = not self._active and not self._pending
+        if idle and self.rpc.outdated():
+            log.info("Codex was updated since its app-server started; restarting it")
+            self.rpc.close()
+
     def start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
         """Start a thread in `cwd` on `model` at `effort` (SPEC SESSION-22) and send it `text`; its resumes keep both."""
+        with self._sending:
+            return self._start(cwd, name, text, model, effort)
+
+    def _start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
+        self._restart_if_updated()
         thread = self.rpc.request("thread/start", {
             "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write", **_choices(model, effort),
         })["thread"]
@@ -291,8 +331,13 @@ class CodexAgent:
     def send(self, session_id: str, text: str, restart: bool = False) -> None:
         if not self.owns(session_id):
             raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
-        if restart:
-            self.interrupt(session_id)
+        with self._sending:
+            if restart:
+                self.interrupt(session_id)
+            self._send(session_id, text)
+
+    def _send(self, session_id: str, text: str) -> None:
+        self._restart_if_updated()
         with self._lock:
             if session_id in self._active:
                 raise CodexError("Codex is still working; wait for the current turn or use Send now")

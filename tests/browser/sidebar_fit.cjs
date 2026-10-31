@@ -7,7 +7,9 @@
 //   still shows (UI-43);
 // - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26), the foot is
 //   one line and Feedback sits beside Add in the list's head (UI-50);
-// - pressing a session's key and a session row counts a control named by place, without the session's name
+// - the step's session is a named button in the card's head, the task's other sessions in a "+N" menu, each opening
+//   its conversation, and the sidebar lists no sessions (feedback 369);
+// - pressing a session's button counts a control named by place, without the session's name
 //   (UI-45).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -29,7 +31,8 @@ const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chr
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-// The harness's agent token and second fake session (tests/conftest.py).
+// The harness's agent token and its two fake sessions (tests/conftest.py).
+const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "sidebar-fit-test", "content-type": "application/json" };
 
@@ -218,7 +221,7 @@ async function main() {
         batches.push(route.request().postData() || "");
         await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
       });
-      await agent("PUT", "/api/items", { key, sessions: [SESSION_B] });
+      await agent("PUT", "/api/items", { key, sessions: [SESSION_B, SESSION_A] });
       await page.goto(`${info.origin}/`, { timeout: 90000 });
       const row = page.locator(`#sidebar li[data-item="${answer.step.item_id}"] > .side-row`).first();
       await row.waitFor({ timeout: 90000 });
@@ -268,16 +271,30 @@ async function main() {
         check(`${width}: Feedback sits beside Add in the list's head`, foot.feedback === "sidebar-head" && foot.shown, JSON.stringify(foot));
       }
 
-      // The item's card lists its session with a key that opens the conversation; the sidebar lists it under the row.
+      // The card's head names the step's session on a button that opens its conversation, with the task's other
+      // sessions in a "+1" menu; the sidebar lists no sessions under the row (feedback 369).
       await row.click();
-      const viewKey = page.locator(`main .session-key[data-opens="${SESSION_B}"]:visible`).first();
-      await viewKey.waitFor({ timeout: 15000 }).catch(() => {});
+      const head = page.locator("main .step-context .card-sessions").first();
+      await head.waitFor({ timeout: 15000 }).catch(() => {});
+      const viewKey = head.locator(`.session-open[data-opens="${SESSION_B}"]:visible`).first();
       const keyName = await viewKey.count() ? (await viewKey.getAttribute("aria-label")) : "";
+      const sessionName = keyName ? (await viewKey.locator(".label").textContent()).trim() : "";
+      const sidebarRows = await page.locator("#sidebar .sidebar-sessions, #sidebar [data-opens]").count();
+      check(`${width}: the card's head names the step's session on a button, and the sidebar lists no sessions`,
+        Boolean(sessionName) && sidebarRows === 0, JSON.stringify({ keyName, sessionName, sidebarRows }));
       if (keyName) await viewKey.click();
-      const sessionRow = page.locator(`#sidebar .session-row[data-opens="${SESSION_B}"]`).first();
-      await sessionRow.waitFor({ timeout: 15000 }).catch(() => {});
-      const sessionName = await sessionRow.isVisible() ? (await sessionRow.locator(":scope > span:not(.dot)").last().textContent()).trim() : "";
-      if (sessionName) await sessionRow.click();
+      const opened = await page.waitForFunction((id) => sessionView.id === id, SESSION_B, { timeout: 10000 }).then(() => true, () => false);
+      check(`${width}: the session's button opens its conversation in the page`, opened, "the conversation did not open");
+      await page.evaluate(() => closeSessionView(false));
+      await row.click();
+      const more = page.locator("main .step-context .card-sessions .session-more > summary").first();
+      const moreWords = await more.isVisible().catch(() => false) ? (await more.textContent()).trim() : "";
+      if (moreWords) await more.click();
+      const other = page.locator("main .step-context .card-sessions .session-more .menu-list button").first();
+      if (await other.isVisible().catch(() => false)) await other.click();
+      const openedOther = await page.waitForFunction((id) => sessionView.id === id, SESSION_A, { timeout: 10000 }).then(() => true, () => false);
+      check(`${width}: the task's other session sits in a "+1" menu that opens its conversation`,
+        moreWords === "+1" && openedOther, JSON.stringify({ moreWords, openedOther }));
       await sleep(300);
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
@@ -289,9 +306,9 @@ async function main() {
       const sessionWords = (keyName || "").replace(/^Show the conversation of /, "");
       console.error(`    pressed: ${JSON.stringify(pressed)}`);
       const leaks = pressed.filter((control) => (sessionName && control.includes(sessionName)) || (sessionWords && control.includes(sessionWords)));
-      // Named by place alone, so every session's key and row count as one control each.
-      check(`${width}: a session's key and row count without the session's name (${sessionName || "no row"}; ${sessionWords || "no key"})`,
-        pressed.includes("next/card session-key") && pressed.includes("sidebar session-row") && leaks.length === 0
+      // Named by place alone, so every session's button counts as one control.
+      check(`${width}: a session's button counts without the session's name (${sessionName || "no button"}; ${sessionWords || "no key"})`,
+        pressed.some((control) => control.endsWith("session-key")) && leaks.length === 0
           && Boolean(sessionName) && Boolean(sessionWords), JSON.stringify({ pressed, leaks }));
       if (shots) await page.screenshot({ path: path.join(shots, `sidebar-fit-${width}.png`) });
 
