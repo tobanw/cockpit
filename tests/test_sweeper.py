@@ -347,7 +347,7 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
     ids = {item["key"]: item["id"] for item in world.client.get("/api/state").json()["items"]}
 
     def note(stalls: dict[str, str | None]) -> list[dict]:
-        items = [{"id": ids[key], "priority": "urgent" if key == "note:a" else "normal", "stalled_since": since}
+        items = [{"id": ids[key], "priority": "urgent" if key == "note:a" else "normal", "fire_and_forget": 0, "stalled_since": since}
                  for key, since in stalls.items()]
         conn = db.connect(world.db_path)
         try:

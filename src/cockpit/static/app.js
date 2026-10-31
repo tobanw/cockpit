@@ -8544,7 +8544,7 @@ function renderAddBox() {
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || lightboxOpen()) return;
-    const keys = [...panel.querySelectorAll("button, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
+    const keys = [...panel.querySelectorAll("button, summary, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((el) => !el.disabled && el.offsetParent);
     const edge = event.shiftKey ? keys[0] : keys[keys.length - 1];
     if (document.activeElement === edge) { event.preventDefault(); (event.shiftKey ? keys[keys.length - 1] : keys[0]).focus(); }
   });

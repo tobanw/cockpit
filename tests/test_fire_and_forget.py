@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cockpit import db, sweeper
 from tests.conftest import World
 from tests.test_complete_task import _agent
 from tests.test_delivery import send
@@ -32,7 +33,7 @@ def test_its_session_learns_to_work_alone_and_close_the_item_itself(world: World
     prompt = world.runner.calls[0][0][-1]
     assert "Sam added this as fire and forget: do the work to the end on your own." in prompt
     assert "Put a step only when the work cannot go on without Sam" in prompt
-    assert f'"stage": "done" and a one-line "note"' in prompt and f"(key todo-{added['id']})" in prompt
+    assert '"stage": "done" and a one-line "note"' in prompt and f"(key todo-{added['id']})" in prompt
 
 
 def test_a_plain_to_do_s_session_hears_nothing_of_it(world: World) -> None:
@@ -62,6 +63,26 @@ def test_its_session_closes_it_with_a_note_that_the_next_step_names(world: World
     assert [(entry["id"], entry["note"]) for entry in state["closed_recently"]["items"]] == [
         (added["id"], "The cropper keeps heads in frame; live on dev"),
     ]
+
+
+def test_a_new_session_from_its_blocker_step_learns_it_too(world: World) -> None:
+    added = _add(world, True)
+    step = _agent(world).post("/api/steps", json={"item_key": added["key"], "need": "decide:crop", "ask": "Crop square?"},
+                              headers=world.agent()).json()["step"]
+    send(world, {"item_id": added["id"], "step_id": step["id"], "new_cwd": str(world.checkout)}, "Square")
+    assert "Sam added this as fire and forget" in world.runner.calls[0][0][-1]
+
+
+def test_its_stalled_work_wakes_the_sweeper_at_normal_priority(world: World) -> None:
+    added = _add(world, True)
+    conn = db.connect(world.db_path)
+    try:
+        since = "2026-10-31T04:00:00Z"
+        sweeper.note_stalls(conn, [{"id": added["id"], "priority": "normal", "fire_and_forget": 1, "stalled_since": since}])
+        events = db.rows(conn.execute("SELECT item_id FROM events WHERE kind = 'item.stalled'").fetchall())
+    finally:
+        conn.close()
+    assert [event["item_id"] for event in events] == [added["id"]]
 
 
 def test_an_open_question_keeps_it_for_the_user(world: World) -> None:

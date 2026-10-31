@@ -225,7 +225,7 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
     step = db.row(conn.execute("SELECT * FROM steps WHERE id = ?", (message["step_id"],)).fetchone())
     if step is None:
         return text
-    item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (step["item_id"],)).fetchone())
+    item = db.row(conn.execute("SELECT key, title, links, fire_and_forget FROM items WHERE id = ?", (step["item_id"],)).fetchone())
     handed = step["handoff_message_id"] == message["id"]
     # A later message to the session that holds the step, such as the output of a command the user ran from it,
     # leaves the step with that session.
@@ -251,6 +251,10 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             lines += ["", step["body"]]
         if item["links"]:  # ty: ignore[not-subscriptable]
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
+        # A new session on a fire-and-forget to-do (SPEC CONTROL-24), such as one started from its blocker step,
+        # works the same way as the first.
+        if item["fire_and_forget"] and not message["completes"]:  # ty: ignore[not-subscriptable]
+            lines += ["", *_fire_and_forget(step["item_id"])]
     if message["completes"]:
         # A closing answer or a last message sent with Task done (SPEC CONTROL-15): the user's press completed the
         # item, so its steps are closed already.

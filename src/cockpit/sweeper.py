@@ -309,12 +309,13 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def note_stalls(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
     """Record `item.stalled` once when urgent or high agent work stalls (`stalled_since` on the page's items), so a
-    stall wakes the sweeper like a change on the board: a session going quiet writes nothing (SPEC SWEEP-20). The
-    same item stalling again later, after its work picked up, is a new stall."""
+    stall wakes the sweeper like a change on the board: a session going quiet writes nothing (SPEC SWEEP-20). A
+    fire-and-forget to-do's work counts at any priority, since nobody else watches it (SPEC CONTROL-24). The same
+    item stalling again later, after its work picked up, is a new stall."""
     stalls = {
         str(item["id"]): item["stalled_since"]
         for item in items
-        if item["stalled_since"] and item["priority"] in ("urgent", "high")
+        if item["stalled_since"] and (item["priority"] in ("urgent", "high") or item["fire_and_forget"])
     }
     noted = db.kv_get(conn, "stalls_noted") or {}
     if stalls == noted:
