@@ -178,14 +178,18 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-list li.emergency-row > .side-row { padding-right: 36px; }
 .sidebar-list .emergency-close { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); color: var(--fail); }
 
-.sidebar-sessions { list-style: none; margin: 2px 0 4px 28px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.sidebar-sessions .session-row {
-  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 8px;
-  border: 0; border-radius: var(--radius-xs, 4px); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-meta); text-align: left; cursor: pointer;
+/* The step's session on the card, at the right of its head line (feedback 369): its state's dot and its name, cut
+   to one short line, and a "+N" menu for the task's other sessions. */
+.card-sessions { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.card-sessions .session-open {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 16rem; padding: 0 8px;
+  font-size: var(--fs-meta); color: var(--text-2);
 }
-.sidebar-sessions .session-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar-sessions .session-row:hover { background: var(--hover); color: var(--text); }
-.sidebar-sessions .session-row.sel { background: var(--selected); color: var(--text); box-shadow: inset 2px 0 0 0 var(--accent); }
+.card-sessions .session-open > .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-sessions .session-open:hover { color: var(--text); }
+.card-sessions .session-more > summary.button { height: 24px; padding: 0 6px; font-size: var(--fs-meta); color: var(--text-2); }
+.card-sessions .session-more .menu-list { right: 0; left: auto; max-width: min(24rem, calc(100vw - 16px)); }
+@media (max-width: 599px) { .card-sessions .session-open { max-width: 9rem; } }
 
 /* The main column: the card fills the page's height beside the rail, and the reply box stays at the bottom of the
    screen while the step scrolls above it (feedback on step 758: "Reply textbox always at the bottom"). The card

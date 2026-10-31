@@ -3462,8 +3462,8 @@ function sessionMark(session) {
 // (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
 // session no longer on this machine has neither, so the bar leaves the key out.
 function stepSession(step, state) {
-  // The page with the list of items shows the conversation in the page, which needs only the session's id.
-  if (!step.target || !(step.target.id || (SIDEBAR && step.target.session_id))) return null;
+  // The page with the list of items names the session in the card's head instead (`stepSessionKeys`, feedback 369).
+  if (SIDEBAR || !step.target || !step.target.id) return null;
   const session = sessionMap(state).get(step.target.session_id) || step.target;
   const label = sessionLabel(session, "");
   const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
@@ -4420,7 +4420,7 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
+      h("span", { class: "context-marks" }, SIDEBAR && !step.left && stepSessionKeys(step, state), isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -7578,7 +7578,9 @@ function sessionList(linked, item, step, state) {
     const talks = Boolean(home) && home.item.id === item.id && (home.step?.id ?? null) === (step?.id ?? null) && !ui.heldKeys.has(key);
     const name = sessionName(session, sessionId, "", "name");
     if (talks) { opens(name, key); name.addEventListener("click", () => toggle(key)); }
-    else if (session) {
+    // The page with the list of items opens any session's conversation by its id, also one no longer listed in
+    // the state's sessions, as the list at the left did before its sessions moved to the card (feedback 369).
+    else if (session || SIDEBAR) {
       name.setAttribute("role", "button");
       name.tabIndex = 0;
       name.addEventListener("click", () => openKeyboardSession(sessionId));

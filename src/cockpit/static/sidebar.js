@@ -541,8 +541,8 @@ function workingMark() {
 
 // An item's line: the Cockpit key on Cockpit's own work, its title, a pulsing dot while a session works on it, and
 // how long ago it last changed, which keeps the list clean (feedback 355, the compact list the user liked on step
-// 758, and to-do 390: "Logo should maybe be at the start"). Whose move it is shows in the group's heading. The shown
-// item also lists its sessions, each opening its conversation.
+// 758, and to-do 390: "Logo should maybe be at the start"). Whose move it is shows in the group's heading. The item's
+// sessions open from the card (`stepSessionKeys`), not from the row (feedback 369).
 function sidebarRow(item, group, sessions) {
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
@@ -562,15 +562,48 @@ function sidebarRow(item, group, sessions) {
     working && workingMark(),
     h("span", { class: "sidebar-draft", role: "img", "aria-label": "Unsent draft", title: "Unsent draft", "data-draft-item": item.id,
       hidden: typeof item.id !== "number" || !itemHasDraft(item.id) }, icon("pencil")),
-    h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })),
-    selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
-      h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
-        title: "Open conversation", onclick: () => openSessionView(session.session_id, item.id) },
-      stateDot(session.state ? sessionState(session) : "stopped", session.state ? sessionState(session) : "not running"),
-      h("span", { text: sessionLabel(session, "") }))))));
+    h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })));
   // Set through the style object: the page's Content-Security-Policy refuses style attributes.
   if (since !== null) row.style.setProperty("--arrived-delay", `-${since}ms`);
   return row;
+}
+
+// The step's sessions on the card, at the right of its head line, in place of a list under the item's row in the
+// sidebar (feedback 369, 31 Oct: "I actually think the session should be a button somewhere on the main content, not
+// something on the sidebar"). The step's own session shows as a button with its state's dot and its name; the item's
+// other sessions sit in a "+N" menu beside it. Each opens the session's conversation in the page (VIEW-26).
+function stepSessionKeys(step, state) {
+  const full = stepItem(step, state);
+  const own = step.target && step.target.session_id;
+  // A task closed as not needed lists no sessions, as its row did.
+  const listed = full && full.step_sessions ? itemSessions(full) : [];
+  const ids = [...new Set([own, ...listed].filter(Boolean))];
+  if (ids.length === 0) return null;
+  const sessions = sessionMap(state);
+  const [first, ...rest] = ids.map((id) => sessions.get(id) || (id === own ? step.target : { session_id: id }));
+  const doing = (session) => capitalize((session.state && AGENT_DOING[sessionState(session)]) || (session.alive ? "live" : "stopped"));
+  const button = sessionViewButton(first, { class: "button session-open" },
+    sessionMark(first), h("span", { class: "label", text: sessionLabel(first, "") }));
+  button.title = `Open the conversation\n${sessionLabel(first, "")} · ${doing(first)}`;
+  if (rest.length === 0) return h("span", { class: "card-sessions" }, button);
+  const more = menu(`menu:sessions:${step.id}`, h("span", { class: "label", text: `+${rest.length}` }),
+    rest.map((session) => [sessionLabel(session, ""), doing(session), () => openSessionView(session.session_id, step.item_id)]), "session-more");
+  const summary = more.querySelector("summary");
+  summary.title = `The task's ${rest.length} other session${rest.length === 1 ? "" : "s"}`;
+  // Back from one of these sessions puts the focus on "+N", as the menu has closed (`closeSessionView`).
+  summary.dataset.sessions = rest.map((session) => session.session_id).join(" ");
+  // Counted as one control whichever session it opens, as the button is (SPEC UI-45).
+  for (const entry of more.querySelectorAll(".menu-list button")) entry.dataset.use = "session-key";
+  // "+N" can sit mid-screen on a phone, beside Updated and the timer: the menu, which opens leftwards from it, moves
+  // right until it starts inside the screen. Set through the style object, as the page's CSP refuses style attributes.
+  more.addEventListener("toggle", () => {
+    const list = more.querySelector(".menu-list");
+    list.style.transform = "";
+    if (!more.open) return;
+    const left = list.getBoundingClientRect().left;
+    if (left < 8) list.style.transform = `translateX(${8 - left}px)`;
+  });
+  return h("span", { class: "card-sessions" }, button, more);
 }
 
 // Whether the user left words unsent on an item (to-do 389): in its own message box, in Add more, in a reply,
@@ -684,7 +717,9 @@ function closeSessionView(redraw) {
   fill("session-view");
   if (!redraw) return;
   render(false);
-  const opener = document.querySelector(`#next [data-opens="${CSS.escape(id)}"]`) || document.querySelector(`#sidebar [data-opens="${CSS.escape(id)}"]`);
+  // The control that opened it: the session's button, or "+N" for a session from its menu (`stepSessionKeys`).
+  const opener = [...document.querySelectorAll(`#next [data-opens="${CSS.escape(id)}"], #next [data-sessions~="${CSS.escape(id)}"], #sidebar [data-opens="${CSS.escape(id)}"]`)]
+    .find((element) => element.getClientRects().length > 0);
   opener?.focus({ preventScroll: true });
 }
 
