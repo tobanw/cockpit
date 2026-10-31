@@ -604,8 +604,11 @@ def test_a_closed_wrong_model_banner_stays_closed_until_the_session_answers_ther
     def stamp(moment: datetime) -> str:
         return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
+    # The first call, on the intended model, comes before the wrong one at any time of day (it failed before 11:00 UTC
+    # while the first call sat at 10:00 and the wrong one an hour before now).
+    first = call("msg_0", 0, usage(output=100)) | {"timestamp": stamp(now - timedelta(hours=2))}
     before = call("msg_1", 0, usage(output=100), model="claude-fable-5-1") | {"timestamp": stamp(now - timedelta(hours=1))}
-    transcript(projects, SESSION_A, [prompt(0, "Fix the scorer"), call("msg_0", 0, usage(output=100)), before])
+    transcript(projects, SESSION_A, [prompt(0, "Fix the scorer"), first, before])
     world.spend_index.refresh(now)
     assert len(world.client.get("/api/state").json()["wrong_models"]) == 1
     closed = world.client.post("/api/wrong-models/dismiss", headers=world.user(),
