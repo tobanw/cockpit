@@ -1176,6 +1176,15 @@ function unfinished(state, before) {
   return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
+// Closes and their Undos, of one task or many, send their requests in the order the user pressed them: a close
+// pressed while an Undo's reopens are still on their way waits for them, so it does not reach the server first.
+let finishRequests = Promise.resolve();
+function inTurn(send) {
+  const sending = finishRequests.then(send);
+  finishRequests = sending.catch(() => {});
+  return sending;
+}
+
 // `answer`: the closing answer's text, or null for Task done and Close item.
 function finishItem(step, how, answer, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
@@ -1198,7 +1207,7 @@ function finishItem(step, how, answer, reason, words, pressed) {
         () => {
           // The session the page showed: the server refuses the finish when the step goes elsewhere now.
           const body = { step_id: step.id, how, answer, reason, session_id: step.target ? step.target.session_id : null };
-          return words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body);
+          return inTurn(() => (words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body)));
         });
       answered(true);
     } catch (error) {
@@ -1256,7 +1265,7 @@ function reopenItem(step, finishing, before) {
   for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
-      const sending = (async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null))();
+      const sending = inTurn(async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
       holdLeave(sending);
       await optimistic((state) => unfinished(state, before), () => sending);
     } catch (error) {
@@ -1276,20 +1285,11 @@ function finishedTasks(steps, state) {
     && itemOthers(step, state) === 0 && !ui.finishing.has(step.item_id)).slice(0, FINISHES_MAX);
 }
 
-// Close finished tasks and its Undo send their requests in the order the user pressed them: a close pressed while
-// an Undo's reopens are still on their way waits for them, so it does not reach the server first.
-let manyRequests = Promise.resolve();
-function inTurn(send) {
-  const sending = manyRequests.then(send);
-  manyRequests = sending.catch(() => {});
-  return sending;
-}
-
 // Completes the ticked tasks with one press: the close plays on `card` from the key `pressed`, and the plum notice
 // counts them and offers one Undo for all. A task that changed since the page showed it (another step came, or its
 // session moved) stays open, and the notice says how many did.
 function finishTasks(steps, card, pressed) {
-  const key = "finish:many";
+  const key = `finish:many:${steps.map((step) => step.id).join(",")}`;
   if (ui.busy.has(key) || !steps.length) return Promise.resolve(false);
   const now = drawn(ui.state);
   const befores = steps.map((step) => beforeFinish(now, step));
@@ -1315,7 +1315,7 @@ function finishTasks(steps, card, pressed) {
   const titles = steps.map((step) => `- ${step.item.title}`).join("\n");
   const tip = `Completed ${plural(steps.length, "task", "tasks")}:\n${titles}`;
   const shown = closedToast(`Closed ${steps.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
-    () => reopenTasks(befores, finishing, result.finished), null, tip);
+    () => reopenTasks(befores, finishing, result), null, tip);
   finishing.then((done) => {
     if (!done || !result.refused.length) return;
     const stayed = new Set(result.refused.map((entry) => entry.item_id));
@@ -1331,16 +1331,16 @@ function finishTasks(steps, card, pressed) {
 }
 
 // Undo of Close finished tasks: the tasks show again at once; once the close went through, the server reopens each
-// task it completed (`finished`, filled when the close answers), one after the other, so each step gets its place
-// back. A reopen the server refuses does not stop the others; the notice names the tasks that stayed closed and
-// offers to try those again.
-function reopenTasks(befores, finishing, finished) {
+// task it completed (`result.finished`, read once the close answered), one after the other, so each step gets its
+// place back. A reopen the server refuses does not stop the others; the notice names the tasks that stayed closed
+// and offers to try those again. Each batch's Undo is its own action, so one batch's does not swallow another's.
+function reopenTasks(befores, finishing, result) {
   for (const before of befores) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
-  return run("reopen:many", async () => {
+  return run(`reopen:many:${befores.map((before) => before.itemId).join(",")}`, async () => {
     const failed = [];
     const sending = inTurn(async () => {
       if (!(await finishing)) return;
-      for (const itemId of finished) {
+      for (const itemId of result.finished) {
         try {
           await api("POST", `/api/items/${itemId}/reopen`);
         } catch (error) {
@@ -1356,7 +1356,7 @@ function reopenTasks(befores, finishing, finished) {
       const again = failed.map((entry) => entry.itemId);
       const words = again.length ? `${plural(again.length, "task", "tasks")} not undone` : "Not undone";
       throw Object.assign(refused(words, error), again.length
-        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), Promise.resolve(true), again) } }
+        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), Promise.resolve(true), { finished: again }) } }
         : {});
     }
   });

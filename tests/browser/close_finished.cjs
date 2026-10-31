@@ -4,7 +4,7 @@
 // - a tick keeps keyboard focus when Space toggles it;
 // - unticking keeps a task open: one press on the plum key closes only the ticked tasks, with the plum notice;
 // - with one of them picked in the list before, the page moves on from it once it closes;
-// - Undo on the notice reopens them;
+// - Undo on the notice reopens them, also when pressed before the close answered;
 // - no page errors.
 // Saves screenshots of the key and the card at 1440 and 390 px in the work dir.
 //
@@ -101,12 +101,14 @@ async function main() {
 
     // Untick every task but this check's own two, so the press closes only those.
     const rows = card.locator(".close-many-row");
-    for (let i = 0; i < (await rows.count()); i += 1) {
-      const row = rows.nth(i);
-      const title = await row.locator(".close-many-title").textContent();
-      if (title !== "Check close A") await row.locator("input[type=checkbox]").uncheck();
-    }
-    await rows.filter({ hasText: "Check close B" }).locator("input[type=checkbox]").check();
+    const tickOnlyMine = async () => {
+      for (let i = 0; i < (await rows.count()); i += 1) {
+        const row = rows.nth(i);
+        const title = await row.locator(".close-many-title").textContent();
+        if (title !== "Check close A" && title !== "Check close B") await row.locator("input[type=checkbox]").uncheck();
+      }
+    };
+    await tickOnlyMine();
     const tickB = rows.filter({ hasText: "Check close B" }).locator("input[type=checkbox]");
     await tickB.focus();
     await page.keyboard.press("Space");
@@ -143,6 +145,23 @@ async function main() {
     check("Undo reopens both", stages.every((stage) => stage === "prod"), JSON.stringify(stages));
     const reopened = await Promise.all(keys.map(async (one) => (await itemOf(one)).steps.some((step) => step.need === "complete" && step.status === "open")));
     check("their finish steps are open again", reopened.every(Boolean), JSON.stringify(reopened));
+
+    // Undo pressed before the close answered: the close goes through, then both reopen.
+    await page.route("**/api/finishes", async (route) => { await sleep(1500); await route.continue(); });
+    await toast.waitFor({ state: "hidden", timeout: 20000 }).catch(() => {});
+    await key.click();
+    await card.waitFor();
+    await tickOnlyMine();
+    await card.locator(".close-many-go").click({ timeout: 20000 });
+    await toast.getByRole("button", { name: "Undo" }).click();
+    await sleep(1500);
+    for (let tries = 0; tries < 40; tries += 1) {
+      stages = await Promise.all(keys.map(async (one) => (await itemOf(one)).stage));
+      if (stages.every((stage) => stage === "prod")) break;
+      await sleep(250);
+    }
+    check("an Undo pressed before the close answered reopens both", stages.every((stage) => stage === "prod"), JSON.stringify(stages));
+    await page.unroute("**/api/finishes");
     check("no page errors", errors.length === 0, errors.join(" | "));
 
     await page.setViewportSize({ width: 390, height: 900 });
