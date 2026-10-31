@@ -224,19 +224,19 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// With agents and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
-// step 758).
-const RAIL_FOLDED = new Set(["agents", "done"]);
+// Busy, Waiting and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
+// step 758; the user on step 864: "busy and waiting should also be collapsed by default").
+const RAIL_FOLDED = new Set(["busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
 // (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
-  emergency: "alert", added: "plus", queue: "person", ready: "stack", handed: "handoff",
-  people: "people", bots: "bot", merge: "merge", agents: "terminal", nobody: "nobody", done: "done", snoozed: "clock",
+  emergency: "alert", added: "plus", queue: "person", ready: "stack",
+  busy: "terminal", waiting: "hourglass", done: "done", snoozed: "clock",
 };
 
-// One line per item, grouped by who moves next: the user's steps in queue order, then the steps the user handed to
-// an agent, then the work that waits on someone else, as the list of work groups it. Some groups start folded
-// (RAIL_FOLDED).
+// One line per item, grouped by who moves next: the user's steps in queue order, then Busy, which starts with the
+// steps the user handed to an agent, then Waiting, as the list of work groups them (SPEC VIEW-27). Some groups start
+// folded (RAIL_FOLDED).
 function renderSidebar(state) {
   placeArrived(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -255,31 +255,32 @@ function renderSidebar(state) {
       return row;
     });
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
-  // Every item shows once, in its first group: the queue, Ready next, Handed to agents, Snoozed, then by who moves
-  // next. Snoozed takes its items before the groups by who moves next, and shows last.
+  // Every item shows once, in its first group: the queue, Ready next, the steps handed to agents (first in Busy),
+  // Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
   const mine = [
     ["queue", "Your queue", stepRows(queue, "queue"), true],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
-    // The main page calls these "You handed these"; here the heading says it plainly (feedback 356).
-    ["handed", "Handed to agents", stepRows(state.with_agents, "handed"), true],
   ];
+  // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
+  const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);
+  const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
   const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
   // To-dos the user added in the last half hour that have no step for them yet, newest first, at the top of the list,
   // so a new one is seen at once.
   const added = ["added", "Just added", recentlyAdded(state).filter((item) => take(item.id))
     .map((item) => sidebarRow(item, item.ball, sessions)), true];
-  const byBall = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
-    const rows = state.items.filter((item) => item.ball === ball && !item.archived && take(item.id))
-      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, ball, sessions) }));
-    if (ball === "done") {
+  const byGroup = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
+    const rows = state.items.filter((item) => item.group === group && !item.archived && take(item.id))
+      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, group, sessions) }));
+    if (group === "done") {
       for (const entry of state.closed_recently.items) {
         if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ at: endedAt(entry), row: sidebarRow(entry, "done", sessions) });
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
-    return [ball, label.replace(/^Waiting for /, "Waits for "), rows.map((entry) => entry.row), !RAIL_FOLDED.has(ball)];
+    return [group, label, [...(handed[group] || []), ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
   });
-  const groups = [...mine, ...byBall, snoozed];
+  const groups = [...mine, ...byGroup, snoozed];
   const starting = ui.expanded.has("msg:new-session");
   // Feedback moves into each new head, which takes its focus; the page's own focus keeping passes over it, since it
   // stays on the page.
@@ -447,7 +448,9 @@ function sidebarRow(item, group, sessions) {
   const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}${since !== null ? " arrived" : ""}` },
     // A to-do on its way to the server has no item to open yet.
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: item.title, onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
+      // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
+      title: (group === "busy" || group === "waiting") && workTip(item) ? `${item.title}\n${workTip(item)}` : item.title,
+      onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),

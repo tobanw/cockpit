@@ -86,13 +86,28 @@ const BALLS = [
   ["nobody", "No one has the next move"],
   ["done", "Finished this week"],
 ];
-// Finished this week is history, so it starts collapsed until the user opens it.
-const BALLS_COLLAPSED = new Set(["done"]);
-// What a group below the queue holds, in one line under its heading (VIEW-18, feedback 266), where its name alone
-// does not say it. Work that waits for the user has no group there: it shows as its steps in the queue (feedback 275).
-const BALL_CAPTIONS = {
-  nobody: "No one is moving these; the sweep picks them up.",
-};
+// The groups below the queue (SPEC VIEW-27), in the order of store.GROUPS: Busy, the agents' work while it moves, and
+// Waiting, the rest of the open work, each row with a short hover line (`workTip`). Work that waits for the user has
+// no group there: it shows as its steps in the queue (feedback 275). All start folded (the user on step 864: "busy
+// and waiting should also be collapsed by default"), Finished this week as history.
+const GROUPS = [
+  ["you", "Waiting for you"],
+  ["busy", "Busy"],
+  ["waiting", "Waiting"],
+  ["done", "Finished this week"],
+];
+const GROUPS_COLLAPSED = new Set(["busy", "waiting", "done"]);
+
+// A row's hover line in Busy or Waiting (SPEC VIEW-27): what the agent works on, or what the item waits for, with
+// its time in the user's own zone, the hour today and the date on another day: "its session resumes 3 Nov".
+function workTip(item) {
+  if (!item.tip) return "";
+  if (!item.tip_at) return item.tip;
+  const date = new Date(item.tip_at);
+  const day = date.toDateString() === new Date().toDateString() ? clock(item.tip_at)
+    : `${date.getDate()} ${date.toLocaleDateString([], { month: "short" })}`;
+  return `${item.tip} ${day}`;
+}
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
@@ -1142,7 +1157,7 @@ function finished(state, step, how, said, reason) {
     shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== step.item_id)] };
   } else {
     const ended = { by: "user", note: said || "", at: now };
-    shown.items = state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done", ended } : item));
+    shown.items = state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done", group: "done", tip: "", tip_at: null, ended } : item));
   }
   return closedAs(recount(shown), "finished", step.item_id, true);
 }
@@ -2743,10 +2758,10 @@ function outputTail(run) {
   return output.length > RUN_TIP_CHARS ? `…${output.slice(-RUN_TIP_CHARS)}` : output;
 }
 
-// A copy of the step's ask flies from where the step was to its row under With agents in All work, or to
-// that group's heading when the group is closed; the count there bumps.
+// A copy of the step's ask flies from where the step was to its row under Busy in All work, or to that group's
+// heading when the group is closed; the count there bumps.
 function flyToAgents(step, from) {
-  const group = document.querySelector("#work .group.agents");
+  const group = document.querySelector("#work .group.busy");
   if (!group || !from || !from.width) return;
   const count = group.querySelector(".group-count");
   const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.15" }, { scale: "1" }], { duration: 180, easing: EASE_OUT }); };
@@ -6531,8 +6546,7 @@ function capitalize(words) {
 // that session is doing now, and since when; what the user wrote is in the tooltip. One that did not arrive
 // says so in red, with Retry. Its item keeps its own row in All work, which the arrow key opens; an item that
 // left All work (done more than a week ago) has no row and no key.
-function handedList(state) {
-  const steps = state.with_agents;
+function handedList(state, steps) {
   if (!steps.length) return null;
   const sessions = sessionMap(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -6565,7 +6579,7 @@ function handedList(state) {
       message && iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && interruptButton(handoff),
       items.has(step.item_id) && iconButton("arrow", "Open task",
-        { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
+        { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).group) }),
       iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent", { class: "button small ghost", onclick: () => takeBack(step) }));
   });
   return h("div", { class: "with-agents" },
@@ -7858,7 +7872,7 @@ function itemRow(item, state, sessions, line) {
   const note = !ended && !open && sub && sub !== item.title && sub;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
-      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key)),
+      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", title: workTip(item) || null, text: item.title }), key)),
       (tags.length > 0 || note || ended) && h("div", { class: "row-line2" },
         shownTags,
         ended && endedLine(ended),
@@ -7922,7 +7936,7 @@ function renderPinned(state) {
   fill("pinned", sectionHead("Pinned"), h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
     h("button", {
       class: "pin-open", type: "button", title: item.title,
-      onclick: () => window.openInWork(item.id, item.ball),
+      onclick: () => window.openInWork(item.id, item.group),
     },
       h("span", { class: "pin-title", text: item.title }),
       h("span", { class: "pin-line2" },
@@ -7971,7 +7985,7 @@ function renderWork(state) {
         : groupEntries(group, all).map((part) => disclosure(`view:${group}:${part.name}`, "group view", [part.name, count(part.entries.length)],
           h("div", { class: "list" }, part.entries.map(row)), true));
     // The steps handed to an agent keep their list, with Take back, as at the top of With agents.
-    fill("work", head, state.with_agents.length > 0 && handedList(state), list);
+    fill("work", head, state.with_agents.length > 0 && handedList(state, state.with_agents), list);
     return;
   }
   const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
@@ -7984,22 +7998,21 @@ function renderWork(state) {
   const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
   const focus = state.in_progress.filter((entry) => items.has(entry.item_id) && !asSteps.has(entry.item_id));
   const focusIds = new Set(focus.map((entry) => entry.item_id));
-  const caption = (text) => h("p", { class: "note group-caption", text });
   const mattersMost = focus.length > 0 && disclosure("in-progress", "group in-progress",
     [h("span", { class: "group-name" }, "Matters most"),
       h("span", { class: "group-count", text: focus.length })],
     [h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
-  const groups = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
-    const handed = ball === "agents" ? handedList(state) : null;
-    const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
-    const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
-    if (ball === "done") return [looseGroup, finishedGroup(shown, state, sessions)];
-    const total = shown.length + (handed ? state.with_agents.length : 0);
+  const groups = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
+    // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
+    const handedSteps = state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting"));
+    const handed = group === "done" ? null : handedList(state, handedSteps);
+    const shown = state.items.filter((item) => item.group === group && !focusIds.has(item.id) && !asSteps.has(item.id));
+    if (group === "done") return [looseGroup, finishedGroup(shown, state, sessions)];
+    const total = shown.length + (handed ? handedSteps.length : 0);
     if (!total) return null;
-    const words = BALL_CAPTIONS[ball] && (above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball]);
-    return disclosure(`ball:${ball}`, `group ${ball}`, [label, count(total)],
-      [words && caption(words), handed, h("div", { class: "list" }, entries(shown).map(row))],
-      !BALLS_COLLAPSED.has(ball));
+    return disclosure(`group:${group}`, `group ${group}`, [label, count(total)],
+      [handed, h("div", { class: "list" }, entries(shown).map(row))],
+      !GROUPS_COLLAPSED.has(group));
   });
   fill("work", head, mattersMost, groups);
 }
@@ -8166,14 +8179,14 @@ function renderFoundWork(state, sessions) {
   const { items: found, loose, sessions: sessionCount } = foundWork(state, words);
   const looseGroup = loose.length > 0 && disclosure("find:loose", "group loose", [LOOSE_NAME, h("span", { class: "group-count", text: loose.length })],
     h("div", { class: "list" }, loose.map((session) => sessionRow(session, state))), true);
-  const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => {
-    const shown = found.filter((item) => item.ball === ball);
-    return shown.length > 0 && disclosure(`find:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: shown.length })],
+  const groups = GROUPS.filter(([group]) => group !== "done").map(([group, label]) => {
+    const shown = found.filter((item) => item.group === group);
+    return shown.length > 0 && disclosure(`find:${group}`, `group ${group}`, [label, h("span", { class: "group-count", text: shown.length })],
       h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null))), true);
   });
   const archived = state.closed_recently.items.filter((entry) => entry.action === "archived" && holdsWords(words, entry.title, entry.key));
   const finished = [
-    ...found.filter((item) => item.ball === "done").map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
+    ...found.filter((item) => item.group === "done").map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
     ...archived.map((entry) => ({ at: endedAt(entry), row: closedItemRow(entry, state) })),
   ].sort((a, b) => b.at.localeCompare(a.at)).map((entry) => entry.row);
   const finishedGroup = finished.length > 0 && disclosure("find:done", "group done", ["Finished this week", h("span", { class: "group-count", text: finished.length })],
@@ -8579,7 +8592,7 @@ function addItem() {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
+    open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -9430,7 +9443,7 @@ function renderMessageWork(state, sessions, group) {
       : groupEntries(shownGroup, rows).map((part) => disclosure(`view:${shownGroup}:${part.name}`, "group view", [part.name, count(part.entries.length)],
         h("div", { class: "list" }, part.entries.map(row)), true));
   // The steps handed to an agent keep their list, with Take back, as in every other view.
-  fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state),
+  fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state, state.with_agents),
     !written.length && h("p", { class: "note group-caption", text: "You sent no messages in the last day; the open work follows, the most recent first." }),
     list,
     loose.length > 0 && disclosure("msgs:loose", "group loose", ["Messages to closed or no work", count(loose.length)],
@@ -10532,7 +10545,7 @@ document.addEventListener("drop", (event) => {
 
 async function openKeyboardItem(itemId) {
   const item = ui.state?.items.find((entry) => entry.id === itemId);
-  const shown = await window.openInWork?.(itemId, item?.ball);
+  const shown = await window.openInWork?.(itemId, item?.group);
   if (shown) window.CockpitKeys?.highlight(shown);
 }
 
@@ -10586,7 +10599,7 @@ async function openKeyboardSession(sessionId) {
   } else if (home) {
     ui.expanded.add(`item:${home.item.id}`);
     render(false);
-    place = await window.openInWork?.(home.item.id, home.item.ball);
+    place = await window.openInWork?.(home.item.id, home.item.group);
   } else {
     render(false);
     place = document.querySelector(`#work .row[data-session="${CSS.escape(sessionId)}"]`);

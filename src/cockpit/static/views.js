@@ -251,7 +251,7 @@
     if (moved) button.append(el("span", "light-moved", moved));
     if (entry.who) button.append(el("span", "entry-tag", entry.who));
     button.append(when);
-    button.addEventListener("click", () => openInWork(entry.id, entry.ball));
+    button.addEventListener("click", () => openInWork(entry.id, entry.group));
     return button;
   }
 
@@ -312,6 +312,7 @@
         id: item.id,
         title: item.title,
         ball: item.ball,
+        group: item.group,
         stage,
         lit: item.ball === "you" ? queued.has(item.id) : LIT[item.ball] || (item.ball !== "nobody" && working),
         // Urgent or high work whose agents stopped half an hour ago or more (SPEC SWEEP-20): a red lamp.
@@ -393,7 +394,7 @@
   // Opens an item's row in All work: its group opens (Matters most, or the one for who has the next move), then
   // its row, which comes to the middle of the screen.
   // Returns what it showed, or null.
-  async function openInWork(itemId, ball) {
+  async function openInWork(itemId, inGroup) {
     // An item search's filter hides shows again (app.js, VIEW-21).
     window.revealItem?.(itemId);
     // Work that waits for the user has no row; app.js opens its step instead (VIEW-18).
@@ -402,7 +403,7 @@
       if (step) return step;
     }
     const listed = document.querySelector(`#work .row[data-item="${itemId}"]`);
-    const group = listed ? listed.closest("details.group") : document.querySelector(`#work details.group.${ball}`);
+    const group = listed ? listed.closest("details.group") : document.querySelector(`#work details.group.${inGroup}`);
     if (group && !group.open) {
       group.open = true;
       // app.js records the open group on its toggle event, which fires after this task.

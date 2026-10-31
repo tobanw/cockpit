@@ -71,6 +71,9 @@ async function main() {
       });
 
       await page.goto(`${info.origin}/classic`);
+      // Busy and Waiting start folded (VIEW-27); the page keeps them open once opened.
+      await page.locator("#work details.group").first().waitFor({ state: "attached" });
+      await page.evaluate(() => { for (const group of document.querySelectorAll("#work details.group")) group.open = true; });
       const highRow = page.locator(`#work [data-item="${high.id}"]`).first();
       const normalRow = page.locator(`#work [data-item="${normal.id}"]`).first();
       await highRow.waitFor();

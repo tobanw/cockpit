@@ -59,15 +59,11 @@ FAILED_HEAD = (
 FAILED_DETAIL_CHARS = 300
 # `cockpit get` lists stalled agent work (SPEC SWEEP-20) by priority, then the longest stalled first.
 STALL_ORDER = {"urgent": 0, "high": 1, "normal": 2, "low": 3}
-BALL_LABELS = {
-    "you": "waiting for you",
-    "people": "waiting for another person",
-    "bots": "waiting for a bot",
-    "merge": "waiting for a merge to the next stage",
-    "agents": "agents",
-    "nobody": "no one has the next move",
-    "done": "done",
-}
+GROUP_LABELS = {"you": "waiting for you", "busy": "busy", "waiting": "waiting", "done": "done"}
+# `cockpit get` lists the waiting work unchanged this long for the sweeper's review (SPEC SWEEP-21), at most
+# WAITING_REVIEW_MAX of it, the longest unchanged first.
+WAITING_REVIEW_AFTER_HOURS = 24
+WAITING_REVIEW_MAX = 10
 
 
 class CockpitError(Exception):
@@ -88,10 +84,15 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               Refused past 5 words or 40 characters.
   summary     one line: where it stands. On an item $user added, ${user}'s text stays, and yours shows
               beside it as the session's latest status (agent_summary).
+  doing       what you work on now, in a few words, such as "Build the Busy group"; at most 60 characters.
+              Put it when you start a new piece of work on the item. The page shows it when $user hovers
+              the item in Busy.
   project     repo or area
   stage       planning | building | review | dev | staging | prod | done. Only ${user}'s press sets done; see note.
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
               A person is someone other than $user. What $user does is a step, and a put naming $user is refused.
+              Any entry takes "what": what they do, in a word or two, such as "review" or "answer"; the page
+              shows "review: Tony" when $user hovers the item in Waiting.
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
               30 minutes after it the work counts as stalled, and the sweeper wakes urgent and high work.
@@ -195,6 +196,12 @@ def _stdin_json() -> Any:
         return json.load(sys.stdin)
     except ValueError as exc:
         raise CockpitError(f"stdin is not valid JSON: {exc}") from exc
+
+
+def _tip(item: dict[str, Any]) -> str:
+    """The item's hover line as the page shows it (SPEC VIEW-27), its time in UTC."""
+    at = item["tip_at"]
+    return f"{item['tip']} {rank.parse_time(at):%d %b %H:%M} UTC" if at else item["tip"]
 
 
 def _ago(iso: str | None, now: datetime) -> str:
@@ -422,11 +429,32 @@ def summary(state: dict[str, Any]) -> str:
                 f"    last agent message to it: {_ago(sent, now) if sent else 'never'}",
             ]
     lines.append("")
-    lines.append("Items by who holds the ball:")
-    for ball, label in BALL_LABELS.items():
-        items = [item for item in state["items"] if item["ball"] == ball]
+    review = sorted(
+        (
+            item for item in state["items"]
+            if item["group"] == "waiting" and not item["archived"]
+            and (now - rank.parse_time(item["updated_at"])).total_seconds() >= WAITING_REVIEW_AFTER_HOURS * 3600  # ty: ignore[unsupported-operator]
+        ),
+        key=lambda item: item["updated_at"],
+    )[:WAITING_REVIEW_MAX]
+    if review:
+        lines.append(
+            f"Waiting work unchanged for {WAITING_REVIEW_AFTER_HOURS} hours or more, longest first. Review each as the"
+            " sweep procedure says under 'Waiting work':"
+        )
+        for item in review:
+            lines.append(
+                f"  item {item['id']} {item['title']} ({item['priority']}, stage {item['stage'] or 'none'}):"
+                f" {_tip(item)}; unchanged {_ago(item['updated_at'], now)}"
+            )
+        lines.append("")
+    lines.append("Items by group:")
+    for group, label in GROUP_LABELS.items():
+        items = [item for item in state["items"] if item["group"] == group]
         if items:
-            lines.append(f"  {label}: " + "; ".join(f"{item['id']} {item['title']}" for item in items))
+            lines.append(f"  {label}: " + "; ".join(
+                f"{item['id']} {item['title']}" + (f" ({_tip(item)})" if item["tip"] else "") for item in items
+            ))
     places = rank.goal_places(state["goals"])
     lines.append("")
     lines.append(

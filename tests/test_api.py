@@ -1618,6 +1618,65 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "nobody"
 
 
+def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World) -> None:
+    """SPEC VIEW-27: Busy holds the agents' work while it moves, its hover line the agent's goal; Waiting holds the
+    rest, its hover line what the work waits for. Agent work that stopped an hour ago or picks up later waits."""
+    def group(**fields) -> tuple[str, str, str | None]:
+        if fields:
+            put_item(world, **fields)
+        shown = state_item(world, item["id"])
+        return shown["group"], shown["tip"], shown["tip_at"]
+
+    item = put_item(world, stage="building", sessions=[SESSION_A], summary="Scorer fix: tests pass, CI running")
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    working = replace(stopped, pid=99, state="working", status="busy", tempo="active", job_state="working",
+                      name="Scorer fix")
+    world.cache.sessions = [working]
+    assert group() == ("busy", "Scorer fix: tests pass, CI running", None)
+    assert group(doing="Fix the **scorer** [timeout](https://x)") == ("busy", "Fix the scorer timeout", None)
+    # Stopped half an hour ago is stalled but still busy; stopped an hour ago or more, it waits on its session.
+    recent = (datetime.now(UTC) - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, updated_at=recent, name="Scorer fix")]
+    assert group()[0] == "busy"
+    world.cache.sessions = [replace(stopped, name="Other work")]
+    assert group() == ("waiting", "agent “Other work” stopped", "2026-10-04T09:00:00Z")
+    # An agent that picks up within the hour is busy; later, the work waits, named by when.
+    world.cache.sessions = [replace(stopped, name="PR 1")]
+    soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon}])[0] == "busy"
+    # The item's own session, named as the item, is "its agent".
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}]) == ("waiting", "its agent resumes", later)
+    # Two agents resting: the earlier one names the line. One of its sessions at work keeps it Busy whatever the rest.
+    sooner = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, name="PR 1"), replace(make_session(SESSION_B, pid=None, state="stopped"), name="Judge rerun")]
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}, {"kind": "agent", "who": SESSION_B, "until": sooner}]) == (
+        "waiting", "agent “Judge rerun” resumes", sooner)
+    world.cache.sessions = [working]
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_B, "until": later}])[0] == "busy"
+    assert group(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "review: Tony", None)
+    assert group(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "IG-11", None)
+    assert group(waiting_on=[{"kind": "release", "who": "admin-portal prod release"}], stage="staging") == ("waiting", "on staging", None)
+    assert group(waiting_on=[], stage="dev") == ("waiting", "on dev", None)
+    state = world.client.get("/api/state").json()
+    assert state["counts"]["waiting"] == 1 and state["counts"]["busy"] == 0
+    assert f"  waiting: {item['id']} PR 1 (on dev)" in cli.summary(state)
+
+
+def test_the_sweep_reviews_waiting_work_unchanged_for_a_day(world: World) -> None:
+    """SPEC SWEEP-21: `cockpit get` lists the waiting work no one touched for a day, longest first."""
+    item = put_item(world, stage="staging", waiting_on=[{"kind": "release", "who": "admin-portal prod release"}])
+    assert "Waiting work unchanged" not in cli.summary(world.client.get("/api/state").json())
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE items SET updated_at = '2026-10-01T09:00:00Z' WHERE id = ?", (item["id"],))
+    finally:
+        conn.close()
+    summary = cli.summary(world.client.get("/api/state").json())
+    assert f"  item {item['id']} PR 1 (normal, stage staging): on staging; unchanged" in summary
+
+
 def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(world: World) -> None:
     """SPEC SWEEP-20: the item says since when its agents' work stopped, and `cockpit get` lists it for the sweep."""
     item = put_item(world, stage="building", priority="urgent", sessions=[SESSION_A])

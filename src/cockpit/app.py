@@ -232,6 +232,9 @@ class Waiting(Body):
     # On an agent: when its work picks up again by itself (a timer it set, a run that ends then). Until then the work
     # rests rather than stalls (SPEC SWEEP-20).
     until: str | None = None
+    # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
+    # before the name (SPEC VIEW-27).
+    what: Annotated[str, StringConstraints(max_length=20)] | None = None
 
     _until = field_validator("until")(_utc_time)
 
@@ -247,6 +250,8 @@ class ItemFields(Body):
 
     title: Annotated[str, StringConstraints(min_length=1, max_length=store.TITLE_CHARS)] | None = None
     summary: Line | None = None
+    # What the agent works on now, in a few words ("Build the Busy group"); Busy's hover line (SPEC VIEW-27).
+    doing: Annotated[str, StringConstraints(max_length=store.DOING_CHARS)] | None = None
     project: Line | None = None
     stage: Literal["planning", "building", "review", "dev", "staging", "prod", "done"] | None = None
     waiting_on: list[Waiting] | None = None

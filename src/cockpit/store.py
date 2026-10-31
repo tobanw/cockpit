@@ -890,6 +890,7 @@ def add_item(
             conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
+        item |= work_group(item, {}, {}, False, datetime.now(UTC))
         return _with_attachments(conn, [item])[0]
 
 
@@ -3898,6 +3899,73 @@ def stalled_since(
     return _iso(last) if last is not None and now - last >= STALL_AFTER else None
 
 
+# The two groups below the user's queue (SPEC VIEW-27). Busy is the agents' work while it moves: a session works on it,
+# its step was handed to one, or its agent picks it up within BUSY_WITHIN. Waiting is every other open item, agent
+# work that stopped longer ago or picks up later among it. "you" and "done" are as `ball_holder` has them. The user,
+# 2026-10-31 on to-do 392: "busy (is working or expected to be working again soon, not stuck for longer than 1h)".
+GROUPS = ("you", "busy", "waiting", "done")
+BUSY_WITHIN = timedelta(hours=1)
+# Each row's hover line says in a few words what the agent works on or what the item waits for (the user on step 864:
+# "it should be super short tho"). `tip_at`, when set, is the time the page adds to it in the user's own time zone.
+TIP_CHARS = 48
+# An agent's `doing`: what it works on now, which Busy's hover line shows (SPEC VIEW-27).
+DOING_CHARS = 60
+
+
+def _short(text: str, chars: int) -> str:
+    """`text` on one line, its Markdown links and marks as plain words, cut to `chars` with an ellipsis."""
+    text = " ".join(re.sub(r"[*`]", "", re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)).split())
+    return text if len(text) <= chars else text[: chars - 1].rstrip() + "…"
+
+
+def work_group(
+    item: dict[str, Any], handed_asks: dict[int, str], names: dict[str, str], active: bool, now: datetime
+) -> dict[str, Any]:
+    """The item's group on the page and its hover line (SPEC VIEW-27): {group, tip, tip_at}. Busy's line is the
+    agent's goal: the ask of the step the user handed it, else the `doing` the agent put, else where the item stands.
+    Waiting's names what the item waits for: "review: Tony", "IG-11", "on staging", the agent and when it picks up,
+    or the agent that stopped and when. `names` holds the listed sessions' names by id; `active` says one of the
+    item's sessions works now, which keeps it Busy whatever another agent's `until`. `item["stalled_since"]` and
+    `item["ball"]` are already set."""
+    ball = item["ball"]
+    if ball in ("you", "done"):
+        return {"group": ball, "tip": "", "tip_at": None}
+
+    def agent(who: str) -> str:
+        name = names.get(who, "" if _looks_like_id(who) else who)
+        return "its agent" if not name or name.casefold() == item["title"].casefold() else f"agent “{_short(name, 32)}”"
+
+    if ball == "agents":
+        stopped = item["stalled_since"] and now - rank.parse_time(item["stalled_since"]) >= BUSY_WITHIN  # ty: ignore[unsupported-operator]
+        later = sorted(
+            (rank.parse_time(entry["until"]), entry["who"]) for entry in item["waiting_on"]
+            if entry["kind"] == "agent" and entry.get("until")
+        )
+        agents = [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"] + item["sessions"]
+        if not active and later and all(at - now > BUSY_WITHIN for at, _ in later):  # ty: ignore[unsupported-operator]
+            resumes, who = later[0]
+            return {"group": "waiting", "tip": f"{agent(who)} resumes", "tip_at": _iso(resumes)}
+        if stopped and not active:
+            return {"group": "waiting", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
+                    "tip_at": item["stalled_since"]}
+        goal = handed_asks.get(item["id"]) or item["doing"] or item["agent_summary"] or item["summary"]
+        return {"group": "busy", "tip": _short(goal, TIP_CHARS), "tip_at": None}
+    if ball in ("people", "bots"):
+        entry = next(entry for entry in item["waiting_on"] if entry["kind"] == ("person" if ball == "people" else "bot"))
+        who = _short(entry["who"], 32)
+        return {"group": "waiting", "tip": f"{entry['what']}: {who}" if entry.get("what") else who, "tip_at": None}
+    if ball == "merge":
+        release = next((entry["who"] for entry in item["waiting_on"] if entry["kind"] == "release"), "release")
+        tip = f"on {item['stage']}" if item["stage"] in ("dev", "staging") else _short(release, TIP_CHARS)
+        return {"group": "waiting", "tip": tip, "tip_at": None}
+    return {"group": "waiting", "tip": "no next move", "tip_at": None}
+
+
+def _looks_like_id(who: str) -> bool:
+    """A session uuid in `waiting_on`, whose session Cockpit no longer lists, rather than a name."""
+    return re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}", who) is not None
+
+
 def sessions_of_steps(steps: list[dict[str, Any]]) -> dict[int, list[str]]:
     """Each item's sessions by its open `steps`: the session a step asks for, and for a step handed to an agent
     (its `handoff` attached) the session the user's message went to. The overview and move recommendations
@@ -4251,6 +4319,8 @@ def page_state(
         step["item_id"] for step in ordered["snoozed"] if not is_read(step) or step["item_id"] not in agent_held
     }
     ended = how_done(conn, [item["id"] for item in item_list if item["stage"] == "done"])
+    handed_asks = {step["item_id"]: step["ask"] for step in ordered["with_agents"]}
+    session_names_by_id = {session.session_id: session.name for session in sessions if session.name}
     for item in item_list:
         item["ended"] = ended.get(item["id"]) if item["stage"] == "done" else None
         # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
@@ -4258,6 +4328,9 @@ def page_state(
         item["stalled_since"] = stalled_since(
             item, item["step_sessions"], item["id"] in snoozed_items, by_session, now
         )
+        held_by = item["sessions"] + [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"]
+        active = any(working(by_session[sid]) for sid in held_by + item["step_sessions"] if sid in by_session)
+        item |= work_group(item, handed_asks, session_names_by_id, active, now)
 
     balls = [item["ball"] for item in item_list]
     in_progress_ids = {
@@ -4285,6 +4358,8 @@ def page_state(
                 1 for session in sessions if session.working_now and session.name not in SWEEP_SESSION_NAMES
             ),
             **{ball: balls.count(ball) for ball in BALLS},
+            "busy": sum(1 for item in item_list if item["group"] == "busy"),
+            "waiting": sum(1 for item in item_list if item["group"] == "waiting"),
             "ready_next": len(ordered["ready_next"]),
             "snoozed": len(ordered["snoozed"]),
             "with_agents": len(ordered["with_agents"]),

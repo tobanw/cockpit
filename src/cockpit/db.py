@@ -1195,6 +1195,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE time_spans DROP COLUMN away_kept_until;
     """,
+    # What the agent works on now, in a few words, which Busy's hover line shows (SPEC VIEW-27, 2026-10-31, to-do 392).
+    """
+    ALTER TABLE items ADD COLUMN doing TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

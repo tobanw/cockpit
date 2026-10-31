@@ -297,8 +297,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   }
 
   async function openGroup(words) {
-    // With agents and Finished this week are below the queue (VIEW-18); the rest are the queue's.
-    const summary = page.locator(`${["With agents", "Finished this week"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
+    // Busy and Finished this week are below the queue (VIEW-18, VIEW-27); the rest are the queue's.
+    const summary = page.locator(`${["Busy", "Finished this week"].includes(words) ? "#work" : "#queue"} details.group > summary`).filter({ hasText: words }).first();
     if (!(await summary.evaluate((el) => el.parentElement.open))) await summary.click();
   }
 
@@ -431,14 +431,14 @@ async function pressAll(browser, info, { run, steps, requests }) {
   // The answer goes to the working fake session, so it waits for the turn to end (MSG-3); the next poll
   // shows it waiting with Interrupt and send.
   await control("Interrupt and send (You handed these)", async () => {
-    await openGroup("With agents");
+    await openGroup("Busy");
     const waiting = `#work .with-agents li[data-step="${steps.answer}"] button.interrupt`;
     await page.locator(waiting).first().waitFor({ timeout: 12e3 });
     await press("Interrupt and send (You handed these)", page.locator(waiting).first(), `window.__live('${waiting}').length === 0`, {});
   });
   await settle();
   await control("Take back (You handed these)", async () => {
-    await openGroup("With agents");
+    await openGroup("Busy");
     const button = page.locator(`#work .with-agents li[data-step="${steps.answer}"] button[aria-label^="Take back"]`).first();
     await press("Take back (You handed these)", button,
       `window.__place(${steps.answer}) !== "agents" && window.__place(${steps.answer}) !== null`, {});
