@@ -19,7 +19,6 @@ stops again on its first call, so its step stays through that resume (_held).
 from __future__ import annotations
 
 import logging
-import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,12 +31,20 @@ from cockpit.sessions import Move, Session
 log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
-NEED = re.compile(r"^move:(?P<session_id>[0-9a-f-]{36}):(?P<account>[a-z]+):")
+NEED = store.MOVE_NEED
 PRIORITIES = ("urgent", "high")
 # Room another account must have for a recommendation: no window at its limit, and at most this share used.
 ROOM = {"seven_day": 70, "five_hour": 80}
 # A message of the user's sent this long before the stop counts as the one the stopped turn worked on (_body).
 TURN = timedelta(minutes=30)
+# The step's one-press answers. The page carries out each one's `action` itself rather than hand the step to a
+# session: the stopped session cannot answer, and a message to it would resume it on the account at its limit.
+# The user, 2026-10-31, on step 844, which offered none: "I don't see premade answers here, weird, it seems yes
+# and mo would have been quite obvious choices".
+ANSWERS = [
+    {"text": "Yes, move it", "closes": False, "action": "move"},
+    {"text": "No, let it wait", "closes": False, "action": "dismiss"},
+]
 
 
 def record(conn: sqlite3.Connection, session_id: str, account: str) -> None:
@@ -153,6 +160,10 @@ def sync(
             _close(conn, step)
         else:
             open_steps[key] = step
+    # A step put before the answers existed offers them too, also one kept while its session ran again (_held).
+    for step in open_steps.values():
+        if step["answers"] != ANSWERS and store.running_step(conn) != step["id"]:
+            store.upsert_step(conn, {"item_id": step["item_id"], "need": step["need"], "answers": ANSWERS}, ACTOR)
     for session, account, stop, item in wanted.values():
         # An open step stays, also once the session stops on the limit again after a resume: putting it again would
         # bump it and undo the user's edits, and a new stop's need would put a second step beside it. Only its
@@ -267,9 +278,9 @@ def _body(
     return "\n\n".join([
         first,
         f"Left alone, it goes on by itself once the {session.account} account has room again.",
-        f"**Move** continues it now on the {account} account, whose week is {week:.0f} % used. Its first turn there"
-        " costs more of that account's usage, as the conversation's cache stays on the old account. **Dismiss** lets"
-        " it wait.",
+        f"**Yes, move it** continues it now on the {account} account, whose week is {week:.0f} % used. Its first turn"
+        " there costs more of that account's usage, as the conversation's cache stays on the old account. **No, let it"
+        " wait** closes this step.",
     ])[: store.TEXT_LIMITS["body"]]
 
 
@@ -291,6 +302,7 @@ def _put(
         ],
         "why": _why(session, account, stop),
         "body": _body(conn, session, account, stop, readings, now),
+        "answers": ANSWERS,
     }
     result = store.upsert_step(conn, fields, ACTOR)
     if result["skipped"] is None:

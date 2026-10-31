@@ -433,6 +433,77 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
     assert "whose week is 30 % used" in step["body"]
 
 
+def test_the_move_step_offers_yes_and_no_as_one_press_answers(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """The user, 2026-10-31, on step 844, which offered no answers: "I don't see premade answers here, weird, it
+    seems yes and mo would have been quite obvious choices"."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    assert step["answers"] == [
+        {"text": "Yes, move it", "closes": False, "action": "move"},
+        {"text": "No, let it wait", "closes": False, "action": "dismiss"},
+    ]
+    assert "**Yes, move it** continues it now" in step["body"]
+    assert "**No, let it wait** closes this step." in step["body"]
+
+
+def test_an_open_move_step_without_its_answers_gets_them_back(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """A step put before the answers existed offers them on the next poll, also while its session runs again on the
+    account at its limit (moves._held)."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+
+    def strip() -> None:
+        conn = db.connect(world.db_path)
+        try:
+            conn.execute("UPDATE steps SET answers = '[]' WHERE id = ?", (step["id"],))
+            conn.commit()
+        finally:
+            conn.close()
+
+    strip()
+    [again] = recommend(world, ROOMY)
+    assert again["id"] == step["id"]
+    assert again["answers"] == moves.ANSWERS
+    strip()
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [held] = recommend(world, ROOMY)
+    assert (held["id"], held["withdrawn_at"]) == (step["id"], None)
+    assert held["answers"] == moves.ANSWERS
+
+
+def test_an_agent_may_not_replace_a_move_step_s_answers(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """A plain answer on a move step would message the stopped session, which then resumes on the account at its
+    limit; only Cockpit sets them. Other fields stay the agent's to rewrite."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    refused = agent.post(
+        "/api/steps", json={"item_key": "fj-run", "need": step["need"], "answers": ["Yes, move it"]}, headers=world.agent()
+    )
+    assert refused.status_code == 400 and "Cockpit sets the answers of a move step" in refused.text
+    assert agent.post(
+        "/api/steps", json={"item_key": "fj-run", "need": step["need"], "score": 90}, headers=world.agent()
+    ).status_code == 200
+
+
+def test_an_agent_may_not_give_an_answer_an_action(world: World) -> None:
+    item(world, "high")
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    response = agent.post(
+        "/api/steps",
+        json={"item_key": "fj-run", "need": "decide:x", "ask": "Pick one?",
+              "answers": [{"text": "Yes", "closes": False, "action": "move"}]},
+        headers=world.agent(),
+    )
+    assert response.status_code == 400 and "action" in response.text
+
+
 def message(world: World, created_at: datetime, step_ask: str | None) -> None:
     conn = db.connect(world.db_path)
     try:

@@ -120,6 +120,9 @@ ACTION_NEED = re.compile(r"(?:merge|approve)\b")
 # A merge step stays with its session after the merge, which follows the change through dev, staging and prod and
 # checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
 MERGE_NEED = re.compile(r"merge\b")
+# A move Cockpit recommends (moves.py, SPEC SESSION-18). Only Cockpit sets its answers, whose `action` the page
+# carries out itself.
+MOVE_NEED = re.compile(r"^move:(?P<session_id>[0-9a-f-]{36}):(?P<account>[a-z]+):")
 COMMAND_CHARS = 2000
 # A command comes with what it does, part by part, in plain words, shown above it (SPEC NEXT-40): the user reads
 # that before pressing Run rather than the shell.
@@ -1433,6 +1436,11 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                     f"A {fields['need']!r} step offers its action as an answer that does not close, such as"
                     ' "Merge it". Its ask says what the session does on that press.'
                 )
+        if MOVE_NEED.match(fields["need"]) and "answers" in sent and actor != "cockpit":
+            raise Invalid(
+                f"Cockpit sets the answers of a move step ({fields['need']!r}): the page carries each one out itself,"
+                " and a plain answer would message the stopped session. Leave answers out of the put."
+            )
         if MERGE_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
             raise Invalid(
                 f"A {fields['need']!r} step stays with its session after the merge. The session follows the change"
