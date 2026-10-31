@@ -3,7 +3,7 @@
 // Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
 // done on the last step (one press, feedback 265), Close item in its box, and Close in an expanded All work row:
 // - the key is solid plum (the page's --complete);
-// - a ring leaves the pressed key, one of the seven close animations plays (its pieces carry `data-close`), no
+// - a ring leaves the pressed key, one of the twelve close animations plays (its pieces, or the GPU closes' canvas, carry `data-close`), no
 //   checkmark shows, and its pieces are gone within three seconds;
 // - the notice is plum and counts one more close each time, which the server's count confirms;
 // - Undo on the row's notice brings the item back to All work.
@@ -77,6 +77,8 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     await page.locator(`[data-step="${steps.answer}"]`).first().waitFor();
+    // The GPU closes join the pick once their shaders compile; without WebGL2 the other seven play.
+    await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).catch(() => {});
     await page.evaluate(() => {
       const probe = document.createElement("span");
       probe.id = "plum-probe";
@@ -130,7 +132,7 @@ async function main() {
       await sleep(120);
       const seen = await page.evaluate(() => window.__close);
       check(`${name}: a ring leaves the key`, seen.ring, JSON.stringify(seen));
-      const kinds = ["tear", "stamp", "slingshot", "confetti", "coin", "reels", "portal"];
+      const kinds = ["tear", "stamp", "slingshot", "confetti", "coin", "reels", "portal", "burn", "ignite", "snap", "vortex", "blast"];
       check(`${name}: one close animation plays`, seen.names.length === 1 && kinds.includes(seen.names[0]), JSON.stringify(seen));
       check(`${name}: no checkmark`, !seen.seal, JSON.stringify(seen));
       check(`${name}: its pieces are gone within three seconds`,

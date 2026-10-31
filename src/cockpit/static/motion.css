@@ -246,6 +246,7 @@
    pieces in boxes fixed over the page (.close-fx). The torn card's pieces are each a copy clipped to its shape, in a box
    the size of that shape, with a torn edge a shade off the card. */
 .close-fx { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
+.close-gpu { will-change: auto; }
 .close-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
 .tear-shard { contain: strict; }

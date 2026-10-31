@@ -1574,15 +1574,21 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of seven animations from the
+// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of twelve animations from the
 // close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
 // press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
 // or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
-// confetti, turned into coins, spun on slot reels, or poured into a portal. Copies do the moving, so the page
-// redraws underneath at once, and mostly only transform and opacity move, so the compositor runs it. The key
+// confetti, turned into coins, spun on slot reels, poured into a portal, or, on the GPU (close-gpu.js), burnt from
+// the key, burnt by flames climbing from the bottom, blown away as dust, drained into the key or blasted apart.
+// Copies do the moving, so the page redraws underneath at once, and the CSS ones mostly move only transform and
+// opacity, so the compositor runs them. The key
 // goes down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
 // step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
-const CLOSES = { tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal };
+const GPU_CLOSES = ["burn", "ignite", "snap", "vortex", "blast"];
+const CLOSES = {
+  tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal,
+  ...Object.fromEntries(GPU_CLOSES.map((name) => [name, GpuCloses[name]])),
+};
 const CLOSE_IN = "cubic-bezier(0.5, 0, 0.75, 0)";
 const CLOSE_SPRING = "cubic-bezier(0.2, 0.9, 0.3, 1.35)";
 let lastClose = null;
@@ -1590,7 +1596,10 @@ let lastClose = null;
 function closeAnimation(torn, pressed, sparks) {
   const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
-  const names = Object.keys(CLOSES).filter((name) => name !== lastClose);
+  // The GPU closes join the pick once their shaders are ready, for a card it can paint: an embedded page, video or
+  // canvas in it would show blank.
+  const gpu = GpuCloses.ready() && !torn.querySelector("iframe, video, canvas");
+  const names = Object.keys(CLOSES).filter((name) => name !== lastClose && (gpu || !GPU_CLOSES.includes(name)));
   const name = REDUCED.matches ? "fade" : names[Math.floor(Math.random() * names.length)];
   if (name !== "fade") lastClose = name;
   const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
