@@ -426,11 +426,99 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
 ) -> None:
     item(world, "high")
     [step] = recommend(world, ROOMY)
-    assert step["ask"] == 'Move session "session 7f3e" to the work Claude account?'.replace(
-        "7f3e", SESSION_A[:4]
-    )
+    assert step["ask"] == "Move this item's session to the work Claude account, so it continues now?"
     assert step["session_id"] is None
     assert step["need"].startswith(f"move:{SESSION_A}:work:")
+    assert "the personal account is at its usage limit until" in step["body"]
+    assert "whose week is 30 % used" in step["body"]
+
+
+def message(world: World, created_at: datetime, step_ask: str | None) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO messages (author, session_id, text, state, step_ask, created_at) VALUES ('user', ?, 'go', 'sent', ?, ?)",
+            (SESSION_A, step_ask, created_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_step_names_the_user_s_message_the_stopped_turn_worked_on(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """Item 384, 2026-10-31: the user, on a move step that said nothing of what waited on the session, "Not sure what
+    to make of this"."""
+    item(world, "high")
+    message(world, NOW - timedelta(minutes=33), "Run the Codex test now?")
+    [step] = recommend(world, ROOMY)
+    sent = (NOW - timedelta(minutes=33)).strftime("%H:%M")
+    assert f'It stopped while working on your message of {sent} UTC on "Run the Codex test now?".' in step["body"]
+
+
+def test_a_resume_while_the_account_is_still_at_its_limit_keeps_the_step(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item 384, 2026-10-31 03:02: the user's message resumed a session whose account was at its weekly limit; Cockpit
+    withdrew its move step, which left the user's queue, and put the same step again when the session stopped 23
+    seconds later."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [kept] = recommend(world, ROOMY)
+    assert (kept["id"], kept["withdrawn_at"]) == (step["id"], None)
+    # It stops again: the same step stays, its reason on the new reset time.
+    world.cache.sessions = [replace(world.cache.sessions[0], state="blocked")]
+    again = LimitStop(NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=4))
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: again}.get)
+    [still] = recommend(world, ROOMY)
+    assert (still["id"], still["withdrawn_at"]) == (step["id"], None)
+    assert f"until {NOW + timedelta(hours=4):%a %H:%M} UTC" in still["why"]
+
+
+def test_a_resumed_session_that_stopped_or_has_a_duplicate_step_keeps_one_step_at_most(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    conn = db.connect(world.db_path)
+    try:
+        store.upsert_step(conn, {"item_id": step["item_id"], "need": f"move:{SESSION_A}:work:20261031T030257", "ask": "Move?"}, "cockpit")
+    finally:
+        conn.close()
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [True, False]
+    # A session closed after the resume holds no step, though its account is still at the limit.
+    world.cache.sessions = [replace(world.cache.sessions[0], state="stopped")]
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [False, False]
+
+
+def test_the_step_withdraws_once_the_resumed_session_ends_a_turn_without_the_limit(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    monkeypatch.setattr(limits, "limit_stop", {}.get)
+    [after] = recommend(world, ROOMY)
+    assert after["id"] == step["id"] and after["withdrawn_at"] is not None
+
+
+def test_the_step_withdraws_once_the_limit_of_the_resumed_session_resets(
+    world: World, work_signed_in: Account, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW - timedelta(minutes=1))}.get)
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [after] = recommend(world, ROOMY)
+    assert after["id"] == step["id"] and after["withdrawn_at"] is not None
 
 
 def test_a_session_that_asks_on_a_high_item_without_being_listed_gets_a_move_step(
