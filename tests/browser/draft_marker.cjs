@@ -2,16 +2,16 @@
 // wait in its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a
 // step in Next up and one in the queue:
 // - no mark and no triangle while the box is empty;
-// - typing shows "Unsent draft" in the card's head at once, a chip in the box's blue (feedback 354); the box has
+// - typing shows "Unsent draft" in the card's head at once, a chip in the box's amber (feedback 354; to-do 389: the user's amber, not blue); the box has
 //   no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the words go, Send
 //   going to that session (feedback 353);
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
-// - the whole box holding the draft is blue, clearly unlike the card and an empty box, while typing and away from
+// - the whole box holding the draft is amber, clearly unlike the card and an empty box, while typing and away from
 //   it, and its words keep the text colour and weight (feedback 346: no blue text);
-// - the whole card has a small blue triangle in its top right corner, painted on screen and covering no control,
+// - the whole card has a small amber triangle in its top right corner, painted on screen and covering no control,
 //   also while its reply box is out of view (feedback 351);
 // - after a reload the mark is there again;
-// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is blue and
+// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is amber and
 //   the row keeps the triangle;
 // - emptying the box takes the mark, the colour and the triangle away;
 // - no page errors.
@@ -137,30 +137,31 @@ async function main() {
       }));
       check(`${at}: the box has no Not sent yet line and no picker, and Send goes to the step's session`,
         !lines.notSent && !lines.stray.length && lines.pickers === 0 && /gets your message as your own prompt/.test(lines.send), JSON.stringify(lines));
-      // The whole box is blue while typing and away from it, clearly unlike the card's and an empty box's fill,
+      // The whole box is amber while typing and away from it, unlike the card's and an empty box's fill and with an amber left bar,
       // with no triangle of its own; its words keep the text's look (feedback 346, 349, 351).
       const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;
-      const marked = (look) => plain(look) && distance(look.bg, look.card) >= 25 && distance(look.bg, empty.bg) >= 25
-        && look.bg[2] - look.bg[0] >= 20 && !look.ownCorner;
+      // The amber fill is the pale wash of the user's own messages, so the amber left bar carries the mark with it.
+      const marked = (look) => plain(look) && distance(look.bg, look.card) >= 15 && distance(look.bg, empty.bg) >= 15
+        && look.bg[0] - look.bg[2] >= 20 && Boolean(look.bar) && look.bar[0] - look.bar[2] >= 60 && !empty.bar && !look.ownCorner;
       const typing = await boxLook(box);
-      check(`${at}: while typing, the box is blue and its words keep the text colour`, marked(typing), JSON.stringify({ empty, typing }));
+      check(`${at}: while typing, the box is amber and its words keep the text colour`, marked(typing), JSON.stringify({ empty, typing }));
       const typingCorner = await cornerLook(page, card);
-      check(`${at}: while typing, the card has a blue triangle in its top right corner, covering no control`,
-        blueCorner(typingCorner), JSON.stringify(typingCorner));
+      check(`${at}: while typing, the card has an amber triangle in its top right corner, covering no control`,
+        amberCorner(typingCorner), JSON.stringify(typingCorner));
       await page.evaluate(() => document.activeElement && document.activeElement.blur());
       const away = await boxLook(box);
-      check(`${at}: away from the box, it stays blue`, marked(away), JSON.stringify({ empty, away }));
-      // The Unsent draft chip is the same blue box: the box's fill, a frame, and blue words (feedback 354).
-      // The frame shows against the fill, and the words are blue and readable on it (4.5:1).
-      const sameBlue = (look) => Boolean(look) && distance(look.bg, away.bg) < 2 && Boolean(look.frame) && look.width >= 1
-        && distance(look.frame, look.bg) >= 25 && look.text[2] - look.text[0] >= 60 && contrast(look.text, look.bg) >= 4.5;
+      check(`${at}: away from the box, it stays amber`, marked(away), JSON.stringify({ empty, away }));
+      // The Unsent draft chip is the same amber box: the box's fill, a frame, and amber words (feedback 354).
+      // The frame shows against the fill, and the words are amber and readable on it (4.5:1).
+      const sameAmber = (look) => Boolean(look) && distance(look.bg, away.bg) < 2 && Boolean(look.frame) && look.width >= 1
+        && distance(look.frame, look.bg) >= 25 && look.text[0] - look.text[2] >= 60 && contrast(look.text, look.bg) >= 4.5;
       const chip = await chipLook(mark);
-      check(`${at}: the Unsent draft chip has the box's blue fill, a frame and blue words`, sameBlue(chip), JSON.stringify({ chip, box: away.bg }));
+      check(`${at}: the Unsent draft chip has the box's amber fill, a frame and amber words`, sameAmber(chip), JSON.stringify({ chip, box: away.bg }));
       // The card's top in view and its reply box below the window (a short window): the triangle still says it.
       await page.setViewportSize({ width, height: 360 });
       const outCorner = await cornerLook(page, card);
       check(`${at}: with the reply box out of view, the card's triangle shows`,
-        blueCorner(outCorner) && outCorner.boxOut, JSON.stringify(outCorner));
+        amberCorner(outCorner) && outCorner.boxOut, JSON.stringify(outCorner));
       await page.setViewportSize({ width, height });
       await sleep(300);
       const shot = path.join(work, `draft-marker-${width}-${scheme}.png`);
@@ -171,7 +172,7 @@ async function main() {
       await card.waitFor({ timeout: 30e3 });
       check(`${at}: after a reload the mark is there again`, await waitFor(() => mark.isVisible(), Boolean), "hidden");
       const reloadCorner = await cornerLook(page, card);
-      check(`${at}: after a reload the card's triangle is there again`, blueCorner(reloadCorner), JSON.stringify(reloadCorner));
+      check(`${at}: after a reload the card's triangle is there again`, amberCorner(reloadCorner), JSON.stringify(reloadCorner));
 
       const row = page.locator(`.step-row[data-step="${second}"]`).first();
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
@@ -183,15 +184,15 @@ async function main() {
       check(`${at}: a collapsed queue row holding a draft shows Draft`,
         await waitFor(() => rowMark.isVisible(), Boolean) && (await rowMark.textContent()).includes("Draft"), "hidden");
       const rowChip = await chipLook(rowMark);
-      check(`${at}: a collapsed row's Draft chip is the same blue box`, sameBlue(rowChip), JSON.stringify({ rowChip, box: away.bg }));
+      check(`${at}: a collapsed row's Draft chip is the same amber box`, sameAmber(rowChip), JSON.stringify({ rowChip, box: away.bg }));
       const foldedCorner = await cornerLook(page, row);
-      check(`${at}: a collapsed queue row holding a draft has the blue triangle in its top right corner`,
-        blueCorner(foldedCorner) && foldedCorner.boxOut, JSON.stringify(foldedCorner));
+      check(`${at}: a collapsed queue row holding a draft has the amber triangle in its top right corner`,
+        amberCorner(foldedCorner) && foldedCorner.boxOut, JSON.stringify(foldedCorner));
       await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
       const rowLook = await boxLook(rowBox);
       const openCorner = await cornerLook(page, row);
-      check(`${at}: an open queue row holding a draft has the same blue box and triangle`,
-        plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && !rowLook.ownCorner && blueCorner(openCorner),
+      check(`${at}: an open queue row holding a draft has the same amber box and triangle`,
+        plain(rowLook) && distance(rowLook.bg, away.bg) < 2 && !rowLook.ownCorner && amberCorner(openCorner),
         JSON.stringify({ rowLook, openCorner, away }));
       // With a new session picked for this box before (a choice kept from the picker), Send still goes to the
       // step's own session (feedback 353). The triangle leaves with the words, and comes back with them when
@@ -216,7 +217,7 @@ async function main() {
       await waitFor(() => shownCorner(second), Boolean);
       const backCorner = await cornerLook(page, row);
       check(`${at}: Send goes to the step's session and takes the triangle away; refused, the words and triangle come back`,
-        !left && handed && handed.session_id === SESSION_B && !handed.new_cwd && back === "Later" && blueCorner(backCorner),
+        !left && handed && handed.session_id === SESSION_B && !handed.new_cwd && back === "Later" && amberCorner(backCorner),
         JSON.stringify({ left: !left, handed, back, backCorner }));
       await page.unroute("**/hand-off");
       if (await row.locator(".row-body").count()) await row.locator(".row-head").click({ position: { x: 4, y: 4 } });
@@ -299,6 +300,8 @@ function boxLook(area) {
       same: drawn.every((style) => style.color === drawn[0].color && style.fontWeight === drawn[0].fontWeight),
       // The triangle belongs on the card, not the box (feedback 351).
       ownCorner: getComputedStyle(box, "::after").content !== "none",
+      // The 3 px bar in the user's amber down its left edge, as on the user's own latest message (to-do 389).
+      bar: ((shadow) => shadow ? over([shadow[1]]) : null)(getComputedStyle(box).boxShadow.match(/^((?:rgba?|oklch|color)\([^)]*\)) 3px 0px 0px 0px inset/)),
     };
   }), Boolean);
 }
@@ -352,10 +355,10 @@ async function cornerOnce(page, holder) {
   return { ...look, paint: await pixel(page, frame.x - 5, frame.y + 3) };
 }
 
-// A triangle that shows: blue, at least 12 px, in the top right corner, covering no control, and painted there.
-function blueCorner(look) {
-  return Boolean(look) && look.colour[2] - look.colour[0] >= 60 && look.size >= 12 && look.atCorner && look.covers === 0
-    && look.paint[2] - look.paint[0] >= 60;
+// A triangle that shows: amber, at least 12 px, in the top right corner, covering no control, and painted there.
+function amberCorner(look) {
+  return Boolean(look) && look.colour[0] - look.colour[2] >= 60 && look.size >= 12 && look.atCorner && look.covers === 0
+    && look.paint[0] - look.paint[2] >= 60;
 }
 
 // The colour on screen at (x, y), in CSS pixels, from a 1 px screenshot.

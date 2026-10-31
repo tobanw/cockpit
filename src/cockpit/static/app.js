@@ -3699,6 +3699,7 @@ function draftArea(key, placeholder, rows, initial) {
     ui.drafts.set(key, el.value);
     saveDrafts();
     if (stepId) showDraftMarks(stepId);
+    if (typeof showItemDraftMarks === "function") showItemDraftMarks();
   });
   return el;
 }
@@ -3997,7 +3998,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
-  const box = h("div", { class: `composer${area.value.trim() ? " filled drafted" : ""}` });
+  const box = h("div", { class: `composer inline-send${area.value.trim() ? " filled drafted" : ""}` });
   const where = () => {
     const picked = select.value;
     if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
@@ -4762,7 +4763,7 @@ function hasDraft(stepId) {
 function draftMark(step, isNext) {
   return h("span", {
     class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
-  }, icon("reply"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
+  }, icon("pencil"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
 // The same, as a small blue triangle in the top right corner of the step's whole card or row (feedback 351), so

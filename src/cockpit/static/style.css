@@ -68,9 +68,10 @@
   /* Text boxes (UI-32): a warm hairline at rest, a soft amber one while typing. */
   --field-line: oklch(0.895 0.012 78);
   --field-focus: oklch(0.79 0.08 66);
-  /* A box holding words not sent (feedback 346, 349): a light blue fill and a blue frame. */
-  --draft-bg: oklch(0.945 0.03 262);
-  --draft-line: oklch(0.74 0.09 262);
+  /* Words the user wrote and did not send (to-do 389): the amber of the user's own words, as their latest message
+     on a step ("You") shows it, not the blue of agents at work. */
+  --draft-bg: var(--accent-wash);
+  --draft-line: var(--accent-line);
   --accent-wash: oklch(0.966 0.03 84);
   --on-accent: oklch(1 0 0);
   --key-accent: var(--accent);
@@ -180,8 +181,6 @@
     --accent-line: oklch(0.44 0.07 60);
     --field-line: oklch(0.33 0.01 65);
     --field-focus: oklch(0.53 0.08 62);
-    --draft-bg: oklch(0.3 0.045 258);
-    --draft-line: oklch(0.52 0.1 258);
     --accent-wash: oklch(0.272 0.028 72);
     --on-accent: oklch(0.21 0.03 55);
     --fail: oklch(0.72 0.16 25);
@@ -1845,10 +1844,17 @@ details.menu:not([open]) > .menu-list { display: none; }
 .composer:not(.filled) > .composer-target,
 .composer:not(.filled) > .composer-foot { display: none; }
 .composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
-/* Words the user wrote and did not send (feedback 345, 349, 351, 354): the whole box is blue and its card carries
-   a blue corner (look.css), and the Unsent draft chip is the same blue box, so all of a draft's marks read as one
-   colour and a draft left for later is plain to see on return. */
-.draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--working); background: var(--draft-bg); box-shadow: inset 0 0 0 1px var(--draft-line); }
+/* A message box reads as one plain field (to-do 389): once it has words, Send sits at the right end of the text
+   instead of on a row of its own, and the box grows with the text from one line. */
+.composer.inline-send.filled { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 8px; }
+.composer.inline-send > :not(textarea, .prompt-field, .composer-foot) { grid-column: 1 / -1; }
+.composer.inline-send > .composer-foot { margin: 0; }
+.composer.inline-send.filled textarea { min-height: 28px; }
+/* Words the user wrote and did not send (feedback 345, 349, 351, 354; to-do 389): the box takes the amber of the
+   user's own words, with its bar at the left like their latest message, its card carries an amber corner (look.css),
+   its item's row in the list at the left a pencil, and the Unsent draft chip is the same amber, so all of a draft's
+   marks read as one colour and a draft left for later is plain to see on return. */
+.draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--draft-bg); box-shadow: inset 0 0 0 1px var(--draft-line); }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
 /* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
@@ -3234,7 +3240,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 }
 
 /* Quick questions with Ask (MSG-11), right above the box they were asked from: the working blue of a session at
-   work, as a tinted aside with a bar at its left edge, so it reads apart from a drafted box (a full blue outline).
+   work, as a tinted aside with a bar at its left edge, so it reads apart from a drafted box (the user's amber).
    The question and the copy's answer read as text; who said them, and where they stand, as small blue lines. */
 .ask-block { max-width: var(--measure); margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
 .ask-entry { padding: 8px 12px 10px; border-radius: var(--radius-sm); background: var(--working-bg); box-shadow: inset 3px 0 0 var(--working); }

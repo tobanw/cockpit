@@ -451,6 +451,8 @@ function sidebarRow(item, group, sessions) {
     h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
+    h("span", { class: "sidebar-draft", role: "img", "aria-label": "Unsent draft", title: "Unsent draft", "data-draft-item": item.id,
+      hidden: typeof item.id !== "number" || !itemHasDraft(item.id) }, icon("pencil")),
     h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
@@ -460,6 +462,21 @@ function sidebarRow(item, group, sessions) {
   // Set through the style object: the page's Content-Security-Policy refuses style attributes.
   if (since !== null) row.style.setProperty("--arrived-delay", `-${since}ms`);
   return row;
+}
+
+// Whether the user left words unsent on an item (to-do 389): in its own message box, in Add more, or in a reply or
+// feedback on one of its open steps. Its row then shows a pencil in the user's amber.
+function itemHasDraft(itemId) {
+  const typed = (key) => Boolean((ui.drafts.get(key) || "").trim());
+  const steps = [ui.state.queue, ui.state.ready_next, ui.state.with_agents, ui.state.snoozed].flat();
+  return typed(`msg:item:${itemId}`) || typed(addMoreKey(itemId))
+    || steps.some((step) => step.item_id === itemId && hasDraft(step.id));
+}
+
+// Typing shows and hides the rows' pencils without a redraw.
+function showItemDraftMarks() {
+  if (!ui.state) return;
+  for (const mark of document.querySelectorAll("[data-draft-item]")) mark.hidden = !itemHasDraft(Number(mark.dataset.draftItem));
 }
 
 // The session view: the conversation of one session in place of the card, with its own message box. It reads the

@@ -157,6 +157,10 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .sidebar-lead { display: grid; place-items: center; }
 .sidebar-lead > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
 .sidebar-lead > .chip.cockpit > .chip-words { display: none; }
+/* An item holding words the user did not send: a pencil in the user's amber before its age (to-do 389). */
+.sidebar-draft { display: inline-flex; color: var(--accent-text); }
+.sidebar-draft[hidden] { display: none; }
+.sidebar-draft .icon { width: 13px; height: 13px; }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
@@ -199,6 +203,11 @@ body[data-layout="sidebar"] .primary > .banner-area { max-width: none; margin: 0
 body[data-layout="sidebar"] .primary > .banner-area > .banner { margin-top: 0; }
 body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
+/* The main column is the page itself, not a card on it (to-do 389): no frame and no lift, on the page's own colour,
+   set apart from the rail by the rail's colour. The reply box is the one framed field in it. */
+body[data-layout="sidebar"] :is(.next-card, .session-card) { border-radius: 0; background: none; box-shadow: none; }
+/* With no card there is no corner to mark; the reply box stays on screen, and the chip and the row's pencil say it. */
+body[data-layout="sidebar"] .next-card > .draft-corner { display: none; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }
 body[data-layout="sidebar"] .next-card > * { flex: none; }
 /* The row sits in the flow, not stuck to the screen's bottom; its menus open as a sheet across it on a phone. */
@@ -212,9 +221,13 @@ body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
 body[data-layout="sidebar"] .next-card::after { content: ""; order: 1; flex: 1 0 12px; }
 body[data-layout="sidebar"] .next-card > :is(.composer, .receipt) { order: 2; }
 body[data-layout="sidebar"] .next-card > .composer { --ring: 12px; position: sticky; bottom: var(--ring); z-index: 3; margin: 0; }
+/* On the page's colour the reply box is a plain white field in a hairline frame. */
+body[data-layout="sidebar"] :is(.next-card, .session-composer) > .composer:not(.drafted) {
+  border-radius: var(--radius-sm); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
+}
 body[data-layout="sidebar"] .next-card > .composer::before {
   content: ""; position: absolute; inset: calc(-1 * var(--ring)); z-index: -1;
-  border: var(--ring) solid var(--surface); pointer-events: none;
+  border: var(--ring) solid var(--bg); pointer-events: none;
 }
 body[data-layout="sidebar"] .next-card > .details { margin: 12px 0; border-top: 0; }
 body[data-layout="sidebar"] .next-card > .details > .detail { border-bottom: 0; }
@@ -261,7 +274,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .session-head {
   position: sticky; top: calc(var(--top-h, var(--header-h)) + 0px); z-index: 3;
   display: flex; align-items: center; gap: 12px; padding: 12px 20px; flex-wrap: wrap;
-  background: var(--surface); box-shadow: 0 1px 0 0 var(--line);
+  background: var(--bg); box-shadow: 0 1px 0 0 var(--line);
 }
 .session-head > .button:first-child .label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-name { display: flex; align-items: center; gap: 8px; flex: 1 1 240px; min-width: 0; }
@@ -306,7 +319,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 
 .session-composer {
   position: sticky; bottom: 0; z-index: 3; padding: 12px 20px 16px;
-  background: var(--surface); box-shadow: 0 -1px 0 0 var(--line);
+  background: var(--bg);
 }
 .new-activity { position: fixed; bottom: 120px; left: 50%; transform: translateX(-50%); z-index: 4; box-shadow: var(--shadow-card); }
 
