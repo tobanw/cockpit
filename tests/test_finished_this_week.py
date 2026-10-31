@@ -42,6 +42,14 @@ def test_task_done_says_the_user_ended_it_with_the_closing_answer(world: World) 
     assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("done", "user", CLOSING["text"])
 
 
+def test_task_done_says_the_user_ended_it_with_the_last_message(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    assert _finish(world, item_id, step["id"], "complete", None, "", note="Thanks, all good").status_code == 200
+    item = _board(world, item_id)
+    assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("done", "user", "Thanks, all good")
+
+
 def test_an_agent_s_close_of_a_merged_pr_says_who_closed_it_and_why(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
     merged_pulls.add("Keeper-Dating/algo#9")

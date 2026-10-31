@@ -252,11 +252,12 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
         if item["links"]:  # ty: ignore[not-subscriptable]
             lines += ["", "Links: " + ", ".join(f"[{link['label']}]({link['url']})" for link in item["links"])]  # ty: ignore[not-subscriptable]
     if message["completes"]:
-        # A closing answer (SPEC CONTROL-15): the user's press completed the item, so its steps are closed already.
+        # A closing answer or a last message sent with Task done (SPEC CONTROL-15): the user's press completed the
+        # item, so its steps are closed already.
         lines += [
             "",
-            f"{user_name()} completed this item with that answer. Cockpit closed its steps and moved it to stage done.",
-            f"Do what the answer says in this turn. Then commit, push and end without a question for {user_name()}.",
+            f"{user_name()} completed this item with that message. Cockpit closed its steps and moved it to stage done.",
+            f"Do what the message says in this turn. Then commit, push and end without a question for {user_name()}.",
             "Cockpit archives this session after the turn, unless the session has other open steps.",
             (
                 "If the last part fails or work is left after all, put the item back at the stage the work is in. Say"

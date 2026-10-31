@@ -2708,14 +2708,15 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -
 
 
 def finish_item(
-    conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
+    conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, note: str, reason: str,
     seen_session: str | None, session: Session | None, checkouts_dir: Path,
 ) -> dict[str, Any]:
     """The user completes or closes the item (SPEC CONTROL-15) from its open step `step_id`.
 
-    `answer` is the text of one of the step's closing answers: it goes to the step's session as the user's
+    `answer` is the text of one of the step's closing answers, and `note` the last message the user typed in
+    the step's reply box before Task done ("" for none): either goes to the step's session as the user's
     message, which waits for Take back like any hand-off (SPEC MSG-8) and tells the session that it completed
-    the item. Close needs a reason and takes no answer. `seen_session` is the step's session as the user's page
+    the item. Close needs a reason and takes neither. `seen_session` is the step's session as the user's page
     showed it, checked again inside the transaction (`check_seen_target`), so the answer and the archive reach the
     session shown. `session` is the step's session as Cockpit lists it, None when there is none to tell (or it
     is the sweep's): with no other open steps it is archived as under
@@ -2727,8 +2728,10 @@ def finish_item(
         raise Invalid(f"how is one of {', '.join(FINISH_HOWS)}")
     if how == "close" and not reason.strip():
         raise Invalid("closing an item needs a reason")
-    if answer is not None and how != "complete":
-        raise Invalid("a closing answer completes the item; Close item takes a reason instead")
+    if (answer is not None or note.strip()) and how != "complete":
+        raise Invalid("a closing answer or last message completes the item; Close item takes a reason instead")
+    if answer is not None and note.strip():
+        raise Invalid("a closing answer is the last message; send one or the other")
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     with db.transaction(conn):
@@ -2752,11 +2755,12 @@ def finish_item(
             ).fetchall()
         )
         message = None
-        if answer is not None:
-            if not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):
-                raise Invalid(f"step {step_id} has no closing answer {answer!r}")
+        if answer is not None and not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):
+            raise Invalid(f"step {step_id} has no closing answer {answer!r}")
+        said = answer if answer is not None else note.strip()
+        if said:
             target = {"session_id": None, "new_cwd": None}
-            message = hand_off(conn, step_id, "user", answer, target, checkouts_dir, "hand_off")
+            message = hand_off(conn, step_id, "user", said, target, checkouts_dir, "hand_off")
             until = _iso(now_moment + TAKE_BACK_LIMIT)
             conn.execute("UPDATE messages SET take_back_until = ?, completes = 1 WHERE id = ?", (until, message["id"]))
             message = get_message(conn, message["id"])
@@ -2810,7 +2814,7 @@ def finish_item(
         )
         patterns.record(
             conn, "item.completed" if how == "complete" else "item.closed", "user", item_id, step_id, step["need"],
-            {"reason": reason.strip(), "answer": answer, "steps": closed_ids},
+            {"reason": reason.strip(), "answer": answer, "note": note.strip(), "steps": closed_ids},
         )
         fill_queue(conn, now_moment)
     release_held(conn)
@@ -4047,7 +4051,9 @@ def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[st
             if fields["how"] == "complete" and users:
                 entries.remove(users[-1])
             continue
-        note = fields["answer" if kind == "item.completed" else "note"] or ""
+        # A completion's note is its closing answer or the last message sent with Task done (events before
+        # 31 Oct have no "note").
+        note = (fields["answer"] or fields.get("note") or "") if kind == "item.completed" else fields["note"] or ""
         entries.append({"by": actor, "note": note, "at": at})
     return {item_id: entries[-1] for item_id, entries in ends.items() if entries}
 

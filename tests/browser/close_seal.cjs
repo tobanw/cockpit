@@ -160,8 +160,8 @@ async function main() {
     await close("Task done", doneKey, stepGone(steps.done));
 
     const closeCard = await card(steps.close);
-    await closeCard.locator(".actions button.finish-more").first().click();
-    await page.locator(`[data-step="${steps.close}"] .finish-panel button.finish-drop`).first().click();
+    await closeCard.locator(".actions details.menu.more > summary").click();
+    await closeCard.locator(".actions details.menu.more .menu-list button").filter({ hasText: "Close item" }).first().click();
     const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
     await box.locator("textarea").fill("Close test: not needed");
     await box.screenshot({ path: path.join(work, "key-close.png") });

@@ -56,7 +56,7 @@ async function main() {
     const key = `note:finished-week-${Date.now()}`;
     const item = await call(AGENT, "PUT", "/api/items", { key, title: TITLE, stage: "building", sessions: [SESSION_B] });
     const step = (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "complete", ask: "Close it?", session_id: SESSION_B })).step;
-    await call(headers, "POST", `/api/items/${item.id}/finish`, { step_id: step.id, how: "close", answer: null, reason: REASON, session_id: SESSION_B });
+    await call(headers, "POST", `/api/items/${item.id}/finish`, { step_id: step.id, how: "close", answer: null, note: "", reason: REASON, session_id: SESSION_B });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const scheme of ["light", "dark"]) {

@@ -163,51 +163,9 @@
   }
 }
 
-/* The last step's Task done key: one press completes the task (feedback 265), and its words show. The
-   chevron beside it opens the finish panel with the other endings. */
+/* The last step's Task done key: one press completes the task (feedback 265), and its words show; with a last
+   message in the reply box it reads "Task done + send". */
 .step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
-.step-keys > .button.finish-more .icon { width: 12px; height: 12px; transition: rotate .16s ease; }
-.step-keys > .button.finish-more.open .icon { rotate: 180deg; }
-
-/* The finish panel: the chevron beside Task done opens it under the keys, and nothing happens until an option is
-   picked. Each option says in its second line where the task goes and how to get it back. */
-.finish-panel {
-  margin-top: 12px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-.finish-head { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
-.finish-head b { color: var(--text); font-weight: 600; }
-.finish-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-.finish-option {
-  display: grid;
-  grid-template-columns: 18px 1fr;
-  column-gap: 8px;
-  row-gap: 2px;
-  align-items: start;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--key);
-  box-shadow: var(--shadow-button);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.finish-option .icon { grid-row: 1 / span 2; margin-top: 1px; width: 16px; height: 16px; color: var(--text-3); }
-.finish-label { font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
-.finish-what { color: var(--text-2); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
-.finish-option:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
-@media (hover: hover) {
-  .finish-option:hover { background: var(--key-hover); }
-}
-.finish-option.finish-drop .icon { color: var(--fail); }
-.finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
-.finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
-.finish-foot .button { flex: none; }
 
 /* A closing answer: the reply and the completion in one press. */
 :root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }

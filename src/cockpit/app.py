@@ -400,8 +400,10 @@ class ItemFinish(Body):
 
     step_id: int
     how: Literal["complete", "close"]
-    # A closing answer's text, as the step's answers hold it; null for the Complete task and Close item keys.
+    # A closing answer's text, as the step's answers hold it; null for the Task done and Close item keys.
     answer: str | None
+    # What the user typed in the step's reply box before Task done, sent as their last message; empty for none.
+    note: Text
     # Why the user closed the item; empty for complete.
     reason: Annotated[str, StringConstraints(max_length=500)]
     # The step's session as the user's page showed it; null when it showed none.
@@ -1588,7 +1590,7 @@ def create_app(
                     with db.transaction(conn):
                         finishing = store.finish_step_for(conn, item_id, whys[item_id], step["prepared_by"])
                         seen = store.target_session(conn, item_id, finishing)
-                        finish(conn, item_id, finishing, "complete", None, whys[item_id], seen, background)
+                        finish(conn, item_id, finishing, "complete", None, "", whys[item_id], seen, background)
                 except (store.Conflict, store.Invalid, store.NotFound) as error:
                     refused.append({"item_id": item_id, "error": str(error)})
                 else:
@@ -1649,10 +1651,10 @@ def create_app(
         return {"name": session.name, "how": "archiving", "other_steps": 0}
 
     # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
-    # A closing answer (`answer`) goes to the session as the user's message and waits for Take back like a
-    # hand-off; the page releases it. Undo is the reopen route.
+    # A closing answer (`answer`) or the last message typed before Task done (`note`) goes to the session as the
+    # user's message and waits for Take back like a hand-off; the page releases it. Undo is the reopen route.
     def finish(
-        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
+        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, note: str, reason: str,
         seen_session: str | None, background: BackgroundTasks,
     ) -> dict[str, Any]:
         session_id = store.target_session(conn, item_id, step_id)
@@ -1661,7 +1663,7 @@ def create_app(
         if session is not None and session.name in store.SWEEP_SESSION_NAMES:
             session = None
         finished = store.finish_item(
-            conn, item_id, step_id, how, answer, reason, seen_session, session, settings.checkouts_dir,
+            conn, item_id, step_id, how, answer, note, reason, seen_session, session, settings.checkouts_dir,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
@@ -1670,7 +1672,7 @@ def create_app(
     @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
     def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
-        return finish(conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, background)
+        return finish(conn, item_id, body.step_id, body.how, body.answer, body.note, body.reason, body.session_id, background)
 
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:

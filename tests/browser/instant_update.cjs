@@ -231,6 +231,23 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   // Records whether the server, too, has the step in the user's queue or ready next within 8 s. An undo's
   // request goes only once the request it undoes was answered, so it can still be on its way.
+  async function serverClosed(name, id) {
+    const start = Date.now();
+    let where = null;
+    while (Date.now() - start < 8e3) {
+      where = await page.evaluate(async (stepId) => {
+        const state = await (await fetch("/api/state")).json();
+        return ["queue", "ready_next", "snoozed", "with_agents"].find((list) => state[list].some((step) => step.id === stepId)) || "closed";
+      }, id);
+      if (where === "closed") {
+        record({ name, verdict: "pass", note: `${Date.now() - start} ms after the writes had settled` });
+        return;
+      }
+      await sleep(250);
+    }
+    record({ name, verdict: "fail", note: `the step is still in ${where}` });
+  }
+
   async function serverHasBack(name, id) {
     const start = Date.now();
     let where = null;
@@ -484,14 +501,17 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   await serverHasBack("Undo of Task done reaches the server", steps.redo);
-  await control("Not done yet (finish panel)", async () => {
+  // Task done takes what the reply box holds as the user's last message (item 393): its key says so, one press
+  // completes the task, and the server takes the close.
+  await control("Task done + send (last message)", async () => {
     const el = await card(steps.redo);
-    await el.locator(".actions button.finish-more").first().click();
-    const panel = page.locator(`[data-step="${steps.redo}"] .finish-panel`).first();
-    await press("Not done yet (finish panel)", panel.locator("button.finish-later"),
-      `window.__live('[data-step="${steps.redo}"] .finish-panel').length === 0 && document.activeElement.matches('[data-key="msg:step:${steps.redo}"]')`, {});
+    await el.locator(`textarea[data-key="msg:step:${steps.redo}"]`).first().fill("Instant test: one last message");
+    const words = await el.locator(".actions button.task-done .label").first().textContent();
+    if (words !== "Task done + send") throw new Error(`the key reads ${JSON.stringify(words)}`);
+    await press("Task done + send (last message)", el.locator(".actions button.task-done").first(), `${gone(steps.redo)} && window.__toast()`, {});
   });
   await settle();
+  await serverClosed("Task done + send reaches the server", steps.redo);
 
   await control("Closing answer", async () => {
     const el = await card(steps.closing);
