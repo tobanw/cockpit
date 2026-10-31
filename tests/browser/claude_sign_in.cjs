@@ -84,8 +84,8 @@ async function main() {
       check(wide <= 0, `${at}: with the code box, nothing wider than the window (${wide} px over)`);
       await page.fill('[data-key="claude-code"]', "wrong-code");
       await page.keyboard.press("Enter");
-      await page.waitForSelector(".toast", { timeout: 90e3 });
-      const refusal = await page.locator(".toast").last().textContent();
+      await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.includes("did not sign")), null, { timeout: 90e3 }).catch(() => {});
+      const refusal = await page.evaluate(() => [...document.querySelectorAll(".toast")].map((el) => el.textContent).find((words) => words.includes("did not sign")) || "no refusal shown");
       check(refusal.includes("Request failed with status code 400"), `${at}: a wrong code says what Claude said (${refusal})`);
       await page.waitForFunction(() => !document.querySelector('[data-key="claude-code"]')).then(
         () => check(true, `${at}: after a refusal the next try starts over`),

@@ -5966,6 +5966,7 @@ function gcloudTip(status, left, words) {
 // prints its link. The sign-in dialog takes the code Google shows.
 function startGcloudSignIn() {
   const tab = window.open("", "_blank");
+  const started = ++signInStarts;
   return run("gcloud", async () => {
     let url;
     try {
@@ -5975,13 +5976,14 @@ function startGcloudSignIn() {
       if (tab) tab.close();
       throw refused("gcloud sign-in did not start", error);
     }
+    if (started !== signInStarts) return;
     showSignIn({
       key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
       text: "Choose your account on Google's page, then paste the code it shows.",
-      submit: (code) => run("gcloud-code", async () => {
+      send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
-        toast(account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud");
-      }),
+        return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
+      },
     });
   });
 }
@@ -6012,6 +6014,7 @@ function claudeSignInBanner(entry) {
 
 function startClaudeSignIn(account) {
   const tab = window.open("", "_blank");
+  const started = ++signInStarts;
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6021,13 +6024,14 @@ function startClaudeSignIn(account) {
       if (tab) tab.close();
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
+    if (started !== signInStarts) return;
     showSignIn({
       key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
       text: "Approve the sign-in on Claude's page, then paste the code it shows.",
-      submit: (code) => run("claude-code", async () => {
+      send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
-        toast(`Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`);
-      }),
+        return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
+      },
     });
   });
 }
@@ -6035,12 +6039,16 @@ function startClaudeSignIn(account) {
 // The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
 // never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
 // back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
-// closes, and the next try starts over from the banner or the gcloud light.
+// closes as soon as the answer comes, and the next try starts over from the banner or the gcloud light. Only the
+// sign-in pressed last opens the dialog (`signInStarts`).
+let signInStarts = 0;
+
 function signInDialog() {
   return document.getElementById("sign-in-dialog");
 }
 
-function showSignIn({ key, title, text, url, page, submit }) {
+// `send(code)`: sends the code and resolves to the words that say it signed in.
+function showSignIn({ key, title, text, url, page, send }) {
   const dialog = signInDialog();
   const field = h("input", {
     class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
@@ -6055,8 +6063,18 @@ function showSignIn({ key, title, text, url, page, submit }) {
     field.readOnly = true;
     signIn.disabled = true;
     signIn.textContent = "Signing in…";
-    await submit(code);
+    let words = null, failure = null;
+    try {
+      words = await send(code);
+    } catch (error) {
+      logError(`sign-in ${key}`, error);
+      failure = error;
+    }
     if (form.isConnected) dialog.close();
+    if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
+    else toast(words);
+    ui.actionRender = true;
+    refresh();
   } },
   h("h2", { id: "sign-in-title", text: title }),
   h("p", { class: "time-note" }, text, " ",
