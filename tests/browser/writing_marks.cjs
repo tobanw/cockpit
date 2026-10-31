@@ -4,10 +4,11 @@
 // - Good writing is drawn in green and Hard to understand in red;
 // - the More menu no longer lists them;
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
-// - a press on each keeps the step as an example with that verdict, and the toast names it;
+// - a press on each keeps the step as an example with that verdict, with no notice (feedback 366);
 // - a press shows at once: the key is pressed while Cockpit has the request, settles once it kept the mark, and the
-//   other verdict replaces it (one example per step text); pressing the pressed key sends nothing; a refused press
-//   comes back up with an error; after a reload the kept verdict shows pressed (feedback 358, at 390 and 1280 px);
+//   other verdict replaces it (one example per step text); pressing the pressed key again clears the mark (feedback
+//   366); a refused press comes back up with an error; after a reload the kept verdict shows pressed (feedback 358,
+//   at 390 and 1280 px);
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
@@ -97,7 +98,8 @@ async function main() {
       // motion.js moves a title into data-tip, which the page's own tooltip shows.
       const tip = async (button) => (await button.getAttribute("data-tip")) || (await button.getAttribute("title")) || "";
       check(`${at}: their tooltips say what a press keeps`,
-        (await tip(good)) === "Good writing" && (await tip(bad)).includes("writing to avoid"), `${await tip(good)} / ${await tip(bad)}`);
+        /^Good writing(\nPress again to clear the mark)?$/.test(await tip(good)) && /writing to avoid|Press again to clear/.test(await tip(bad)),
+        `${await tip(good)} / ${await tip(bad)}`);
       // Good writing is drawn in the theme's green, Hard to understand in its red. The icons and the theme's colours
       // are read in one pass, retried, since a redraw of the card replaces its icons.
       const paints = () => page.evaluate((id) => {
@@ -221,11 +223,6 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   const notice = await page.locator("#toast").evaluate((el) => (el.hidden ? "" : el.innerText));
   check(`${at}: a kept mark shows no notice`, !/Saved as/.test(notice), notice);
 
-  const sent = posts;
-  await bad.click();
-  await sleep(1500);
-  check(`${at}: pressing the pressed key sends nothing`, posts === sent, `${posts - sent} more requests`);
-
   holding = true;
   await good.click();
   const swapped = await until(async () => (await look(good)).pressed === "true" && (await look(bad)).pressed === "false", 3e3);
@@ -254,6 +251,16 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   const last = (await kept()).map((example) => example.verdict);
   check(`${at}: the other key pressed while the first is on its way shows at once and is kept`,
     shownLast && waited && last.length === 1 && last[0] === "good", `shown ${shownLast}, waited ${waited}, kept ${JSON.stringify(last)}`);
+
+  // Pressing the pressed key again clears the mark (feedback 366); a press after that marks the step again.
+  const tip = (await good.getAttribute("data-tip")) || (await good.getAttribute("title"));
+  check(`${at}: the pressed key's tooltip says a press clears it`, /Press again to clear/.test(tip), tip);
+  await good.click();
+  const cleared = await until(async () => (await look(good)).pressed === "false" && (await look(bad)).pressed === "false", 3e3);
+  const gone = await until(async () => (await kept()).length === 0);
+  check(`${at}: pressing the pressed key again clears the mark`, cleared && gone, `${JSON.stringify(await look(good))}, kept ${JSON.stringify(await kept())}`);
+  await good.click();
+  await until(async () => (await look(good)).pressed === "true" && !(await look(good)).pending, 120e3);
 
   refuse = true;
   // The error shows for a few seconds: watch for it from the press.

@@ -2064,6 +2064,10 @@ def create_app(
     def delete_writing(example_id: int, conn: Conn) -> dict[str, Any]:
         return store.remove_writing_example(conn, example_id)
 
+    @app.delete("/api/steps/{step_id}/writing", dependencies=[Depends(user_only)])
+    def delete_step_writing(step_id: int, conn: Conn) -> dict[str, Any]:
+        return store.clear_step_writing(conn, step_id)
+
     # The morning briefing on the user's team (SPEC VIEW-8).
 
     @app.get("/api/briefings")

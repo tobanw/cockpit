@@ -3127,6 +3127,19 @@ function markStepWriting(step, verdict) {
   });
 }
 
+// The pressed key pressed again clears the step's mark (feedback 366): the key comes up at once, in press order with
+// the step's other marks, and shows pressed again with a short error when Cockpit refuses.
+function clearStepWriting(step) {
+  return run(`writing:step:${step.id}:${++ui.sendCount}`, async () => {
+    try {
+      await optimistic((state) => withStepFields(state, step.id, { writing_verdict: null, writing_pending: false }),
+        () => inStepWritingOrder(step.id, () => api("DELETE", `/api/steps/${step.id}/writing`)));
+    } catch (error) {
+      throw new Error(`Mark not cleared: ${error.message}`, { cause: error });
+    }
+  });
+}
+
 // Whole-step marks on one step, from its card or the pick box, go to Cockpit one at a time in press order, so the
 // last press is the one kept (FEEDBACK-8, feedback 358). `send` starts once the step's mark before it has its
 // answer; held back meanwhile, the mark is not yet kept in the browser, so leaving the page asks first.
@@ -4326,13 +4339,13 @@ function stepBody(step, state, group) {
   ], "more");
   // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
   // own after the step's keys, which wraps to the next row where the two do not fit beside them. The verdict the
-  // step's text holds shows pressed; pressing it again keeps it, and the other replaces it (feedback 358).
+  // step's text holds shows pressed; the other replaces it (feedback 358), and pressing it again clears it (feedback 366).
   const writingKey = (verdict, name, words) => {
     const on = step.writing_verdict === verdict;
-    return iconButton(name, words, {
+    return iconButton(name, on ? `${words.split("\n")[0]}\nPress again to clear the mark` : words, {
       class: `button writing-${verdict}${on ? " on" : ""}${on && step.writing_pending ? " writing-pending" : ""}`,
       "aria-pressed": String(on),
-      onclick: () => { if (!on) markStepWriting(step, verdict); },
+      onclick: () => (on ? clearStepWriting(step) : markStepWriting(step, verdict)),
     });
   };
   const writingMarks = [
