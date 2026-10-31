@@ -350,6 +350,48 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .log-instruction { max-width: 100%; }
 }
 
+/* On a phone the list and the item are two screens (to-do 394, sidebar.js setPhoneScreen). The item screen has the
+   page to itself under a slim bar that goes to the list; the list screen has the rail to itself, its list at full
+   length and its foot held at the screen's bottom. Opening one slides it in as a session's view slides in. */
+.phone-bar { display: none; }
+@media (max-width: 1000px) {
+  body[data-layout="sidebar"] .layout > .primary { padding: 0 16px 8px; }
+  /* The page is the card here, under the bar's line: no hairlines of a card of its own (look.css draws them on the
+     classic page), and no gap for warnings while there are none. */
+  :root body[data-layout="sidebar"] #next > .next-card { padding: 4px 16px 8px; box-shadow: none; }
+  body[data-layout="sidebar"] .phone-bar + .banner-area:empty { display: none; }
+  body[data-layout="sidebar"] .phone-bar {
+    position: sticky; top: 0; z-index: 4;
+    display: flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 -16px; padding: 0 12px 0 4px;
+    background: var(--bg); box-shadow: 0 1px 0 0 var(--line);
+  }
+  /* A conversation keeps the bar, with Reload and Add; its own head stands under it. */
+  body[data-layout="sidebar"] .session-head { top: 48px; }
+  .phone-back { height: 40px; margin-right: auto; padding: 0 10px 0 8px; gap: 6px; background: none; box-shadow: none; color: var(--text); font-weight: 600; }
+  .phone-back > .icon { width: 16px; height: 16px; }
+  .phone-count {
+    min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent-bg); color: var(--accent-text);
+    font-size: var(--fs-meta); font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+  }
+  .phone-count[hidden] { display: none; }
+  .phone-reload[hidden] { display: none; }
+  .phone-add { width: 40px; height: 40px; }
+
+  /* The item screen: the rail is out of sight. */
+  body[data-layout="sidebar"]:not(.phone-list) .rail { display: none; }
+
+  /* The list screen: the column keeps only its warnings, above the rail. */
+  body[data-layout="sidebar"].phone-list .layout > .primary { order: -1; min-height: 0; padding: 0; }
+  /* The card's own rules show it with an id's weight, so the screen's hiding is marked important. */
+  body[data-layout="sidebar"].phone-list .layout > .primary > :not(.banner-area) { display: none !important; }
+  body[data-layout="sidebar"].phone-list .layout > .primary > .banner-area:not(:empty) { padding: 8px 16px 0; background: var(--margin); }
+  body.phone-list .rail { min-height: 100vh; min-height: 100dvh; padding: 8px 8px 0; }
+  body.phone-list .rail .sidebar { flex: 1 0 auto; max-height: none; overflow: visible; }
+  body.phone-list .rail-foot { position: sticky; bottom: 0; z-index: 3; background: var(--margin); }
+  body.phone-list .sidebar-list .side-row { min-height: 44px; }
+  :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
+}
+
 /* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
    holds it, then fades over four seconds. `--arrived-delay` picks the light up where the last
    drawing of the row left it. */

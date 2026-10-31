@@ -7,7 +7,7 @@
 // while the page is in view and not folded away, or from when the page comes into view or its group opens; one that
 // goes within a minute goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the
 // user pressed or typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show
-// fewer", folding a group, picking another item), since the user took it away. Cockpit leaves out a step the user's
+// fewer", folding a group, picking another item, switching a phone's screen), since the user took it away. Cockpit leaves out a step the user's
 // own press took away.
 
 (() => {
@@ -83,4 +83,6 @@
   }
   document.addEventListener("pointerdown", press, true);
   document.addEventListener("keydown", press, true);
+  // Switching between a phone's list and item screens (sidebar.js) hides one screen's cards and shows the other's.
+  document.addEventListener("cockpit:screen", () => { pressedAt = performance.now(); look(); });
 })();

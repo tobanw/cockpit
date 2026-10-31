@@ -89,7 +89,105 @@ function keepSelected(itemId) {
   try { sessionStorage.setItem(SIDEBAR_SELECTED_KEY, JSON.stringify(itemId)); } catch { /* blocked storage: this tab keeps it */ }
 }
 
+// On a phone the list of items and the item it shows are two screens (to-do 394, 31 Oct: "current item and item lists
+// should be two separate things"). The page opens on the item screen, which shows Next up; the bar at its top goes to
+// the list, and picking a row there comes back to the item screen. Each screen is a step in the browser's history, so
+// the phone's own back gesture goes from an item to the list. `body.phone-list` marks the list screen, which
+// sidebar.css draws only at phone width, so a window widened past it shows both again.
+const ONE_COLUMN = matchMedia("(max-width: 1000px)");
+const PHONE_SCREEN_KEY = "cockpit.phone.screen";
+const onPhone = () => document.body.dataset.layout === "sidebar" && ONE_COLUMN.matches;
+
+// Shows one screen; `slide` slides it in, and is false where the caller slides the page itself.
+function setPhoneScreen(list, slide) {
+  if (document.body.classList.contains("phone-list") === list) return;
+  const change = () => {
+    document.body.classList.toggle("phone-list", list);
+    window.scrollTo({ top: 0 });
+    // The cards of the screen left go by the user's own move, which flashes.js does not report.
+    document.dispatchEvent(new Event("cockpit:screen"));
+  };
+  try { sessionStorage.setItem(PHONE_SCREEN_KEY, list ? "list" : "item"); } catch { /* blocked storage: this tab keeps it */ }
+  if (slide && onPhone()) slideView(list ? "back" : "in", change);
+  else change();
+}
+
+// From the item screen to the list: back through history when the list screen is the entry before, so the phone's
+// forward gesture and the bar's key agree; otherwise the list takes the item screen's entry.
+function showPhoneList() {
+  if (history.state?.cockpitScreen === "item") { history.back(); return; }
+  history.replaceState({ ...history.state, cockpitScreen: "list" }, "");
+  setPhoneScreen(true, true);
+}
+
+// From the list to the item screen: a new history entry, which the back gesture leaves.
+function showPhoneItem(slide) {
+  if (!document.body.classList.contains("phone-list")) return;
+  history.replaceState({ ...history.state, cockpitScreen: "list" }, "");
+  history.pushState({ ...history.state, cockpitScreen: "item" }, "");
+  setPhoneScreen(false, slide);
+}
+
+// A page reloaded on the list stays there: an item link in the address, which the page opens again as it loads,
+// picks the item without leaving the list, until the user's first press or key.
+let phoneRestoring = false;
+// When the user last pressed with a pointer and last pressed a key. Only a press slides the item screen in: a key
+// goes on to focus what it opened, which a slide would show a moment later.
+const phonePress = { pointer: -Infinity, key: -Infinity };
+
+if (document.body.dataset.layout === "sidebar") {
+  let saved = null;
+  try { saved = sessionStorage.getItem(PHONE_SCREEN_KEY); } catch { /* blocked storage: the item screen */ }
+  if ((history.state?.cockpitScreen || saved) === "list") {
+    document.body.classList.add("phone-list");
+    phoneRestoring = true;
+  }
+  window.addEventListener("popstate", (event) => {
+    const screen = event.state?.cockpitScreen;
+    if (screen) setPhoneScreen(screen === "list", true);
+  });
+  document.addEventListener("pointerdown", () => { phoneRestoring = false; phonePress.pointer = performance.now(); }, true);
+  document.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
+  // Narrowing the window to phone width hides one screen's cards, and widening it shows them, by the user's move.
+  ONE_COLUMN.addEventListener("change", () => document.dispatchEvent(new Event("cockpit:screen")));
+}
+
+// Shows the item screen for what the user opened in the list. `focuses` is true where the caller then focuses
+// something on that screen, which must show at once.
+function phoneOpen(focuses) {
+  if (!onPhone() || phoneRestoring) return;
+  showPhoneItem(!focuses && phonePress.pointer > phonePress.key && performance.now() - phonePress.pointer < 2000);
+}
+
+// The bar at the top of the item screen: the list's key, which counts the steps waiting for the user, Reload while a
+// newer Cockpit runs (UI-13), and Add (CONTROL-8). Hidden above phone width and on the list screen. It is built once
+// app.js, whose helpers it uses, has loaded.
+function buildPhoneBar() {
+  const count = h("span", { class: "phone-count" });
+  const back = h("button", { class: "button ghost phone-back", type: "button", "aria-label": "Your items", title: "Your items", onclick: showPhoneList },
+    icon("back"), h("span", { class: "label", text: "Your items" }), count);
+  const reload = h("button", { class: "button small accent phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
+    onclick: () => document.getElementById("reload").click() }, icon("retry"), h("span", { class: "label", text: "Reload" }));
+  const add = h("button", { class: "button small ghost icon-only phone-add", type: "button", "aria-label": "Add to your work",
+    title: "Add to your work: a tracked item a session starts on", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));
+  const bar = h("div", { class: "phone-bar" }, back, reload, add);
+  document.querySelector(".layout > .primary").prepend(bar);
+  document.addEventListener("cockpit:redraw", () => {
+    const waiting = ui.state ? ui.state.queue.length : 0;
+    count.textContent = waiting ? String(waiting) : "";
+    count.hidden = !waiting;
+    back.setAttribute("aria-label", waiting ? `Your items, ${plural(waiting, "step", "steps")} in your queue` : "Your items");
+  });
+  // Reload shows when the header's does, which the page sets after its redraw.
+  const original = document.getElementById("reload");
+  const follow = () => { reload.hidden = original.hidden; };
+  new MutationObserver(follow).observe(original, { attributes: true, attributeFilter: ["hidden"] });
+  follow();
+}
+if (document.body.dataset.layout === "sidebar") document.addEventListener("DOMContentLoaded", buildPhoneBar);
+
 function selectItem(itemId) {
+  phoneOpen(false);
   closeSessionView(false);
   keepSelected(itemId);
   // Opening a queued step holds its place, as opening it from search does (NEXT-16).
@@ -549,7 +647,10 @@ function slideView(direction, change) {
 }
 
 function openSessionView(sessionId, itemId) {
+  // From a session's line in the phone's list: the conversation shows on the item screen.
+  const fromList = onPhone() && document.body.classList.contains("phone-list");
   return slideView("in", () => {
+    if (fromList) showPhoneItem(false);
     clearTimeout(sessionView.timer);
     Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
     document.body.classList.add("viewing-session");

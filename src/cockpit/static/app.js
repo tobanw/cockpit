@@ -8064,8 +8064,10 @@ function setFind(text, closed, target, jump) {
   const changed = !ui.find || ui.find.text.trim() !== words || ui.find.closed !== closed;
   ui.find = { text, closed, target, found: changed ? null : ui.find.found, error: changed ? "" : ui.find.error };
   writeStored("cockpit:find-closed", closed);
-  history.replaceState(null, "", words ? `#find${closed ? "-closed" : ""}/${encodeURIComponent(words)}` : `${location.pathname}${location.search}`);
+  history.replaceState(history.state, "", words ? `#find${closed ? "-closed" : ""}/${encodeURIComponent(words)}` : `${location.pathname}${location.search}`);
   if (closed && changed && findWords()) loadClosedWork();
+  // The matches show on a phone's item screen.
+  if (SIDEBAR && jump) phoneOpen(true);
   render(false);
   if (jump) jumpToFound();
 }
@@ -8082,7 +8084,7 @@ function clearFind() {
 
 function dropFind() {
   ui.find = null;
-  if (location.hash.startsWith("#find")) history.replaceState(null, "", `${location.pathname}${location.search}`);
+  if (location.hash.startsWith("#find")) history.replaceState(history.state, "", `${location.pathname}${location.search}`);
 }
 
 // Opening one task or session the filter hides, from the command menu, a link or a lamp, drops the filter first,
@@ -10609,6 +10611,7 @@ function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
+    phoneOpen(true);
     selectItem(Number(row.dataset.item));
     const card = document.querySelector("#next .next-card");
     if (card) keyboardReply(card);
@@ -10630,6 +10633,8 @@ function keyboardReply(row) {
 
 // New session sits in the list's head, which the filter's bar takes the place of, so it clears the filter.
 function startKeyboardSession() {
+  // The new-session box is on a phone's item screen.
+  if (SIDEBAR) phoneOpen(true);
   if (ui.find) dropFind();
   ui.expanded.add("msg:new-session");
   render(false);
