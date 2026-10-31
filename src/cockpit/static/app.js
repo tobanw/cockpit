@@ -3803,6 +3803,9 @@ function menu(key, label, entries, cls) {
     if (!el.open || !el.closest(".next-card > .actions")) return;
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
+    // A redraw can replace the card before the toggle event arrives (page error 12 on 31 Oct): the menu is then off
+    // the page, has nothing to sit on and needs no cut.
+    if (!list.offsetParent) return;
     const header = document.getElementById("header");
     const ceiling = header && /sticky|fixed/.test(getComputedStyle(header).position) ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
     const room = list.offsetParent.getBoundingClientRect().top - 6 - ceiling - 8;
@@ -9126,8 +9129,9 @@ function sessionOrder(session) {
 const WORK_SORTS = { recent: "Most recent", messages: "Your latest message", active: "Active first", use: "Most Claude use", name: "Name" };
 const WORK_GROUPS = { next: "Who moves next", state: "By session state", stage: "By stage", priority: "By priority",
   repo: "By repo", account: "By account", none: "No groups" };
+// Claude Code can list a session with no state (page errors 10 and 11 on 30 Oct); it groups and shows as not known.
 const SESSION_STATE_GROUPS = { blocked: "Waiting for a permission", working: "Working", idle: "Waiting on a background task",
-  failed: "Failed", done: "Finished their turn", stopped: "Stopped" };
+  failed: "Failed", done: "Finished their turn", stopped: "Stopped", "": "State not known" };
 const PRIORITY_GROUPS = [["urgent", "Urgent"], ["high", "High priority"], ["normal", "Normal priority"], ["low", "Low priority"]];
 const LOOSE_NAME = "Sessions on no item";
 
@@ -9329,7 +9333,7 @@ function sessionRow(session, state) {
       detail && h("div", { class: "row-line2" }, h("span", { class: "row-sub", title: detail, text: detail }))),
     h("div", { class: "row-side" },
       sessionSpend(session),
-      h("span", { class: "dots" }, stateDot(sessionState(session), capitalize(sessionState(session)))),
+      h("span", { class: "dots" }, stateDot(sessionState(session), sessionState(session) ? capitalize(sessionState(session)) : "State not known")),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })));
   return h("div", { class: `row session-row${open ? " open" : ""}`, "data-session": session.session_id }, head,
     open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }))
