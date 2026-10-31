@@ -625,7 +625,7 @@ window.GpuCloses = (() => {
 
   // Burn and Ignite: a ragged glowing front, from the key (`from` 0) or up from the bottom edge (2), runs over
   // the card in `time` ms; the paper browns and shimmers just ahead of it and chars behind it, with flame
-  // tongues `flame` px tall and embers rising off it. Both run at the fast end of the lab's range (Fela, step 843).
+  // tongues `flame` px tall and embers rising off it. Both run at the fast end of the lab's range (the user, step 843).
   function burn(close, { from, time, flame, edge, ragged, embers }) {
     play(close, (j) => {
       const D = time / 1000;
