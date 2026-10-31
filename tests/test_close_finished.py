@@ -163,3 +163,64 @@ def test_a_failure_part_way_closes_none(world: World, monkeypatch) -> None:
     for item_id in (first, second):
         assert _item_state(world, item_id)["stage"] == "building"
         assert _steps(world, item_id) == []
+
+
+def test_a_why_the_finish_step_body_would_refuse_is_refused_on_the_list(world: World) -> None:
+    first = _item(world, "note:a")
+    _item(world, "note:cleanup")
+    closes = [{"item_id": first, "why": "merged a0919f9c and checked"}]
+    body = {"item_key": "note:cleanup", "need": "close:done", "ask": "Close these finished tasks?", "closes": closes}
+    response = _agent(world).post("/api/steps", json=body, headers=world.agent())
+    assert response.status_code == 400
+    assert "becomes its finish step's body" in response.text
+
+
+def test_a_task_a_merge_completed_since_the_list_is_refused(world: World) -> None:
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first, second]).json()["step"]
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE items SET stage = 'done' WHERE id = ?", (first,))
+    finally:
+        conn.close()
+    response = _press(world, listing["id"], [first, second], world.user())
+    assert response.json()["finished"] == [second]
+    assert response.json()["refused"] == [{"item_id": first, "error": f"item {first} is already complete"}]
+    assert _steps(world, first) == []
+
+
+def test_a_listed_task_deleted_since_does_not_undo_the_rest(world: World) -> None:
+    first, second = _item(world, "note:a"), _item(world, "note:b")
+    listing = _list(world, [first, second]).json()["step"]
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute("DELETE FROM items WHERE id = ?", (first,))
+    finally:
+        conn.close()
+    response = _press(world, listing["id"], [second], world.user())
+    assert response.status_code == 200, response.text
+    assert response.json()["finished"] == [second]
+    assert _item_state(world, second)["stage"] == "done"
+
+
+def test_undo_sets_the_message_to_the_listing_session_aside(world: World) -> None:
+    first = _item(world, "note:a")
+    listing = _list(world, [first]).json()["step"]
+    assert _press(world, listing["id"], [first], world.user()).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE messages SET state = 'queued' WHERE step_id = ? AND author = 'cockpit'", (listing["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    assert world.client.post(f"/api/items/{first}/reopen", headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{listing['id']}/reopen", json={}, headers=world.user()).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        told = db.rows(conn.execute("SELECT state, dismissed_by FROM messages WHERE step_id = ? AND author = 'cockpit'",
+                                    (listing["id"],)).fetchall())
+    finally:
+        conn.close()
+    assert told == [{"state": "failed", "dismissed_by": "user"}]

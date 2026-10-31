@@ -495,6 +495,10 @@ def _check_closes(conn: sqlite3.Connection, item_id: int, closes: list[dict[str,
         listed.add(other)
         if not entry["why"].strip():
             raise Invalid(f"item {other} needs a why: what shows the task is done")
+        try:
+            _check_step_text({"body": entry["why"]})
+        except Invalid as error:
+            raise Invalid(f"the why for item {other} becomes its finish step's body: {error}") from None
         item = get_item(conn, other)
         if item["archived"] or item["stage"] == "done":
             raise Invalid(f"item {other} is already {'closed' if item['archived'] else 'complete'}")
@@ -503,7 +507,10 @@ def _check_closes(conn: sqlite3.Connection, item_id: int, closes: list[dict[str,
 def finish_step_for(conn: sqlite3.Connection, item_id: int, why: str, actor: str) -> int:
     """The step a task on a list to close (SPEC CONTROL-23) finishes from: its open finish step, or else a new one
     that `actor`, the session that listed it, writes from its why. The finish and its Undo then keep a step as Task
-    done's do."""
+    done's do. A task closed or completed since the list, also by a merge (CONTROL-15), is refused."""
+    item = get_item(conn, item_id)
+    if item["archived"] or item["stage"] == "done":
+        raise Conflict(f"item {item_id} is already {'closed' if item['archived'] else 'complete'}")
     steps = db.rows(conn.execute("SELECT id, need, status, withdrawn_at FROM steps WHERE item_id = ? ORDER BY id", (item_id,)).fetchall())
     finishing = [step for step in steps if rank.finishing(step)]
     ready = next((step["id"] for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
@@ -2517,7 +2524,8 @@ def closed_tasks_text(
     """Cockpit's message to the session whose list of tasks to close (SPEC CONTROL-23) the user pressed: which
     tasks closed, which Cockpit refused and why, and which the user left unticked."""
     def named(item_id: int) -> str:
-        return f"item {item_id}, {get_item(conn, item_id)['title']}"
+        found = conn.execute("SELECT title FROM items WHERE id = ?", (item_id,)).fetchone()
+        return f"item {item_id}, {found['title']}" if found else f"item {item_id}, no longer on Cockpit"
 
     done = set(finished) | {entry["item_id"] for entry in refused}
     parts = [f"{user_name()} pressed Close on your list of tasks on step {step['id']}, and Cockpit completed these:"]
@@ -2534,6 +2542,31 @@ def closed_tasks_text(
         f" {user_name()}'s page reopens the tasks and the step. End this turn without a question for {user_name()}."
     )
     return "\n".join(parts)
+
+
+def undo_closed_tasks(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
+    """Undo of a list of tasks to close (SPEC CONTROL-23) reopens its step last: Cockpit's message that named the
+    closed tasks is set aside while it still waits, or, once the session has it, a second message says the user
+    undid it. Returns that second message, to deliver now, or None."""
+    told = conn.execute(
+        "SELECT id, state, session_id FROM messages WHERE step_id = ? AND author = 'cockpit' AND as_prompt = 1"
+        " ORDER BY id DESC LIMIT 1",
+        (step_id,),
+    ).fetchone()
+    if told is None:
+        return None
+    now = _iso(datetime.now(UTC))
+    if told["state"] == "queued":
+        _set_aside_unsent(conn, told["id"], now)
+        return None
+    if told["state"] not in ("sending", "sent") or told["session_id"] is None:
+        return None
+    return cockpit_prompt(
+        conn, told["session_id"], step_id,
+        f"{user_name()} undid the close of your list on step {step_id}: the tasks on it are open again, and so is"
+        " the step. Carry on as before.",
+        checkouts_dir,
+    )
 
 
 def get_finish(conn: sqlite3.Connection, item_id: int) -> dict[str, Any] | None:

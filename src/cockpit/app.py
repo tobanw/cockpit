@@ -1606,6 +1606,11 @@ def create_app(
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
             if message is not None:
                 background.add_task(deliverer.send, message["id"])
+            if step["closes"] and request.state.actor == "user":
+                with db.transaction(conn):
+                    undone = store.undo_closed_tasks(conn, step_id, settings.checkouts_dir)
+                if undone is not None:
+                    background.add_task(deliverer.send, undone["id"])
         return step
 
     # The user's Archive (SPEC SESSION-4). While the step's session, the one its card names, has other open
