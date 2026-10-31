@@ -206,6 +206,9 @@ body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #ses
 /* The main column is the page itself, not a card on it (to-do 389): no frame and no lift, on the page's own colour,
    set apart from the rail by the rail's colour. The reply box is the one framed field in it. */
 body[data-layout="sidebar"] :is(.next-card, .session-card) { border-radius: 0; background: none; box-shadow: none; }
+/* The main column always shows the one picked task, so it carries no mark of being picked (to-do 395): no orange
+   stripe while its clock runs, no J/K outline. The sidebar row says which task it is. */
+body[data-layout="sidebar"] .next-card.on-clock::after { position: static; inset: auto; border-radius: 0; box-shadow: none; border: 0; }
 /* With no card there is no corner to mark; the reply box stays on screen, and the chip and the row's pencil say it. */
 body[data-layout="sidebar"] .next-card > .draft-corner { display: none; }
 body[data-layout="sidebar"] .next-card { padding: 20px 24px 12px; }

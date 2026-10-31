@@ -58,12 +58,22 @@
     }
     return null;
   };
+  // With the sidebar the main column always shows the picked row's task, so it takes no mark of being picked:
+  // J/K and a click move through the rows, never onto the card, a conversation or their column (to-do 395).
+  const shownCard = (node) => document.body.dataset.layout === "sidebar" && node.matches("#next, #next > .next-card, #session-view, #session-view > .session-card");
+  // R replies on the highlighted row; with the sidebar and nothing highlighted, on the task the card shows.
+  const replyTarget = () => {
+    if (current() || document.body.dataset.layout !== "sidebar") return current();
+    const card = document.querySelector("#next > .next-card");
+    return visible(card) ? card : null;
+  };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
       "#sidebar .sidebar-list > li[data-item], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
-    )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
-    return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
+    )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left") && !shownCard(node));
+    return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")]
+      .filter((node) => visible(node) && !shownCard(node));
   };
 
   function current() {
@@ -598,7 +608,7 @@
     else if (key === "k" || event.key === "ArrowUp") { consume(event); move(-1); }
     else if ((event.key === "Enter" || key === "o") && current()
         && !(event.key === "Enter" && event.target.closest?.("button, a, summary, [role='button']"))) { consume(event); openSelected(); }
-    else if (key === "r" && current() && bridge.reply) { consume(event); bridge.reply(current()); }
+    else if (key === "r" && replyTarget() && bridge.reply) { consume(event); bridge.reply(replyTarget()); }
     else if (key === "t" && current() && bridge.take?.(current())) consume(event);
     else if (key === "c" && bridge.add) { consume(event); bridge.add(); }
     else if (event.key === "/") { consume(event); open(); }
