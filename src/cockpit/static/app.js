@@ -1565,17 +1565,25 @@ function finishPanel(step, ending, ends, replyKey) {
       h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
-// The close (CONTROL-15, CONTROL-17, feedback 242, the Slice from the lab of 29 Oct): every close of a task
-// plays this one animation. The key that closed it springs back from its press while light floods it, a ring
-// leaves it, with sparks when the task is done (`sparks`); at once a bright slash cuts the card, or the All
-// work row, in two along a line through the key, both halves hold still for a beat, then slide apart along
-// the cut and fall away. Copies do the moving, so the page redraws underneath at once: two copies of the card,
-// each clipped to its half, and only transform and opacity move, so the compositor runs it. The key goes
-// down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
+// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of seven animations from the
+// close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
+// press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
+// or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
+// confetti, turned into coins, spun on slot reels, or poured into a portal. Copies do the moving, so the page
+// redraws underneath at once, and mostly only transform and opacity move, so the compositor runs it. The key
+// goes down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
 // step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
+const CLOSES = { tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal };
+const CLOSE_IN = "cubic-bezier(0.5, 0, 0.75, 0)";
+const CLOSE_SPRING = "cubic-bezier(0.2, 0.9, 0.3, 1.35)";
+let lastClose = null;
+
 function closeAnimation(torn, pressed, sparks) {
   const from = torn && torn.getBoundingClientRect();
   if (!from || !from.width) return;
+  const names = Object.keys(CLOSES).filter((name) => name !== lastClose);
+  const name = REDUCED.matches ? "fade" : names[Math.floor(Math.random() * names.length)];
+  if (name !== "fade") lastClose = name;
   const key = pressed && torn.contains(pressed) ? pressed.getBoundingClientRect() : null;
   // Read before the copies go in, so the press forces no style work: how far down the key is now (the
   // pointer's press, or none from the keyboard) and its corners, for the ring.
@@ -1584,60 +1592,24 @@ function closeAnimation(torn, pressed, sparks) {
   const corners = key && look.borderRadius;
   const ground = Pick.ground(torn);
   if (key) pressed.dataset.pressed = "";
-  const halves = (REDUCED.matches ? [null] : ["top", "bottom"]).map(() => closeCopy(torn, from, ground));
+  const copy = closeCopy(torn, from, ground);
   if (key) delete pressed.dataset.pressed;
-  const cut = h("div", { class: "close-cut", "aria-hidden": "true" });
-  cut.inert = true;
-  Object.assign(cut.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
-  const sides = halves.map((copy) => h("div", { class: "close-half" }, copy));
-  cut.append(...sides);
-  document.body.append(cut);
-  if (REDUCED.matches) {
-    cut.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => cut.remove());
+  const close = {
+    name, from, key, sparks, copy,
+    // Where the key's middle is, in the page and in the card's own pixels; the card's middle without a key.
+    x: key ? key.left + key.width / 2 : from.left + from.width / 2,
+    y: key ? key.top + key.height / 2 : from.top + from.height / 2,
+    pressIn: key && down > 0.99 ? 90 : 0,
+  };
+  close.kx = close.x - from.left;
+  close.ky = close.y - from.top;
+  if (name === "fade") {
+    const sheet = closePiece(close, from, copy);
+    sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
     return;
   }
-  const keys = halves.map((copy) => (copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"))).filter(Boolean);
-  const pressIn = key && keys.length ? pressKey(keys, key, corners, down, sparks) : 0;
-  // The cut runs through the key at 14° off level, leaning towards the card's middle: a key low on the right
-  // cuts up to the left. A flat card or a row gets less, so that the cut drops at most half its height across
-  // it and runs its whole length.
-  const kx = key ? key.left + key.width / 2 - from.left : from.width / 2;
-  const ky = key ? key.top + key.height / 2 - from.top : from.height / 2;
-  const lean = (from.height / 2 - ky) * (from.width / 2 - kx) > 0 ? 1 : -1;
-  const slope = lean * Math.min(Math.tan((14 * Math.PI) / 180), from.height / 2 / from.width);
-  const angle = (Math.atan(slope) * 180) / Math.PI;
-  const yAt = (x) => ky + (x - kx) * slope;
-  sides[0].style.clipPath = `polygon(0 0, 100% 0, 100% ${yAt(from.width)}px, 0 ${yAt(0)}px)`;
-  sides[1].style.clipPath = `polygon(0 ${yAt(0)}px, 100% ${yAt(from.width)}px, 100% 100%, 0 100%)`;
-  // The slash is drawn across in `draw` ms, glows through the hold, and thins away; then the halves go.
-  const draw = 70;
-  const hold = 80;
-  const apart = 280;
-  const slash = h("div", { class: "close-slash" });
-  Object.assign(slash.style, { left: "-40px", top: `${yAt(-40) - 1.5}px`, width: `${(from.width + 80) * Math.hypot(1, slope)}px` });
-  cut.append(slash);
-  const turn = `rotate(${angle.toFixed(2)}deg)`;
-  slash.animate([
-    { transform: `${turn} scaleX(0)`, opacity: 1 },
-    { transform: `${turn} scaleX(1)`, opacity: 1, offset: 0.5 },
-    { transform: `${turn} scaleX(1) scaleY(0.3)`, opacity: 0 },
-  ], { duration: draw * 2 + hold, delay: pressIn, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)", fill: "both" });
-  // The cut jolts the card a few pixels as it lands.
-  const jolt = [3, 2.1, 1.4, 0.8, 0.4, 0.1].map((px) => ({ transform: `translate(${jitterOf(2 * px).toFixed(1)}px, ${jitterOf(2 * px).toFixed(1)}px)` }));
-  cut.animate([...jolt, { transform: "none" }], { duration: 140, delay: pressIn + draw, easing: "linear" });
-  // Each half eases a few pixels off the cut, then slides along it and drops as it fades.
-  const go = pressIn + draw + hold;
-  const along = [Math.cos(Math.atan(slope)), Math.sin(Math.atan(slope))];
-  const across = [-along[1], along[0]];
-  const flights = sides.map((side, n) => {
-    const away = n ? 1 : -1;
-    return side.animate([
-      { transform: "none", opacity: 1 },
-      { transform: `translate(${away * (across[0] * 6 + along[0] * 10)}px, ${away * (across[1] * 6 + along[1] * 10)}px)`, opacity: 1, offset: 0.15 },
-      { transform: `translate(${away * (along[0] * 70 + across[0] * 30)}px, ${away * (along[1] * 70 + across[1] * 30) + 90}px) rotate(${away * 4}deg)`, opacity: 0 },
-    ], { duration: apart, delay: go, easing: "cubic-bezier(0.3, 0.1, 0.7, 1)", fill: "both" }).finished;
-  });
-  Promise.all(flights).catch(() => {}).then(() => cut.remove());
+  CLOSES[name](close);
+  if (key) pressKey(copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"), key, corners, down, close.pressIn, sparks);
 }
 
 // A copy of `el` at its size (`from`), out of the page's reach: no ids, no step, no pointer. A row is
@@ -1651,15 +1623,396 @@ function closeCopy(el, from, ground) {
   return copy;
 }
 
-// The keys (`buttons`: the key in each copy) spring back from the press while light floods them from the
-// middle, and one ring with the key's `corners` leaves the key at `at`. `down`: the key's scale as it is now;
-// pressed from the keyboard it is 1, and the key first goes down here. Returns the milliseconds it takes to go
-// down.
-function pressKey(buttons, at, corners, down, sparks) {
-  const pressIn = down < 0.99 ? 0 : 90;
+// A box fixed over the page at `rect`, holding `child`, that leaves once its animations end.
+function closePiece(close, rect, child, style) {
+  const piece = h("div", { class: "close-fx", "aria-hidden": "true", "data-close": close.name }, ...(child ? [child] : []));
+  piece.inert = true;
+  Object.assign(piece.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }, style || {});
+  document.body.append(piece);
+  return piece;
+}
+
+function closeEnd(animation, piece) {
+  animation.finished.catch(() => {}).then(() => piece.remove());
+}
+
+// Where the closed notice counts the close: its check, once the notice shows. Read a frame after the press,
+// when the notice is in; without one, the corner it shows in. The notice is still lifting and growing into
+// place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
+function noticeMark() {
+  const toastEl = document.getElementById("toast");
+  const mark = !toastEl.hidden && toastEl.classList.contains("closed") ? toastEl.querySelector(":scope > .icon") : null;
+  if (!mark) return { x: innerWidth - 48, y: innerHeight - 40, el: null };
+  const rect = mark.getBoundingClientRect();
+  const drawn = toastEl.getBoundingClientRect();
+  if (!drawn.width || !drawn.height) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, el: mark };
+  return {
+    x: toastEl.offsetLeft + ((rect.left + rect.width / 2 - drawn.left) * toastEl.offsetWidth) / drawn.width,
+    y: toastEl.offsetTop + ((rect.top + rect.height / 2 - drawn.top) * toastEl.offsetHeight) / drawn.height,
+    el: mark,
+  };
+}
+
+// The notice's check swells as something lands in it, `after` ms from now.
+function noticePop(mark, after, size = 1.7) {
+  if (!mark.el) return;
+  mark.el.animate([{ transform: "scale(1)" }, { transform: `scale(${size})`, offset: 0.3, easing: CLOSE_SPRING }, { transform: "scale(1)" }],
+    { duration: 380, delay: after, easing: EASE_OUT });
+}
+
+// Tear: the card tears from the key and breaks into many pieces that spin and fall away. The pieces are built
+// a few a frame while the key springs back, and start together as it settles.
+function closeTear(close) {
+  const { from } = close;
+  const sheet = closePiece(close, from, close.copy);
+  sheet.classList.add("tear-piece");
+  const tearAt = document.timeline.currentTime + close.pressIn + 200;
+  requestAnimationFrame(() => {
+    const pieces = tearPieces(sheet, from, { x: close.kx, y: close.ky });
+    const built = [];
+    const build = () => {
+      const batch = pieces.splice(0, 3).map((make) => make());
+      for (const { piece } of batch) piece.dataset.close = close.name;
+      sheet.before(...batch.map(({ piece }) => piece));
+      built.push(...batch);
+      if (pieces.length) { requestAnimationFrame(build); return; }
+      const start = Math.max(tearAt, document.timeline.currentTime);
+      for (const { flight } of built) flight.startTime = start;
+      const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
+      gone.startTime = start;
+      closeEnd(gone, sheet);
+    };
+    build();
+  });
+}
+
+// Stamp: a plum DONE stamp falls onto the card and slams down; the card squashes under it and jolts, ink rings
+// out, a beat of stillness, then the stamped card drops away.
+function closeStamp(close) {
+  const { from, pressIn } = close;
+  const { copy } = close;
+  const sheet = closePiece(close, from, copy);
+  const fit = Math.min(1, (from.height - 8) / 60, (from.width - 32) / 210);
+  const half = 105 * fit;
+  const sx = Math.max(16 + half, Math.min(from.width - 16 - half, from.width * 0.58));
+  const sy = from.height * 0.45;
+  const stamp = h("div", { class: "close-stamp", text: "Done" });
+  Object.assign(stamp.style, { left: `${sx}px`, top: `${sy}px` });
+  const ring = h("div", { class: "close-ring" });
+  Object.assign(ring.style, { left: `${sx - 30}px`, top: `${sy - 30}px` });
+  sheet.append(stamp, ring);
+  const tilt = -9 + jitterOf(4);
+  const fall = 110;
+  const hit = pressIn + fall;
+  stamp.animate([
+    { transform: `translate(-50%, -50%) rotate(${tilt - 8}deg) scale(${2.6 * fit})`, opacity: 0 },
+    { opacity: 1, offset: 0.4 },
+    { transform: `translate(-50%, -50%) rotate(${tilt}deg) scale(${fit})`, opacity: 1 },
+  ], { duration: fall, delay: pressIn, easing: CLOSE_IN, fill: "both" });
+  // The impact: the card squashes and jolts, and an ink ring leaves the stamp.
+  const jolt = [5, 3.4, 2, 1, 0.4].map((px) => `translate(${jitterOf(2 * px).toFixed(1)}px, ${jitterOf(2 * px).toFixed(1)}px)`);
+  copy.animate([
+    { transform: "none" }, { transform: `${jolt[0]} scale(1.012, 0.965)` }, { transform: `${jolt[1]} scale(0.995, 1.008)` },
+    { transform: jolt[2] }, { transform: jolt[3] }, { transform: jolt[4] }, { transform: "none" },
+  ], { duration: 220, delay: hit, easing: "ease-out" });
+  ring.animate([{ transform: "scale(0.6)", opacity: 0.9 }, { transform: `scale(${(half * 2 / 60) * 1.6})`, opacity: 0 }],
+    { duration: 340, delay: hit, easing: EASE_OUT });
+  closeEnd(sheet.animate([
+    { transform: "none", opacity: 1 },
+    { transform: "translateY(-6px) scale(1.01)", opacity: 1, offset: 0.25 },
+    { transform: "translateY(60px) scale(0.94) rotate(1.5deg)", opacity: 0 },
+  ], { duration: 300, delay: hit + 90, easing: CLOSE_IN, fill: "both" }), sheet);
+}
+
+// The stamp's worn ink: a mask of specks, drawn once while the page is idle.
+(window.requestIdleCallback || setTimeout)(() => {
+  const canvas = h("canvas", { width: "160", height: "160" });
+  const paint = canvas.getContext("2d");
+  paint.fillRect(0, 0, 160, 160);
+  paint.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 900; i += 1) {
+    paint.fillStyle = `rgba(0, 0, 0, ${Math.random() * 0.9})`;
+    paint.beginPath();
+    paint.arc(Math.random() * 160, Math.random() * 160, Math.random() * 1.8, 0, Math.PI * 2);
+    paint.fill();
+  }
+  document.documentElement.style.setProperty("--close-grunge", `url(${canvas.toDataURL()})`);
+});
+
+// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks into the closed
+// notice, whose check swells as it lands.
+function closeSlingshot(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
+  const pull = 10;
+  const pullFor = 90;
+  const fly = 260;
+  requestAnimationFrame(() => {
+    const mark = noticeMark();
+    const dx = mark.x - (from.left + from.width / 2);
+    const dy = mark.y - (from.top + from.height / 2);
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const total = pullFor + fly;
+    const back = pullFor / total;
+    const stretch = `rotate(${angle}deg) scale(1.08, 0.94) rotate(${-angle}deg)`;
+    closeEnd(sheet.animate([
+      { transform: "none", easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
+      { transform: `translate(${-ux * pull}px, ${-uy * pull}px) scale(0.975)`, offset: back, easing: "cubic-bezier(0.6, 0, 0.9, 0.6)" },
+      { transform: `translate(${dx * 0.35}px, ${dy * 0.35}px) ${stretch} scale(0.66)`, offset: back + (1 - back) * 0.4, opacity: 1 },
+      { transform: `translate(${dx}px, ${dy}px) scale(0.03)`, opacity: 0 },
+    ], { duration: total, delay: pressIn, fill: "both" }), sheet);
+    // Streaks behind it.
+    for (let i = 0; i < 3; i += 1) {
+      const sx = from.left + from.width / 2 + jitterOf(from.width * 0.6);
+      const sy = from.top + from.height / 2 + jitterOf(from.height * 0.5);
+      const reach = Math.min(length, 260);
+      const streak = closePiece(close, { left: sx - reach, top: sy - 1, width: reach, height: 2 }, null, { transformOrigin: "100% 50%" });
+      streak.classList.add("close-streak");
+      const turn = `rotate(${angle}deg)`;
+      closeEnd(streak.animate([
+        { transform: `${turn} translateX(0) scaleX(0)`, opacity: 0 },
+        { transform: `${turn} translateX(${length * 0.4}px) scaleX(1)`, opacity: 0.8, offset: 0.4 },
+        { transform: `${turn} translateX(${length}px) scaleX(0.2)`, opacity: 0 },
+      ], { duration: fly * 0.9, delay: pressIn + pullFor + i * 25, easing: "cubic-bezier(0.4, 0, 0.6, 1)", fill: "both" }), streak);
+    }
+    noticePop(mark, pressIn + total - 10);
+  });
+}
+
+// Confetti: the card swells a touch, then shrinks into the key as a confetti cannon fires from it: paper
+// pieces flip in three dimensions, slow in the air and fall.
+function closeConfetti(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
+  closeEnd(sheet.animate([
+    { transform: "scale(1)", opacity: 1 },
+    { transform: "scale(1.02)", offset: 0.25, opacity: 1, easing: "cubic-bezier(0.5, 0, 0.9, 0.5)" },
+    { transform: "scale(0.02)", opacity: 0 },
+  ], { duration: 260, delay: pressIn, fill: "both" }), sheet);
+  const width = close.key ? close.key.width : 40;
+  const pieces = [];
+  for (let i = 0; i < 90; i += 1) {
+    const angle = ((-90 + jitterOf(70)) * Math.PI) / 180;
+    const speed = 850 * (0.45 + Math.random() * 0.55);
+    pieces.push({ kind: "paper", x: close.x + jitterOf(width * 0.6), y: close.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      g: 1500, drag: 3.2, w: 6 + Math.random() * 4, h: 3 + Math.random() * 2, rot: Math.random() * 6, vr: jitterOf(14),
+      flip: Math.random() * 6, vf: 8 + Math.random() * 10, c: CONFETTI_COLOURS[i % CONFETTI_COLOURS.length], life: 0.9 + Math.random() * 0.5, t: -(pressIn + 140) / 1000 });
+  }
+  for (let i = 0; i < 10; i += 1) {
+    const angle = (i / 10) * Math.PI * 2 + jitterOf(0.4);
+    const speed = 260 + Math.random() * 260;
+    pieces.push({ kind: "spark", x: close.x, y: close.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      g: 300, drag: 6, w: 2.4, c: CONFETTI_COLOURS[i % CONFETTI_COLOURS.length], life: 0.32 + Math.random() * 0.18, t: -(pressIn + 120) / 1000 });
+  }
+  throwConfetti(close, pieces);
+}
+
+const CONFETTI_COLOURS = ["oklch(0.5 0.16 318)", "oklch(0.62 0.17 318)", "oklch(0.78 0.11 318)", "oklch(0.555 0.145 52)", "oklch(0.85 0.12 85)"];
+const confetti = { canvas: null, pieces: [], last: 0, scale: 1 };
+
+// Confetti and sparks on one canvas over the page, drawn only while pieces fly, and gone once they land.
+function throwConfetti(close, pieces) {
+  confetti.pieces.push(...pieces);
+  if (confetti.canvas) return;
+  const canvas = h("canvas", { class: "close-fx close-confetti", "aria-hidden": "true", "data-close": close.name });
+  confetti.scale = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(innerWidth * confetti.scale);
+  canvas.height = Math.round(innerHeight * confetti.scale);
+  document.body.append(canvas);
+  confetti.canvas = canvas;
+  confetti.last = performance.now();
+  requestAnimationFrame(drawConfetti);
+}
+
+function drawConfetti(now) {
+  const { canvas, scale } = confetti;
+  const dt = Math.min(0.05, (now - confetti.last) / 1000);
+  confetti.last = now;
+  const paint = canvas.getContext("2d");
+  paint.setTransform(1, 0, 0, 1, 0, 0);
+  paint.clearRect(0, 0, canvas.width, canvas.height);
+  paint.setTransform(scale, 0, 0, scale, 0, 0);
+  confetti.pieces = confetti.pieces.filter((piece) => {
+    piece.t += dt;
+    if (piece.t < 0) return true;
+    if (piece.t > piece.life) return false;
+    piece.vy += piece.g * dt;
+    const slow = Math.exp(-piece.drag * dt);
+    piece.vx *= slow;
+    piece.vy *= slow;
+    piece.x += piece.vx * dt;
+    piece.y += piece.vy * dt;
+    const s = piece.t / piece.life;
+    paint.globalAlpha = s < 0.6 ? 1 : 1 - (s - 0.6) / 0.4;
+    if (piece.kind === "spark") {
+      paint.strokeStyle = piece.c;
+      paint.lineWidth = piece.w * (1 - s * 0.7);
+      paint.lineCap = "round";
+      paint.beginPath();
+      paint.moveTo(piece.x, piece.y);
+      paint.lineTo(piece.x - piece.vx * 0.035, piece.y - piece.vy * 0.035);
+      paint.stroke();
+    } else {
+      piece.rot += piece.vr * dt;
+      piece.flip += piece.vf * dt;
+      const cos = Math.cos(piece.rot);
+      const sin = Math.sin(piece.rot);
+      const tilt = Math.cos(piece.flip);
+      paint.setTransform(scale * cos, scale * sin, -scale * sin * tilt, scale * cos * tilt, scale * piece.x, scale * piece.y);
+      paint.fillStyle = piece.c;
+      paint.fillRect(-piece.w / 2, -piece.h / 2, piece.w, piece.h);
+      paint.setTransform(scale, 0, 0, scale, 0, 0);
+    }
+    return true;
+  });
+  paint.globalAlpha = 1;
+  if (confetti.pieces.length) { requestAnimationFrame(drawConfetti); return; }
+  canvas.remove();
+  confetti.canvas = null;
+}
+
+// Coin: the card collapses into the key, and three plum coins pop out of it, spin as they arc up and drop
+// into the closed notice, whose check swells at each catch.
+function closeCoin(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
+  closeEnd(sheet.animate([
+    { transform: "scale(1)", opacity: 1, easing: "cubic-bezier(0.55, 0, 0.8, 0.4)" },
+    { transform: "scale(0.04)", opacity: 0 },
+  ], { duration: 200, delay: pressIn, fill: "both" }), sheet);
+  const size = 26;
+  const coins = 3;
+  const fly = 300;
+  requestAnimationFrame(() => {
+    const mark = noticeMark();
+    for (let i = 0; i < coins; i += 1) {
+      const coin = closePiece(close, { left: close.x - size / 2, top: close.y - size / 2, width: size, height: size }, null);
+      coin.classList.add("close-coin");
+      coin.textContent = "+";
+      const dx = mark.x - close.x + jitterOf(10);
+      const dy = mark.y - close.y;
+      const side = (i - (coins - 1) / 2) * 34;
+      const delay = pressIn + 120 + i * 55;
+      const frames = [];
+      for (let j = 0; j <= 12; j += 1) {
+        const u = j / 12;
+        // Out from the key to the side first, then a curve into the notice.
+        const pop = Math.sin((Math.min(1, u * 3) * Math.PI) / 2) * (1 - u);
+        const x = dx * u * u + side * pop;
+        const y = dy * u - 70 * 4 * u * (1 - u) - 18 * pop;
+        const grow = u < 0.15 ? 0.3 + (u / 0.15) * 0.95 : 1.25 - 0.75 * u;
+        frames.push({ offset: u, transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotateY(${(u * 540).toFixed(0)}deg) scale(${grow.toFixed(3)})`, opacity: u > 0.92 ? 0 : 1 });
+      }
+      closeEnd(coin.animate(frames, { duration: fly, delay, easing: "cubic-bezier(0.3, 0, 0.6, 1)", fill: "both" }), coin);
+      noticePop(mark, delay + fly - 20, i ? 1.35 : 1.7);
+    }
+  });
+}
+
+// Reels: four slot-machine reels open over the card, spin, and stop one after another on D-O-N-E with a
+// little overshoot; a beat on the word, then the card drops away.
+function closeReels(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
+  const word = "DONE";
+  const cell = 64;
+  const gap = 8;
+  const boxWidth = word.length * cell + (word.length - 1) * gap + 24;
+  const boxHeight = cell + 24;
+  const fit = Math.min(1, (from.height - 8) / boxHeight, (from.width - 16) / boxWidth);
+  const box = h("div", { class: "close-reels" });
+  Object.assign(box.style, { left: `${(from.width - boxWidth) / 2}px`, top: `${(from.height - boxHeight) / 2}px`, width: `${boxWidth}px`, height: `${boxHeight}px`, gap: `${gap}px` });
+  const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789★";
+  const rows = 7;
+  const strips = [...word].map((letter) => {
+    const strip = h("div", { class: "close-reel-strip" },
+      ...Array.from({ length: rows }, (_, row) => h("div", { class: row === rows - 1 ? "close-glyph landed" : "close-glyph",
+        text: row === rows - 1 ? letter : glyphs[Math.floor(Math.random() * glyphs.length)] })));
+    box.append(h("div", { class: "close-reel" }, strip));
+    return strip;
+  });
+  sheet.append(box);
+  box.animate([{ transform: `scale(${0.6 * fit})`, opacity: 0 }, { transform: `scale(${1.04 * fit})`, opacity: 1, offset: 0.7 }, { transform: `scale(${fit})`, opacity: 1 }],
+    { duration: 140, delay: pressIn, easing: EASE_OUT, fill: "both" });
+  let land = 0;
+  strips.forEach((strip, i) => {
+    const spin = 170 + i * 35;
+    const end = -(rows - 1) * cell;
+    strip.animate([{ transform: "translateY(0)" }, { transform: `translateY(${end - 10}px)`, offset: 0.85 }, { transform: `translateY(${end}px)` }],
+      { duration: spin, delay: pressIn + 60, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)", fill: "both" });
+    land = Math.max(land, pressIn + 60 + spin);
+    box.children[i].animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
+      { duration: 160, delay: pressIn + 40 + spin, easing: EASE_OUT });
+  });
+  closeEnd(sheet.animate([
+    { transform: "none", opacity: 1 },
+    { transform: "translateY(-6px) scale(1.01)", offset: 0.25, opacity: 1 },
+    { transform: "translateY(50px) scale(0.94)", opacity: 0 },
+  ], { duration: 260, delay: land + 110, easing: CLOSE_IN, fill: "both" }), sheet);
+}
+
+// Portal: a plum portal opens at the key and the card pours into it like cloth through a ring: slices of it
+// nearest the key narrow and vanish first, the far ones follow. Each slice is a clipped copy that moves; one
+// whole copy holds the card while the slices are built a few a frame, with the key's spring going on in each.
+function closePortal(close) {
+  const { from, pressIn } = close;
+  const sheet = closePiece(close, from, close.copy);
+  const slices = Math.max(4, Math.min(14, Math.round(from.height / 18)));
+  const tall = from.height / slices;
+  const mouth = 34;
+  const pour = 300;
+  const lag = 110;
+  const portal = closePiece(close, { left: close.x - mouth, top: close.y - mouth * 0.35, width: mouth * 2, height: mouth * 0.7 }, null);
+  portal.classList.add("close-portal");
+  closeEnd(portal.animate([
+    { transform: "scale(0)" }, { transform: "scale(1.1)", offset: 0.18, easing: "ease-out" }, { transform: "scale(1)", offset: 0.8 }, { transform: "scale(0)" },
+  ], { duration: pour + lag + 120, delay: pressIn, easing: "cubic-bezier(0.3, 0.7, 0.4, 1)", fill: "both" }), portal);
+  const pourAt = document.timeline.currentTime + pressIn + 40;
+  const far = Math.max(close.ky, from.height - close.ky) || 1;
+  requestAnimationFrame(() => {
+    const twin = movingClone(sheet.firstChild);
+    const left = Array.from({ length: slices }, (_, i) => i);
+    const pours = [];
+    const build = () => {
+      for (const i of left.splice(0, 4)) {
+        const top = i * tall;
+        const copy = twin();
+        copy.style.top = `${-top}px`;
+        const slice = closePiece(close, { left: from.left, top: from.top + top, width: from.width, height: tall + 0.6 }, copy,
+          { transformOrigin: `${close.kx}px ${tall / 2}px` });
+        slice.classList.add("close-slice");
+        sheet.before(slice);
+        const rise = close.ky - (top + tall / 2);
+        const flow = slice.animate([
+          { transform: "none", opacity: 1, easing: "cubic-bezier(0.5, 0, 0.75, 0)" },
+          { transform: `translateY(${rise * 0.35}px) scale(0.55, 0.8)`, offset: 0.55, opacity: 1, easing: "cubic-bezier(0.2, 0, 0.6, 1)" },
+          { transform: `translateY(${rise}px) scale(0.02, 0.2)`, opacity: 0.3 },
+        ], { duration: pour, delay: (Math.abs(rise) / far) * lag, fill: "both" });
+        flow.pause();
+        closeEnd(flow, slice);
+        pours.push(flow);
+      }
+      if (left.length) { requestAnimationFrame(build); return; }
+      const start = Math.max(pourAt, document.timeline.currentTime);
+      for (const flow of pours) flow.startTime = start;
+      const gone = sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1, fill: "forwards" });
+      gone.startTime = start;
+      closeEnd(gone, sheet);
+    };
+    build();
+  });
+}
+
+// The key in the copy (`button`, or null) springs back from the press while light floods it from the
+// middle, and a ring with the key's `corners` leaves the key at `at`. `down`: the key's scale as it is now;
+// pressed from the keyboard it is 1, and the key first goes down here, for `pressIn` ms.
+function pressKey(button, at, corners, down, pressIn, sparks) {
   const spring = "cubic-bezier(0.2, 0.9, 0.3, 1.3)";
   const reach = Math.hypot(at.width, at.height);
-  for (const button of buttons) {
+  if (button) {
     const flood = h("span", { class: "press-flood", "aria-hidden": "true" });
     Object.assign(flood.style, { width: `${reach}px`, height: `${reach}px`, left: `${(at.width - reach) / 2}px`, top: `${(at.height - reach) / 2}px` });
     button.classList.add("pressing");
@@ -1679,7 +2032,154 @@ function pressKey(buttons, at, corners, down, sparks) {
   ring.animate([{ transform: "scale(1)", opacity: 0.9 }, { transform: `scale(${1 + 28 / at.width}, ${1 + 28 / at.height})`, opacity: 0 }],
     { duration: 600, delay: pressIn + 20, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(() => ring.remove());
   if (sparks) burst(at.left + at.width / 2, at.top + at.height / 2, pressIn + 20);
-  return pressIn;
+}
+
+// The pieces the copy in `sheet` (at `from`) tears into, as functions that each build one piece and return it
+// with its flight, paused. A jagged tear runs from top to foot through `at`, the key's middle in the copy's
+// own pixels; finer cracks cut each side into pieces about 130 px across, at most 3 by 4 a side. The two
+// sides tug and swing open round the foot of the tear, then each piece flies off on its own, the ones by the
+// key first, spinning as paper does, and falls away. The pieces share their edges exactly, so they make the
+// copy whole until they move. Each piece is a copy clipped to its shape, with a torn edge a shade off the
+// card on every side that was torn; its box is the shape's, so its layer stays small.
+function tearPieces(sheet, from, at) {
+  const w = from.width;
+  const tall = from.height;
+  const tearX = Math.min(Math.max(at.x, w * 0.25), w * 0.75);
+  const left = Math.min(3, Math.max(1, Math.round(tearX / 130)));
+  const right = Math.min(3, Math.max(1, Math.round((w - tearX) / 130)));
+  const xs = [...Array.from({ length: left }, (_, i) => (tearX * i) / left), tearX,
+    ...Array.from({ length: right }, (_, i) => tearX + ((w - tearX) * (i + 1)) / right)];
+  const rows = Math.min(4, Math.max(1, Math.round(tall / 130)));
+  const ys = Array.from({ length: rows + 1 }, (_, j) => (tall * j) / rows);
+  const cols = xs.length - 1;
+  // The corners where cracks meet move off the grid; the tear's own corners stay near its line.
+  const corner = xs.map((x, i) => ys.map((y, j) => [
+    i === 0 || i === cols ? x : x + jitterOf(i === left ? 10 : (xs[i + 1] - xs[i - 1]) * 0.22),
+    j === 0 || j === rows ? y : y + jitterOf((ys[j + 1] - ys[j - 1]) * 0.25),
+  ]));
+  // An edge from a to b: straight on the copy's border, otherwise teeth every few pixels.
+  const edge = (a, b, torn, rough, step) => {
+    if (!torn) return [a, b];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const count = Math.max(1, Math.round(length / step));
+    const normal = [(a[1] - b[1]) / length, (b[0] - a[0]) / length];
+    const points = [a];
+    for (let k = 1; k < count; k += 1) {
+      const off = jitterOf(rough * 2);
+      points.push([a[0] + ((b[0] - a[0]) * k) / count + normal[0] * off, a[1] + ((b[1] - a[1]) * k) / count + normal[1] * off]);
+    }
+    points.push(b);
+    return points;
+  };
+  const across = xs.map((_, i) => ys.map((_, j) => i < cols && edge(corner[i][j], corner[i + 1][j], j > 0 && j < rows, 2.2, 11)));
+  const down = xs.map((_, i) => ys.map((_, j) => j < rows && edge(corner[i][j], corner[i][j + 1], i > 0 && i < cols, i === left ? 3.5 : 2.2, i === left ? 7 : 11)));
+  // The sides swing open round the foot of the tear by an angle that keeps a far corner within 40 px.
+  const foot = [corner[left][rows][0], tall];
+  const open = Math.min(9, (40 / Math.max(foot[0], w - foot[0])) * (180 / Math.PI));
+  const reachFromKey = Math.hypot(Math.max(tearX, w - tearX), Math.max(at.y, tall - at.y)) || 1;
+  // What moves inside the copy (the key's spring, its flood of light) goes on moving inside every piece.
+  const twin = movingClone(sheet.firstChild);
+  const pieces = [];
+  for (let i = 0; i < cols; i += 1) {
+    for (let j = 0; j < rows; j += 1) pieces.push(() => {
+      const sides = [
+        { points: across[i][j], torn: j > 0 },
+        { points: down[i + 1][j], torn: i + 1 < cols },
+        { points: [...across[i][j + 1]].reverse(), torn: j + 1 < rows },
+        { points: [...down[i][j]].reverse(), torn: i > 0 },
+      ];
+      const outline = sides.flatMap((side, n) => (n ? side.points.slice(1) : side.points)).slice(0, -1);
+      const box = {
+        left: Math.floor(Math.min(...outline.map(([x]) => x))), top: Math.floor(Math.min(...outline.map(([, y]) => y))),
+        right: Math.ceil(Math.max(...outline.map(([x]) => x))), bottom: Math.ceil(Math.max(...outline.map(([, y]) => y))),
+      };
+      const pw = box.right - box.left;
+      const ph = box.bottom - box.top;
+      const local = ([x, y]) => `${(x - box.left).toFixed(1)}px ${(y - box.top).toFixed(1)}px`;
+      const copy = twin();
+      Object.assign(copy.style, { left: `${-box.left}px`, top: `${-box.top}px` });
+      const piece = h("div", { class: "tear-piece tear-shard", "aria-hidden": "true" }, copy);
+      piece.inert = true;
+      const lines = sides.filter((side) => side.torn)
+        .map((side) => `<polyline points="${side.points.map(([x, y]) => `${(x - box.left).toFixed(1)},${(y - box.top).toFixed(1)}`).join(" ")}"/>`);
+      piece.insertAdjacentHTML("beforeend", `<svg class="tear-edge" viewBox="0 0 ${pw} ${ph}" width="${pw}" height="${ph}">${lines.join("")}</svg>`);
+      const middle = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+      Object.assign(piece.style, {
+        left: `${from.left + box.left}px`, top: `${from.top + box.top}px`, width: `${pw}px`, height: `${ph}px`,
+        clipPath: `polygon(${outline.map(local).join(", ")})`, transformOrigin: `${middle[0] - box.left}px ${middle[1] - box.top}px`,
+      });
+      return { piece, flight: flyAway(piece, middle, i < left ? -1 : 1, { foot, open, at: [tearX, at.y], reach: reachFromKey }) };
+    });
+  }
+  return pieces;
+}
+
+// Makes copies of `source` in which what moves inside it (the key's spring, its flood of light) goes on
+// moving, in step with it.
+function movingClone(source) {
+  const moving = [source, ...source.querySelectorAll("*")].flatMap((el, n) => el.getAnimations().map((anim) => ({ n, anim })));
+  return () => {
+    const copy = source.cloneNode(true);
+    const twins = moving.length ? [copy, ...copy.querySelectorAll("*")] : [];
+    for (const { n, anim } of moving) {
+      const twin = twins[n].animate(anim.effect.getKeyframes(), anim.effect.getTiming());
+      if (anim.startTime === null) twin.currentTime = anim.currentTime;
+      else twin.startTime = anim.startTime;
+    }
+    return copy;
+  };
+}
+
+// One piece's flight. `middle`: its middle in the copy's pixels; `dir`: its side of the tear. Until it goes,
+// it turns with its side round the foot of the tear (written as a turn round its own middle and a shift);
+// then it is thrown away from the key and up a little, falls under gravity, spins in three dimensions and
+// shrinks, and fades over the last part. The flight is sampled into keyframes run at an even pace. Returns
+// the flight paused at its start; setting its start time sets it off.
+function flyAway(piece, middle, dir, tear) {
+  const toFoot = [middle[0] - tear.foot[0], middle[1] - tear.foot[1]];
+  const swung = (dx, dy, deg) => {
+    const turn = (deg * Math.PI) / 180;
+    return {
+      x: dx + toFoot[0] * Math.cos(turn) - toFoot[1] * Math.sin(turn) - toFoot[0],
+      y: dy + toFoot[0] * Math.sin(turn) + toFoot[1] * Math.cos(turn) - toFoot[1],
+      z: deg, rx: 0, ry: 0, scale: 1, opacity: 1,
+    };
+  };
+  const away = [middle[0] - tear.at[0], middle[1] - tear.at[1]];
+  const distance = Math.hypot(away[0], away[1]) || 1;
+  const near = distance / tear.reach;
+  const launch = 250 + near * 170 + Math.random() * 50;
+  const flying = 820 + Math.random() * 220;
+  const total = launch + flying;
+  const open = swung(dir * 12, -4, dir * tear.open);
+  const speed = [dir * 70 + (away[0] / distance) * 190 + jitterOf(80), -(150 + Math.random() * 170) + (away[1] / distance) * 110];
+  const spin = { z: dir * (35 + Math.random() * 150), rx: jitterOf(300), ry: jitterOf(300) };
+  const frames = [
+    { at: 0, pose: swung(0, 0, 0), easing: "cubic-bezier(0.3, 0, 0.2, 1)" },
+    { at: 90, pose: swung(dir * 2, -3, dir * tear.open * 0.12), easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" },
+    { at: 250, pose: open, easing: "linear" },
+  ];
+  if (launch > 251) frames.push({ at: launch, pose: open, easing: "linear" });
+  const samples = 10;
+  for (let k = 1; k <= samples; k += 1) {
+    const s = k / samples;
+    const t = (s * flying) / 1000;
+    const turned = 1 - (1 - s) ** 1.6;
+    frames.push({ at: launch + s * flying, easing: "linear", pose: {
+      x: open.x + speed[0] * t, y: open.y + speed[1] * t + 1000 * t * t,
+      z: open.z + spin.z * turned, rx: spin.rx * turned, ry: spin.ry * turned,
+      scale: 1 - 0.2 * s, opacity: s < 0.55 ? 1 : 1 - (s - 0.55) / 0.45,
+    } });
+  }
+  const flight = piece.animate(frames.map(({ at, pose, easing }) => ({
+    offset: at / total,
+    easing,
+    opacity: pose.opacity,
+    transform: `perspective(700px) translate(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px) rotate(${pose.z.toFixed(2)}deg) rotateX(${pose.rx.toFixed(1)}deg) rotateY(${pose.ry.toFixed(1)}deg) scale(${pose.scale.toFixed(3)})`,
+  })), { duration: total, fill: "both" });
+  flight.pause();
+  flight.finished.catch(() => {}).then(() => piece.remove());
+  return flight;
 }
 
 function jitterOf(size) {
