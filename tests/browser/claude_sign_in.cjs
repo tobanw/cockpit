@@ -132,7 +132,11 @@ async function gcloudSignIn(page, context, at, work) {
   check(await codeFocused(page, "gcloud-code"), `${at}: gcloud's code field has the focus`);
   await page.screenshot({ path: path.join(work, "gcloud-code-1280.png") });
   await page.keyboard.press("Escape");
-  check(await page.evaluate(() => !document.querySelector("#sign-in-dialog").open && !document.querySelector('[data-key="gcloud-code"]')), `${at}: Escape closes the dialog`);
+  // The dialog empties on its close event, which comes a moment after Escape.
+  await page.waitForFunction(() => !document.querySelector("#sign-in-dialog").open && !document.querySelector('[data-key="gcloud-code"]'), null, { timeout: 5e3 }).then(
+    () => check(true, `${at}: Escape closes the dialog`),
+    () => check(false, `${at}: Escape closes the dialog`),
+  );
   [tab] = await open();
   await page.waitForSelector('[data-key="gcloud-code"]', { timeout: 90e3 });
   await tab.close();

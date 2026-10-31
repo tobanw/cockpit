@@ -5965,6 +5965,7 @@ function gcloudTip(status, left, words) {
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
 // prints its link. The sign-in dialog takes the code Google shows.
 function startGcloudSignIn() {
+  if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
   const started = ++signInStarts;
   return run("gcloud", async () => {
@@ -6013,6 +6014,7 @@ function claudeSignInBanner(entry) {
 }
 
 function startClaudeSignIn(account) {
+  if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
   const started = ++signInStarts;
   return run(`claude:${account}`, async () => {
