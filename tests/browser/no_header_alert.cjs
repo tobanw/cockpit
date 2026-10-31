@@ -64,6 +64,9 @@ async function main() {
         await page.goto(`${info.origin}${where}`);
         await page.waitForFunction(() => window.redraws > 0);
         await page.evaluate(() => document.fonts.ready);
+        // On a phone the rail is the list screen, which the bar's "Your items" opens (UI-56).
+        const phoneBack = page.locator(".phone-back");
+        if (await phoneBack.isVisible()) await phoneBack.click();
         // The header fits itself on the next frame after a redraw.
         await sleep(500);
         const seen = await page.evaluate(() => {
