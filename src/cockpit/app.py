@@ -1305,7 +1305,7 @@ def create_app(
         result["usage"] = usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
             running(sessions),
-        )
+        ) | {"codex": codex_index.weeks(now)}
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])

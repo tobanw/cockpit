@@ -255,23 +255,28 @@ class AccountIndex:
                     "first": session.added[calls[0]][0], "last": session.added[calls[-1]][0], "calls": len(calls),
                     "tokens": tokens, "week_percent": round(sum(shares[path][at] for at in calls), 3),
                 })
-            week = self._week and dict(self._week)
             # Codex often resets its week early, so a period can span more than one of its weeks.
             weeks: list[int] = []
             for stamp, _, resets in self._readings:
                 if stamp >= start and all(abs(each - resets) > SAME_WEEK_SECONDS for each in weeks):
                     weeks.append(resets)
         rows.sort(key=_heaviest)
-        if week:
-            left = (datetime.fromisoformat(week["resets_at"]) - now).total_seconds() / (WEEK_MINUTES * 60)
-            # A week that reset since its last count has unknown use.
-            if left <= 0:
-                week |= {"used": None, "elapsed": None, "pace": None}
-            else:
-                elapsed = min(1.0, 1 - left)
-                week |= {"elapsed": round(elapsed * 100), "pace": usage.pace(week["used"], elapsed)}
-        return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": week,
+        return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": self.week(now),
                 "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
+
+    def week(self, now: datetime) -> dict[str, Any] | None:
+        """The latest weekly meter {used, resets_at, plan, captured_at} with its share of the week gone (`elapsed`)
+        and its pace at `now`, as Claude's (usage.pace); None before any reading."""
+        with self._lock:
+            week = self._week and dict(self._week)
+        if not week:
+            return None
+        left = (datetime.fromisoformat(week["resets_at"]) - now).total_seconds() / (WEEK_MINUTES * 60)
+        # A week that reset since its last count has unknown use.
+        if left <= 0:
+            return week | {"used": None, "elapsed": None, "pace": None}
+        elapsed = min(1.0, 1 - left)
+        return week | {"elapsed": round(elapsed * 100), "pace": usage.pace(week["used"], elapsed)}
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Codex use per hour since `since`: its calls, tokens and share of the weekly limit, for the graph per day."""
@@ -317,6 +322,12 @@ class CodexIndex:
             "week_percent": round(sum(part["week_percent"] for _, part in parts), 3),
             "weeks": sum(part["weeks"] for _, part in parts),
         }
+
+    def weeks(self, now: datetime) -> list[dict[str, Any]]:
+        """Each signed-in account's latest weekly meter, in the order of config.CODEX_HOMES, for the usage display
+        at the foot of the page (SPEC UI-57): {email, folder, week}, `week` as AccountIndex.week."""
+        listed = [(account, account.week(now)) for account in self.accounts]
+        return [{"email": account.email, "folder": account.home.name, "week": week} for account, week in listed if account.email or week]
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Every account's Codex use per hour since `since`, added up, for the graph per day."""

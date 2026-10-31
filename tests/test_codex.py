@@ -95,6 +95,19 @@ def test_the_weekly_meter_is_the_latest_count(tmp_path: Path) -> None:
     assert (later["used"], later["elapsed"], later["pace"]) == (None, None, None)
 
 
+def test_the_usage_display_gets_each_accounts_week(tmp_path: Path) -> None:
+    """The display at the foot of the page (SPEC UI-57) lists every Codex account's latest week, with its pace, the same
+    week the Usage page shows, and an account that has not read its meter yet with no week."""
+    first, second = tmp_path / ".codex", tmp_path / ".codex-2"
+    rollout(first, SESSION, [meta(5, "exec"), count(5, 100, 0, 10, used=40.0), count(1, 200, 0, 20, used=42.0)])
+    (second / "sessions").mkdir(parents=True)
+    index = indexed(first, second)
+    weeks = index.weeks(NOW)
+    assert [row["folder"] for row in weeks] == [".codex"]
+    assert weeks[0]["week"] == index.summary(NOW - timedelta(days=1), NOW)["accounts"][0]["week"]
+    assert (weeks[0]["week"]["used"], weeks[0]["week"]["pace"]) == (42.0, "near")
+
+
 def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
     path = rollout(tmp_path, SESSION, [meta(3, "exec"), count(3, 1000, 0, 10)])
     index = indexed(tmp_path)
