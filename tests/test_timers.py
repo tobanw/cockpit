@@ -464,7 +464,7 @@ def test_away_takes_the_time_back_from_a_step_closed_since(world: World) -> None
     _start(world, step)
     _running_since(world, 120)
     since = _ago(100)
-    finish = {"step_id": step, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    finish = {"step_id": step, "how": "complete", "answer": None, "note": "", "reason": "", "session_id": SESSION_A}
     done = world.client.post(f"/api/items/{_item(world)['id']}/finish", json=finish, headers=world.user())
     assert done.status_code == 200, done.text
     answer = _stop(world, step, since)

@@ -64,7 +64,7 @@ async function main() {
       const page = await context.newPage();
       await page.goto(`${info.origin}/`, { waitUntil: "networkidle" });
       await page.locator(`#work .row[data-item="${pick.item.id}"]`).waitFor({ state: "attached", timeout: 60e3 });
-      await page.evaluate(([id, ball]) => window.openInWork(id, ball), [pick.item.id, pick.item.ball]);
+      await page.evaluate(([id, group]) => window.openInWork(id, group), [pick.item.id, pick.item.group]);
       const row = page.locator(`.row.open[data-item="${pick.item.id}"]`);
       await row.locator("section.history").waitFor({ timeout: 60e3 });
       await sleep(300);

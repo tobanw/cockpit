@@ -86,13 +86,28 @@ const BALLS = [
   ["nobody", "No one has the next move"],
   ["done", "Finished this week"],
 ];
-// Finished this week is history, so it starts collapsed until the user opens it.
-const BALLS_COLLAPSED = new Set(["done"]);
-// What a group below the queue holds, in one line under its heading (VIEW-18, feedback 266), where its name alone
-// does not say it. Work that waits for the user has no group there: it shows as its steps in the queue (feedback 275).
-const BALL_CAPTIONS = {
-  nobody: "No one is moving these; the sweep picks them up.",
-};
+// The groups below the queue (SPEC VIEW-27), in the order of store.GROUPS: Busy, the agents' work while it moves, and
+// Waiting, the rest of the open work, each row with a short hover line (`workTip`). Work that waits for the user has
+// no group there: it shows as its steps in the queue (feedback 275). All start folded (the user on step 864: "busy
+// and waiting should also be collapsed by default"), Finished this week as history.
+const GROUPS = [
+  ["you", "Waiting for you"],
+  ["busy", "Busy"],
+  ["waiting", "Waiting"],
+  ["done", "Finished this week"],
+];
+const GROUPS_COLLAPSED = new Set(["busy", "waiting", "done"]);
+
+// A row's hover line in Busy or Waiting (SPEC VIEW-27): what the agent works on, or what the item waits for, with
+// its time in the user's own zone, the hour today and the date on another day: "its session resumes 3 Nov".
+function workTip(item) {
+  if (!item.tip) return "";
+  if (!item.tip_at) return item.tip;
+  const date = new Date(item.tip_at);
+  const day = date.toDateString() === new Date().toDateString() ? clock(item.tip_at)
+    : `${date.getDate()} ${date.toLocaleDateString([], { month: "short" })}`;
+  return `${item.tip} ${day}`;
+}
 const PATTERN_DAYS = 14;
 const STAGE_LABELS = {
   planning: "planning", building: "building", review: "in review",
@@ -1101,9 +1116,8 @@ function afterSentence(step) {
 }
 
 // Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
-// Task done completes it in one press (feedback 265), and the chevron beside it opens the finish panel (Not
-// needed: close it, Not done yet); a closing answer completes it with that reply; Close item, in the panel
-// or the step's More menu, asks
+// Task done completes it in one press (feedback 265), with what the reply box holds as the user's last message
+// (item 393); a closing answer completes it with that reply; Close item, in the step's More menu, asks
 // why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
@@ -1133,7 +1147,7 @@ function readAsksNext(step) {
 
 // The state with the item's open steps gone, and the item done (complete) or archived (close), each in Finished
 // this week saying so (VIEW-20): done by you with the closing answer, or closed as not needed with the reason.
-function finished(state, step, how, answer, reason) {
+function finished(state, step, how, said, reason) {
   const shown = { ...state };
   for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.item_id !== step.item_id);
   const now = new Date().toISOString();
@@ -1142,8 +1156,8 @@ function finished(state, step, how, answer, reason) {
     const row = { id: step.item_id, key: step.item.key, title: step.item.title, project: step.item.project, stage: step.item.stage, action: "archived", closed_at: now, closed_by: "user", note: reason };
     shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== step.item_id)] };
   } else {
-    const ended = { by: "user", note: answer || "", at: now };
-    shown.items = state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done", ended } : item));
+    const ended = { by: "user", note: said || "", at: now };
+    shown.items = state.items.map((item) => (item.id === step.item_id ? { ...item, stage: "done", waiting_on: [], ball: "done", group: "done", tip: "", tip_at: null, ended } : item));
   }
   return closedAs(recount(shown), "finished", step.item_id, true);
 }
@@ -1192,8 +1206,9 @@ function inTurn(send) {
   return sending;
 }
 
-// `answer`: the closing answer's text, or null for Task done and Close item.
-function finishItem(step, how, answer, reason, words, pressed) {
+// `answer`: the closing answer's text, or null for Task done and Close item. `note`: the last message typed in the
+// step's reply box before Task done, "" for none.
+function finishItem(step, how, answer, note, reason, words, pressed) {
   const key = `finish:${step.item_id}`;
   if (ui.busy.has(key)) return Promise.resolve(false);
   followQueue(step);
@@ -1204,18 +1219,27 @@ function finishItem(step, how, answer, reason, words, pressed) {
   closeAnimation(document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
+  const said = answer || note;
+  // A last message goes back to the reply box it came from once: on Undo, or when Cockpit refuses the finish,
+  // before the page redraws the step.
+  let givenBack = !note;
+  const giveBack = () => {
+    if (givenBack) return;
+    givenBack = true;
+    restoreDraft(`msg:step:${step.id}`, note);
+  };
   const outcome = { answer: null };
   // Settles with whether Cockpit took the finish, before the redraw that follows it: an undo waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
   const finishing = run(key, async () => {
     try {
-      outcome.answer = await optimistic((state) => finished(state, step, how, answer, reason),
+      outcome.answer = await optimistic((state) => finished(state, step, how, said, reason),
         () => {
           // The session the page showed: the server refuses the finish when the step goes elsewhere now.
-          const body = { step_id: step.id, how, answer, reason, session_id: step.target ? step.target.session_id : null };
+          const body = { step_id: step.id, how, answer, note, reason, session_id: step.target ? step.target.session_id : null };
           return inTurn(() => (words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body)));
-        });
+        }, giveBack);
       answered(true);
     } catch (error) {
       answered(false);
@@ -1227,10 +1251,14 @@ function finishItem(step, how, answer, reason, words, pressed) {
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
   const first = closedWords(closedCount(drawn(ui.state)));
-  const tip = [`${verb}: ${title}${steps}.`, answer && `Your answer: ${answer}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n");
-  // A closing answer waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
+  const tip = [`${verb}: ${title}${steps}.`, answer && `Your answer: ${answer}`, note && `Your last message: ${note}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n");
+  // A closing answer or last message waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
   const mark = { id: null };
-  const shown = closedToast(first, () => reopenItem(step, finishing, before), answer ? () => releaseHandOff(finishing, mark) : null, tip);
+  const undo = () => {
+    giveBack();
+    return reopenItem(step, finishing, before);
+  };
+  const shown = closedToast(first, undo, said ? () => releaseHandOff(finishing, mark) : null, tip);
   // What becomes of the session goes in the tooltip, so the notice stays its two words and Undo.
   finishing.then((done) => {
     if (!done || !outcome.answer) return;
@@ -1420,7 +1448,7 @@ function closeBox(step) {
     if (!reason) { area.focus(); toast("Say why first", true); return; }
     takeDraft(key);
     ui.expanded.delete(key);
-    finishItem(step, "close", null, reason, { key, text: reason }, closeKey).then((done) => {
+    finishItem(step, "close", null, "", reason, { key, text: reason }, closeKey).then((done) => {
       if (done || ui.drafts.get(key)) return;
       restoreDraft(key, reason);
       ui.expanded.add(key);
@@ -1530,44 +1558,6 @@ function sendSecret(step, replyKey, key, name, value, target) {
   }, null);
   track(step.id, taken, false);
   return giving;
-}
-
-// On an item's last open step, the chevron beside Task done opens this panel under the step's keys with the
-// other endings, and nothing happens until the user picks one of them; each says where the task goes and how
-// to get it back (CONTROL-15: "will I never see the task again?"). Its key is per step, like the close box's.
-function finishKey(step) {
-  return `finish:${step.id}`;
-}
-
-// The chevron opens the panel, or closes it when it is open; the first option takes focus.
-function openFinish(step) {
-  const key = finishKey(step);
-  const opening = !ui.expanded.has(key);
-  ui.expanded.delete(`close:${step.id}`);
-  toggle(key);
-  if (opening) document.querySelector(`[data-step="${step.id}"] .finish-option`)?.focus();
-}
-
-// `ending`, `ends`: what closing the step does to its session (doneSession, archivesSession).
-function finishPanel(step, ending, ends, replyKey) {
-  const key = finishKey(step);
-  const option = (cls, glyph, label, consequence, onclick) => h("button", { class: `finish-option ${cls}`, type: "button", onclick },
-    icon(glyph), h("span", { class: "finish-label", text: label }), h("span", { class: "finish-what", text: consequence }));
-  const session = ending === null ? ""
-    : ends ? `${ending.label[0].toUpperCase()}${ending.label.slice(1)} hears your choice and stops after that turn; a message brings it back.`
-    : `${ending.label[0].toUpperCase()}${ending.label.slice(1)} hears your choice.`;
-  return h("div", { class: "finish-panel", role: "group", "aria-label": `How does ${step.item.title} end?` },
-    h("p", { class: "finish-head" }, h("span", { text: "How does " }), h("b", { text: step.item.title }), h("span", { text: " end?" })),
-    h("div", { class: "finish-options" },
-      option("finish-drop", "archive", "Not needed: close it",
-        "Close it with a reason",
-        () => { ui.expanded.delete(key); toggle(`close:${step.id}`); document.querySelector(`[data-key="close:${step.id}"]`)?.focus(); }),
-      option("finish-later", "reply", "Not done yet",
-        "Tell the session what remains",
-        () => { toggle(key); document.querySelector(`[data-key="${replyKey}"]`)?.focus(); })),
-    h("div", { class: "finish-foot" },
-      h("span", { class: "finish-note", text: [session, "Nothing is deleted."].filter(Boolean).join(" ") }),
-      h("button", { class: "button ghost", type: "button", onclick: () => toggle(key) }, h("span", { class: "label", text: "Cancel" }))));
 }
 
 // The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of twelve animations from the
@@ -2768,10 +2758,10 @@ function outputTail(run) {
   return output.length > RUN_TIP_CHARS ? `…${output.slice(-RUN_TIP_CHARS)}` : output;
 }
 
-// A copy of the step's ask flies from where the step was to its row under With agents in All work, or to
-// that group's heading when the group is closed; the count there bumps.
+// A copy of the step's ask flies from where the step was to its row under Busy in All work, or to that group's
+// heading when the group is closed; the count there bumps.
 function flyToAgents(step, from) {
-  const group = document.querySelector("#work .group.agents");
+  const group = document.querySelector("#work .group.busy");
   if (!group || !from || !from.width) return;
   const count = group.querySelector(".group-count");
   const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.15" }, { scale: "1" }], { duration: 180, easing: EASE_OUT }); };
@@ -4386,8 +4376,8 @@ function stepBody(step, state, group) {
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
   // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
-  // feedback 265), in place of Done and Archive; the chevron beside it opens the finish panel with the other
-  // endings.
+  // feedback 265), in place of Done and Archive; what the user typed in the reply box goes with it as their last
+  // message (`taskDone`). Close item, for work not needed, sits in the More menu.
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
@@ -4400,16 +4390,13 @@ function stepBody(step, state, group) {
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
     lastRun(key, step),
   ].filter(Boolean);
-  const finishOpen = ui.expanded.has(finishKey(step));
   const doneKey = readAsksNext(step) ? null : completes
-    ? [h("button", {
+    ? h("button", {
       class: "button task-done", type: "button",
-      "data-key": isNext ? "E" : null,
-      onclick: (event) => { ui.expanded.delete(finishKey(step)); finishItem(step, "complete", null, "", null, event.currentTarget); },
-    }, icon("done"), h("span", { class: "label", text: "Task done" })),
-    iconButton("chevron", "Other endings", {
-      class: `button finish-more${finishOpen ? " open" : ""}`, "aria-expanded": finishOpen ? "true" : "false", onclick: () => openFinish(step),
-    })]
+      "data-key": isNext ? "E" : null, "data-done-step": step.id,
+      title: "Completes the task. What you type in the reply box goes to the session as your last message.",
+      onclick: (event) => taskDone(step, replyKey, event.currentTarget),
+    }, icon("done"), h("span", { class: "label", text: taskDoneWords(replyKey) }))
     // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
     // Task done above, Archive session here.
     : ends
@@ -4447,7 +4434,6 @@ function stepBody(step, state, group) {
           more,
           stepSession(step, state)),
         h("span", { class: "step-keys writing-keys" }, writingMarks))),
-    !step.left && finishOpen && !closeOpen && finishPanel(step, ending, ends, replyKey),
     !step.left && closeOpen && closeBox(step),
     !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
     !step.left && full && taskFold(full, step, state),
@@ -4464,6 +4450,27 @@ function stepBody(step, state, group) {
   ];
 }
 
+// Task done on an item's last open step (CONTROL-15, item 393): one press completes the task, and what the user
+// typed in the step's reply box goes with it to the session as their last message. With no session to tell, the
+// text stays in the box and nothing closes; Undo or a refused finish puts it back (`finishItem`), ahead of anything
+// typed since. While a finish of the item is on its way, a second press does nothing.
+function taskDone(step, replyKey, pressed) {
+  const note = (ui.drafts.get(replyKey) || "").trim();
+  if (!note) return finishItem(step, "complete", null, "", "", null, pressed);
+  if (!step.target) {
+    toast("No session to send your last message to", true, null, "Clear the reply box to complete the task without it.");
+    return Promise.resolve(false);
+  }
+  if (ui.busy.has(`finish:${step.item_id}`)) return Promise.resolve(false);
+  takeDraft(replyKey);
+  return finishItem(step, "complete", null, note, "", { key: replyKey, text: note }, pressed);
+}
+
+// The Task done key's words: "Task done", or "Task done + send" while the reply box holds a last message.
+function taskDoneWords(replyKey) {
+  return (ui.drafts.get(replyKey) || "").trim() ? "Task done + send" : "Task done";
+}
+
 // One-click answers (NEXT-21): each hands the step to its session with that reply.
 // An answer shows its whole words, over two lines at most, with no hover: the card moving away and the notice with
 // Undo show what it did (item 350). A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
@@ -4475,7 +4482,7 @@ function answerButtons(step, target) {
       "aria-label": closes ? `${text} (completes the task)` : text,
       title: step.target ? null : `${text}\nNo session to send it to`,
       onclick: (event) => (closes
-        ? finishItem(step, "complete", text, "", null, event.currentTarget)
+        ? finishItem(step, "complete", text, "", "", null, event.currentTarget)
         : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
     }, closes && icon("done"), h("span", { class: "answer-words", text }))));
 }
@@ -4776,6 +4783,7 @@ function draftCorner(step) {
 function showDraftMarks(stepId) {
   const shown = Boolean(hasDraft(stepId));
   for (const mark of document.querySelectorAll(`[data-draft-step="${stepId}"]`)) mark.hidden = !shown;
+  for (const label of document.querySelectorAll(`[data-done-step="${stepId}"] .label`)) label.textContent = taskDoneWords(`msg:step:${stepId}`);
 }
 
 // Time on a step (TRACK-2): the user starts a step's timer with its play button and pauses it; one
@@ -6538,8 +6546,7 @@ function capitalize(words) {
 // that session is doing now, and since when; what the user wrote is in the tooltip. One that did not arrive
 // says so in red, with Retry. Its item keeps its own row in All work, which the arrow key opens; an item that
 // left All work (done more than a week ago) has no row and no key.
-function handedList(state) {
-  const steps = state.with_agents;
+function handedList(state, steps) {
   if (!steps.length) return null;
   const sessions = sessionMap(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -6572,7 +6579,7 @@ function handedList(state) {
       message && iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
       (waiting || kept) && interruptButton(handoff),
       items.has(step.item_id) && iconButton("arrow", "Open task",
-        { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).ball) }),
+        { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).group) }),
       iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent", { class: "button small ghost", onclick: () => takeBack(step) }));
   });
   return h("div", { class: "with-agents" },
@@ -7865,7 +7872,7 @@ function itemRow(item, state, sessions, line) {
   const note = !ended && !open && sub && sub !== item.title && sub;
   const head = h("div", { class: "row-head", onclick: () => toggle(key) },
     h("div", { class: "row-main" },
-      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", text: item.title }), key)),
+      h("div", { class: "row-line1" }, opens(h("span", { class: "row-title", title: workTip(item) || null, text: item.title }), key)),
       (tags.length > 0 || note || ended) && h("div", { class: "row-line2" },
         shownTags,
         ended && endedLine(ended),
@@ -7929,7 +7936,7 @@ function renderPinned(state) {
   fill("pinned", sectionHead("Pinned"), h("ul", { class: "side-list pin-list" }, items.map((item) => h("li", { "data-pinned": item.id },
     h("button", {
       class: "pin-open", type: "button", title: item.title,
-      onclick: () => window.openInWork(item.id, item.ball),
+      onclick: () => window.openInWork(item.id, item.group),
     },
       h("span", { class: "pin-title", text: item.title }),
       h("span", { class: "pin-line2" },
@@ -7978,7 +7985,7 @@ function renderWork(state) {
         : groupEntries(group, all).map((part) => disclosure(`view:${group}:${part.name}`, "group view", [part.name, count(part.entries.length)],
           h("div", { class: "list" }, part.entries.map(row)), true));
     // The steps handed to an agent keep their list, with Take back, as at the top of With agents.
-    fill("work", head, state.with_agents.length > 0 && handedList(state), list);
+    fill("work", head, state.with_agents.length > 0 && handedList(state, state.with_agents), list);
     return;
   }
   const cut = !ui.showAllSessions && loose.length > SESSIONS_TOP;
@@ -7991,22 +7998,21 @@ function renderWork(state) {
   const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
   const focus = state.in_progress.filter((entry) => items.has(entry.item_id) && !asSteps.has(entry.item_id));
   const focusIds = new Set(focus.map((entry) => entry.item_id));
-  const caption = (text) => h("p", { class: "note group-caption", text });
   const mattersMost = focus.length > 0 && disclosure("in-progress", "group in-progress",
     [h("span", { class: "group-name" }, "Matters most"),
       h("span", { class: "group-count", text: focus.length })],
     [h("div", { class: "list" }, focus.map(({ item_id: id, line }) => itemRow(items.get(id), state, sessions, line)))], true);
-  const groups = BALLS.filter(([ball]) => ball !== "you").map(([ball, label]) => {
-    const handed = ball === "agents" ? handedList(state) : null;
-    const shown = state.items.filter((item) => item.ball === ball && !focusIds.has(item.id) && !asSteps.has(item.id));
-    const above = state.items.filter((item) => item.ball === ball && asSteps.has(item.id)).length;
-    if (ball === "done") return [looseGroup, finishedGroup(shown, state, sessions)];
-    const total = shown.length + (handed ? state.with_agents.length : 0);
+  const groups = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
+    // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
+    const handedSteps = state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting"));
+    const handed = group === "done" ? null : handedList(state, handedSteps);
+    const shown = state.items.filter((item) => item.group === group && !focusIds.has(item.id) && !asSteps.has(item.id));
+    if (group === "done") return [looseGroup, finishedGroup(shown, state, sessions)];
+    const total = shown.length + (handed ? handedSteps.length : 0);
     if (!total) return null;
-    const words = BALL_CAPTIONS[ball] && (above ? `${BALL_CAPTIONS[ball]} ${above === 1 ? "One more shows" : `${above} more show`} as a step above.` : BALL_CAPTIONS[ball]);
-    return disclosure(`ball:${ball}`, `group ${ball}`, [label, count(total)],
-      [words && caption(words), handed, h("div", { class: "list" }, entries(shown).map(row))],
-      !BALLS_COLLAPSED.has(ball));
+    return disclosure(`group:${group}`, `group ${group}`, [label, count(total)],
+      [handed, h("div", { class: "list" }, entries(shown).map(row))],
+      !GROUPS_COLLAPSED.has(group));
   });
   fill("work", head, mattersMost, groups);
 }
@@ -8175,14 +8181,14 @@ function renderFoundWork(state, sessions) {
   const { items: found, loose, sessions: sessionCount } = foundWork(state, words);
   const looseGroup = loose.length > 0 && disclosure("find:loose", "group loose", [LOOSE_NAME, h("span", { class: "group-count", text: loose.length })],
     h("div", { class: "list" }, loose.map((session) => sessionRow(session, state))), true);
-  const groups = BALLS.filter(([ball]) => ball !== "done").map(([ball, label]) => {
-    const shown = found.filter((item) => item.ball === ball);
-    return shown.length > 0 && disclosure(`find:${ball}`, `group ${ball}`, [label, h("span", { class: "group-count", text: shown.length })],
+  const groups = GROUPS.filter(([group]) => group !== "done").map(([group, label]) => {
+    const shown = found.filter((item) => item.group === group);
+    return shown.length > 0 && disclosure(`find:${group}`, `group ${group}`, [label, h("span", { class: "group-count", text: shown.length })],
       h("div", { class: "list" }, shown.map((item) => itemRow(item, state, sessions, null))), true);
   });
   const archived = state.closed_recently.items.filter((entry) => entry.action === "archived" && holdsWords(words, entry.title, entry.key));
   const finished = [
-    ...found.filter((item) => item.ball === "done").map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
+    ...found.filter((item) => item.group === "done").map((item) => ({ at: endedAt(item), row: itemRow(item, state, sessions, null) })),
     ...archived.map((entry) => ({ at: endedAt(entry), row: closedItemRow(entry, state) })),
   ].sort((a, b) => b.at.localeCompare(a.at)).map((entry) => entry.row);
   const finishedGroup = finished.length > 0 && disclosure("find:done", "group done", ["Finished this week", h("span", { class: "group-count", text: finished.length })],
@@ -8588,7 +8594,7 @@ function addItem() {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    open_steps: 0, ball: "nobody", last_agent_message_at: null, untriaged: true, images: [],
+    open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -9439,7 +9445,7 @@ function renderMessageWork(state, sessions, group) {
       : groupEntries(shownGroup, rows).map((part) => disclosure(`view:${shownGroup}:${part.name}`, "group view", [part.name, count(part.entries.length)],
         h("div", { class: "list" }, part.entries.map(row)), true));
   // The steps handed to an agent keep their list, with Take back, as in every other view.
-  fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state),
+  fill("work", workHead(state, "messages", shownGroup, groups), state.with_agents.length > 0 && handedList(state, state.with_agents),
     !written.length && h("p", { class: "note group-caption", text: "You sent no messages in the last day; the open work follows, the most recent first." }),
     list,
     loose.length > 0 && disclosure("msgs:loose", "group loose", ["Messages to closed or no work", count(loose.length)],
@@ -10078,16 +10084,16 @@ function nextStepAction(key) {
     toast("Keys paused: click the page", true);
     return;
   }
-  // A reason typed in Close item's box counts too: E would otherwise finish the task past it (feedback 265).
-  const unsent = [`msg:step:${step.id}`, `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  // A reason typed in Close item's box counts too: E would otherwise finish the task past it (feedback 265). On the
+  // item's last step E is Task done, which sends the reply box's text as the last message, as its key says.
+  const finishing = key === "e" && finishesItem(step, drawn(ui.state));
+  const reply = `msg:step:${step.id}`;
+  const unsent = [...(finishing ? [] : [reply]), `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
   if (unsent) {
     toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply, feedback or close reason on this step first.");
     return;
   }
-  if (key === "e" && finishesItem(step, drawn(ui.state))) {
-    ui.expanded.delete(finishKey(step));
-    finishItem(step, "complete", null, "", null, document.querySelector(`[data-step="${step.id}"] .task-done`));
-  }
+  if (finishing) taskDone(step, reply, document.querySelector(`[data-step="${step.id}"] .task-done`));
   else if (key === "e" && !readAsksNext(step)) act(step, "done");
   else if (key === "x") act(step, "dismiss");
   else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
@@ -10541,7 +10547,7 @@ document.addEventListener("drop", (event) => {
 
 async function openKeyboardItem(itemId) {
   const item = ui.state?.items.find((entry) => entry.id === itemId);
-  const shown = await window.openInWork?.(itemId, item?.ball);
+  const shown = await window.openInWork?.(itemId, item?.group);
   if (shown) window.CockpitKeys?.highlight(shown);
 }
 
@@ -10595,7 +10601,7 @@ async function openKeyboardSession(sessionId) {
   } else if (home) {
     ui.expanded.add(`item:${home.item.id}`);
     render(false);
-    place = await window.openInWork?.(home.item.id, home.item.ball);
+    place = await window.openInWork?.(home.item.id, home.item.group);
   } else {
     render(false);
     place = document.querySelector(`#work .row[data-session="${CSS.escape(sessionId)}"]`);

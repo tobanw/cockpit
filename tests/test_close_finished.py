@@ -99,7 +99,7 @@ def test_a_task_closed_since_the_list_stays_refused_and_the_rest_close(world: Wo
     first, second = _item(world, "note:a"), _item(world, "note:b")
     listing = _list(world, [first, second]).json()["step"]
     finish = _step(world, "note:a", "complete")
-    body = {"step_id": finish["id"], "how": "close", "answer": None, "reason": "not needed", "session_id": SESSION_A}
+    body = {"step_id": finish["id"], "how": "close", "answer": None, "note": "", "reason": "not needed", "session_id": SESSION_A}
     assert world.client.post(f"/api/items/{first}/finish", json=body, headers=world.user()).status_code == 200
     response = _press(world, listing["id"], [first, second], world.user())
     assert response.json()["finished"] == [second]
@@ -110,7 +110,7 @@ def test_when_none_close_the_step_stays_open(world: World) -> None:
     first = _item(world, "note:a")
     listing = _list(world, [first]).json()["step"]
     finish = _step(world, "note:a", "complete")
-    body = {"step_id": finish["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    body = {"step_id": finish["id"], "how": "complete", "answer": None, "note": "", "reason": "", "session_id": SESSION_A}
     assert world.client.post(f"/api/items/{first}/finish", json=body, headers=world.user()).status_code == 200
     response = _press(world, listing["id"], [first], world.user())
     assert response.json()["finished"] == []
@@ -140,7 +140,7 @@ def test_the_list_names_open_tasks_other_than_its_own_once_each(world: World) ->
     assert _list(world, [99999]).status_code == 404
     done = _item(world, "note:b")
     finish = _step(world, "note:b", "complete")
-    body = {"step_id": finish["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    body = {"step_id": finish["id"], "how": "complete", "answer": None, "note": "", "reason": "", "session_id": SESSION_A}
     assert world.client.post(f"/api/items/{done}/finish", json=body, headers=world.user()).status_code == 200
     assert "already complete" in _list(world, [done]).text
 

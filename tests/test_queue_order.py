@@ -245,7 +245,7 @@ def test_a_step_worked_on_in_its_place_keeps_it_after_a_closing_answer_is_undone
     start_timer(world, step["id"])
     run_sql(world, "UPDATE time_spans SET started_at = '2026-10-27T08:00:00Z'")  # worked on it a while in its place
     run_sql(world, "UPDATE steps SET queued_at = '2026-10-27T07:00:00Z'")
-    body = {"step_id": step["id"], "how": "complete", "answer": closing["text"], "reason": "done", "session_id": SESSION_A}
+    body = {"step_id": step["id"], "how": "complete", "answer": closing["text"], "note": "", "reason": "done", "session_id": SESSION_A}
     assert world.client.post(f"/api/items/{item['id']}/finish", json=body, headers=world.user()).status_code == 200
     assert world.client.post(f"/api/items/{item['id']}/reopen", headers=world.user()).status_code == 200
     put_item(world, key="note:login", title="Nameer's login")

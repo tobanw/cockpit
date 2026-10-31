@@ -133,7 +133,7 @@ body[data-layout="sidebar"] .rail .page-tabs a {
    agents, green for finished, grey for work that waits on others. */
 .sidebar-group > summary > .icon { width: 13px; height: 13px; align-self: center; color: var(--text-3); }
 .sidebar-group:is(.queue, .ready, .added) > summary > .icon { color: var(--accent); }
-.sidebar-group:is(.handed, .agents) > summary > .icon { color: var(--working); }
+.sidebar-group.busy > summary > .icon { color: var(--working); }
 .sidebar-group.done > summary > .icon { color: var(--ok); }
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }
 

@@ -10,7 +10,7 @@
 //   week is the last group, with no Closed group beside it (VIEW-20);
 // - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order
 //   put; a long line wraps instead of being cut off;
-// - the handed step shows under You handed these at the top of With agents, and its arrow key opens its item's row;
+// - the handed step shows under You handed these at the top of its item's group, and its arrow key opens its item's row;
 // - every item shows once, a handed step's item too;
 // - every group's heading count matches the tasks it shows when open;
 // - the Sessions tab scrolls down to the list of work on the same page, which holds the sessions too;
@@ -94,7 +94,7 @@ async function main() {
       const seen = await page.evaluate((handedItemId) => {
         const group = document.querySelector("#work details.group.in-progress");
         const groups = [...document.querySelectorAll("#work details.group")];
-        const handed = document.querySelector("#work details.group.agents .with-agents");
+        const handed = document.querySelector("#work .with-agents");
         const rows = [...document.querySelectorAll("#work .row[data-item]")].map((row) => Number(row.dataset.item));
         const work = document.getElementById("work");
         const queue = document.getElementById("queue");
@@ -137,7 +137,7 @@ async function main() {
       const expected = picked.map((item, index) => ({ id: item.id, title: item.title, line: LINES[index] }));
       check(`${width} px: titles and lines show in the order put`, JSON.stringify(seen.entries) === JSON.stringify(expected),
         JSON.stringify(seen.entries));
-      check(`${width} px: the handed step shows under You handed these in With agents`, seen.handedShown, "not there");
+      check(`${width} px: the handed step shows under You handed these`, seen.handedShown, "not there");
       check(`${width} px: the handed step's item has its own row`, seen.handedRow, "no row for it");
       check(`${width} px: every item shows once`, seen.twice.length === 0, JSON.stringify(seen.twice));
       const long = group.locator(".row").nth(1).locator(".row-sub");
@@ -170,14 +170,15 @@ async function main() {
       console.error(`  screenshot ${shot}`);
 
       // The handed step's arrow key opens its item.
-      await page.evaluate(() => { const g = document.querySelector("#work details.group.agents"); if (g) g.open = true; });
+      // A handed step shows in its item's group: Busy, or Waiting once its agent stopped (VIEW-27).
+      await page.evaluate(() => { for (const g of document.querySelectorAll("#work details.group.busy, #work details.group.waiting")) g.open = true; });
       await page.locator(`#work .with-agents li[data-step="${handedStep.id}"] .handed-open`).click();
       const handedOpen = await waitFor(() => page.evaluate((id) => !!document.querySelector(`#work .row.open[data-item="${id}"]`), handedItem.id), (now) => now);
       check(`${width} px: the handed step's arrow key opens its item`, handedOpen, "not opened");
 
       // A status light or the Pinned list opens the item through openInWork with the item's own group.
       await page.evaluate(() => { document.querySelector("#work details.group.in-progress").open = false; });
-      await page.evaluate(([id, ball]) => window.openInWork(id, ball), [picked[0].id, picked[0].ball]);
+      await page.evaluate(([id, group]) => window.openInWork(id, group), [picked[0].id, picked[0].group]);
       const opened = await waitFor(() => page.evaluate((id) => ({
         open: !!document.querySelector(`#work details.group.in-progress[open] .row.open[data-item="${id}"]`),
       }), picked[0].id), (now) => now.open);
