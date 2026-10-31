@@ -1634,6 +1634,11 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     world.cache.sessions = [working]
     assert group() == ("busy", "Scorer fix: tests pass, CI running", None)
     assert group(doing="Fix the **scorer** [timeout](https://x)") == ("busy", "Fix the scorer timeout", None)
+    assert group(doing="PR 1 needs a rebase") == ("busy", "", None)  # the title's own words say nothing more
+    # A name too long to show whole is a prompt's opening words, not a name.
+    world.cache.sessions = [replace(stopped, name="do some preliminary research for the attribute pass")]
+    assert group(doing="")[1] == "its agent stopped"
+    world.cache.sessions = [working]
     # Stopped half an hour ago is stalled but still busy; stopped an hour ago or more, it waits on its session.
     recent = (datetime.now(UTC) - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [replace(stopped, updated_at=recent, name="Scorer fix")]

@@ -3910,6 +3910,7 @@ BUSY_WITHIN = timedelta(hours=1)
 TIP_CHARS = 48
 # An agent's `doing`: what it works on now, which Busy's hover line shows (SPEC VIEW-27).
 DOING_CHARS = 60
+AGENT_NAME_CHARS = 32
 
 
 def _short(text: str, chars: int) -> str:
@@ -3932,8 +3933,11 @@ def work_group(
         return {"group": ball, "tip": "", "tip_at": None}
 
     def agent(who: str) -> str:
-        name = names.get(who, "" if _looks_like_id(who) else who)
-        return "its agent" if not name or name.casefold() == item["title"].casefold() else f"agent “{_short(name, 32)}”"
+        # A name too long to show whole is most often the opening words of a prompt, which read as a task, not a name.
+        name = " ".join(names.get(who, "" if _looks_like_id(who) else who).split())
+        if not name or len(name) > AGENT_NAME_CHARS or name.casefold() == item["title"].casefold():
+            return "its agent"
+        return f"agent “{name}”"
 
     if ball == "agents":
         stopped = item["stalled_since"] and now - rank.parse_time(item["stalled_since"]) >= BUSY_WITHIN  # ty: ignore[unsupported-operator]
@@ -3948,8 +3952,10 @@ def work_group(
         if stopped and not active:
             return {"group": "waiting", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
                     "tip_at": item["stalled_since"]}
-        goal = handed_asks.get(item["id"]) or item["doing"] or item["agent_summary"] or item["summary"]
-        return {"group": "busy", "tip": _short(goal, TIP_CHARS), "tip_at": None}
+        goal = _short(handed_asks.get(item["id"]) or item["doing"] or item["agent_summary"] or item["summary"], TIP_CHARS)
+        # A to-do's summary is often its title's own words, which the hover already shows above the line.
+        same = goal.rstrip("…").casefold().startswith(_short(item["title"], 24).rstrip("…").casefold())
+        return {"group": "busy", "tip": "" if same else goal, "tip_at": None}
     if ball in ("people", "bots"):
         entry = next(entry for entry in item["waiting_on"] if entry["kind"] == ("person" if ball == "people" else "bot"))
         who = _short(entry["who"], 32)
