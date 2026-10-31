@@ -128,8 +128,8 @@ function showPhoneItem(slide) {
   setPhoneScreen(false, slide);
 }
 
-// A page reloaded on the list stays there: an item link in the address, which the page opens again as it loads,
-// picks the item without leaving the list, until the user's first press or key.
+// A page reloaded on the list, or brought back to it, stays there: an item or search link in the address, which the
+// page opens again, picks the item without leaving the list, until the user's next press or key.
 let phoneRestoring = false;
 // When the user last pressed with a pointer and last pressed a key. Only a press slides the item screen in: a key
 // goes on to focus what it opened, which a slide would show a moment later.
@@ -141,13 +141,21 @@ if (document.body.dataset.layout === "sidebar") {
   if ((history.state?.cockpitScreen || saved) === "list") {
     document.body.classList.add("phone-list");
     phoneRestoring = true;
+  } else if (!history.state?.cockpitScreen && ONE_COLUMN.matches) {
+    // A page opened on the item screen puts the list's entry before it, so the back gesture shows the list.
+    history.replaceState({ ...history.state, cockpitScreen: "list" }, "");
+    history.pushState({ ...history.state, cockpitScreen: "item" }, "");
   }
   window.addEventListener("popstate", (event) => {
     const screen = event.state?.cockpitScreen;
-    if (screen) setPhoneScreen(screen === "list", true);
+    if (!screen) return;
+    // Back to the list may change the address, which the page then opens again; that keeps the list too.
+    phoneRestoring = screen === "list";
+    setPhoneScreen(screen === "list", true);
   });
-  document.addEventListener("pointerdown", () => { phoneRestoring = false; phonePress.pointer = performance.now(); }, true);
-  document.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
+  // On the window, which hears a press before keyboard.js, on the document, takes the key for itself.
+  window.addEventListener("pointerdown", () => { phoneRestoring = false; phonePress.pointer = performance.now(); }, true);
+  window.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
   // Narrowing the window to phone width hides one screen's cards, and widening it shows them, by the user's move.
   ONE_COLUMN.addEventListener("change", () => document.dispatchEvent(new Event("cockpit:screen")));
 }
