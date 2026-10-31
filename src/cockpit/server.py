@@ -410,13 +410,27 @@ def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
         time.sleep(history.PASS_SECONDS)
 
 
-def update_codex_forever() -> None:
-    """Install Codex's newest ready release, at startup and every updates.CHECK_SECONDS (SPEC SESSION-15)."""
+def update_tools_forever() -> None:
+    """Install Codex's newest ready release, then check that it and Claude Code are not behind, at startup and every
+    updates.CHECK_SECONDS (SPEC SESSION-15)."""
     while True:
         try:
             updates.update_codex(updates.run_npm, updates.PACKAGE_JSON, datetime.now(UTC))
         except Exception:
             log.exception("updating Codex's CLI failed")
+        try:
+            now = datetime.now(UTC)
+            problems = updates.behind(
+                updates.run_npm, updates.fetch_text, updates.CLAUDE_BIN, updates.CLAUDE_SETTINGS,
+                updates.PACKAGE_JSON, now,
+            )
+            conn = db.connect(config.DB_PATH)
+            try:
+                updates.record_behind(conn, problems, now)
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("recording whether Claude Code and Codex are behind failed")
         time.sleep(updates.CHECK_SECONDS)
 
 
@@ -549,7 +563,7 @@ def main() -> None:
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
-    threading.Thread(target=update_codex_forever, name="codex-update", daemon=True).start()
+    threading.Thread(target=update_tools_forever, name="tool-updates", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
 
 

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, delivery, store, sweeper
+from cockpit import db, delivery, store, sweeper, updates
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
@@ -367,6 +368,39 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
         f"item {ids['note:a']} (Work note:a, urgent) stalled: none of its sessions has worked since 06:30."
         ' Wake its session as sweep step 7 says under "Stalled work".'
     ) in message["text"]
+
+
+def test_a_tool_behind_for_a_day_wakes_the_sweeper_once_a_day_while_it_lasts(world: World) -> None:
+    """SPEC SESSION-15: an updater that stops writes nothing, so Cockpit's daily check records it for the wake-up."""
+    behind = ("claude", "2.1.314", "Claude Code on this machine is 2.1.314, but its latest channel serves 2.1.315.")
+    failed = ("claude", None, "Cockpit could not check whether Claude Code is up to date for a day (ETIMEDOUT).")
+    codex = ("codex", "0.165.0", "Codex's CLI on this machine is 0.165.0, but 0.166.0 has been out since 2026-10-29.")
+    start = datetime(2026, 10, 31, 4, 0, tzinfo=UTC)
+
+    def note(problems: list[tuple[str, str | None, str]], hours: int) -> list[str]:
+        conn = db.connect(world.db_path)
+        try:
+            updates.record_behind(conn, problems, start + timedelta(hours=hours))
+            events = conn.execute("SELECT data FROM events WHERE kind = 'tools.behind' ORDER BY id").fetchall()
+            return [json.loads(event["data"])["problem"] for event in events]
+        finally:
+            conn.close()
+
+    assert note([behind, codex], 0) == []  # the updaters' normal lag gets a day
+    assert note([failed, codex], 3) == []  # a restart's check failed: no news on the version, the day goes on
+    assert note([behind], 24) == [behind[2]]  # Codex caught up in between, so only Claude Code wakes the sweeper
+    assert note([failed], 30) == [behind[2]]  # recorded once a day, whatever the latest check found
+    assert note([failed], 48) == [behind[2], failed[2]]
+    # Its updater moved it on to 2.1.315 and the channel to 2.1.316: a new day starts.
+    moved = ("claude", "2.1.315", "Claude Code on this machine is 2.1.315, but its latest channel serves 2.1.316.")
+    assert note([moved], 50) == [behind[2], failed[2]]
+    assert note([moved], 74) == [behind[2], failed[2], moved[2]]
+    assert note([], 75) == [behind[2], failed[2], moved[2]]
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert (f"Cockpit: {moved[2]} Do that yourself. If the tool stays behind or cannot be checked, put a step on item"
+            " note:tool-updates") in message["text"]
 
 
 def test_an_item_user_adds_wakes_the_sweeper_with_user_s_words(world: World) -> None:

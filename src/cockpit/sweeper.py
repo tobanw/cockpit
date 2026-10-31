@@ -401,6 +401,11 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
             f"{at} item {event['item_id']}{about} stalled: none of its sessions has worked since {since}."
             ' Wake its session as sweep step 7 says under "Stalled work".'
         )
+    if kind == "tools.behind":
+        return (
+            f"{at} Cockpit: {data['problem']} Do that yourself. If the tool stays behind or cannot be checked, put a"
+            f" step on item note:tool-updates saying what failed and what {user} can do."
+        )
     if kind == "item.added":
         item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
         return (
