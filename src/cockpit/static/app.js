@@ -4420,7 +4420,6 @@ function stepBody(step, state, group) {
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
     !step.left && step.closes && closesBlock(step, state),
-    !step.left && MOVE_NEED.test(step.need) && moveBlock(step),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
     // screen's bottom carries them and never covers them. The step's keys (square, their words in the
@@ -4475,16 +4474,34 @@ function taskDoneWords(replyKey) {
 // An answer shows its whole words, over two lines at most, with no hover: the card moving away and the notice with
 // Undo show what it did (item 350). A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
 // reply and completes the task, as Task done does.
+// An answer Cockpit wrote with an `action` (a move step's, SESSION-18) does that action on the page itself and
+// goes to no session.
 function answerButtons(step, target) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
-    step.answers.map(({ text, closes }) => h("button", {
-      class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !step.target,
+    step.answers.map(({ text, closes, action }) => h("button", {
+      class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !action && !step.target,
       "aria-label": closes ? `${text} (completes the task)` : text,
-      title: step.target ? null : `${text}\nNo session to send it to`,
-      onclick: (event) => (closes
-        ? finishItem(step, "complete", text, "", "", null, event.currentTarget)
-        : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
+      title: action || step.target ? null : `${text}\nNo session to send it to`,
+      onclick: (event) => (action
+        ? answerAction(step, action)
+        : closes
+          ? finishItem(step, "complete", text, "", "", null, event.currentTarget)
+          : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
     }, closes && icon("done"), h("span", { class: "answer-words", text }))));
+}
+
+// A move Cockpit recommends (SESSION-18): the session stays where it is until the user answers "Yes, move it",
+// which stops it on its account and continues it on the other; the move closes the step. "No, let it wait"
+// dismisses the step.
+const MOVE_NEED = /^move:([0-9a-f-]{36}):([a-z]+):/;
+
+function answerAction(step, action) {
+  if (action === "dismiss") return act(step, "dismiss");
+  const [, sessionId, account] = step.need.match(MOVE_NEED);
+  return run(`move:${sessionId}`, async () => {
+    const moved = await api("POST", `/api/sessions/${sessionId}/move`, { account });
+    toast(moved.detail, false, null, "");
+  });
 }
 
 // A command only the user may run (NEXT-18), in full: Run sends the server the command shown here,
@@ -4505,22 +4522,6 @@ function commandBlock(step, target) {
         : "No session to send the output to",
       onclick: (event) => runCommand(step, target, event.currentTarget),
     }, icon("play"), h("span", { class: "label", text: "Run" })));
-}
-
-// A move Cockpit recommends (SESSION-18): the session stays where it is until the user presses Move.
-const MOVE_NEED = /^move:([0-9a-f-]{36}):([a-z]+):/;
-
-function moveBlock(step) {
-  const [, sessionId, account] = step.need.match(MOVE_NEED);
-  return h("div", { class: "step-run", role: "group", "aria-label": "Move" },
-    h("button", {
-      class: "button primary", type: "button",
-      title: `Move: Cockpit stops the session on its account and continues it on the ${account} account.`,
-      onclick: () => run(`move:${sessionId}`, async () => {
-        const moved = await api("POST", `/api/sessions/${sessionId}/move`, { account });
-        toast(moved.detail, false, null, "");
-      }),
-    }, h("span", { class: "label", text: `Move to ${account}` })));
 }
 
 const PERMISSION_EFFECTS = {
