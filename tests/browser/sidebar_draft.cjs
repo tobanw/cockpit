@@ -5,7 +5,8 @@
 // - it is there again after a reload, and while another item shows;
 // - Send takes it away, and a refused reply brings it back with the words;
 // - emptying the box takes it away;
-// - words left in the item's close reason, or in the conversation view of one of its sessions, show it too;
+// - words left in the item's close reason, or in the conversation view of its own session, show it too, and not on
+//   another item whose step answers to that session;
 // - the pencil is in the user's amber;
 // - no page errors.
 //
@@ -56,17 +57,18 @@ async function main() {
     const copied = await user("GET", "/api/state");
     await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
-    // The first item's step answers to the fake session; the second's has none, so the session's draft is the first's.
-    const put = async (slug, title, score, sessionId) => {
+    // Both steps answer to the fake session, but only the first item has it as its own (primary) session, so a draft
+    // in that session's conversation view is the first item's alone.
+    const put = async (slug, title, score, sessions) => {
       const key = `note:${slug}-${run}`;
-      await agent("PUT", "/api/items", { key, title, priority: "urgent" });
+      await agent("PUT", "/api/items", { key, title, priority: "urgent", sessions });
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `${slug}-${run}`, ask: `${title}?`, score, body: "Say yes or no.", ...(sessionId ? { session_id: sessionId } : {}),
+        item_key: key, need: `${slug}-${run}`, ask: `${title}?`, score, body: "Say yes or no.", session_id: SESSION_B,
       });
       return answer.step;
     };
-    const first = await put("pencil-first", "Pick the pilot", 100, SESSION_B);
-    const second = await put("pencil-second", "Merge the fix", 90, null);
+    const first = await put("pencil-first", "Pick the pilot", 100, [SESSION_B]);
+    const second = await put("pencil-second", "Merge the fix", 90, []);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -125,8 +127,9 @@ async function main() {
     const sent = await settle([false, false]);
     refuse();
     const back = await settle([true, false]);
+    const words = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${first.id}`), (text) => text === "Pilot B", 30e3);
     check("Send takes the pencil away; refused, it comes back with the words",
-      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]", JSON.stringify({ sent, back }));
+      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]" && words === "Pilot B", JSON.stringify({ sent, back, words }));
     await page.unroute("**/hand-off");
 
     await page.reload();

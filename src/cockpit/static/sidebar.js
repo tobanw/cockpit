@@ -465,15 +465,15 @@ function sidebarRow(item, group, sessions) {
 }
 
 // Whether the user left words unsent on an item (to-do 389): in its own message box, in Add more, in a reply,
-// feedback or close reason on one of its open steps, or in the conversation view of one of its sessions. Its row then
-// shows a pencil in the user's amber.
+// feedback or close reason on one of its open steps, or in the conversation view of its primary session (a session
+// that also works on other items marks only the items it leads). Its row then shows a pencil in the user's amber.
 function itemHasDraft(itemId) {
   const typed = (key) => Boolean((ui.drafts.get(key) || "").trim());
   const steps = [ui.state.queue, ui.state.ready_next, ui.state.with_agents, ui.state.snoozed].flat();
   const item = ui.state.items.find((each) => each.id === itemId);
   return typed(`msg:item:${itemId}`) || typed(addMoreKey(itemId))
     || steps.some((step) => step.item_id === itemId && (hasDraft(step.id) || typed(`close:${step.id}`)))
-    || Boolean(item) && [...(item.sessions || []), ...(item.step_sessions || [])].some((sessionId) => typed(`msg:view:${sessionId}`));
+    || Boolean(item) && Boolean(item.sessions?.[0]) && typed(`msg:view:${item.sessions[0]}`);
 }
 
 // Typing shows and hides the rows' pencils without a redraw.
