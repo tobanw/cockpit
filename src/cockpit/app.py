@@ -547,6 +547,9 @@ class ItemAdd(Body):
     model: OptionName | None = None
     effort: OptionName | None = None
     account: OptionName | None = None
+    # Fire and forget (SPEC CONTROL-24): its session works to the end on its own and closes the item itself; a page
+    # loaded before this option sends none.
+    fire_and_forget: bool = False
 
 
 class ItemAddMore(Body):
@@ -1362,7 +1365,9 @@ def create_app(
     def add_item(body: ItemAdd, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a to-do")
         start = {"provider": body.provider, "model": body.model, "effort": body.effort, "account": body.account}
-        return store.add_item(conn, body.text, body.part.model_dump() if body.part else None, body.pinned, start)
+        return store.add_item(
+            conn, body.text, body.part.model_dump() if body.part else None, body.pinned, start, body.fire_and_forget
+        )
 
     # More words for a to-do the user added (SPEC CONTROL-18): they join its text and go to its session. A session
     # still starting gets them once it is known, as a follow-up does.

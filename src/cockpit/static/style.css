@@ -3276,6 +3276,11 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .send-split .menu-list .when { margin-left: auto; text-align: right; overflow-wrap: break-word; }
 /* A finger-sized arrow on a phone. */
 @media (pointer: coarse), (max-width: 640px) { .send-split > .send-ways > summary.send-more { width: 40px; } }
+/* Add's arrow (CONTROL-24): the dialog sits near the top of the page, so its menu opens downward; a light line
+   parts the two halves of the one amber key. */
+.add-split { margin-left: auto; }
+.add-split .menu-list { top: calc(100% + 6px); bottom: auto; }
+.add-split > .send-ways > summary.send-more { border-left: 1px solid color-mix(in srgb, var(--on-accent) 35%, transparent); }
 @media (prefers-reduced-motion: reduce) { .ask-who.asking .state-dot { animation: none; } }
 
 /* The work list sorted by Your latest message: a row's messages sit under its head, indented to its title. */

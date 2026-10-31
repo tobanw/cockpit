@@ -1119,7 +1119,7 @@ class Deliverer:
 def _new_item_session(conn: Any, item_id: int) -> list[str]:
     """What a new session for an item needs besides the user's words: which item it is, its links and images,
     and that it reaches the user through steps on that item."""
-    item = db.row(conn.execute("SELECT key, title, links FROM items WHERE id = ?", (item_id,)).fetchone())
+    item = db.row(conn.execute("SELECT key, title, links, fire_and_forget FROM items WHERE id = ?", (item_id,)).fetchone())
     images = [row["id"] for row in conn.execute("SELECT id FROM item_images WHERE item_id = ? ORDER BY id", (item_id,))]
     lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]  # ty: ignore[not-subscriptable]
     if item["links"]:  # ty: ignore[not-subscriptable]
@@ -1133,7 +1133,31 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
             f" that asks {user_name()} to act; the sweeper ranks it in their queue."
         ),
     ]
+    if item["fire_and_forget"]:  # ty: ignore[not-subscriptable]
+        lines += ["", *_fire_and_forget(item_id)]
     return lines
+
+
+def _fire_and_forget(item_id: int) -> list[str]:
+    """What a fire-and-forget to-do's session (SPEC CONTROL-24) does: the work to the end on its own, a step only for
+    what blocks it, and the close itself."""
+    user = user_name()
+    return [
+        (
+            f"{user} added this as fire and forget: do the work to the end on your own. Make the choices it needs"
+            " yourself, the simplest that fits, and test the result where it runs."
+        ),
+        (
+            f"Put a step only when the work cannot go on without {user}: an open question only {user} can answer, an"
+            " unforeseen issue that needs their decision, or an action only they may take. Put no early looks, no"
+            " read steps and no finish step."
+        ),
+        (
+            'When the work is done, close the item yourself: `cockpit item put` with "stage": "done" and a one-line'
+            f' "note" saying what was done and where it is (key todo-{item_id}). {user} sees only that line, on their'
+            " next step. Close every other open step of yours on it first."
+        ),
+    ]
 
 
 def _forked(message: dict) -> list[str]:

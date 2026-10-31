@@ -109,6 +109,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               you put first: a step with need complete, where $user presses Task done or Close. The put
               leaves the item open; without that step it is refused. One exception: "stage": "done" on
               an item whose PR has merged closes it with no finish step, when no other step is open on it.
+              So does "stage": "done" with a note on a to-do $user added as fire and forget.
 Once $user sets priority, goal_id, blocks or archived on the page, your value for that
 field is ignored. The response lists the fields it left alone in "kept"."""
 
@@ -1316,6 +1317,11 @@ def _held(result: dict[str, Any]) -> Any:
         return (
             f"closed: item {result['id']} is at stage done because {result['merged']} merged. {user_name()} gets no"
             " finish step, only a line on it above their next step."
+        )
+    if result.get("alone"):
+        return (
+            f"closed: item {result['id']} is a fire-and-forget to-do, now at stage done. {user_name()} gets no finish"
+            " step, only your note in a line above their next step."
         )
     if result.get("finish_how") == "shipped":
         return (

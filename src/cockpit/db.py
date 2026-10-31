@@ -1199,6 +1199,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE items ADD COLUMN doing TEXT NOT NULL DEFAULT '';
     """,
+    # Fire and forget (SPEC CONTROL-24, 2026-10-31, item 397): a to-do the user added with Add's Fire and forget. Its
+    # session works to the end on its own, asks only what blocks it, and closes the item itself with a note, which
+    # the user's next step names in one line.
+    """
+    ALTER TABLE items ADD COLUMN fire_and_forget INTEGER NOT NULL DEFAULT 0 CHECK (fire_and_forget IN (0, 1));
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

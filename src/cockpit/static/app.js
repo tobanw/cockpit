@@ -3555,9 +3555,15 @@ function goalChip(item, state) {
     h("span", { class: "goal-sprite" }), place ? h("b", { text: String(place) }) : h("span", { class: "goal-paused" }));
 }
 
-// A plain to-do (CONTROL-16): the user's own task, with no PR, ticket or thread behind it.
+// A plain to-do (CONTROL-16): the user's own task, with no PR, ticket or thread behind it. One added with Fire and
+// forget (CONTROL-24) says so, since its session asks only what blocks it.
 function todoChip(item) {
-  return item.todo ? h("span", { class: "chip todo" }, icon("check"), h("span", { class: "chip-words", text: "To-do" })) : null;
+  if (!item.todo) return null;
+  if (item.fire_and_forget) {
+    return h("span", { class: "chip todo", title: "Fire and forget: its session works to the end on its own and comes back only if it needs you" },
+      icon("send"), h("span", { class: "chip-words", text: "Fire and forget" }));
+  }
+  return h("span", { class: "chip todo" }, icon("check"), h("span", { class: "chip-words", text: "To-do" }));
 }
 
 // Cockpit's own work carries the Cockpit tag (SPEC UI-43), drawn by icons.js for every page.
@@ -6360,13 +6366,16 @@ function renderNext(step, state) {
     !step.left && draftCorner(step)));
 }
 
-// One line on top of Next up for the items an agent closed because their PR merged, which ask no finish step
-// (CONTROL-15, feedback 312); it goes once you act on a step. Null when there are none.
+// One line on top of Next up for the items an agent closed with no finish step: their PR merged (CONTROL-15,
+// feedback 312), or the session finished a fire-and-forget to-do (CONTROL-24, `pull` null), with its note. It goes
+// once you act on a step. Null when there are none.
 function mergedNote(state) {
   const closes = state.merged_closes;
   if (closes.length === 0) return null;
-  const names = closes.map((close) => `${close.pull} merged: ${close.title}`);
-  const lines = closes.map((close) => `${close.pull} merged, so ${close.closed_by.replace(/^agent:/, "")} closed "${close.title}" at ${clock(close.closed_at)}`);
+  const names = closes.map((close) => (close.pull ? `${close.pull} merged: ${close.title}` : `${close.title}: ${close.note}`));
+  const lines = closes.map((close) => (close.pull
+    ? `${close.pull} merged, so ${close.closed_by.replace(/^agent:/, "")} closed "${close.title}" at ${clock(close.closed_at)}`
+    : `${close.closed_by.replace(/^agent:/, "")} finished the fire-and-forget to-do "${close.title}" at ${clock(close.closed_at)}: ${close.note}`));
   return h("p", { class: "merged-note", title: `${lines.join("\n")}\nYou find ${closes.length === 1 ? "it" : "them"} under Finished this week. This line goes once you act on a step.` },
     icon("done"), h("span", { text: `Closed: ${names.join("; ")}` }));
 }
@@ -8464,7 +8473,7 @@ function renderAddBox() {
   const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
   const target = ui.addTo;
   const recent = !target && ui.state ? justAdded(drawn(ui.state)) : null;
-  const submit = target ? addMore : addItem;
+  const submit = target ? addMore : () => addItem(false);
   const area = target
     ? draftArea(addMoreKey(target.id), "The rest of what you meant to write", 3, "")
     : draftArea(ADD_KEY, "What needs doing? The first line is the title", 3, "");
@@ -8528,8 +8537,10 @@ function renderAddBox() {
         onclick: () => { ui.addPinned = !ui.addPinned; renderAddBox(); },
       }),
       !target && h("div", { class: "add-starts" }, startOptions(ADD_KEY, null)),
-      h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
-        icon("plus"), h("span", { class: "label", text: target ? "Add to it" : "Add" }))));
+      target
+        ? h("button", { class: "button primary", type: "button", "data-key": "Enter", onclick: submit },
+          icon("plus"), h("span", { class: "label", text: "Add to it" }))
+        : addSplit(submit)));
   // Tab stays within the panel while it is open, and goes to the full-size image while one is open over it.
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || lightboxOpen()) return;
@@ -8542,6 +8553,37 @@ function renderAddBox() {
   const again = focused && [...panel.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label") === focused);
   if (again) again.focus();
   else if (focused !== null || opening) area.focus();
+}
+
+// Add with its arrow attached, as Send has one (CONTROL-24): the arrow opens Fire and forget, which adds the item for
+// a session that works to the end on its own and comes back only when it needs the user.
+function addSplit(submit) {
+  const menuKey = "menu:add-ways";
+  const ways = h("details", { class: "menu send-ways add-ways" });
+  ways.open = ui.open.has(menuKey);
+  rememberOpen(ways, (open) => { if (open) ui.open.add(menuKey); else ui.open.delete(menuKey); });
+  // Escape closes the open menu alone, back on its arrow; the Add dialog stays open.
+  ways.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !ways.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ui.open.delete(menuKey);
+    ways.open = false;
+    ways.querySelector("summary").focus();
+  });
+  ways.append(
+    h("summary", { class: "button primary send-more", "aria-label": "Other ways to add", title: "Other ways to add" }, icon("chevron")),
+    h("div", { class: "menu-list" }, h("button", {
+      class: "forget-way", type: "button",
+      title: "Fire and forget: a session starts on it and works to the end on its own. It puts a step only for an open"
+        + " question or an unforeseen issue that needs you, and closes the item itself when done; you see one line on it"
+        + " above your next step.",
+      onclick: () => { ui.open.delete(menuKey); ways.open = false; addItem(true); },
+    }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" }))));
+  return h("div", { class: "send-split add-split" },
+    h("button", { class: "button primary send", type: "button", "data-key": "Enter", onclick: submit },
+      icon("plus"), h("span", { class: "label", text: "Add" })),
+    ways);
 }
 
 function lightboxOpen() {
@@ -8580,7 +8622,7 @@ function addedItemIn(state, sent) {
 // the words, images and part go back into the box. Once the images are up, a new session starts on it
 // with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
 // item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
-function addItem() {
+function addItem(fireAndForget) {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
   if (!text) return;
@@ -8595,7 +8637,7 @@ function addItem() {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
+    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -8613,7 +8655,7 @@ function addItem() {
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
   ui.arrived = { sent: outgoing, local: local.id, at: null, id: local.id, scrolled: false };
-  const shown = toast(`Added: ${clip(local.title, 60)}. A session starts on it.`, false,
+  const shown = toast(fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`, false,
     { label: "Open", run: () => whenAdded(added, openAdded) });
   offerAddMore(shown, added);
   const adding = run(`add:${local.id}`, async () => {
@@ -8622,7 +8664,7 @@ function addItem() {
       // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
       // local one.
       item = await optimistic((state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, ...start },
+        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
           { key: ADD_KEY, text: sent, picks: start }),
         () => {
           ui.uploading.delete(local.id);

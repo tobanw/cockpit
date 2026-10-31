@@ -348,7 +348,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     that leaves shipped work with no next move gets a finish step Cockpit writes (`_shipped_untended`, SPEC STATE-5);
     `finish_how` says which of these asked. An agent's move to stage done of an item whose PR merged closes it with
     no finish step (`_merged_pull`, SPEC CONTROL-15): the response names the PR in `merged`, and the user's next
-    step shows a line on it (`merged_closes`). `pinned` is
+    step shows a line on it (`merged_closes`). So does an agent's move to stage done, with a note, of a to-do the
+    user added as fire and forget (SPEC CONTROL-24): the response's `alone` is true. `pinned` is
     the user's alone (SPEC CONTROL-13): it sets `pinned_at`, which keeps the time of the
     first pin while the item stays pinned.
     """
@@ -371,6 +372,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         kept: list[str] = []
         closing = bool(changes.get("archived")) or changes.get("stage") == "done"
         finishes = None
+        alone = False
         if actor != "user":
             # What the agent's close would have done: the user decides it on the finish step. A task the user
             # already finished (stage done) or closed asks nothing more, and keeps its stage: a close that also
@@ -390,11 +392,20 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 finishes = None
             else:
                 merged = None
+                # A fire-and-forget to-do's session closes it itself (SPEC CONTROL-24), on the terms a merge does.
+                if (
+                    finishes == "complete" and existing is not None and existing["fire_and_forget"]
+                    and _merge_closes(conn, existing)
+                ):
+                    if not note.strip():
+                        raise Invalid(FORGOTTEN_NOTE.format(user=user_name()))
+                    finishes = None
+                    alone = True
             if finishes is not None:
                 _require_finish_step(conn, existing)
             if changes.get("archived"):
                 del changes["archived"]
-            if changes.get("stage") == "done" and merged is None:
+            if changes.get("stage") == "done" and merged is None and not alone:
                 del changes["stage"]
         if note and not closing:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
@@ -434,7 +445,9 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             archived = {"archived": bool(changes["archived"])} if "archived" in changes else {}
             patterns.record(conn, "item.edited", actor, item_id, None, None, {"fields": edited, "aside": lowered} | archived)
         if merged is not None:
-            _close_merged(conn, item_id, merged, actor, note, now)  # ty: ignore[invalid-argument-type]
+            _close_by_agent(conn, item_id, "item.merged", {"pull": merged, "note": note}, actor, note, now)  # ty: ignore[invalid-argument-type]
+        elif alone:
+            _close_by_agent(conn, item_id, "item.finished_alone", {"note": note}, actor, note, now)  # ty: ignore[invalid-argument-type]
         item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
         if finishes is None and actor != "user" and not untended and _shipped_untended(conn, item):
             finishes = "shipped"
@@ -453,7 +466,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         release_held(conn)
     return get_item(conn, item_id) | {  # ty: ignore[invalid-argument-type]
         "kept": kept, "held": None, "finish_step": finish_step, "finish_how": finishes if finish_step else None,
-        "merged": merged,
+        "merged": merged, "alone": alone,
     }
 
 
@@ -464,6 +477,16 @@ NO_FINISH_STEP = (
     " checked, what is left and who has it, and a closing answer. That step asks {user} to close the task, and the"
     " item keeps the stage its work is in. A close put is needed only for a merged PR, which closes its item with no"
     " finish step when GitHub confirms the merge and no other step is open on the item."
+)
+
+
+# The events of an agent's close that asks no finish step (`_close_by_agent`), as an SQL list.
+AGENT_CLOSES = "('item.merged', 'item.finished_alone')"
+
+# Why an agent's close of a fire-and-forget to-do without a note is refused (SPEC CONTROL-24).
+FORGOTTEN_NOTE = (
+    "This to-do is fire and forget: a put with stage done closes it with no finish step, and {user} reads only its"
+    ' note, in one line on their next step. Add a "note" saying what was done and where it is.'
 )
 
 
@@ -572,12 +595,15 @@ def _merge_closes(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     )
 
 
-def _close_merged(conn: sqlite3.Connection, item_id: int, pull: str, actor: str, note: str, now: str) -> None:
-    """Record the agent's close of the item whose PR `pull` merged: a closure, which the item's row in Finished this
-    week names (`how_done`), and an `item.merged` event, which the user's next step names (`merged_closes`); its finish
-    steps close as done."""
+def _close_by_agent(
+    conn: sqlite3.Connection, item_id: int, kind: str, data: dict[str, Any], actor: str, note: str, now: str
+) -> None:
+    """Record an agent's close that asks no finish step: an `item.merged` event for an item whose PR merged (SPEC
+    CONTROL-15), an `item.finished_alone` event for a fire-and-forget to-do (CONTROL-24). Also a closure, which the
+    item's row in Finished this week names (`how_done`); the user's next step names the event (`merged_closes`). Its
+    finish steps close as done."""
     _record_closure(conn, "item", item_id, item_id, "stage done", actor, now, note)
-    patterns.record(conn, "item.merged", actor, item_id, None, None, {"pull": pull, "note": note})
+    patterns.record(conn, kind, actor, item_id, None, None, data)
     _drop_away(conn, item_id)
     finishing = [
         step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open'", (item_id,)).fetchall())
@@ -828,7 +854,8 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
 
 
 def add_item(
-    conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None]
+    conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None],
+    fire_and_forget: bool,
 ) -> dict[str, Any]:
     """The user adds an item with Add: a to-do the sweeper picks up (SPEC CONTROL-8, SESSION-5).
 
@@ -842,7 +869,8 @@ def add_item(
     text sets the item's priority, as the user's own edit would (SPEC RANK-17).
     `start` holds the provider, model, effort and account the user picked for
     its session (SPEC SESSION-22), each None for the default; the session
-    started for it gets them (create_message).
+    started for it gets them (create_message). A `fire_and_forget` to-do's
+    session works to the end on its own and closes it itself (SPEC CONTROL-24).
     The key is `todo-<id>`, a form agents' keys cannot take. Returns the item as
     `state.items` shows it.
     """
@@ -867,9 +895,10 @@ def add_item(
     with db.transaction(conn):
         item_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM items").fetchone()[0]
         conn.execute(
-            "INSERT INTO items (id, key, title, summary, todo, user_fields, pinned_at, created_at, updated_at, updated_by)"
-            " VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'user')",
-            (item_id, f"todo-{item_id}", title, text + attached, json.dumps(["summary"]), now if pinned else None, now, now),
+            "INSERT INTO items (id, key, title, summary, todo, fire_and_forget, user_fields, pinned_at, created_at,"
+            " updated_at, updated_by) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'user')",
+            (item_id, f"todo-{item_id}", title, text + attached, int(fire_and_forget), json.dumps(["summary"]),
+             now if pinned else None, now, now),
         )
         if any(kept.values()):
             conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(kept), item_id))
@@ -908,7 +937,7 @@ def fork(
     and the queued message that starts the fork."""
     with db.transaction(conn):
         project = get_item(conn, item_id)["project"]
-        item = add_item(conn, text, None, False, dict.fromkeys(("provider", *START_OPTION_KEYS)))
+        item = add_item(conn, text, None, False, dict.fromkeys(("provider", *START_OPTION_KEYS)), False)
         conn.execute("UPDATE items SET project = ? WHERE id = ?", (project, item["id"]))
         message = create_message(
             conn, "user", text, {"item_id": item["id"], "new_cwd": cwd, "fork_of": session_id}, checkouts_dir
@@ -1319,7 +1348,7 @@ def add_page_comments_item(conn: sqlite3.Connection, page_id: int, comment_ids: 
             f'Comments on the page "{_one_line(page["title"])}"\n\n'
             f"{user_name()} chose to open these page comments as a separate item.\n\n{_comment_lines(conn, comments)}"
         )
-        item = add_item(conn, body, None, False, {"provider": None, **dict.fromkeys(START_OPTION_KEYS)})
+        item = add_item(conn, body, None, False, {"provider": None, **dict.fromkeys(START_OPTION_KEYS)}, False)
         conn.execute(
             f"UPDATE page_comments SET state = 'added', item_id = ?, updated_at = ?"
             f" WHERE id IN ({','.join('?' * len(comments))})",
@@ -4120,7 +4149,7 @@ def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[st
     marks = ",".join("?" * len(item_ids))
     rows = conn.execute(
         "SELECT e.item_id, e.kind, e.at, e.actor, e.data FROM events e JOIN items i ON i.id = e.item_id"
-        f" WHERE e.item_id IN ({marks}) AND e.kind IN ('item.completed', 'item.merged', 'item.reopened')"
+        f" WHERE e.item_id IN ({marks}) AND e.kind IN ('item.completed', {AGENT_CLOSES[1:-1]}, 'item.reopened')"
         " AND e.at >= COALESCE(i.done_at, '') ORDER BY e.id",
         item_ids,
     ).fetchall()
@@ -4141,7 +4170,8 @@ def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[st
 
 
 def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """The items an agent closed because their PR merged (`_close_merged`, SPEC CONTROL-15) after the user last acted
+    """The items an agent closed because their PR merged (SPEC CONTROL-15), or because it finished a fire-and-forget
+    to-do (CONTROL-24; `pull` null), after the user last acted
     on a step (any `step.*` event of the user's, or Task done), in the last day, oldest first, each by its latest
     such close and the PR GitHub confirmed then: the user's next step names them in one line, as the user asked
     (feedback 312, "just a note in the new one once I get there"). Events order by id, since two in one second share
@@ -4149,8 +4179,8 @@ def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any
     merges = db.rows(
         conn.execute(
             "SELECT e.id, e.item_id, e.actor, e.at, e.data, i.title FROM events e JOIN items i ON i.id = e.item_id"
-            " WHERE e.kind = 'item.merged' AND e.at >= ? AND i.stage = 'done' AND i.archived = 0"
-            " AND e.id = (SELECT MAX(id) FROM events WHERE kind = 'item.merged' AND item_id = e.item_id) ORDER BY e.id",
+            f" WHERE e.kind IN {AGENT_CLOSES} AND e.at >= ? AND i.stage = 'done' AND i.archived = 0"
+            f" AND e.id = (SELECT MAX(id) FROM events WHERE kind IN {AGENT_CLOSES} AND item_id = e.item_id) ORDER BY e.id",
             (_iso(now - timedelta(hours=CLOSED_RECENT_HOURS)),),
         ).fetchall()
     )
@@ -4161,8 +4191,8 @@ def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any
         (merges[0]["at"],),
     ).fetchone()[0] or 0
     return [
-        {"item_id": merge["item_id"], "title": merge["title"], "pull": merge["data"]["pull"],
-         "closed_by": merge["actor"], "closed_at": merge["at"]}
+        {"item_id": merge["item_id"], "title": merge["title"], "pull": merge["data"].get("pull"),
+         "note": merge["data"].get("note") or "", "closed_by": merge["actor"], "closed_at": merge["at"]}
         for merge in merges if merge["id"] > acted
     ]
 
