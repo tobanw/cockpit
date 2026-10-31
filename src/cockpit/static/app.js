@@ -184,12 +184,6 @@ const ui = {
   releaseTimer: null,
   // Per permission request id: why the server refused the user's last answer, shown on the card.
   requestErrors: new Map(),
-  // A gcloud sign-in waiting for Google's code: its link and the code typed so far (kept
-  // out of drafts: the code is good for one sign-in only).
-  gcloud: { url: null, code: "" },
-  // The same for a Claude account's sign-in: the account, the attempt Cockpit named, Claude's link and the code
-  // typed so far.
-  claude: { account: null, attempt: null, url: null, code: "" },
   // The team typed into the first-use question so far (see `teamAsk`).
   teamDraft: "",
   // Per figure frame's address: the height its page last reported (see `fitFigure`).
@@ -5969,42 +5963,27 @@ function gcloudTip(status, left, words) {
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The box under the header takes the code Google shows.
+// prints its link. The sign-in dialog takes the code Google shows.
 function startGcloudSignIn() {
   const tab = window.open("", "_blank");
   return run("gcloud", async () => {
+    let url;
     try {
-      const { url } = await api("POST", "/api/gcloud/sign-in");
-      ui.gcloud = { url, code: "" };
+      ({ url } = await api("POST", "/api/gcloud/sign-in"));
       if (tab) { tab.opener = null; tab.location.href = url; }
     } catch (error) {
       if (tab) tab.close();
       throw refused("gcloud sign-in did not start", error);
     }
-    // The box shows now, its field ready for the code when the user comes back from Google's tab.
-    render(false);
-    document.querySelector('[data-key="gcloud-code"]').focus({ preventScroll: true });
+    showSignIn({
+      key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
+      text: "Choose your account on Google's page, then paste the code it shows.",
+      submit: (code) => run("gcloud-code", async () => {
+        const { account } = await apiCredential("/api/gcloud/code", { code });
+        toast(account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud");
+      }),
+    });
   });
-}
-
-function finishGcloudSignIn() {
-  const { url } = ui.gcloud;
-  const code = ui.gcloud.code.trim();
-  if (!code) return;
-  return run("gcloud-code", async () => {
-    try {
-      const { account } = await apiCredential("/api/gcloud/code", { code });
-      toast(account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud");
-    } finally {
-      // gcloud takes one code per sign-in: after a refusal the next try starts over, unless one already did.
-      if (ui.gcloud.url === url) ui.gcloud = { url: null, code: "" };
-    }
-  });
-}
-
-function cancelGcloudSignIn() {
-  ui.gcloud = { url: null, code: "" };
-  render(false);
 }
 
 function gcloudBanner(status) {
@@ -6017,36 +5996,10 @@ function gcloudBanner(status) {
     h("button", { class: "button small", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"));
 }
 
-function gcloudBox() {
-  const signIn = h("button", {
-    class: "button small primary", type: "button",
-    disabled: !ui.gcloud.code.trim() || ui.busy.has("gcloud-code"), onclick: finishGcloudSignIn,
-  }, ui.busy.has("gcloud-code") ? "Signing in…" : "Sign in");
-  const field = h("input", {
-    class: "field gcloud-code", type: "text", "data-key": "gcloud-code", value: ui.gcloud.code,
-    placeholder: "Code from Google", "aria-label": "Code from Google", autocomplete: "off", spellcheck: "false",
-  });
-  field.addEventListener("input", () => {
-    ui.gcloud.code = field.value;
-    signIn.disabled = !field.value.trim();
-  });
-  field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); finishGcloudSignIn(); }
-  });
-  return h("div", { class: "banner action" },
-    h("span", { class: "banner-text" },
-      h("span", { text: "Sign in to gcloud: choose your account on Google's page, then paste the code it shows." }),
-      " ",
-      h("a", { href: ui.gcloud.url, target: "_blank", rel: "noopener noreferrer", text: "Open Google's page" })),
-    field, signIn,
-    h("button", { class: "button small ghost", type: "button", onclick: cancelGcloudSignIn }, "Cancel"));
-}
-
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the box then takes the code Claude's page shows.
+// page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
 function claudeSignInBanner(entry) {
-  if (ui.claude.account === entry.account && ui.claude.url) return claudeSignInBox(entry.account);
   const key = `claude:${entry.account}`;
   return h("div", { class: `banner action${entry.signed_out ? " fail" : ""}` },
     entry.signed_out ? icon("alert") : null,
@@ -6060,62 +6013,60 @@ function claudeSignInBanner(entry) {
 function startClaudeSignIn(account) {
   const tab = window.open("", "_blank");
   return run(`claude:${account}`, async () => {
+    let url, attempt;
     try {
-      const { url, attempt } = await api("POST", `/api/claude/${encodeURIComponent(account)}/sign-in`);
-      ui.claude = { account, attempt, url, code: "" };
+      ({ url, attempt } = await api("POST", `/api/claude/${encodeURIComponent(account)}/sign-in`));
       if (tab) { tab.opener = null; tab.location.href = url; }
     } catch (error) {
       if (tab) tab.close();
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
-    render(false);
-    document.querySelector('[data-key="claude-code"]').focus({ preventScroll: true });
+    showSignIn({
+      key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
+      text: "Approve the sign-in on Claude's page, then paste the code it shows.",
+      submit: (code) => run("claude-code", async () => {
+        await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
+        toast(`Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`);
+      }),
+    });
   });
 }
 
-function finishClaudeSignIn() {
-  const { account, attempt } = ui.claude;
-  const code = ui.claude.code.trim();
-  if (!code) return;
-  return run("claude-code", async () => {
-    try {
-      await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
-      toast(`Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`);
-    } finally {
-      // Claude takes one code per sign-in: after a refusal the next try starts over, unless one already did.
-      if (ui.claude.attempt === attempt) ui.claude = { account: null, attempt: null, url: null, code: "" };
-    }
-  });
+// The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
+// never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
+// back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
+// closes, and the next try starts over from the banner or the gcloud light.
+function signInDialog() {
+  return document.getElementById("sign-in-dialog");
 }
 
-function cancelClaudeSignIn() {
-  ui.claude = { account: null, attempt: null, url: null, code: "" };
-  render(false);
-}
-
-function claudeSignInBox(account) {
-  const signIn = h("button", {
-    class: "button small primary", type: "button",
-    disabled: !ui.claude.code.trim() || ui.busy.has("claude-code"), onclick: finishClaudeSignIn,
-  }, ui.busy.has("claude-code") ? "Signing in…" : "Sign in");
+function showSignIn({ key, title, text, url, page, submit }) {
+  const dialog = signInDialog();
   const field = h("input", {
-    class: "field gcloud-code", type: "text", "data-key": "claude-code", value: ui.claude.code,
-    placeholder: "Code from Claude", "aria-label": "Code from Claude", autocomplete: "off", spellcheck: "false",
+    class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
+    "aria-label": `Code from ${page}`, autocomplete: "off", spellcheck: "false",
   });
-  field.addEventListener("input", () => {
-    ui.claude.code = field.value;
-    signIn.disabled = !field.value.trim();
-  });
-  field.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); finishClaudeSignIn(); }
-  });
-  return h("div", { class: "banner action" },
-    h("span", { class: "banner-text" },
-      h("span", { text: `Sign in to the ${account} Claude account: approve on Claude's page, then paste the code it shows.` }),
-      " ",
-      h("a", { href: ui.claude.url, target: "_blank", rel: "noopener noreferrer", text: "Open Claude's page" })),
-    field, signIn,
-    h("button", { class: "button small ghost", type: "button", onclick: cancelClaudeSignIn }, "Cancel"));
+  const signIn = h("button", { class: "button primary", type: "submit", disabled: true }, "Sign in");
+  field.addEventListener("input", () => { signIn.disabled = !field.value.trim(); });
+  const form = h("form", { class: "time-form", onsubmit: async (event) => {
+    event.preventDefault();
+    const code = field.value.trim();
+    if (!code || field.readOnly) return;
+    field.readOnly = true;
+    signIn.disabled = true;
+    signIn.textContent = "Signing in…";
+    await submit(code);
+    if (form.isConnected) dialog.close();
+  } },
+  h("h2", { id: "sign-in-title", text: title }),
+  h("p", { class: "time-note" }, text, " ",
+    h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
+  h("div", { class: "time-well" }, field),
+  h("div", { class: "time-actions" }, signIn,
+    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel")));
+  dialog.replaceChildren(h("div", { class: "time-panel sign-in-panel" }, form));
+  if (!dialog.open) dialog.showModal();
+  field.focus();
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -6279,8 +6230,7 @@ function renderBanner(state) {
   if (state.team === null) banners.push(teamAsk());
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
-  if (ui.gcloud.url) banners.unshift(gcloudBox());
-  else if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
+  if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   banners.unshift(...state.claude_sign_ins.map(claudeSignInBanner));
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
@@ -10516,6 +10466,11 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
+signInDialog().addEventListener("close", () => signInDialog().replaceChildren());
+window.addEventListener("focus", () => {
+  const field = signInDialog().querySelector(".sign-in-code");
+  if (field && !field.readOnly) field.focus();
+});
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // Closed unanswered, the question about time counted after the user left waits on the header's timer; a
 // click beside the panel closes the dialog as Escape does.

@@ -1131,12 +1131,10 @@ summary.button::-webkit-details-marker { display: none; }
 .banner.fail .banner-more { color: var(--fail); opacity: .8; }
 /* A banner the user may close: the close key at its right end, in the banner's own colour. */
 .banner.action .banner-close { margin-left: auto; color: currentColor; }
-/* gcloud's sign-in box: the code field, Sign in and Cancel follow the words. */
 .banner.team-ask { align-items: flex-start; }
 .banner.team-ask > .icon { margin-top: 3px; }
 .banner.team-ask .team-field { flex: 1 1 100%; color: var(--text); }
 .team-ask-actions { display: flex; gap: 8px; margin-left: auto; }
-.banner .gcloud-code { flex: 0 1 16rem; width: auto; min-width: 10rem; height: 28px; padding: 0 8px; font-family: var(--mono); }
 
 /* Cards */
 
@@ -3104,6 +3102,19 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
+/* Signing in to gcloud or a Claude account (UI-53): the time dialog's panel, a little wider for the long code, which
+   the user pastes into the well. */
+.sign-in-dialog { width: min(480px, calc(100vw - 32px)); }
+.time-panel .sign-in-code {
+  width: 100%;
+  padding: 10px 14px 12px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--lamp-amber);
+  caret-color: var(--lamp-amber);
+  font: 400 16px/24px var(--mono);
+}
+.sign-in-panel .time-note a { color: var(--shield-lit); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {

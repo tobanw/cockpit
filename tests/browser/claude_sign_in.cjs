@@ -1,12 +1,14 @@
 // Signing a signed-out Claude account in again from the page (SPEC UI-37, UI-40), at 1280 px in the light look and
 // 390 px in the dark: the banner at the top says the work account is signed out and what that does to its sessions;
-// "Sign in to work" opens Claude's page in a new tab and shows a box for the code; a wrong code is refused with what
-// Claude said; the right one signs the account in, says so, and the banner goes. Nothing is wider than the window.
+// "Sign in to work" opens Claude's page in a new tab and a sign-in dialog over the page (SPEC UI-53) whose code field
+// has the focus, and has it again when the user comes back to the tab; a wrong code is refused with what Claude said
+// and the dialog closes; the right one signs the account in, says so, and the banner goes. At 1280 px the gcloud
+// light opens the same dialog for gcloud's code. Nothing is wider than the window.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs),
 // whose `claude` is tests/fake_claude.py, empties the work account's sign-in the way Claude Code does, and drives a
 // headless Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the
-// work folder, and exits 1 when one failed.
+// work folder, the dialog as claude-code-<width>.png and gcloud-code-1280.png, and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/claude_sign_in.cjs
 
@@ -25,6 +27,8 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // tests/fake_claude.py's code that signs in.
 const GOOD_CODE = "good-code#state";
+// tests/fake_gcloud.py's code that signs in.
+const GCLOUD_CODE = "4/0good-code";
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -69,8 +73,13 @@ async function main() {
       await page.waitForSelector('[data-key="claude-code"]', { timeout: 90e3 });
       await tab.waitForLoadState();
       check(tab.url().startsWith("https://claude.com/cai/oauth/authorize"), `${at}: the new tab opens Claude's page (${tab.url()})`);
-      check(await page.evaluate(() => document.activeElement && document.activeElement.dataset.key === "claude-code"), `${at}: the code field has the focus`);
-      await page.locator("#banner").screenshot({ path: path.join(work, `claude-code-${width}.png`) });
+      check(await page.evaluate(() => document.querySelector("#sign-in-dialog").matches(":modal")), `${at}: the code is asked in a modal dialog`);
+      check(await codeFocused(page, "claude-code"), `${at}: the code field has the focus`);
+      await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event("focus")); });
+      check(await codeFocused(page, "claude-code"), `${at}: back on Cockpit's tab, the code field has the focus again`);
+      await page.waitForTimeout(6000);
+      check(await codeFocused(page, "claude-code"), `${at}: the page's refreshes leave the focus in the code field`);
+      await page.screenshot({ path: path.join(work, `claude-code-${width}.png`) });
       let wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(wide <= 0, `${at}: with the code box, nothing wider than the window (${wide} px over)`);
       await page.fill('[data-key="claude-code"]', "wrong-code");
@@ -87,7 +96,7 @@ async function main() {
       await page.waitForSelector('[data-key="claude-code"]', { timeout: 90e3 });
       await again.close();
       await page.fill('[data-key="claude-code"]', GOOD_CODE);
-      await page.locator("#banner button", { hasText: /^Sign in$/ }).click();
+      await page.locator("#sign-in-dialog button", { hasText: /^Sign in$/ }).click();
       await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.startsWith("Signed in to the work account")), null, { timeout: 90e3 });
       check(true, `${at}: the right code signs the account in and says so`);
       await page.waitForFunction(() => !document.querySelector("#banner").textContent.includes("Claude account is signed out"), null, { timeout: 90e3 }).then(
@@ -96,6 +105,7 @@ async function main() {
       );
       wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
+      if (width === 1280) await gcloudSignIn(page, context, at, work);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await context.close();
     }
@@ -105,6 +115,33 @@ async function main() {
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;
+}
+
+async function codeFocused(page, key) {
+  return page.evaluate((key) => document.activeElement && document.activeElement.dataset.key === key, key);
+}
+
+// The gcloud light opens Google's page and the same dialog; Escape closes it, and the right code signs in.
+async function gcloudSignIn(page, context, at, work) {
+  await context.route("https://accounts.google.com/**", (route) => route.fulfill({ body: "Google's page" }));
+  const open = () => Promise.all([context.waitForEvent("page"), page.locator(".gcloud-chip").click()]);
+  let [tab] = await open();
+  await page.waitForSelector('[data-key="gcloud-code"]', { timeout: 90e3 });
+  await tab.close();
+  check(await page.evaluate(() => document.querySelector("#sign-in-dialog").matches(":modal")), `${at}: the gcloud light asks for the code in the same dialog`);
+  check(await codeFocused(page, "gcloud-code"), `${at}: gcloud's code field has the focus`);
+  await page.screenshot({ path: path.join(work, "gcloud-code-1280.png") });
+  await page.keyboard.press("Escape");
+  check(await page.evaluate(() => !document.querySelector("#sign-in-dialog").open && !document.querySelector('[data-key="gcloud-code"]')), `${at}: Escape closes the dialog`);
+  [tab] = await open();
+  await page.waitForSelector('[data-key="gcloud-code"]', { timeout: 90e3 });
+  await tab.close();
+  await page.keyboard.type(GCLOUD_CODE);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.startsWith("Signed in to gcloud")), null, { timeout: 90e3 }).then(
+    () => check(true, `${at}: typing gcloud's code straight away and pressing Enter signs in`),
+    () => check(false, `${at}: typing gcloud's code straight away and pressing Enter signs in`),
+  );
 }
 
 // The harness's cookie file, once it is written and the server answers.
