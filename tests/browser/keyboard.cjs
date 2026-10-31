@@ -137,25 +137,30 @@ let page;
     "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
     "command-work Beta model evaluation", "command-session under session 2222",
   ]);
-  // Found work looks as its mark in the list at the left does (feedback 362): the same fill, ring and red edge of
-  // urgent work (Alpha), compared as drawn.
+  // Found work looks as its row in the list at the left does (feedback 362, to-do 390): neither has a coloured dot;
+  // other work than Cockpit's leads with a plain grey mark in the menu and nothing in the list, and urgent work
+  // (Alpha) has a red title in the list.
   await page.goto(origin + "/");
   await page.locator("#sidebar .side-item").first().waitFor();
-  const markBy = (rows, [title, mark]) => Object.fromEntries(rows.map((row) => {
-    const style = getComputedStyle(row.querySelector(mark));
-    return [row.querySelector(title).textContent, `${style.backgroundColor} ${style.boxShadow} ${style.opacity}`];
-  }));
-  const listMarks = await page.locator("#sidebar .side-item").evaluateAll(markBy, [".sidebar-title", ".sidebar-mark"]);
+  const rows = await page.locator("#sidebar .side-item").evaluateAll((items) => Object.fromEntries(items.map((row) => [
+    row.querySelector(".sidebar-title").textContent,
+    { lead: row.querySelector(".sidebar-lead").childElementCount, color: getComputedStyle(row.querySelector(".sidebar-title")).color },
+  ])));
+  const headingIcons = await page.locator("#sidebar .sidebar-group > summary > svg.icon").count();
+  assert.equal(headingIcons, await page.locator("#sidebar .sidebar-group").count(), "every group heading has its icon");
   await press(`${mod}+k`);
   await search.fill("skill");
   await palette.getByRole("option").first().waitFor();
-  const menuMarks = await palette.locator(".command-work").evaluateAll(markBy, [".command-title", ".command-label > :first-child"]);
+  const menuMarks = await palette.locator(".command-work").evaluateAll((options) => Object.fromEntries(options.map((option) => [
+    option.querySelector(".command-title").textContent, option.querySelector(".command-label > :first-child").className,
+  ])));
   await press("Escape");
   for (const title of ["Alpha release review", "Beta model evaluation"]) {
-    assert.ok(listMarks[title], `${title} is in the list`);
-    assert.equal(menuMarks[title], listMarks[title], title);
+    assert.ok(rows[title], `${title} is in the list`);
+    assert.equal(rows[title].lead, 0, `${title} has nothing at its start`);
+    assert.equal(menuMarks[title], "command-mark", title);
   }
-  assert.match(listMarks["Alpha release review"], / 0px 0px 0px 2px /, `urgent Alpha has its red edge: ${listMarks["Alpha release review"]}`);
+  assert.notEqual(rows["Alpha release review"].color, rows["Beta model evaluation"].color, "urgent Alpha has a red title");
   await page.goto(origin + "/classic");
   many = true;
   await page.reload();

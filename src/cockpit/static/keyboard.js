@@ -187,7 +187,6 @@
     const openWork = liveItems.filter((item) => item.stage !== "done");
     // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
-    const markOf = bridge.itemMarks?.();
     return [
       ...destinations.map(([id, title, url, key, words, mark]) => ({
         id, title, subtitle: "Go to", mark, words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
@@ -196,7 +195,6 @@
       { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
         id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
-        railMark: markOf?.(item),
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
@@ -378,9 +376,10 @@
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
       // One line per result (feedback 362): a mark that says what it is, as the rail draws it, then its title.
-      // Work leads with the rail's round mark and a session with its state's dot, indented under the work it is
-      // on. Places and actions lead with their icon and end with their keys; the other kinds end with a short word
-      // only where the mark leaves it open.
+      // Work leads with the Cockpit key on Cockpit's own work, as its row in the list does (to-do 390), and a
+      // plain grey mark otherwise; a session leads with its state's dot, indented under the work it is on. Places
+      // and actions lead with their icon and end with their keys; the other kinds end with a short word only where
+      // the mark leaves it open.
       const kind = command.subtitle === "Work" ? "work" : command.subtitle === "Session" ? "session" : ["Closed", "Done"].includes(command.subtitle) ? "closed" : "other";
       const under = parent.has(command);
       const option = el("li", {
@@ -388,15 +387,13 @@
         class: `command-${kind}${under ? " under" : ""}`, "aria-label": `${command.subtitle}: ${command.title}`,
       });
       const label = el("span", { class: "command-label" });
-      // Pages without the list (Spec, Skills) draw work with a plain grey mark.
-      const mark = kind === "session" ? el("span", { class: `dot ${command.state}` })
-        : kind === "work" && command.railMark ? el("span", { class: `sidebar-mark ${command.railMark}` })
-        : kind === "other" && command.mark ? Icons.icon(command.mark) : el("span", { class: "command-mark" });
-      mark.setAttribute("aria-hidden", "true");
-      label.append(mark, el("span", { class: "command-title" }, command.title));
-      // Cockpit's own work carries the Cockpit tag (SPEC UI-43).
+      // Cockpit's own work carries the Cockpit tag (SPEC UI-43) in the mark's place.
       const cockpit = Icons.cockpitTag(command.project);
-      if (cockpit) label.append(cockpit);
+      const mark = kind === "session" ? el("span", { class: `dot ${command.state}` })
+        : cockpit ? cockpit
+        : kind === "other" && command.mark ? Icons.icon(command.mark) : el("span", { class: "command-mark" });
+      if (mark !== cockpit) mark.setAttribute("aria-hidden", "true");
+      label.append(mark, el("span", { class: "command-title" }, command.title));
       option.append(label);
       if (command.keys) {
         const keys = el("span", { class: "command-keys", "aria-hidden": "true" });

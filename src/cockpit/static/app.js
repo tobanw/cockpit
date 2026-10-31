@@ -10668,13 +10668,6 @@ window.CockpitKeys?.connect({
   openItem: openKeyboardItem,
   openSession: openKeyboardSession,
   find: (text, closed, target) => setFind(text, closed, target, true),
-  // The menu draws found work with the list's mark, from the state as the list draws it, pending presses included.
-  itemMarks: () => {
-    if (!ui.state) return null;
-    const state = drawn(ui.state);
-    const items = new Map(state.items.map((item) => [item.id, item]));
-    return (item) => railMark(items.get(item.id) || item, state);
-  },
   // What the filter would show for the words, for the menu's "Show matches on the page".
   findCount: (text) => {
     const words = wordsOf(text);

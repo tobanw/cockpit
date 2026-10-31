@@ -227,6 +227,12 @@ function handedNote(step, state) {
 // With agents and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
 // step 758).
 const RAIL_FOLDED = new Set(["agents", "done"]);
+// Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
+// (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
+const GROUP_ICONS = {
+  emergency: "alert", added: "plus", queue: "person", ready: "stack", handed: "handoff",
+  people: "people", bots: "bot", merge: "merge", agents: "terminal", nobody: "nobody", done: "done", snoozed: "clock",
+};
 
 // One line per item, grouped by who moves next: the user's steps in queue order, then the steps the user handed to
 // an agent, then the work that waits on someone else, as the list of work groups it. Some groups start folded
@@ -297,7 +303,7 @@ function renderSidebar(state) {
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
   fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
-    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
+    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
@@ -382,8 +388,9 @@ function emergencyRow(session) {
   return h("li", { class: "emergency-row" },
     // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
     h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
-      h("span", { class: `sidebar-mark agents${session.running ? " working" : ""}`, "aria-hidden": "true" }),
-      h("span", { class: "sidebar-title", text: session.text })),
+      h("span", { class: "sidebar-lead" }),
+      h("span", { class: "sidebar-title", text: session.text }),
+      session.running && workingMark()),
     iconButton("x", `Close the emergency session\n${agent} forgets the conversation; its transcript stays on the devbox`,
       { class: "button small ghost emergency-close", onclick: () => closeEmergency(session) }));
 }
@@ -420,20 +427,16 @@ async function closeEmergency(session) {
   }
 }
 
-// The mark the list gives an item, which the search menu draws too (feedback 362): its first group in buildRail's
-// order, else who moves next, "working" while one of its sessions works, and "urgent" for the red edge.
-function railMark(item, state) {
-  const holds = (steps) => steps.some((step) => step.item_id === item.id && !step.left);
-  const group = [["queue", state.queue], ["ready", state.ready_next], ["handed", state.with_agents], ["snoozed", state.snoozed]]
-    .find(([, steps]) => holds(steps));
-  const linked = item.step_sessions ? itemSessions(item) : [];
-  const working = state.sessions.some((session) => session.working_now && linked.includes(session.session_id));
-  return `${group ? group[0] : item.ball}${working ? " working" : ""}${item.priority === "urgent" ? " urgent" : ""}`;
+// The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).
+function workingMark() {
+  return h("span", { class: "sidebar-working", role: "img", "aria-label": "A session is working on this", title: "A session is working on this" });
 }
 
-// An item's line: its mark, its title and how long ago it last changed, which keeps the list clean (feedback 355, and
-// the compact list the user liked on step 758). The shown item also lists its sessions, each opening its conversation.
-function sidebarRow(item, mark, sessions) {
+// An item's line: the Cockpit key on Cockpit's own work, its title, a pulsing dot while a session works on it, and
+// how long ago it last changed, which keeps the list clean (feedback 355, the compact list the user liked on step
+// 758, and to-do 390: "Logo should maybe be at the start"). Whose move it is shows in the group's heading. The shown
+// item also lists its sessions, each opening its conversation.
+function sidebarRow(item, group, sessions) {
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
   const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
@@ -445,10 +448,10 @@ function sidebarRow(item, mark, sessions) {
     // A to-do on its way to the server has no item to open yet.
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       title: item.title, onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
-    h("span", { class: `sidebar-mark ${mark}${working ? " working" : ""}`, "aria-hidden": "true" }),
+    h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
-    Icons.cockpitTag(item.project),
-    h("span", { class: "sidebar-age", text: age(mark === "done" ? endedAt(item) : item.updated_at) })),
+    working && workingMark(),
+    h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })),
     selected && linked.length > 0 && h("ul", { class: "sidebar-sessions" }, linked.map((session) => h("li", {},
       h("button", { class: `session-row${sessionView.id === session.session_id ? " sel" : ""}`, type: "button", "data-opens": session.session_id,
         title: "Open conversation", onclick: () => openSessionView(session.session_id, item.id) },

@@ -29,11 +29,11 @@
 .command-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-mark { width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--text-4); }
 .command-closed .command-mark { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
-.command-label > .dot, .command-label > .sidebar-mark { margin: 0 4px; }
+.command-label > .dot { margin: 0 4px; }
 .command-session { color: var(--text-2); font-size: 13px; }
 #cockpit-command-results .command-session { min-height: 30px; }
 #cockpit-command-results .command-session.under { margin-left: 18px; }
-.command-label > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
+.command-label > .chip.cockpit { padding: 0 1px; box-shadow: none; background: none; }
 .command-label > .chip.cockpit > .chip-words { display: none; }
 /* The kind gives way first on a narrow screen, so the title stays readable; the option's label holds both. */
 .command-kind { flex: 0 4 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 11px; white-space: nowrap; }
