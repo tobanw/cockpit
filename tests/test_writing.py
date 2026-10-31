@@ -204,6 +204,23 @@ def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world:
     assert _shown_verdict(world, step_id) == "good"
 
 
+def test_pressing_the_pressed_key_again_clears_the_mark_on_the_current_text(world: World) -> None:
+    """Feedback 366: a mark "can easily just be reclicked", so a second press on the pressed key clears it."""
+    _, step_id = _item_and_step(world)
+    _mark(world, kind="step", step_id=step_id)
+    rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new model?"},
+                                   headers=world.agent("spend"))
+    assert rewritten.status_code == 200, rewritten.text
+    _mark(world, verdict="bad", kind="step", step_id=step_id)
+    assert _agent(world).delete(f"/api/steps/{step_id}/writing", headers=world.agent("sweep")).status_code == 403
+    cleared = world.client.delete(f"/api/steps/{step_id}/writing", headers=world.user())
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {"removed": 1}
+    assert _shown_verdict(world, step_id) is None
+    # The mark on the earlier text stays.
+    assert [example["verdict"] for example in world.client.get("/api/writing").json()] == ["good"]
+
+
 def test_a_part_of_another_tab_needs_words_and_only_the_user_marks(world: World) -> None:
     empty = _mark(world, target="page:/usage/whole page", quote="  ")
     assert empty.status_code == 400

@@ -3693,6 +3693,20 @@ def remove_writing_example(conn: sqlite3.Connection, example_id: int) -> dict[st
     return example
 
 
+def clear_step_writing(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
+    """Clear the verdict the step's current text holds: the user pressed its pressed key on the card again (FEEDBACK-8,
+    feedback 366). A mark on an earlier text of the step stays; with none on this text, nothing changes."""
+    step = get_step(conn, step_id)
+    with db.transaction(conn):
+        cursor = conn.execute(
+            "DELETE FROM writing_examples WHERE kind = 'step' AND step_id = ?"
+            " AND step_version_id = (SELECT MAX(v.id) FROM step_versions v WHERE v.step_id = ?)",
+            (step_id, step_id),
+        )
+        patterns.record(conn, "writing.cleared", "user", step["item_id"], step_id, None, {"removed": cursor.rowcount})
+    return {"removed": cursor.rowcount}
+
+
 def sweep_last_active(conn: sqlite3.Connection, sweep: dict[str, Any]) -> datetime:
     """The latest write by the sweep's agent since it started: its heartbeat. Its events count, which a later
     edit by someone else does not overwrite and which a step check (no `updated_at`) also writes; the delivery
