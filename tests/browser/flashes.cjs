@@ -151,6 +151,29 @@ function shown(id) {
     for (const id of extra) await card(id).waitFor({ state: "detached" });
     await delay(1500);
     assert.equal((await noted()).length, found.length, "a card \"Show fewer\" folded away was noted");
+    if (address === "/") {
+      // A side-list row is one item's: its switch to the item's other step is no card going.
+      const key = "note:flash-two-steps";
+      const item = await fetch(origin + "/api/items", { method: "PUT", headers: SWEEP, body: JSON.stringify({ key, title: "Two steps" }) });
+      assert.equal(item.ok, true, await item.clone().text());
+      const put = async (need, score) => (await (await fetch(origin + "/api/steps", {
+        method: "POST", headers: SWEEP, body: JSON.stringify({ item_key: key, need, ask: `Answer ${need}?`, score }),
+      })).json()).step;
+      const first = await put("first", 90);
+      const row = page.locator(`#sidebar .sidebar-group.queue li[data-item="${first.item_id}"]`);
+      await page.locator(`#sidebar .sidebar-group.queue li[data-step="${first.id}"]`).waitFor();
+      const second = await put("second", 100);
+      const order = await (await fetch(`${origin}/api/state`, { headers: { Cookie: cookie } })).json();
+      const lead = order.queue.filter((one) => one.item_id === first.item_id).map((one) => one.id);
+      assert.deepEqual(lead.sort(), [first.id, second.id].sort(), "both steps should hold queue places");
+      const showsBefore = await row.getAttribute("data-step");
+      const pulled = await fetch(`${origin}/api/steps/${showsBefore}/withdraw`, { method: "POST", headers: SWEEP, body: "{}" });
+      assert.equal(pulled.ok, true, await pulled.clone().text());
+      const other = String(showsBefore) === String(first.id) ? second.id : first.id;
+      await page.locator(`#sidebar .sidebar-group.queue li[data-step="${other}"]`).waitFor();
+      await delay(1500);
+      assert.equal((await noted()).length, found.length, "a side-list row that switched to its item's other step was noted");
+    }
     assert.deepEqual(errors, []);
     console.log(`PASS ${address}: refusals and a step withdrawn within a minute of coming into view are noted; a card pressed, or folded away by \"Show fewer\", is not`);
     await context.close();

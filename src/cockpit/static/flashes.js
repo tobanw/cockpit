@@ -15,8 +15,8 @@
   // A card gone this soon after a press went by that press.
   const PRESS_MS = 3e3;
   const BLOCKED = "#blocked [data-request], #blocked .waiting-card[data-session], #blocked [data-codex]";
-  // Cards in view, by key ("step:12"): what each said, when it came into view (performance.now()), and whether
-  // the user pressed in it since.
+  // Cards in view, by key ("step:12"): which card it is, what it said, when it came into view (performance.now()),
+  // and whether the user pressed in it since.
   let shown = new Map();
   let pressedAt = -Infinity;
 
@@ -28,27 +28,31 @@
 
   function drawn() {
     const found = new Map();
-    const add = (key, el) => {
+    const add = (key, el, kind, ref) => {
       if (found.has(key) || el.closest(".motion-ghost") || (el.checkVisibility && !el.checkVisibility())) return;
-      found.set(key, el.textContent.replace(/\s+/g, " ").trim().slice(0, 300));
+      found.set(key, { kind, ref, label: el.textContent.replace(/\s+/g, " ").trim().slice(0, 300) });
     };
-    for (const el of document.querySelectorAll(BLOCKED)) add(blockedKey(el), el);
-    for (const el of document.querySelectorAll("#next [data-step], #queue > .list [data-step]")) add(`step:${el.dataset.step}`, el);
-    for (const el of document.querySelectorAll("#sidebar .sidebar-group.queue li[data-step]")) add(`step:${el.dataset.step}`, el);
+    for (const el of document.querySelectorAll(BLOCKED)) {
+      const key = blockedKey(el);
+      add(key, el, key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1));
+    }
+    for (const el of document.querySelectorAll("#next [data-step], #queue > .list [data-step]")) add(`step:${el.dataset.step}`, el, "step", el.dataset.step);
+    // A side-list row is one item's: when the item has two queued steps, the row shows either, so the row is the
+    // card, noted as the step it showed last.
+    for (const el of document.querySelectorAll("#sidebar .sidebar-group.queue li[data-step]")) add(`row:${el.dataset.item}`, el, "step", el.dataset.step);
     return found;
   }
 
-  function send(key, card, goneAt) {
+  function send(card, goneAt) {
     // Both times from one reading of the server's clock, so a new reading cannot stretch or shrink the span.
     const gone = Date.now() + ui.clockOffset;
     const shownAt = gone - (goneAt - card.at);
-    const [kind, ref] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
     window.fetchThroughRestart("/api/flashes", {
       method: "POST",
       credentials: "same-origin",
       keepalive: true,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, ref, label: card.label, page: location.pathname,
+      body: JSON.stringify({ kind: card.kind, ref: card.ref, label: card.label, page: location.pathname,
         shown_at: new Date(shownAt).toISOString(), gone_at: new Date(gone).toISOString() }),
     }).then((response) => {
       if (!response.ok) console.warn(`Cockpit did not note a card that went at once: it answered ${response.status}`);
@@ -62,9 +66,14 @@
     for (const [key, card] of shown) {
       if (present.has(key)) continue;
       shown.delete(key);
-      if (now - card.at < BRIEF_MS && !card.pressed && now - pressedAt > PRESS_MS) send(key, card, now);
+      if (now - card.at < BRIEF_MS && !card.pressed && now - pressedAt > PRESS_MS) send(card, now);
     }
-    for (const [key, label] of present) if (!shown.has(key)) shown.set(key, { label, at: now, pressed: false });
+    for (const [key, card] of present) {
+      const known = shown.get(key);
+      // A row that switched steps says what it shows now; any other card keeps the words it had when it came into view.
+      if (known && known.ref !== card.ref) Object.assign(known, { ref: card.ref, label: card.label });
+      else if (!known) shown.set(key, { ...card, at: now, pressed: false });
+    }
   }
 
   document.addEventListener("cockpit:redraw", look);
