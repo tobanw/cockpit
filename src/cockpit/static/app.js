@@ -1265,6 +1265,103 @@ function reopenItem(step, finishing, before) {
   });
 }
 
+// The most tasks one press closes: the server takes at most this many in one request.
+const FINISHES_MAX = 100;
+
+// Close finished tasks (CONTROL-23): the tasks whose one open step on the page is their finish step ("Is this task
+// done?"), with no Run or Allow waiting on it, in the order given, the first FINISHES_MAX of them. One press
+// completes them all, each as its Task done would.
+function finishedTasks(steps, state) {
+  return steps.filter((step) => !step.left && /^complete(:\d+)?$/.test(step.need) && !step.command && !step.permission
+    && itemOthers(step, state) === 0 && !ui.finishing.has(step.item_id)).slice(0, FINISHES_MAX);
+}
+
+// Close finished tasks and its Undo send their requests in the order the user pressed them: a close pressed while
+// an Undo's reopens are still on their way waits for them, so it does not reach the server first.
+let manyRequests = Promise.resolve();
+function inTurn(send) {
+  const sending = manyRequests.then(send);
+  manyRequests = sending.catch(() => {});
+  return sending;
+}
+
+// Completes the ticked tasks with one press: the close plays on `card` from the key `pressed`, and the plum notice
+// counts them and offers one Undo for all. A task that changed since the page showed it (another step came, or its
+// session moved) stays open, and the notice says how many did.
+function finishTasks(steps, card, pressed) {
+  const key = "finish:many";
+  if (ui.busy.has(key) || !steps.length) return Promise.resolve(false);
+  const now = drawn(ui.state);
+  const befores = steps.map((step) => beforeFinish(now, step));
+  closeAnimation(card, pressed, true);
+  for (const before of befores) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const step of steps) {
+    ui.finishing.add(step.item_id);
+    followQueue(step);
+  }
+  const result = { finished: [], refused: [] };
+  const finishing = run(key, async () => {
+    try {
+      const body = { tasks: steps.map((step) => ({ item_id: step.item_id, step_id: step.id, session_id: step.target ? step.target.session_id : null })) };
+      Object.assign(result, await optimistic(
+        (state) => steps.reduce((shown, step) => finished(shown, step, "complete", null, ""), state),
+        () => inTurn(() => api("POST", "/api/finishes", body))));
+    } catch (error) {
+      throw refused("Not closed", error);
+    } finally {
+      for (const step of steps) ui.finishing.delete(step.item_id);
+    }
+  });
+  const titles = steps.map((step) => `- ${step.item.title}`).join("\n");
+  const tip = `Completed ${plural(steps.length, "task", "tasks")}:\n${titles}`;
+  const shown = closedToast(`Closed ${steps.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
+    () => reopenTasks(befores, finishing, result.finished), null, tip);
+  finishing.then((done) => {
+    if (!done || !result.refused.length) return;
+    const stayed = new Set(result.refused.map((entry) => entry.item_id));
+    for (const before of befores) if (stayed.has(before.itemId)) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
+    const open = steps.filter((step) => stayed.has(step.item_id)).map((step) => `- ${step.item.title}: ${result.refused.find((entry) => entry.item_id === step.item_id).error}`);
+    const words = result.finished.length
+      ? `Closed ${result.finished.length} of ${steps.length}! ${result.refused.length} changed and stay open`
+      : `None closed: the ${plural(steps.length, "task", "tasks")} changed and stay open`;
+    retoast(shown, words,
+      `${tip}\nStayed open, since they changed after your page showed them:\n${open.join("\n")}`);
+  });
+  return finishing;
+}
+
+// Undo of Close finished tasks: the tasks show again at once; once the close went through, the server reopens each
+// task it completed (`finished`, filled when the close answers), one after the other, so each step gets its place
+// back. A reopen the server refuses does not stop the others; the notice names the tasks that stayed closed and
+// offers to try those again.
+function reopenTasks(befores, finishing, finished) {
+  for (const before of befores) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
+  return run("reopen:many", async () => {
+    const failed = [];
+    const sending = inTurn(async () => {
+      if (!(await finishing)) return;
+      for (const itemId of finished) {
+        try {
+          await api("POST", `/api/items/${itemId}/reopen`);
+        } catch (error) {
+          failed.push({ itemId, error });
+        }
+      }
+      if (failed.length) throw new Error(failed.map((entry) => entry.error.message).join("; "));
+    });
+    holdLeave(sending);
+    try {
+      await optimistic((state) => befores.reduce((shown, before) => unfinished(shown, before), state), () => sending);
+    } catch (error) {
+      const again = failed.map((entry) => entry.itemId);
+      const words = again.length ? `${plural(again.length, "task", "tasks")} not undone` : "Not undone";
+      throw Object.assign(refused(words, error), again.length
+        ? { retry: { label: "Try again", run: () => reopenTasks(befores.filter((before) => again.includes(before.itemId)), Promise.resolve(true), again) } }
+        : {});
+    }
+  });
+}
+
 // Close item asks why, under the step's keys, and names the item that closes: the whole item, not only the step.
 function closeBox(step) {
   const key = `close:${step.id}`;

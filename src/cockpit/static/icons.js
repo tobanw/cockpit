@@ -65,6 +65,8 @@
     copy: `${softRect(5.5, 5.5, 8.5, 8.5, 1.5)}<path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>`,
     back: `<path d="M5.5 3L2.5 6l3 3"/><path d="M2.5 6h7.25a3.75 3.75 0 0 1 0 7.5H7"/>`,
     reply: `<path d="M6 3.5L2.5 7 6 10.5"/><path d="M2.5 7H9a4.5 4.5 0 0 1 4.5 4.5v1"/>`,
+    // Close finished tasks (CONTROL-23): a stack of cards, the front one checked.
+    stack: `<path d="M4.5 2h7M3 4.25h10"/><rect x="1.75" y="6.5" width="12.5" height="7.5" rx="1.5"/><path d="M5.5 10.2l1.7 1.7 3.3-3.4"/>`,
     archive: `${softRect(1.75, 2.5, 12.5, 3.5, 1)}<path d="M3 6v6.5A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6M6.5 9h3"/>`,
     retry: `<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9l1.6 1.6"/><path d="M13.5 2.5v3.2h-3.2"/>`,
     plus: `<path d="M8 3v10M3 8h10"/>`,

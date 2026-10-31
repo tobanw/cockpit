@@ -2447,6 +2447,8 @@ def cockpit_prompt(
 # item's lamp leaves the status lights. The step's session hears it and, on its last open step, is archived
 # as under SESSION-4. Each finish keeps what it changed, so Undo (`reopen_item`) puts it all back.
 FINISH_HOWS = ("complete", "close")
+# A finish step's need: `complete`, or `complete:N` for a later one on the same item.
+FINISH_NEED = re.compile(r"^complete(:\d+)?$")
 
 
 def finish_text(how: str, item: dict[str, Any], reason: str, archiving: bool) -> str:
@@ -2526,7 +2528,7 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -
 
 def finish_item(
     conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
-    seen_session: str | None, session: Session | None, checkouts_dir: Path,
+    seen_session: str | None, session: Session | None, checkouts_dir: Path, alone: bool,
 ) -> dict[str, Any]:
     """The user completes or closes the item (SPEC CONTROL-15) from its open step `step_id`.
 
@@ -2537,6 +2539,9 @@ def finish_item(
     session shown. `session` is the step's session as Cockpit lists it, None when there is none to tell (or it
     is the sweep's): with no other open steps it is archived as under
     SESSION-4, after its turn on the answer or on Cockpit's message; otherwise Cockpit's message only tells it.
+    `alone`: Close finished tasks (CONTROL-23) finishes only an item whose one open step is `step_id`, a finish
+    step with no Run or Allow waiting; any other open step (withdrawn ones aside) refuses it, checked inside the
+    transaction.
     Returns {item, steps (the ids it closed), message (the answer), send (Cockpit's message to deliver now),
     session_end ({name, how: archiving|kept, other_steps}, or None)}.
     """
@@ -2568,6 +2573,12 @@ def finish_item(
                 (item_id,),
             ).fetchall()
         )
+        if alone and not FINISH_NEED.match(step["need"]):
+            raise Conflict(f"step {step_id} is not a finish step")
+        if alone and (step["command"] or step["permission"]):
+            raise Conflict(f"step {step_id} has a {'Run' if step['command'] else 'Allow'} waiting")
+        if alone and sum(1 for record in closing if not record["withdrawn_at"]) > 1:
+            raise Conflict(f"item {item_id} has other open steps")
         message = None
         if answer is not None:
             if not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):

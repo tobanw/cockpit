@@ -91,6 +91,7 @@ function keepSelected(itemId) {
 
 function selectItem(itemId) {
   closeSessionView(false);
+  ui.closingMany = false;
   keepSelected(itemId);
   // Opening a queued step holds its place, as opening it from search does (NEXT-16).
   const step = ui.state && ui.state.queue.find((one) => one.item_id === itemId);
@@ -134,6 +135,11 @@ function stepOfItem(itemId, lists) {
 // The card: the picked item's step, or its open row when it has no step for the user; with nothing picked, the
 // queue's first step, as Next up shows it without the sidebar.
 function renderSelected(state, lists) {
+  if (ui.closingMany) {
+    const tasks = finishedTasks([...lists.queue, ...lists.ready], state);
+    if (tasks.length) { ui.shownItem = null; ui.next = null; fill("next", closeManyCard(tasks)); return; }
+    ui.closingMany = false;
+  }
   let itemId = selectedItem();
   const items = new Map(state.items.map((item) => [item.id, item]));
   const found = itemId !== null ? stepOfItem(itemId, lists) : null;
@@ -224,6 +230,60 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
+// Close finished tasks (CONTROL-23, the user on item 381, 31 Oct: "add the ability to have a single button close many
+// a special icon for that or graphical element"): from two finished tasks on, a plum key at the top of the list
+// counts them, and opens this card in place of the step's. It lists each task with its finish step's ask, all
+// ticked; the user unticks any to keep open, and one plum key closes the rest with the close animation and one
+// Undo.
+function closeManyCard(tasks) {
+  const skip = ui.closeManySkip || (ui.closeManySkip = new Set());
+  const ticked = tasks.filter((step) => !skip.has(step.id));
+  const go = h("button", {
+    class: "button task-done close-many-go", type: "button", disabled: ticked.length ? null : true,
+    onclick: (event) => {
+      const card = event.currentTarget.closest(".card");
+      ui.closingMany = false;
+      skip.clear();
+      finishTasks(ticked, card, event.currentTarget);
+    },
+  }, icon("done"), h("span", { class: "label", text: ticked.length ? `Close ${plural(ticked.length, "task", "tasks")}` : "Close" }));
+  const row = (step) => h("li", { class: `close-many-row${skip.has(step.id) ? " kept" : ""}` },
+    h("label", { class: "close-many-pick" },
+      h("input", {
+        type: "checkbox", checked: skip.has(step.id) ? null : true, "data-key": `close-many:${step.id}`,
+        onchange: (event) => { if (event.currentTarget.checked) skip.delete(step.id); else skip.add(step.id); render(false); },
+      }),
+      h("span", { class: "close-many-title", text: step.item.title }),
+      h("span", { class: "close-many-ask", text: plainText(step.ask_html) })),
+    h("button", { class: "link-button close-many-open", type: "button", title: "Show this task's step", onclick: () => selectItem(step.item_id) }, "Open"));
+  return h("article", { class: "card next-card close-many-card", "aria-label": "Close finished tasks" },
+    h("div", { class: "step-context" }, h("span", { class: "item-title", text: "Finished tasks" })),
+    h("h1", { class: "ask" }, h("span", { class: "ask-text", text: `Close the ${plural(tasks.length, "finished task", "finished tasks")}?` })),
+    h("p", { class: "why", text: "Each has only its finish step left, the one that asks whether the task is done. Untick a task to keep it open. Undo on the notice brings them all back." }),
+    h("ul", { class: "close-many-list" }, tasks.map(row)),
+    h("div", { class: "step-keys close-many-keys" },
+      h("button", { class: "button ghost", type: "button", onclick: () => { ui.closingMany = false; skip.clear(); render(false); } },
+        h("span", { class: "label", text: "Cancel" })),
+      go));
+}
+
+// The key at the top of the list that opens the card above; none while fewer than two tasks are finished.
+function closeManyKey(state) {
+  const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
+  const tasks = finishedTasks([...queue, ...state.ready_next], state);
+  if (tasks.length < 2) return null;
+  return h("button", {
+    class: `close-many-key${ui.closingMany ? " sel" : ""}`, type: "button", "aria-pressed": ui.closingMany ? "true" : "false",
+    title: `${plural(tasks.length, "task has", "tasks have")} only the step left that asks whether it is done: see them and close them with one press`,
+    onclick: () => {
+      closeSessionView(false);
+      ui.closingMany = !ui.closingMany;
+      render(false);
+      window.scrollTo({ top: 0 });
+    },
+  }, icon("stack"), h("span", { class: "close-many-words", text: "Close finished tasks" }), h("span", { class: "group-count", text: tasks.length }));
+}
+
 // With agents and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
 // step 758).
 const RAIL_FOLDED = new Set(["agents", "done"]);
@@ -280,7 +340,7 @@ function renderSidebar(state) {
   const feedback = document.getElementById("feedback-mode");
   const feedbackFocused = document.activeElement === feedback;
   const head = h("div", { class: "sidebar-head" },
-    h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
+    h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id && !ui.closingMany ? " sel" : ""}`, type: "button",
       onclick: () => selectItem(null) },
     icon("arrow"), h("span", { text: "Next up" })),
     // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
@@ -296,7 +356,7 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+  fill("sidebar", head, closeManyKey(state), h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;

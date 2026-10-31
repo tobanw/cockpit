@@ -400,6 +400,20 @@ class ItemFinish(Body):
     session_id: SessionId | None
 
 
+class FinishedTask(Body):
+    nullable = frozenset({"session_id"})
+
+    item_id: int
+    # The item's finish step, its one open step.
+    step_id: int
+    # The step's session as the user's page showed it; null when it showed none.
+    session_id: SessionId | None
+
+
+class FinishedTasks(Body):
+    tasks: Annotated[list[FinishedTask], Field(min_length=1, max_length=100)]
+
+
 class AwayAnswer(Body):
     # The page's question named when the user left the running timer (`since`, from the state's timer).
     answer: Literal["remove", "keep"]
@@ -1582,21 +1596,45 @@ def create_app(
     # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
     # A closing answer (`answer`) goes to the session as the user's message and waits for Take back like a
     # hand-off; the page releases it. Undo is the reopen route.
-    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
-    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
-        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
-        session_id = store.target_session(conn, item_id, body.step_id)
-        store.check_seen_target(body.step_id, session_id, body.session_id)
+    def finish(
+        conn: sqlite3.Connection, item_id: int, step_id: int, how: str, answer: str | None, reason: str,
+        seen_session: str | None, alone: bool, background: BackgroundTasks,
+    ) -> dict[str, Any]:
+        session_id = store.target_session(conn, item_id, step_id)
+        store.check_seen_target(step_id, session_id, seen_session)
         session = deliverer.lookup(session_id) if session_id else None
         if session is not None and session.name in store.SWEEP_SESSION_NAMES:
             session = None
         finished = store.finish_item(
-            conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, session,
-            settings.checkouts_dir,
+            conn, item_id, step_id, how, answer, reason, seen_session, session, settings.checkouts_dir, alone,
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
         return finished
+
+    @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
+    def finish_item(item_id: int, body: ItemFinish, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
+        return finish(conn, item_id, body.step_id, body.how, body.answer, body.reason, body.session_id, False, background)
+
+    # Close finished tasks (SPEC CONTROL-23): one press completes every task the user ticked whose one open step is
+    # its finish step, each as its Task done would. One transaction holds the batch: a task that changed since the
+    # page showed it is refused in its own savepoint and the others still close, and any other failure closes none,
+    # so a retry or Undo sees the whole batch. Undo is each item's reopen route.
+    @app.post("/api/finishes", dependencies=[Depends(user_only)])
+    def finish_tasks(body: FinishedTasks, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "completed finished tasks")
+        finished: list[int] = []
+        refused: list[dict[str, Any]] = []
+        with db.transaction(conn):
+            for task in body.tasks:
+                try:
+                    finish(conn, task.item_id, task.step_id, "complete", None, "", task.session_id, True, background)
+                except (store.Conflict, store.Invalid, store.NotFound) as error:
+                    refused.append({"item_id": task.item_id, "error": str(error)})
+                else:
+                    finished.append(task.item_id)
+        return {"finished": finished, "refused": refused}
 
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
