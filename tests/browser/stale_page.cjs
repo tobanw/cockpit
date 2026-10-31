@@ -110,7 +110,7 @@ async function main() {
     console.error("  waiting 70 s of identical polls");
     await sleep(70e3);
     const lasting = await page.evaluate(() => ({
-      error: ui.error, banner: document.querySelector("#banner .banner.fail")?.textContent || "",
+      error: ui.error, banner: document.querySelector("#banner .warn-card.fail")?.textContent || "",
     }));
     check("identical polls keep the status, and after a minute the banner says to press Reload",
       lasting.error.includes("older") && lasting.banner.includes("press Reload"), JSON.stringify(lasting));

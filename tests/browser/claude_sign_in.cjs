@@ -63,8 +63,8 @@ async function main() {
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
       const at = `${width} px ${scheme}`;
-      const banner = page.locator("#banner .banner").first();
-      await page.waitForSelector("#banner .banner.fail", { timeout: 90e3 });
+      const banner = page.locator("#banner .warn-card").first();
+      await page.waitForSelector("#banner .warn-card.fail", { timeout: 90e3 });
       const words = await banner.textContent();
       check(words.startsWith("The work Claude account is signed out: its sessions answer \"Login expired\""), `${at}: the top banner says the work account is signed out (${words})`);
       check(words.includes("new sessions go to the other account"), `${at}: it says where new sessions go`);

@@ -74,8 +74,8 @@ async function main() {
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.goto(`${info.origin}/classic`, { waitUntil: "load", timeout: 120e3 });
       const at = `${width} px ${scheme}`;
-      await page.waitForSelector(".banner.fail .banner-text", { timeout: 15e3 });
-      const words = await page.locator("#banner .banner.fail .banner-text").allTextContents();
+      await page.waitForSelector(".warn-card.fail .warn-text", { timeout: 15e3 });
+      const words = await page.locator("#banner .warn-card.fail .warn-text").allTextContents();
       const mine = words.filter((text) => text.includes("instead of claude-opus-5-5"));
       check(mine.length === 2, `${at}: a banner per session and model`);
       check(mine[0].startsWith("Session “Scorer fix” ran on claude-sonnet-5-5 instead of claude-opus-5-5: 12 calls, the last at"),
@@ -87,23 +87,23 @@ async function main() {
       check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
       await sleep(300);
-      check((await page.locator("#banner .banner-text", { hasText: "instead of claude-opus-5-5" }).count()) === 2, `${at}: a redraw keeps them`);
+      check((await page.locator("#banner .warn-text", { hasText: "instead of claude-opus-5-5" }).count()) === 2, `${at}: a redraw keeps them`);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await page.locator("#banner").screenshot({ path: path.join(work, `wrong-model-${width}.png`) });
 
       // The main page: the banners head the card's column, and the rail starts at the top of the page.
       await page.goto(`${info.origin}/`, { waitUntil: "load", timeout: 120e3 });
-      await page.waitForSelector(".primary > #banner .banner.fail .banner-text", { timeout: 60e3 });
-      check((await page.locator(".primary > #banner .banner-close").count()) === 2, `${at}: main page: the banners sit in the card's column, each with a close key`);
+      await page.waitForSelector(".primary > #banner .warn-card.fail .warn-text", { timeout: 60e3 });
+      check((await page.locator(".primary > #banner .warn-close .button").count()) === 2, `${at}: main page: the banners sit in the card's column, each with a close key`);
       const railTop = await page.evaluate(() => document.querySelector(".rail").getBoundingClientRect().top);
       check(railTop === 0, `${at}: main page: the rail starts at the top (${railTop} px)`);
-      await page.locator(".primary > #banner .banner-close").first().click();
-      await page.waitForFunction(() => document.querySelectorAll("#banner .banner-close").length === 1, null, { timeout: 15e3 });
+      await page.locator(".primary > #banner .warn-close .button").first().click();
+      await page.waitForFunction(() => document.querySelectorAll("#banner .warn-close").length === 1, null, { timeout: 15e3 });
       check(closed.length === 1 && closed[0].session_id === ROWS[0].session_id && closed[0].model === ROWS[0].model,
         `${at}: the close names the session and model ${JSON.stringify(closed)}`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
       await sleep(300);
-      const left = await page.locator("#banner .banner-text").allTextContents();
+      const left = await page.locator("#banner .warn-text", { hasText: "instead of claude-opus-5-5" }).allTextContents();
       check(left.length === 1 && left[0].includes("“Help me make"), `${at}: a poll after the close keeps the other banner only`);
       await page.screenshot({ path: path.join(work, `wrong-model-main-${width}.png`) });
       // A state poll still on its way would throw once the context is gone.

@@ -75,7 +75,7 @@ async function main() {
     check("on the Cockpit page Restart sweeps sits in the rail's foot, on a line above usage and the keys",
       place.parent === "rail-foot" && place.before === undefined && place.after === "rail-line", JSON.stringify(place));
     check("it says only Restart sweeps, with a play icon", place.words === "Restart sweeps" && place.icon, JSON.stringify(place));
-    check("no banner says sweeps stopped", await page.locator(".banner", { hasText: "Sweeps stopped" }).count() === 0, "a banner remains");
+    check("no banner says sweeps stopped", await page.locator(".warn-card", { hasText: "Sweeps stopped" }).count() === 0, "a banner remains");
     await page.screenshot({ path: path.join(work, "rail-foot.png"), clip: await footClip(page) });
 
     // Feedback mode: the warning banner's words, the button, and an element outside every pickable part.
@@ -86,8 +86,8 @@ async function main() {
       return el && (el.id || [...el.classList].filter((name) => !name.startsWith("pick-")).join(" ") || el.tagName.toLowerCase());
     });
     // Its words, at its left: the feedback bar floats over the middle of the page's top.
-    await page.locator(".banner", { hasText: "A warning the server sends" }).click({ position: { x: 24, y: 12 } });
-    check("a click on a banner's words picks the banner", await waitFor(chosen, (value) => value === "banner"), await chosen());
+    await page.locator(".warn-title", { hasText: "A warning the server sends" }).click({ position: { x: 24, y: 12 } });
+    check("a click on a warning's words picks its line", await waitFor(chosen, (value) => value === "warn-title"), await chosen());
     await page.keyboard.press("Escape");
     await page.locator("#feedback-mode").click();
     await page.waitForFunction(() => document.body.classList.contains("picking"));

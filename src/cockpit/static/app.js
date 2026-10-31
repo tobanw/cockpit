@@ -6010,13 +6010,13 @@ function startGcloudSignIn() {
 }
 
 function gcloudBanner(status) {
-  return h("div", { class: "banner fail action", title: status.error },
-    icon("alert"),
-    h("span", { class: "banner-text" },
-      h("span", { text: `gcloud is signed out since ${clock(status.since)}.` }),
-      " ",
-      h("span", { class: "banner-more", text: "gcloud calls in your sessions fail until you sign in again." })),
-    h("button", { class: "button small", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"));
+  return warnCard({
+    tone: "fail", mark: "alert", tip: status.error,
+    title: `gcloud is signed out since ${clock(status.since)}.`,
+    more: "gcloud calls in your sessions fail until you sign in again.",
+    actions: h("button", { class: "button small primary", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"),
+    close: null, extra: null,
+  });
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
@@ -6024,13 +6024,15 @@ function gcloudBanner(status) {
 // page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
 function claudeSignInBanner(entry) {
   const key = `claude:${entry.account}`;
-  return h("div", { class: `banner action${entry.signed_out ? " fail" : ""}` },
-    entry.signed_out ? icon("alert") : null,
-    h("span", { class: "banner-text", text: entry.text }),
-    h("button", {
+  return warnCard({
+    tone: entry.signed_out ? "fail" : "soon", mark: entry.signed_out ? "alert" : "clock", tip: null,
+    title: entry.text, more: null,
+    actions: h("button", {
       class: `button small${entry.signed_out ? " primary" : ""}`, type: "button", disabled: ui.busy.has(key),
       onclick: () => startClaudeSignIn(entry.account),
-    }, ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`));
+    }, ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`),
+    close: null, extra: null,
+  });
 }
 
 function startClaudeSignIn(account) {
@@ -6235,18 +6237,18 @@ function wrongModelBanner(wrong) {
   const intended = wrong.intended;
   const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
   const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
-  return h("div", { class: "banner fail action", title: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}` },
-    icon("alert"),
-    h("span", { class: "banner-text" },
-      h("span", { text: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.` }),
-      " ",
-      h("span", { class: "banner-more", text: wrong.back
-        ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.` })),
-    h("button", {
-      class: "button small ghost icon-only banner-close", type: "button", "aria-label": "Close this warning",
+  return warnCard({
+    tone: "fail", mark: "alert", tip: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}`,
+    title: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.`,
+    more: wrong.back ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.`,
+    actions: null,
+    close: h("button", {
+      class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning",
       title: "Close: it comes back only if the session answers on this model again",
       disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
-    }, icon("x")));
+    }, icon("x")),
+    extra: null,
+  });
 }
 
 // The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
@@ -6259,24 +6261,59 @@ function dismissWrongModel(wrong) {
   });
 }
 
+// Each warning at the top of the main column is a card like a step's, and the warnings come before every step
+// (SPEC UI-52). Red is something broken now, amber something to see to soon; both glow (style.css). The question
+// about the user's team is a plain card after them. `tip` is the card's hover text, `close` its × at the right,
+// `extra` what goes under the words across the card.
+const WARN_TONES = ["fail", "soon", "question"];
+
+function warnCard({ tone, mark, tip, title, more, actions, close, extra }) {
+  return h("article", { class: `card warn-card ${tone}`, title: tip },
+    icon(mark),
+    h("div", { class: "warn-text" },
+      h("p", { class: "warn-title", text: title }),
+      more && h("p", { class: "warn-more", text: more })),
+    actions && h("div", { class: "warn-actions" }, actions),
+    close && h("div", { class: "warn-close" }, close),
+    extra && h("div", { class: "warn-extra" }, extra));
+}
+
 function renderBanner(state) {
-  const banners = state.warnings.map((warning) => h("div", { class: "banner", text: warning }));
+  const cards = [];
+  if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
+    cards.push(warnCard({
+      tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
+      more: `Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.`,
+      actions: null, close: null, extra: null,
+    }));
+  }
+  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
+  cards.push(...state.claude_sign_ins.map(claudeSignInBanner));
+  if (state.gcloud && !state.gcloud.ok) cards.push(gcloudBanner(state.gcloud));
+  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
+  cards.push(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
+  cards.push(...state.warnings.map((warning) => warnCard({
+    tone: "soon", mark: "alert", tip: null, title: warning, more: null, actions: null, close: null, extra: null,
+  })));
   // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
   for (const problem of state.account_problems) {
-    banners.push(h("div", { class: "banner account-problem" }, h("div", { text: problem.text }),
-      disclosure(`account-problem:${problem.text}`, "more banner-detail", "Details",
-        problem.detail.split("\n").map((line) => h("div", { class: "banner-paths", text: line })), false)));
+    const card = warnCard({
+      tone: "soon", mark: "alert", tip: null, title: problem.text, more: null, actions: null, close: null,
+      extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
+        problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
+    });
+    card.classList.add("account-problem");
+    cards.push(card);
   }
-  if (state.team === null) banners.push(teamAsk());
-  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
-  banners.unshift(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
-  if (state.gcloud && !state.gcloud.ok) banners.unshift(gcloudBanner(state.gcloud));
-  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
-  banners.unshift(...state.claude_sign_ins.map(claudeSignInBanner));
-  if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
-    banners.unshift(h("div", { class: "banner fail", text: `Cockpit could not refresh: ${ui.error}. Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.` }));
+  if (state.team === null) cards.push(teamAsk());
+  // Red before amber before the question; within a colour, the order above. Array sort is stable.
+  const rank = (card) => WARN_TONES.findIndex((tone) => card.classList.contains(tone));
+  fill("banner", cards.sort((a, b) => rank(a) - rank(b)));
+  // A poll redraws the cards. Every glow keeps time with the page's clock from its start, so a new card glows on
+  // from where the card it replaced was, without a jump.
+  for (const glow of document.getElementById("banner").getAnimations({ subtree: true })) {
+    if (glow.animationName === "warn-glow") glow.startTime = 0;
   }
-  fill("banner", banners);
 }
 
 // The first time the user opens Cockpit, it asks who they work with most closely: the morning briefing
@@ -6299,19 +6336,20 @@ function teamAsk() {
     ui.teamDraft = field.value;
     save.disabled = !field.value.trim();
   });
-  return h("div", { class: "banner action team-ask" },
-    icon("log"),
-    h("span", { class: "banner-text" },
-      h("span", { text: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did." }),
-      " ",
-      h("span", { class: "banner-more", text: "Name your team or the colleagues you follow; you can change them on the Briefing page." })),
-    field,
-    h("span", { class: "team-ask-actions" },
+  const card = warnCard({
+    tone: "question", mark: "log", tip: null,
+    title: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did.",
+    more: "Name your team or the colleagues you follow; you can change them on the Briefing page.",
+    actions: null, close: null,
+    extra: [field, h("span", { class: "team-ask-actions" },
       h("button", {
         class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
         onclick: () => saving(""),
       }, "Skip"),
-      save));
+      save)],
+  });
+  card.classList.add("team-ask");
+  return card;
 }
 
 function saveTeam(text) {
