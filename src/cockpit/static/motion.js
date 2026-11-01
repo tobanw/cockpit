@@ -1563,10 +1563,11 @@
   function redraw(draw, cause) {
     if (cause !== "poll" && cause !== "action") logError("motion", new Error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`));
     const first = !painted;
-    const returned = wasHidden;
+    // A page catching up after the tab came back (app.js, UI-58) draws what changed meanwhile as the tab's return does.
+    const returned = wasHidden || document.body.classList.contains("catching-up");
     const covered = cause === "action" && performance.now() - coveredAt < COVER_MS;
     if (cause === "action") coveredAt = -Infinity;
-    const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
+    const still = first || returned || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
     stopHold();

@@ -151,6 +151,10 @@ const ui = {
   lastOk: null,
   // When the page asked for the state it holds (ms; 0 before the first), which may be well before it came.
   stateAskedAt: 0,
+  // While the page catches up after the tab comes back (SPEC UI-58): when it started (ms), else null.
+  catchUpFrom: null,
+  // The parts that stay in view meanwhile because the user types in them.
+  catchUpKept: [],
   // The server's clock less the browser's, in ms, as of the last state.
   clockOffset: 0,
   error: "",
@@ -796,6 +800,9 @@ async function refresh() {
       || (dropped && drawnPrint(drawn(state)) !== ui.drawnPrint)) safeRender();
     else renderStatus();
     if (usageChanged) { renderUsage(state); fitHeader(); }
+    // A state with nothing new to draw shows the page is current; one held back for the user's press or selection
+    // is not drawn yet.
+    if (!ui.pendingRender) caughtUp(askedAt);
     // The banner sits above the board: it comes and goes inside a redraw, so what the user reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
@@ -804,6 +811,8 @@ async function refresh() {
     // failure reaches the banner.
     ui.fingerprint = "";
     ui.lastOk = okBefore;
+    // The banner says the cards are old; they show again under it.
+    endCatchUp();
     // A page older than the running Cockpit may not draw its newer state (page error 9): Reload fixes it.
     ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
     renderStatus();
@@ -5406,7 +5415,8 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // so a start Cockpit refused is not sent again each second.
 function startOpened(shown) {
-  if (shown.timer || ui.picking || document.hidden || !document.hasFocus()) return;
+  // While Next up stands "Updating…" (UI-58), its card may be a step that already went.
+  if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
   const card = document.querySelector("#next .next-card[data-step]");
   if (!card || !card.checkVisibility()) return;
@@ -10097,6 +10107,8 @@ function render(keepFocused) {
   // The first drawing takes the place of the ghosts the page opened with (UI-48).
   if (!ui.renderedAt) Loading.settle(document.querySelector(".layout"));
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
+  // The sections this redraw leaves as they were.
+  const held = [];
   Motion.redraw(() => {
     renderCounts(state);
     renderUsage(state);
@@ -10104,8 +10116,8 @@ function render(keepFocused) {
     fitHeader();
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
-      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; redrawAskBlocks(ids, state); continue; }
-      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; continue; }
+      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; held.push(...ids); redrawAskBlocks(ids, state); continue; }
+      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; held.push(...ids); continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -10119,6 +10131,7 @@ function render(keepFocused) {
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
+  if (!held.some(catchingUp)) caughtUp(ui.stateAskedAt);
   if (reopened.y !== null) {
     window.scrollTo(0, reopened.y);
     reopened.y = null;
@@ -10175,6 +10188,10 @@ function opens(el, key) {
 function nextStepAction(key) {
   const step = ui.next;
   if (!step) return;
+  if (catchingUp("next")) {
+    toast("Updating: Next up shows again in a moment", false);
+    return;
+  }
   if (ui.focusLost) {
     toast("Keys paused: click the page", true);
     return;
@@ -10231,6 +10248,10 @@ document.addEventListener("keydown", (event) => {
   const card = document.getElementById("next")?.getBoundingClientRect();
   if (!card || card.bottom <= header.getBoundingClientRect().bottom || card.top >= window.innerHeight) {
     toast("R, E, X and Z act on Next up: scroll up to it", false);
+    return;
+  }
+  if (catchingUp("next")) {
+    toast("Updating: Next up shows again in a moment", false);
     return;
   }
   if (event.key === "r") {
@@ -10443,11 +10464,49 @@ document.addEventListener("pointerup", () => releasePress(PRESS_CLICK_WAIT_MS), 
 document.addEventListener("pointercancel", () => releasePress(0), true);
 document.addEventListener("click", () => releasePress(0), true);
 
+// Back from the background, the cards the page shows may have left meanwhile: the state takes seconds to come, and
+// they would show until it does. When the state the page holds is older than a poll, "Updating…" stands in place of
+// the open card, Blocked and waiting and the queue until a state asked after the return is drawn (SPEC UI-58).
+// A part with a box the user types in stays in view; a state that fails to come shows the cards under the banner.
+// The sidebar part is its queue group (sidebar.css). The page's redraws meanwhile are still (motion.js), so no
+// card that left plays its exit, and Next up's keys wait.
+const CATCH_UP_SECTIONS = ["next", "blocked", "queue", "sidebar"];
+
+function startCatchUp() {
+  if (!ui.state || Date.now() - ui.stateAskedAt < POLL_MS) return;
+  ui.catchUpFrom = Date.now();
+  // A box keeps every part its section redraws with (SECTIONS): Next up's box keeps the queue on the classic page.
+  ui.catchUpKept = SECTIONS.map(([ids]) => ids).filter((ids) => ids.some((id) => CATCH_UP_SECTIONS.includes(id))
+    && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
+  document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
+  document.body.classList.add("catching-up");
+}
+
+// Whether the section with this id stands "Updating…".
+function catchingUp(id) {
+  return ui.catchUpFrom !== null && CATCH_UP_SECTIONS.includes(id) && !ui.catchUpKept.includes(id);
+}
+
+function caughtUp(askedAt) {
+  if (ui.catchUpFrom !== null && askedAt >= ui.catchUpFrom) endCatchUp();
+}
+
+function endCatchUp() {
+  if (ui.catchUpFrom === null) return;
+  ui.catchUpFrom = null;
+  ui.catchUpKept = [];
+  delete document.body.dataset.catchUpKept;
+  document.body.classList.remove("catching-up");
+  // flashes.js counts the cards from here.
+  document.dispatchEvent(new Event("cockpit:caught-up"));
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
   } else {
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
+    startCatchUp();
     refresh();
   }
 });

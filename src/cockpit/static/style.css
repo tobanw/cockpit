@@ -1426,6 +1426,20 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
 #next { position: relative; }
+/* Back from the background, until the page is current (SPEC UI-58): the cards keep their room, out of sight, and
+   "Updating…" stands at the top of each part that has some. */
+body.catching-up:not([data-catch-up-kept~="next"]) #next,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue { position: relative; }
+body.catching-up:not([data-catch-up-kept~="next"]) #next > *,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked > *,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue > * { visibility: hidden; }
+body.catching-up:not([data-catch-up-kept~="next"]) #next:not(:empty)::before,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked:not(:empty)::before,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::before {
+  content: "Updating…"; position: absolute; inset: 24px 0 auto; text-align: center;
+  font-size: var(--fs-read); color: var(--text-2);
+}
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),

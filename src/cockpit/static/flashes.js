@@ -60,7 +60,8 @@
   }
 
   function look() {
-    if (document.visibilityState !== "visible") { shown = new Map(); return; }
+    // A hidden tab shows nothing, nor does a page that came back and stands "Updating…" in place of its cards (UI-58).
+    if (document.visibilityState !== "visible" || document.body.classList.contains("catching-up")) { shown = new Map(); return; }
     const now = performance.now();
     const present = drawn();
     for (const [key, card] of shown) {
@@ -78,6 +79,7 @@
 
   document.addEventListener("cockpit:redraw", look);
   document.addEventListener("visibilitychange", look);
+  document.addEventListener("cockpit:caught-up", look);
   // A group opening shows its cards; one folding hides them (`toggle` does not bubble).
   document.addEventListener("toggle", look, true);
   look();
