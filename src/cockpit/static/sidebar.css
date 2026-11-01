@@ -70,7 +70,7 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
   padding: 0 0 8px;
 }
 
-/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light, unsent messages and Reload,
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload,
    which wrap below usage when they leave the gauges too little room. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
@@ -81,6 +81,11 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }
 .rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
+/* "N waiting to send" floats just above the foot's right end, so its coming and going moves nothing (to-do 449: in
+   the line it wrapped below usage, made the foot taller and pushed the gauges and the light around). It sits over the
+   list's last rows, so clicks go through it to them. */
+.rail-foot { position: relative; }
+.rail-foot #unsent { position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 4; box-shadow: var(--shadow-pop); pointer-events: none; }
 :root .rail-foot #usage .gcloud-word { display: none; }
 
 /* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the
