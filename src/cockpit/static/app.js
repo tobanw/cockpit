@@ -908,10 +908,13 @@ function recount(state) {
   };
 }
 
-function withoutStep(state, id) {
-  const shown = { ...state };
-  for (const name of STEP_LISTS) shown[name] = state[name].filter((step) => step.id !== id);
-  return recount(shown);
+// The state with the timer stopped when it runs on one of `ids`, for a press that takes those steps from the user:
+// Cockpit stops it then. Until the press's answer comes, the page would otherwise still count the timer as running,
+// and the step Next up shows next would get no start, so no hold, and the answer could put another step over it
+// (NEXT-16; to-do 445, where a close's slow answer let a newer step replace the one shown after 7 s).
+function timerStopped(state, ids) {
+  const ran = state.timer;
+  return ran && ids.includes(ran.step_id) ? timedState(state, ran.step_id, false, Date.now()) : state;
 }
 
 // The queue in the server's order (rank.order): the steps the user took to the top, newest take first, then the
@@ -950,8 +953,8 @@ function withStep(state, step, fields) {
 // What each action looks like on the page before the server answers.
 function applyAction(state, step, action, body) {
   const current = STEP_LISTS.flatMap((name) => state[name]).find((other) => other.id === step.id) || step;
-  if (action === "done" || action === "dismiss") return withoutStep(state, step.id);
-  if (action === "snooze" && body.until !== null) return withoutStep(state, step.id);
+  if (action === "done" || action === "dismiss") return withoutStep(timerStopped(state, [step.id]), step.id);
+  if (action === "snooze" && body.until !== null) return withoutStep(timerStopped(state, [step.id]), step.id);
   if (action === "snooze") return withStep(state, current, { snoozed_until: null });
   if (action === "reopen") {
     // The closed list has only the step's title and ask; its full row comes with the next state.
@@ -1164,7 +1167,8 @@ function readAsksNext(step) {
 
 // The state with the item's open steps gone, and the item done (complete) or archived (close), each in Finished
 // this week saying so (VIEW-20): done by you with the closing answer, or closed as not needed with the reason.
-function finished(state, step, how, said, reason) {
+function finished(given, step, how, said, reason) {
+  const state = timerStopped(given, STEP_LISTS.flatMap((name) => given[name]).filter((other) => other.item_id === step.item_id).map((other) => other.id));
   const shown = { ...state };
   for (const name of STEP_LISTS) shown[name] = state[name].filter((other) => other.item_id !== step.item_id);
   const now = new Date().toISOString();
@@ -1387,7 +1391,7 @@ function closeListed(step, items, card, pressed) {
   const finishing = run(key, async () => {
     try {
       Object.assign(result, await optimistic(
-        (state) => withoutStep(tasks.reduce((shown, task) => finished(shown, task, "complete", null, ""), state), step.id),
+        (state) => withoutStep(timerStopped(tasks.reduce((shown, task) => finished(shown, task, "complete", null, ""), state), [step.id]), step.id),
         () => inTurn(() => api("POST", `/api/steps/${step.id}/close-tasks`, { item_ids: tasks.map((task) => task.item_id) }))));
     } catch (error) {
       throw refused("Not closed", error);
@@ -2252,7 +2256,8 @@ function plainText(html) {
 // close; an unarchived one leaves the closed list and, when the page has its full row, comes back.
 function withItem(state, item, fields) {
   if (fields.archived === true) {
-    const shown = { ...state, items: state.items.filter((other) => other.id !== item.id) };
+    const timed = timerStopped(state, STEP_LISTS.flatMap((name) => state[name]).filter((step) => step.item_id === item.id).map((step) => step.id));
+    const shown = { ...timed, items: state.items.filter((other) => other.id !== item.id) };
     for (const name of STEP_LISTS) shown[name] = state[name].filter((step) => step.item_id !== item.id);
     const row = { id: item.id, key: item.key, title: item.title, project: item.project, stage: item.stage, action: "archived", closed_at: new Date().toISOString(), closed_by: "user", note: "" };
     shown.closed_recently = { ...state.closed_recently, items: [row, ...state.closed_recently.items.filter((other) => other.id !== item.id)] };
@@ -2557,7 +2562,7 @@ function redrawAskBlocks(ids, state) {
 }
 
 function handedOff(state, step, handoff) {
-  const shown = withoutStep(state, step.id);
+  const shown = withoutStep(timerStopped(state, [step.id]), step.id);
   shown.with_agents = [...shown.with_agents, { ...step, queued_at: null, handoff }];
   return recount(shown);
 }
@@ -10462,6 +10467,14 @@ function renderSteps(state) {
   renderQueue(queue.slice(1), ready, snoozed, state);
 }
 
+// When the user's press took Next up's step away (a close, Done, a hand-off, a snooze, an archive), the step shown
+// in its place holds its place at once (NEXT-16). The timer's start would hold it too, but that waits for the page's
+// focus and the next second's tick, and the press's answer may meanwhile put a newer, higher step over it (to-do 445).
+function holdFollowing(took, after) {
+  if (!took || !after || after.id === took.id || ui.placed.has(after.id)) return;
+  holdPlace(after.id);
+}
+
 // A section the user types in, or holding the part they picked for feedback (a redraw would replace it).
 function holdsField(ids) {
   const el = document.activeElement;
@@ -10505,6 +10518,8 @@ function render(keepFocused) {
   const state = drawn(ui.state);
   ui.drawnPrint = drawnPrint(state);
   ui.pendingRender = false;
+  // Read before keepLeftSteps forgets the user's removal of a step that is gone from the drawn state.
+  const took = ui.next && ui.removedByUser.has(ui.next.id) ? ui.next : null;
   keepLeftSteps(state);
   const focus = captureFocus();
   // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
@@ -10531,6 +10546,7 @@ function render(keepFocused) {
     // animations on the blocked cards on every poll.
     markClippedCalls();
   }, keepFocused ? "poll" : "action");
+  holdFollowing(took, ui.next);
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
