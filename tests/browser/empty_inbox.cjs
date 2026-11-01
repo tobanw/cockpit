@@ -64,7 +64,10 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const views = [{ name: "desktop-dark", width: 1280, height: 900, scheme: "dark" }, { name: "phone-light", width: 390, height: 844, scheme: "light" }];
     for (const view of views) {
-      await call(AGENT, "PUT", "/api/ideas", { ideas: IDEAS });
+      // Each view puts its own ideas: a put leaves out the ones started or put aside before.
+      const ideas = IDEAS.map((idea) => ({ ...idea, text: `${idea.text} (${view.name})` }));
+      const [tony, memo] = ideas.map((idea) => idea.text);
+      await call(AGENT, "PUT", "/api/ideas", { ideas });
       const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.scheme });
       await context.setExtraHTTPHeaders({ cookie: user.cookie });
       const page = await context.newPage();
@@ -97,28 +100,30 @@ async function main() {
         start.shown && start.picked && start.count === "0" && start.otherPicked === 0, JSON.stringify(start));
       check(`${view.name}: the "Nothing waiting" row names the ideas`, start.age === "3 ideas", JSON.stringify(start));
       const listed = await ideasShown();
-      check(`${view.name}: the card lists the ideas in the agent's order`, JSON.stringify(listed) === JSON.stringify(IDEAS.map((idea) => idea.text)), JSON.stringify(listed));
+      check(`${view.name}: the card lists the ideas in the agent's order`, JSON.stringify(listed) === JSON.stringify(ideas.map((idea) => idea.text)), JSON.stringify(listed));
       await page.screenshot({ path: path.join(work, `empty-inbox-${view.name}.png`), fullPage: true });
       state = await call(user, "GET", "/api/state");
 
-      await page.locator(".idea", { hasText: "Write the vision memo" }).getByRole("button", { name: "Not now" }).click();
+      await page.locator(".idea", { hasText: memo }).getByRole("button", { name: "Not now" }).click();
       await sleep(700);
       const listing = await call(AGENT, "GET", "/api/ideas");
       check(`${view.name}: Not now takes the idea off and the sweeper sees it put aside`,
-        !(await ideasShown()).includes("Write the vision memo") && listing.set_aside[0].text === "Write the vision memo" && listing.set_aside[0].how === "set aside",
+        !(await ideasShown()).includes(memo) && listing.set_aside[0].text === memo && listing.set_aside[0].how === "set aside",
         JSON.stringify({ shown: await ideasShown(), aside: listing.set_aside[0] }));
 
       const before = new Set(state.items.map((item) => item.id));
-      await page.locator(".idea", { hasText: "Review Tony's dating pool PR" }).getByRole("button", { name: "Start" }).click();
+      await page.locator(".idea", { hasText: tony }).getByRole("button", { name: "Start" }).click();
       await sleep(1500);
       state = await call(user, "GET", "/api/state");
-      const todo = state.items.find((item) => !before.has(item.id) && item.title === "Review Tony's dating pool PR" && item.key.startsWith("todo-"));
+      const todo = state.items.find((item) => !before.has(item.id) && item.title === tony && item.key.startsWith("todo-"));
       check(`${view.name}: Start takes the idea off and makes a to-do with its text`,
-        !(await ideasShown()).includes("Review Tony's dating pool PR") && Boolean(todo), JSON.stringify({ shown: await ideasShown(), todo: todo && todo.key }));
+        !(await ideasShown()).includes(tony) && Boolean(todo), JSON.stringify({ shown: await ideasShown(), todo: todo && todo.key }));
       const inList = todo && (await page.locator(`.sidebar-list li[data-item="${todo.id}"]`).count()) > 0;
       check(`${view.name}: the list shows the new to-do`, Boolean(inList), JSON.stringify(todo && todo.id));
 
       if (view.width >= 600 && todo) {
+        // The new to-do's group (Busy) may be folded.
+        await page.evaluate((id) => { const details = document.querySelector(`.sidebar-list li[data-item="${id}"]`).closest("details"); if (details) details.open = true; }, todo.id);
         await page.locator(`.sidebar-list li[data-item="${todo.id}"] > .side-row`).click();
         await sleep(500);
         const away = await sidebar();

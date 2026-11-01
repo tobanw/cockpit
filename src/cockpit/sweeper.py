@@ -426,7 +426,9 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         goal = store.get_goal(conn, data["goal_id"])
         quoted = f'goal {goal["id"]} ("{_clipped(goal["text"], DROPPED_QUOTE_CHARS)}")'
         if kind == "goal.added":
-            return f"{at} {user} added goal {goal['id']} at the top of their goals: {goal['text']}"
+            # Goals added before the whole list was written at once (UI-65) carry no place: they went on top.
+            where = f"at place {data['place']}" if "place" in data else "at the top"
+            return f"{at} {user} added goal {goal['id']} {where} of their goals: {goal['text']}"
         if kind == "goal.edited":
             return f"{at} {user} reworded goal {goal['id']}: {goal['text']}"
         if kind == "goal.moved":

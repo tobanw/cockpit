@@ -334,6 +334,8 @@ window.PageComments = (() => {
         if (picking) setPicking(false);
         else if (draft) cancelDraft();
       },
+      // Whether Escape has nothing here to stop: no pick and no comment being written.
+      quiet: () => !picking && !draft,
       // The user's unsent comments here, which Send or Add as new item take.
       mine: () => comments.filter(mine),
       stepId,

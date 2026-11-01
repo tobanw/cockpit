@@ -186,8 +186,9 @@ async function load() {
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);
-  // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again.
-  if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
+  // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again. An
+  // older briefing whose read step is still open is marked read again, which completes that step.
+  if (shown.id > listing.read_id || shown.to_read) await api("POST", `/api/briefings/${shown.id}/read`);
   shownListing = key;
 }
 

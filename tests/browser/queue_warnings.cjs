@@ -5,8 +5,8 @@
 // - each warning is a row in Inbox, red ones first, dark red with light text, pulsing (still with reduced
 //   motion), all on one clock that a redraw keeps;
 // - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
-//   the rows head Inbox;
-// - once the user is on a step, the rows follow that step's row and the change-order arrows on Next up are dark red
+//   the rows head Inbox; Waiting next (the ready-next steps) starts folded;
+// - once the user is on a step, the rows stay above that step's row and the change-order arrows on Next up are dark red
 //   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
 //   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
 //   words fits the window; pressing a row opens its warning;
@@ -151,11 +151,17 @@ async function main() {
       check(card.ask.startsWith("The work Claude account is signed out") && card.button === "Sign in to work",
         `${at}: Next up shows the first warning with its fix ${JSON.stringify(card)}`);
       check(card.firstRow && card.sel.startsWith(ROWS[0]), `${at}: the rows head Inbox, the shown one picked`);
+      const waitingNext = await page.evaluate(() => {
+        const group = document.querySelector("#sidebar .sidebar-group.ready");
+        return group ? { name: group.querySelector(".sidebar-group-name")?.textContent, open: group.open } : null;
+      });
+      check(waitingNext === null || (waitingNext.name === "Waiting next" && !waitingNext.open),
+        `${at}: the ready-next steps are a folded group called Waiting next ${JSON.stringify(waitingNext)}`);
       await page.screenshot({ path: path.join(work, `queue-warnings-${width}-next.png`) });
 
       if (card.steps === 0) check(false, `${at}: the preview's queue has a step to stand on`);
       else {
-        // On a step: the rows follow its row, and the arrows on Next up are dark red and pulse.
+        // On a step: the rows stay above its row, and the arrows on Next up are dark red and pulse.
         const stepId = await page.evaluate(() => Number(document.querySelector("#sidebar .sidebar-group.queue li[data-step]").dataset.step));
         if (phone) await page.evaluate((id) => selectItem(ui.state.queue.find((step) => step.id === id).item_id), stepId);
         else await page.locator(`#sidebar .sidebar-group.queue li[data-step="${stepId}"] .side-row`).click();
@@ -167,11 +173,11 @@ async function main() {
           const at = list.findIndex((row) => Number(row.dataset.step) === id);
           const key = document.querySelector("#next .warn-key");
           const style = getComputedStyle(key);
-          return { after: list.slice(at + 1, at + 7).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
+          return { above: at === 6 && list.slice(0, 6).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
             background: style.backgroundColor, color: style.color, pulse: key.getAnimations().map((one) => one.animationName).join(","),
             peekShown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none" };
         }, stepId);
-        check(on.after && Number(on.card) === stepId, `${at}: on a step, the warning rows come right after its row ${JSON.stringify(on)}`);
+        check(on.above && Number(on.card) === stepId, `${at}: on a step, the warning rows stay above its row ${JSON.stringify(on)}`);
         check(lightness(on.background) < 0.6 && lightness(on.color) > 0.9 && on.pulse === (motion === "reduce" ? "" : "warn-pulse"),
           `${at}: the arrows are dark red with a light icon and pulse ${JSON.stringify([on.background, on.color, on.pulse])}`);
         check(!on.peekShown, `${at}: the small card stays hidden until the arrows are hovered`);
