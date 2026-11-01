@@ -1,12 +1,12 @@
 // The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4; feedback on to-do 308). Checks, on the main page at
 // four widths:
-// - Add opens a dialog over the page with its text box focused, says it makes a tracked item, and shows no list
+// - Add opens a dialog over the page with its text box focused, with no text above the box (to-do 412) and no list
 //   of earlier to-dos; the panel fits the screen with no sideways scroll;
 // - Escape and a press beside the panel close it, and the draft is there when it opens again;
 // - Attach a part steps the dialog aside, and a click on the page brings it back with the part attached;
 // - in feedback mode, Wider from the dialog's text area reaches the whole page, Narrower comes back the same
-//   way, and the feedback box says it leaves a note for the next sweep;
-// - Leave feedback instead moves the words into the feedback box, after any draft there, for the part picked next;
+//   way, and the feedback box carries no explanation line;
+// - Leave feedback instead, in Add's arrow menu, moves the words into the feedback box, after any draft there, for the part picked next;
 // - focus stays in the dialog and goes back to Add when it closes;
 // - Enter adds the item and closes the dialog.
 // Saves a screenshot of the open dialog per width in the work dir.
@@ -65,14 +65,15 @@ async function main() {
         return {
           role: document.getElementById("add-box").getAttribute("role"),
           focused: document.activeElement && document.activeElement.dataset.key === "add:new",
-          chip: document.querySelector("#add-box .kind-chip.tracked")?.textContent,
+          above: [...document.querySelector("#add-box .add-panel").children].filter((el) => !el.matches(".add-inner, .add-foot, .add-recent")).map((el) => el.textContent),
+          label: document.getElementById("add-box").getAttribute("aria-label"),
           list: document.querySelectorAll("#asked, .asked-row").length,
           inside: panel.left >= 0 && panel.right <= window.innerWidth,
           wide: document.documentElement.scrollWidth - window.innerWidth,
         };
       });
-      check(`${width} px: Add opens a dialog on its focused text box, marked as a tracked item, with no to-do list`,
-        opened.role === "dialog" && opened.focused && opened.chip === "Tracked item" && opened.list === 0, JSON.stringify(opened));
+      check(`${width} px: Add opens a dialog on its focused text box, nothing above it, with no to-do list`,
+        opened.role === "dialog" && opened.label === "Add to your work" && opened.focused && opened.above.length === 0 && opened.list === 0, JSON.stringify(opened));
       check(`${width} px: the panel fits, no sideways scroll`, opened.inside && opened.wide <= 0, JSON.stringify(opened));
       await sleep(250);
       const shot = path.join(work, `add-box-${width}-${scheme}.png`);
@@ -122,13 +123,14 @@ async function main() {
       }
       check(`${width} px: Narrower comes back the same way`, JSON.stringify(inward) === JSON.stringify([...outward].reverse()), inward.join(" > "));
       const kind = await page.locator("#pick-box").innerText();
-      check(`${width} px: the feedback box says it is a note for the next sweep`,
-        kind.includes("Feedback") && kind.includes("A note for the next sweep, not a tracked item."), kind);
+      check(`${width} px: the feedback box names its part and has no explanation line`,
+        kind.includes("Feedback") && !kind.includes("next sweep"), kind);
       await page.locator("#pick-box button[aria-label^='Close']").click();
       if (await page.evaluate(() => ui.picking)) await page.keyboard.press("Escape");
 
       await page.evaluate(() => { ui.drafts.set("fb:pick", "Older feedback"); });
-      await page.locator("#add-box .add-kind .link-button").click();
+      await page.locator("#add-box summary.send-more").click();
+      await page.locator("#add-box .feedback-way").click();
       const moved = await page.evaluate(() => ({ adding: ui.adding, picking: ui.picking, words: ui.drafts.get("fb:pick") }));
       check(`${width} px: Leave feedback instead closes Add and starts feedback with the words`,
         !moved.adding && moved.picking === "feedback" && moved.words === `Older feedback\n\nDialog test ${width}`, JSON.stringify(moved));

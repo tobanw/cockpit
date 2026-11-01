@@ -3242,7 +3242,6 @@ function renderPick() {
   box.replaceChildren(...[
     h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
       h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-    h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
     pickPreview(pick),
     area,
     h("div", { class: "actions" },
@@ -8033,7 +8032,7 @@ function renderWork(state) {
   // and the new session's composer. The steps closed in the last day stay on the classic page (feedback on step 758).
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
-    fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
+    fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" },
       composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state));
     return;
   }
@@ -8553,22 +8552,15 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
+  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows only the
+  // to-do added last. Escape or a press beside the panel closes it; Leave feedback instead is in Add's arrow menu.
+  box.setAttribute("aria-label", target ? `Add more to ${target.title}` : "Add to your work");
   const head = target
     ? [h("div", { class: "add-head" },
-        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Add more" })),
-        h("h2", { id: "add-title", text: target.title }),
-        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
-      h("p", { class: "add-kind" }, "Your words join the end of this to-do and go to its session. ",
+        h("h2", { text: target.title }),
         h("button", { class: "link-button", type: "button", onclick: () => { ui.addTo = null; renderAddBox(); } },
           "New item instead"))]
-    : [h("div", { class: "add-head" },
-        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
-        h("h2", { id: "add-title", text: "Add to your work" }),
-        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
-      h("p", { class: "add-kind" }, "A session starts on it now. ",
-        h("button", { class: "link-button", type: "button", onclick: addAsFeedback },
-          "Leave feedback instead")),
-      recent && h("div", { class: "add-recent" },
+    : [recent && h("div", { class: "add-recent" },
         h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
             : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
           h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
@@ -8638,7 +8630,11 @@ function addSplit(submit) {
         + " question or an unforeseen issue that needs you, and closes the item itself when done; you see one line on it"
         + " above your next step.",
       onclick: () => { ui.open.delete(menuKey); ways.open = false; addItem(true); },
-    }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" }))));
+    }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" })),
+    h("button", {
+      class: "feedback-way", type: "button",
+      onclick: () => { ui.open.delete(menuKey); ways.open = false; addAsFeedback(); },
+    }, h("span", { class: "menu-label" }, icon("feedback"), "Leave feedback instead"), h("span", { class: "when", text: "a note for the sweep" }))));
   return h("div", { class: "send-split add-split" },
     h("button", { class: "button primary send", type: "button", "data-key": "Enter", onclick: submit },
       icon("plus"), h("span", { class: "label", text: "Add" })),
@@ -9343,8 +9339,7 @@ function sessionSpend(session) {
 // Where a session on no item came from and what is left to do with it, in one line, so the user sees whether to
 // close it or give it an item (feedback 337): Cockpit's own sweep and briefing need no item made for them; a session
 // waiting on a dialog or request is answered under Blocked and waiting; a stopped session needs no closing; a running
-// background Claude session Cockpit stops once idle (delivery.idle_stop_after); and one that asks the user something
-// gets an item and a step by itself (questions.asks).
+// background Claude session Cockpit stops once idle (delivery.idle_stop_after).
 function sessionOrigin(session, ended) {
   if (session.is_sweep) return "Cockpit's own session: it ranks and checks your steps. You need not make an item for it.";
   if (session.is_briefing) return "Cockpit's own session: it writes your morning briefing. You need not make an item for it.";
@@ -9359,7 +9354,7 @@ function sessionOrigin(session, ended) {
   // Cockpit stops only a background session (one with a job file) once it is idle.
   const left = session.job_state ? "Still running; Cockpit stops it after an hour idle, or 15 minutes when memory is low."
     : "Still running in its terminal.";
-  return `${by}. ${left}${ended ? "" : " If it asks you something, it gets an item and a step."}`;
+  return `${by}. ${left}`;
 }
 
 // A session no item lists (VIEW-3), as a row of the list like an item's: its name, what it does now, its marks,

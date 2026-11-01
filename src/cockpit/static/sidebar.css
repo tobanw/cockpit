@@ -248,7 +248,6 @@ body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bo
 .handed-text { white-space: pre-wrap; }
 .handed-note > .button { align-self: flex-start; }
 .new-session-box { margin-bottom: 16px; }
-.new-session-title { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 600; }
 
 /* The session view: one session's conversation in place of the card. */
 /* The permission and dialog cards above stay: the session may wait on one of them. */

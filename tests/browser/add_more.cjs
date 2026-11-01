@@ -92,7 +92,7 @@ async function main() {
       await page.screenshot({ path: path.join(work, `add-recent-${width}-${scheme}.png`) });
       await recent.locator("button", { hasText: "Add more" }).click();
       check(`${width} px: its Add more opens the box on it`, (await page.locator("#add-box h2").innerText()) === title, "other heading");
-      await page.locator("#add-box .add-kind .link-button").click();
+      await page.locator("#add-box .add-head .link-button").click();
       check(`${width} px: New item instead goes back to a new item`, await page.locator('#add-box textarea[data-key="add:new"]').isVisible(), "no new-item box");
       await page.locator("#add-box .add-recent button", { hasText: "Open" }).click();
       check(`${width} px: Open closes the box`, await dialog.isHidden(), "still open");

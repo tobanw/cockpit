@@ -368,7 +368,6 @@
     box.replaceChildren(...[
       h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
         h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-      h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
       preview(pick),
       area,
       h("div", { class: "actions" },
