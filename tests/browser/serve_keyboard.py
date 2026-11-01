@@ -59,6 +59,11 @@ def serve(work: Path) -> None:
                        headers=fixture.agent()).raise_for_status()
     with db.connect(fixture.db_path) as conn:
         conn.execute("UPDATE items SET stage = 'done', done_at = updated_at WHERE key = 'note:keyboard-done'")
+        # The state lists items by `updated_at`, to the second: Alpha, Beta, Gamma in that order, however the clock
+        # fell while they were made, as the switcher's tests expect.
+        for at in range(3):
+            conn.execute("UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) WHERE key = ?",
+                         (f"-{at} seconds", f"note:keyboard-{at}"))
     # Usage shows its figures once the transcripts were counted: none here, so at once.
     fixture.spend_index.refresh(datetime.now(UTC))
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
