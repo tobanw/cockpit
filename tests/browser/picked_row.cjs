@@ -6,7 +6,7 @@
 // - another item picked from the list has the same, and the other rows go back to a clear ground;
 // - the picked row's age keeps at least 4.5:1 contrast on that ground, and its words at least 7:1;
 // - an urgent title's red and the unsent-draft pencil keep at least 4.5:1 on it;
-// - a just-added row (Just added lights it up for four seconds) keeps the picked colours when picked;
+// - a just-added row (it pulses at the top of Busy for half an hour) keeps the picked colours when picked;
 // - no page errors.
 // Screenshots of the list in each scheme go to the work folder.
 //
@@ -83,7 +83,8 @@ async function main() {
         const picked = document.querySelector(".sidebar-list li.sel:not(.warn-row) > .side-row");
         const pickedOf = picked && of(picked);
         const age = picked && picked.querySelector(".sidebar-age");
-        const others = [...document.querySelectorAll(".sidebar-list li[data-item]:not(.sel) > .side-row")].map(of);
+        // A to-do added in the last half hour pulses at the top of Busy (CONTROL-18), so it is not counted here.
+        const others = [...document.querySelectorAll(".sidebar-list li[data-item]:not(.sel, .fresh) > .side-row")].map(of);
         return {
           warm: !same(pickedBg, pageText) && pickedBg.r - pickedBg.b > 40,
           picked: Boolean(picked),
@@ -113,8 +114,8 @@ async function main() {
       check(`${scheme}: an urgent title's red and the pencil reach 4.5:1 on the picked row`, after.failRatio >= 4.5 && after.pencilRatio >= 4.5,
         `red ${after.failRatio.toFixed(2)}, pencil ${after.pencilRatio.toFixed(2)}`);
       await page.locator(".sidebar").screenshot({ path: path.join(work, `picked-row-${scheme}-item.png`) });
-      // A to-do just added lights up for four seconds; picked during that time, its row keeps the picked colours.
-      await page.evaluate(() => document.querySelector(".sidebar-list li.sel[data-item]").classList.add("arrived"));
+      // A to-do just added pulses at the top of Busy for half an hour; picked during that time, its row keeps the picked colours.
+      await page.evaluate(() => document.querySelector(".sidebar-list li.sel[data-item]").classList.add("fresh"));
       await sleep(100);
       const arrived = await colours();
       check(`${scheme}: a just-added row, picked, keeps the picked colours`, arrived.pickedReversed && arrived.textRatio >= 7, JSON.stringify(arrived));

@@ -410,7 +410,7 @@ const RAIL_FOLDED = new Set(["ready", "busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
 // (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
-  emergency: "alert", added: "plus", queue: "person", ready: "stack",
+  emergency: "alert", queue: "person", ready: "stack",
   busy: "terminal", waiting: "hourglass", done: "done", snoozed: "clock",
 };
 
@@ -418,7 +418,6 @@ const GROUP_ICONS = {
 // steps the user handed to an agent, then Waiting, as the list of work groups them (SPEC VIEW-27). Some groups start
 // folded (RAIL_FOLDED).
 function renderSidebar(state) {
-  placeArrived(state);
   const items = new Map(state.items.map((item) => [item.id, item]));
   const sessions = sessionMap(state);
   const shown = new Set();
@@ -451,12 +450,15 @@ function renderSidebar(state) {
   const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
   const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
-  // To-dos the user added in the last half hour that have no step for them yet, newest first, at the top of the list,
-  // so a new one is seen at once.
-  const added = ["added", "Just added", recentlyAdded(state).filter((item) => take(item.id))
-    .map((item) => sidebarRow(item, item.ball, sessions)), true];
+  // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
+  // with a pulsing background, so they are easy to find and act on (to-do 425).
+  const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => {
+    const row = sidebarRow(item, "busy", sessions);
+    row.classList.add("fresh");
+    return row;
+  });
   const byGroup = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
-    const rows = state.items.filter((item) => item.group === group && !item.archived && take(item.id))
+    const rows = state.items.filter((item) => sidebarGroup(item, state) === group && !item.archived && take(item.id))
       .map((item) => ({ at: endedAt(item), row: sidebarRow(item, group, sessions) }));
     if (group === "done") {
       for (const entry of state.closed_recently.items) {
@@ -464,7 +466,7 @@ function renderSidebar(state) {
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
-    return [group, label, [...(handed[group] || []), ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
+    return [group, label, [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
   });
   const groups = [...mine, ...byGroup, snoozed];
   // While a new session's message box is open, an x beside Add closes it.
@@ -479,7 +481,7 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+  fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
@@ -488,60 +490,37 @@ function renderSidebar(state) {
   showArrived();
 }
 
-// The to-dos the user added with Add in the last half hour, open and without a step for them, newest first; the one
-// still on its way to the server shows under its local id.
-function recentlyAdded(state) {
+// The item's group in the list. A to-do the user added on this page goes to Busy (to-do 425: "things need to go in
+// busy"), also in the moment between the server making it and its session starting, when the server still counts it
+// as Waiting. A poll can bring the server's item before the answer to the Add, which `addedItemIn` matches.
+function sidebarGroup(item, state) {
+  if (item.group !== "waiting" || item.sessions.length || item.open_steps) return item.group;
+  const added = ui.addsSent.some((one) => one.added.id === item.id
+    || (typeof one.added.id !== "number" && addedItemIn(state, one)?.id === item.id));
+  return added ? "busy" : item.group;
+}
+
+// The to-dos the user added with Add in the last JUST_ADDED_MS, open, newest first; the one still on its way to the
+// server shows under its local id. Those without a step for the user lead Busy, pulsing (to-do 425).
+function freshTodos(state) {
   const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
   return state.items
     .filter((item) => /^todo-/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-// The row of the to-do just added lights up for ARRIVED_MS from the first drawing that shows it. The list is drawn again on every poll, so each new row
-// picks its light up where the last one left it. Its group opens and the row scrolls into view once, at the first
-// drawing that shows it: the server's item takes the local one's place in Just added, so it needs no second scroll.
-const ARRIVED_MS = 4000;
-
-// Sets the id of the just-added to-do's row in this drawing: the server's item once `state` holds it, else the local one.
-function placeArrived(state) {
-  const arrived = ui.arrived;
-  if (!arrived) return;
-  // Gone once its light is out, or when its row was never drawn (the classic page draws no list).
-  const over = arrived.at === null ? Date.now() - arrived.sent.at >= JUST_ADDED_MS : Date.now() - arrived.at >= ARRIVED_MS;
-  if (over) { ui.arrived = null; return; }
-  const item = addedItemIn(state, arrived.sent);
-  arrived.id = item ? item.id : arrived.local;
-}
-
-function arrivedRow(item) {
-  const arrived = ui.arrived;
-  if (!arrived || item.id !== arrived.id) return null;
-  // The light starts when the row is first drawn, which on a busy page can be a while after the Add.
-  if (arrived.at === null) arrived.at = Date.now();
-  const since = Date.now() - arrived.at;
-  return since < ARRIVED_MS ? since : null;
-}
-
-// After the redraw: motion.js puts the page back where the reader was once the list is drawn, and a scroll of the
-// page's own stops that. The row is looked up then, since a poll can draw the list again before the frame.
+// After the redraw that first shows the to-do just added: Busy opens and the row scrolls into view, once. motion.js
+// puts the page back where the reader was once the list is drawn, and a scroll of the page's own stops that, so the
+// row is looked up in the next frame.
 function showArrived() {
   const arrived = ui.arrived;
-  if (!arrived) return;
-  // The light goes off on the row itself when its time is out, where it does not fade (reduced motion) too: a quiet
-  // poll may not draw the list for a minute, and a redraw waits while the user selects text or types in the list.
-  if (!arrived.timer && arrived.at !== null) {
-    arrived.timer = setTimeout(() => {
-      if (ui.arrived !== arrived) return;
-      ui.arrived = null;
-      for (const row of document.querySelectorAll("#sidebar li.arrived")) row.classList.remove("arrived");
-    }, Math.max(0, arrived.at + ARRIVED_MS - Date.now()));
-  }
-  if (arrived.scrolled) return;
+  if (!arrived || arrived.scrolled) return;
   requestAnimationFrame(() => {
     if (ui.arrived !== arrived || arrived.scrolled) return;
-    const row = document.querySelector("#sidebar li.arrived");
+    const row = document.querySelector(`#sidebar li[data-item="${CSS.escape(String(arrived.id))}"]`);
     if (!row) return;
     arrived.scrolled = true;
+    ui.arrived = null;
     for (let group = row.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
     row.scrollIntoView({ block: "nearest" });
     // On a phone the list scrolls with the page, and the top bar covers the page's top edge and can grow taller after
@@ -624,14 +603,15 @@ function workingMark() {
 // 758, and to-do 390: "Logo should maybe be at the start"). Whose move it is shows in the group's heading. The item's
 // sessions open from the card (`stepSessionKeys`), not from the row (feedback 369).
 function sidebarRow(item, group, sessions) {
+  const hold = ui.addsHeld.get(item.id);
+  if (hold && hold.row) return heldRow(item, hold);
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
   const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
   const working = linked.some((session) => session.working_now);
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
-  const since = arrivedRow(item);
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
-  const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}${since !== null ? " arrived" : ""}` },
+  const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
     // A to-do on its way to the server has no item to open yet.
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
@@ -643,9 +623,68 @@ function sidebarRow(item, group, sessions) {
     h("span", { class: "sidebar-draft", role: "img", "aria-label": "Unsent draft", title: "Unsent draft", "data-draft-item": item.id,
       hidden: typeof item.id !== "number" || !itemHasDraft(item.id) }, icon("pencil")),
     h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })));
-  // Set through the style object: the page's Content-Security-Policy refuses style attributes.
-  if (since !== null) row.style.setProperty("--arrived-delay", `-${since}ms`);
   return row;
+}
+
+// The row of a to-do whose Add waits for its Undo time (to-do 425): the whole row is an Undo button, which takes the
+// to-do back into the Add box. A tint fills it and runs down from right to left as the time passes, and the seconds
+// left count down at its end. Each drawing picks the bar up where the last one left it.
+function heldRow(item, hold) {
+  const left = Math.max(0, hold.at + UNDO_ADD_MS - Date.now());
+  const row = h("li", { "data-item": item.id, class: "side-item held" },
+    h("button", { class: "side-row undo-add", type: "button", onclick: hold.undo,
+      title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
+      h("span", { class: "undo-add-fill", "aria-hidden": "true" }),
+      h("span", { class: "sidebar-lead" }, icon("back")),
+      h("span", { class: "undo-add-label", text: "Undo" }),
+      h("span", { class: "sidebar-title", text: item.title }),
+      h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) })));
+  // Set through the style object: the page's Content-Security-Policy refuses style attributes.
+  row.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
+  row.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
+  tickUndo();
+  return row;
+}
+
+function undoSeconds(left) {
+  return `${Math.ceil(left / 1000)} s`;
+}
+
+// Counts the held rows' seconds down while any shows.
+function tickUndo() {
+  if (ui.undoTick) return;
+  ui.undoTick = setInterval(() => {
+    const shown = document.querySelectorAll("#sidebar .undo-add-secs");
+    if (!shown.length) { clearInterval(ui.undoTick); ui.undoTick = null; return; }
+    for (const secs of shown) secs.textContent = undoSeconds(Math.max(0, Number(secs.dataset.until) - Date.now()));
+  }, 200);
+}
+
+// The Add box flies into the new to-do's row in Busy: a panel the size of the box shrinks and moves onto the row,
+// then fades, so the eye follows the to-do to where it went (to-do 425). It runs after showArrived opened Busy and
+// scrolled the row into view. No flight with reduced motion, or when the row is out of sight (the item screen on a
+// phone).
+function flyToRow(from, id, title) {
+  if (!from || !from.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  requestAnimationFrame(() => {
+    const row = document.querySelector(`#sidebar li[data-item="${CSS.escape(String(id))}"]`);
+    const to = row && row.getBoundingClientRect();
+    if (!to || !to.width || to.bottom < 0 || to.top > window.innerHeight) return;
+    const ghost = h("div", { class: "add-flight", "aria-hidden": "true" }, h("span", { text: title }));
+    document.body.append(ghost);
+    const at = (rect) => ({ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    row.classList.add("landing");
+    const flight = ghost.animate([
+      { ...at(from), opacity: 0.95 },
+      { ...at(to), opacity: 1, offset: 0.8 },
+      { ...at(to), opacity: 0 },
+    ], { duration: 520, easing: "cubic-bezier(.3,.7,.2,1)", fill: "both" });
+    const land = () => {
+      ghost.remove();
+      for (const shown of document.querySelectorAll(`#sidebar li[data-item="${CSS.escape(String(id))}"]`)) shown.classList.remove("landing");
+    };
+    flight.finished.then(land, land);
+  });
 }
 
 // The step's sessions on the card, at the right of its head line, in place of a list under the item's row in the

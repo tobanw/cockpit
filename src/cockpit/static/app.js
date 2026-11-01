@@ -329,9 +329,12 @@ const ui = {
   // known, at}, `added.id` the local id until the server answers, `known` the ids the page listed before the Add
   // (addedItemIn).
   addsSent: [],
-  // The to-do the user just added, which lights up in the list at the left (sidebar.js), or null:
-  // {sent, local, at, id, scrolled, timer}, `sent` its entry in addsSent, `local` its local id, `at` when its row was
-  // first drawn, `id` the id its row has in the last drawing, `timer` the timeout that takes the light off.
+  // Adds not sent yet, by the new to-do's local id, while their Undo is on offer (UNDO_ADD_MS): {at, send, undo}.
+  addsHeld: new Map(),
+  // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
+  undoTick: null,
+  // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
+  // {sent, id, scrolled}, `sent` its entry in addsSent, `id` its local id.
   arrived: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
@@ -6480,13 +6483,13 @@ function renderBanner(state) {
   keepPulses();
 }
 
-// A poll draws the warnings again. Every glow and pulse keeps time with the page's clock from its start, so a new
+// A poll draws the warnings and the list's rows again. Every glow and pulse keeps time with the page's clock from its start, so a new
 // row or card pulses on from where the one it replaced was, without a jump, and all of them pulse together.
-const WARN_PULSES = new Set(["warn-glow", "warn-pulse"]);
+const PULSES = new Set(["warn-glow", "warn-pulse", "fresh-pulse"]);
 
 function keepPulses() {
   for (const pulse of document.getAnimations()) {
-    if (WARN_PULSES.has(pulse.animationName)) pulse.startTime = 0;
+    if (PULSES.has(pulse.animationName)) pulse.startTime = 0;
   }
 }
 
@@ -8688,8 +8691,10 @@ function openAddMore(item) {
 }
 
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
-// still reach their item (CONTROL-18). A to-do just added shows in the list's Just added group instead. Null when none.
+// still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
+// How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
+const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {
   return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
 }
@@ -8941,11 +8946,13 @@ function addedItemIn(state, sent) {
   return null;
 }
 
-// The new to-do shows at once under All work, and on the page with the list at the left under Just added, lit up;
-// the server's item replaces it. If the server refuses,
-// the words, images and part go back into the box. Once the images are up, a new session starts on it
-// with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
-// item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
+// The new to-do shows at once under Busy: on the page with the list at the left, the Add box flies into its row,
+// which is an Undo button for UNDO_ADD_MS, its bar running down (to-do 425); on the classic page, and on a phone's
+// item screen, which hides the list, the notice offers Undo. Only then does the Add go to the server, so Undo leaves nothing behind: the words, images and part go back
+// into the box, as they do when the server refuses the Add. The server's item replaces the local one. Once the images
+// are up, a new session starts on it with the user's words (CONTROL-8), so its first message lists them; it starts
+// where a new session for an item without a project does. If the start is refused, a red toast says so, and the
+// sweeper starts it.
 function addItem(fireAndForget) {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
@@ -8961,7 +8968,7 @@ function addItem(fireAndForget) {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
+    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "agents", group: "busy", tip: "", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -8970,63 +8977,119 @@ function addItem(fireAndForget) {
   ui.addPart = null;
   ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
+  // Where the Add box was, for its flight into the new row.
+  const box = document.querySelector("#add-box .add-panel, #add-box textarea");
+  const from = box && box.getBoundingClientRect();
   closeAddBox();
-  // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
   const added = { id: local.id, title: local.title };
   const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
   // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
   // ids of the others keep it from taking theirs (addedItemIn).
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
-  ui.arrived = { sent: outgoing, local: local.id, at: null, id: local.id, scrolled: false };
-  const shown = toast(fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`, false,
-    { label: "Open", run: () => whenAdded(added, openAdded) });
-  offerAddMore(shown, added);
-  const adding = run(`add:${local.id}`, async () => {
-    let item;
-    try {
-      // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
-      // local one.
-      item = await optimistic((state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
-          { key: ADD_KEY, text: sent, picks: start }),
-        () => {
-          ui.uploading.delete(local.id);
-          ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
-          if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
-          // The picks first, so the draft's save keeps them.
-          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
-          restoreDraft(ADD_KEY, sent);
-          ui.addImages = [...staged, ...ui.addImages];
-          if (part && !ui.addPart) ui.addPart = part;
-          ui.addPinned = ui.addPinned || pinned;
-          ui.adding = true;
-          renderAddBox();
-        });
-    } catch (error) {
-      throw refused("Not added", error);
-    }
-    added.id = item.id;
-    ui.addsRunning.set(item.id, adding);
-    // The images go up now that the item exists.
+  // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
+  // local one.
+  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] });
+  // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
+  const putBack = () => {
     ui.uploading.delete(local.id);
-    if (staged.length) ui.uploading.set(item.id, staged);
-    await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
-    try {
-      await api("POST", "/api/messages", {
-        text: item.summary,
-        target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
-      });
-    } catch (error) {
-      throw refused("Added, but its session did not start; the sweeper starts it", error);
-    }
-  }, null);
+    ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
+    if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
+    // The picks first, so the draft's save keeps them.
+    if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
+    restoreDraft(ADD_KEY, sent);
+    ui.addImages = [...staged, ...ui.addImages];
+    if (part && !ui.addPart) ui.addPart = part;
+    ui.addPinned = ui.addPinned || pinned;
+    // The words go back to a new to-do, also when the box is open on another to-do's Add more meanwhile.
+    ui.addTo = null;
+    ui.adding = true;
+    renderAddBox();
+  };
+  const send = () => {
+    const adding = run(`add:${local.id}`, async () => {
+      let item;
+      try {
+        item = await optimistic(withLocal,
+          () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
+            { key: ADD_KEY, text: sent, picks: start }),
+          putBack);
+      } catch (error) {
+        throw refused("Not added", error);
+      }
+      added.id = item.id;
+      ui.addsRunning.set(item.id, adding);
+      // The images go up now that the item exists.
+      ui.uploading.delete(local.id);
+      if (staged.length) ui.uploading.set(item.id, staged);
+      await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
+      try {
+        await api("POST", "/api/messages", {
+          text: item.summary,
+          target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
+        });
+      } catch (error) {
+        throw refused("Added, but its session did not start; the sweeper starts it", error);
+      }
+    }, null);
+    // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+    if (staged.length) holdLeave(adding);
+    return adding;
+  };
+  // While the Undo is on offer the local row is a pending change of its own; sending swaps it for the Add's.
+  const holdKey = ++ui.pendingCount;
+  ui.pending.set(holdKey, { apply: withLocal, confirmed: null });
+  let settle;
+  // Settles with {adding}, the Add's run, once it is sent, or with null after Undo.
+  const settled = new Promise((resolve) => { settle = resolve; });
+  const release = () => {
+    if (ui.addsHeld.get(local.id) !== hold) return false;
+    clearTimeout(hold.timer);
+    ui.addsHeld.delete(local.id);
+    ui.pending.delete(holdKey);
+    return true;
+  };
+  // `row`: the Undo is the to-do's row in Busy, as the list at the left shows; else it is the notice's button.
+  const hold = {
+    at: Date.now(), timer: null, row: SIDEBAR && !(onPhone() && !phoneListShown()), notice: null,
+    send: () => {
+      if (!release()) return;
+      settle({ adding: send() });
+      // Sent while its notice still offers Undo (the page went to the background): the notice offers Open instead.
+      if (hold.notice !== null && (hold.notice === ui.toastShown || hold.notice === ui.toastWaiting?.id)) noticeSent();
+    },
+    undo: () => { if (!release()) return; settle(null); putBack(); render(false); },
+  };
+  ui.addsHeld.set(local.id, hold);
   // Open and Add more wait for the whole Add: the row then has its id, and Add more's words reach the session's
   // first message rather than a text that message no longer reads.
-  added.known = adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; });
-  // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
-  if (staged.length) holdLeave(adding);
+  added.known = settled.then((sent) => sent && sent.adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; }));
+  // Leaving the page while the Undo is on offer asks first, as the Add has not gone out yet.
+  holdLeave(settled.then((sent) => sent && sent.adding));
+  if (hold.row) {
+    ui.arrived = { sent: outgoing, id: local.id, scrolled: false };
+    hold.timer = setTimeout(hold.send, UNDO_ADD_MS);
+    render(false);
+    flyToRow(from, local.id, local.title);
+    return;
+  }
+  // The classic page draws no list, and a phone's item screen hides it: the notice offers Undo, and the Add goes out
+  // once the notice leaves without it.
+  const words = fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`;
+  // The notice offers Add more too, so one sent too soon is finished (CONTROL-18).
+  const noticeSent = () => offerAddMore(toast(words, false, { label: "Open", run: () => whenAdded(added, openAdded) }), added);
+  hold.notice = toast(words, false, { label: "Undo", run: hold.undo, gone: hold.send });
+  offerAddMore(hold.notice, added);
+  render(false);
 }
+
+// A page hidden while an Add waits for its Undo time sends it now: a phone may stop the page's timers in the
+// background, and the Add would wait until the page comes back.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !ui.addsHeld.size) return;
+  for (const hold of [...ui.addsHeld.values()]) hold.send();
+  render(false);
+});
 
 // Runs `then` with the new item's id once the server made it; a refused Add has none, and its words are back in
 // the Add box.
@@ -9035,6 +9098,12 @@ function whenAdded(added, then) {
 }
 
 function offerAddMore(shown, added) {
+  // A notice that waits behind an open follow-up box gets its button once it shows.
+  const waiting = ui.toastWaiting;
+  if (waiting && waiting.id === shown) {
+    waiting.setups.push(() => offerAddMore(shown, added));
+    return;
+  }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
   el.insertBefore(h("button", { type: "button", class: "toast-more",

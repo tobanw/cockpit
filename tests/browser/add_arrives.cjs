@@ -1,9 +1,18 @@
-// Just added: a to-do added with + shows at once in the list at the left, visibly.
+// A to-do added with + goes into Busy in the list at the left, as an Undo button with a timer, then stays at the top
+// of Busy, pulsing (to-do 425: "Just added section is not needed things need to go in busy"; "the animation when
+// creating something should move towards busy"; "covered by a [Undo] button with some clear visualization of timer.
+// Undo will take it back in the modal"; "the just added ones should be maybe a different pulsing background and stay
+// at the top of busy for a while").
 // Checks, on the main page at 1280 px dark and 390 px light, from the press of Enter in the Add box on:
-// - the new to-do shows lit in the list, in Just added, the list's first group, and in view;
+// - no Just added group shows; the new row is in Busy, opened, and in view;
+// - for its first seconds the row is an Undo button whose bar runs down and whose seconds count down, and the Add has
+//   not gone to the server; at 1280 the Add box flies into the row (none with reduced motion at 390);
+// - after the Undo time the Add goes out once, and the row turns into the to-do's own row, first in Busy and pulsing,
+//   still so after a few seconds (a still tint with reduced motion);
+// - Undo on a second to-do takes it back into the Add box with its words, and nothing reaches the server; on a phone's
+//   item screen, which hides the list, the notice's Undo does;
 // - it is never listed twice, also when a poll brings the server's item before the server answers the Add (held here
 //   for 3 s);
-// - the light is off 4 s after the Add, also with reduced motion, where it does not fade (390 px);
 // - two Adds of the same text, the second's answer held while polls bring both, show as two rows (1280 px);
 // - on a phone, with the page scrolled down to read a card, the page scrolls up to the new row and stays there;
 // - a click on it shows it on the card.
@@ -47,11 +56,14 @@ async function up(work, server) {
       const page = await ctx.newPage(); page.setDefaultTimeout(120000);
       const errors = []; page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(`${info.origin}/`);
+      // A phone opens on the item screen; the list is the screen behind its bar's key.
+      if (width === 390) await page.locator(".phone-back").click();
       await page.locator("#sidebar .sidebar-groups").waitFor({ timeout: 120000 });
       const title = `Renew passport ${width}`;
       // At 1280 the server's answer to the Add is held while polls bring the new item; at 390 the reader is far down.
       if (width === 1280) {
         await page.route("**/api/items/add", async (route) => {
+          noteAdd(route.request());
           const response = await route.fetch();
           await sleep(3000);
           await route.fulfill({ response });
@@ -59,11 +71,19 @@ async function up(work, server) {
       } else {
         await page.evaluate(() => window.scrollTo(0, 1100));
       }
+      // The copy of the live database can hold the user's open "Back after" question, whose dialog covers the page.
+      if (await page.locator("dialog#idle[open]").count()) await page.locator("dialog#idle button", { hasText: "Return" }).click();
+      // When each Add reached the network; a request the route below holds counts once.
+      const sentAt = new Map();
+      const posts = { get length() { return sentAt.size; }, map: (f) => [...sentAt.values()].map(f), at: (i) => [...sentAt.values()][i] };
+      const noteAdd = (request) => { if (request.method() === "POST" && new URL(request.url()).pathname === "/api/items/add" && !sentAt.has(request)) sentAt.set(request, Date.now()); };
+      page.on("request", noteAdd);
       await page.locator(".sidebar-add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').fill(title);
       // Watch every drawing of the list from the press on.
       await page.evaluate((title) => {
-        const seen = window.__seen = { lit: false, litReal: false, maxRows: 0, firstGroup: new Set(), inView: false, group: new Set() };
+        const seen = window.__seen = { lit: false, litReal: false, maxRows: 0, firstGroup: new Set(), inView: false, group: new Set(), justAdded: false, flight: false, held: false };
+        new MutationObserver(() => { if (document.querySelector(".add-flight")) seen.flight = true; }).observe(document.body, { childList: true });
         // In view: below the top bar and above the screen's bottom edge, in the list's own scroll box too.
         const inView = window.__inView = (box) => {
           const list = document.querySelector("#sidebar").getBoundingClientRect();
@@ -73,9 +93,11 @@ async function up(work, server) {
         const look = () => {
           const rows = [...document.querySelectorAll("#sidebar li.side-item")].filter((li) => li.textContent.includes(title));
           seen.maxRows = Math.max(seen.maxRows, rows.length);
+          if (document.querySelector("#sidebar .sidebar-group.added")) seen.justAdded = true;
           for (const li of rows) {
+            if (li.querySelector(".undo-add")) seen.held = true;
             seen.group.add(li.closest("details")?.className || "");
-            if (li.classList.contains("arrived")) { seen.lit = true; if (/^\d+$/.test(li.dataset.item)) seen.litReal = true; }
+            if (li.classList.contains("fresh")) { seen.lit = true; if (/^\d+$/.test(li.dataset.item)) seen.litReal = true; }
             const box = li.getBoundingClientRect();
             if (inView(box)) seen.inView = true;
           }
@@ -85,8 +107,39 @@ async function up(work, server) {
         new MutationObserver(look).observe(document.getElementById("sidebar"), { childList: true, subtree: true });
         addEventListener("scroll", look, { capture: true, passive: true });
       }, title);
+      const pressed = Date.now();
       await page.keyboard.press("Enter");
       await page.locator("#sidebar li.side-item", { hasText: title }).first().waitFor();
+      // The held row: Undo with its bar running down and the seconds left, and nothing sent yet.
+      const undo = page.locator("#sidebar li.side-item.held", { hasText: title }).locator("button.undo-add");
+      // The bar's width (its scale along the row) and the seconds, sampled twice 1.2 s apart inside the page, so a
+      // stopped timer fails and a slow test run does not stretch the gap.
+      const [heldNow, heldLater] = await page.evaluate(async ([title, pressed]) => {
+        // Each sample finds the row again, as a redraw replaces it.
+        const sample = () => {
+          const button = [...document.querySelectorAll("#sidebar li.side-item.held button.undo-add")].find((one) => one.textContent.includes(title));
+          if (!button) return { gone: true };
+          const fill = button.querySelector(".undo-add-fill");
+          const transform = getComputedStyle(fill).transform;
+          return { text: button.textContent, animation: getComputedStyle(fill).animationName, scale: transform === "none" ? 1 : new DOMMatrix(transform).a,
+            secs: button.querySelector(".undo-add-secs").textContent, group: button.closest("details").className, open: button.closest("details").open };
+        };
+        const first = { ...sample(), at: Date.now() - pressed };
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        return [first, sample()];
+      }, [title, pressed]).catch((error) => [{ error: error.message }, {}]);
+      await page.screenshot({ path: path.join(work, `add-held-${width}.png`) });
+      const secs = (one) => Number((/^(\d) s$/.exec(one.secs || "") || [])[1]);
+      check(`${width}: the new row is an Undo button in Busy, opened`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "") && heldNow.open, JSON.stringify(heldNow));
+      check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.15 && heldLater.scale > 0,
+        `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after Enter`);
+      check(`${width}: its seconds count down`, secs(heldNow) >= 2 && secs(heldNow) <= 6 && secs(heldLater) < secs(heldNow) && secs(heldLater) >= 1,
+        `${heldNow.secs} then ${heldLater.secs}`);
+      check(`${width}: nothing sent while Undo is on offer`, posts.length === 0, posts.length);
+      await page.waitForFunction(() => !document.querySelector("#sidebar .undo-add"), null, { timeout: 15000 });
+      // Playwright reports the request a moment after the page sent it.
+      for (let i = 0; i < 50 && posts.length === 0; i++) await sleep(100);
+      check(`${width}: the Add goes out after the Undo time`, posts.length === 1 && posts.at(0) - pressed >= 5500, JSON.stringify(posts.map((at) => at - pressed)));
       if (width === 1280) {
         for (let i = 0; i < 3; i++) { await page.evaluate(() => refresh()); await sleep(700); }
       }
@@ -95,24 +148,102 @@ async function up(work, server) {
       await page.waitForFunction((title) => [...document.querySelectorAll("#sidebar li.side-item")].some((li) => li.textContent.includes(title) && /^\d+$/.test(li.dataset.item)), title, { timeout: 120000 });
       await page.evaluate(() => refresh());
       await sleep(3000);
+      console.log("  item", JSON.stringify(await page.evaluate((title) => drawn(ui.state).items.filter((one) => one.title === title)
+        .map((one) => ({ id: one.id, group: one.group, ball: one.ball, tip: one.tip, sessions: one.sessions, open_steps: one.open_steps })), title)));
       const seen = await page.evaluate(() => ({ ...window.__seen, group: [...window.__seen.group], firstGroup: [...window.__seen.firstGroup], arrived: ui.arrived }));
       console.log("  seen", JSON.stringify(seen));
-      check(`${width}: lit when it first shows`, seen.lit, "never lit");
+      check(`${width}: pulsing once it is sent`, seen.litReal, "never marked fresh");
       check(`${width}: never listed twice`, seen.maxRows === 1, seen.maxRows);
-      check(`${width}: always under Just added`, seen.group.every((g) => /\badded\b/.test(g)), seen.group.join(","));
-      check(`${width}: Just added is the first group`, seen.firstGroup.every((g) => /\badded\b/.test(g)), seen.firstGroup.join(","));
+      check(`${width}: always in Busy`, seen.group.length > 0 && seen.group.every((g) => /\bbusy\b/.test(g)), seen.group.join(","));
+      check(`${width}: no Just added group`, !seen.justAdded, "Just added shown");
+      check(`${width}: held row seen by the watcher`, seen.held, "never held");
+      check(`${width}: ${width === 390 ? "no flight with reduced motion" : "the Add box flies into the row"}`, seen.flight === (width !== 390), String(seen.flight));
       check(`${width}: in view`, seen.inView, "never in view");
       const end = await page.locator("#sidebar li.side-item", { hasText: title }).first()
         .evaluate((li) => { const box = li.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, inView: window.__inView(box) }; });
       check(`${width}: still in view at the end`, end.inView, JSON.stringify(end));
-      const lightOff = await page.waitForFunction(() => !document.querySelector("#sidebar li.arrived"), null, { timeout: 8000 }).then(() => true, () => false);
-      check(`${width}: light off after 4 s`, lightOff, "a row still has the light");
+      const fresh = await page.locator("#sidebar li.side-item", { hasText: title }).first().evaluate((li) => ({
+        fresh: li.classList.contains("fresh"), first: li.parentElement.firstElementChild === li, group: li.closest("details").className,
+        pulse: getComputedStyle(li.querySelector(".side-row")).animationName }));
+      check(`${width}: still first in Busy, pulsing, seconds later`, fresh.fresh && fresh.first && /\bbusy\b/.test(fresh.group)
+        && fresh.pulse === (width === 390 ? "none" : "fresh-pulse"), JSON.stringify(fresh));
+      await page.locator("#sidebar li.side-item.fresh", { hasText: title }).first().screenshot({ path: path.join(work, `add-fresh-${width}.png`) });
       const row = page.locator("#sidebar li.side-item", { hasText: title });
       await row.locator(".side-row").click();
       // The card heads with the to-do's text until its session puts a step, which then heads it.
       await page.waitForFunction((title) => (document.querySelector("#next")?.textContent || "").includes(title), title, { timeout: 60000 }).catch(() => {});
       const card = await page.locator("#next").innerText().catch(() => "");
       check(`${width}: click opens it on the card`, card.includes(title), card);
+      // Undo takes a to-do back into the Add box, with its words, and nothing reaches the server.
+      const undone = `Undo me ${width}`;
+      const before = posts.length;
+      // On a phone the click above showed the item screen, which hides the list: the notice offers Undo there.
+      await page.locator(width === 390 ? ".phone-add" : ".sidebar-add").click();
+      await page.locator('#add-box textarea[data-key="add:new"]').fill(undone);
+      await page.keyboard.press("Enter");
+      if (width === 390) await page.locator("#toast button", { hasText: "Undo" }).click();
+      else await page.locator("#sidebar li.side-item.held", { hasText: undone }).locator("button.undo-add").click();
+      const back = await page.locator('#add-box textarea[data-key="add:new"]').inputValue().catch(() => "");
+      check(`${width}: Undo opens the Add box with the words`, await page.locator("#add-box").isVisible() && back === undone, back);
+      // A removed row fades out where it was (motion.js), so the row may show for that moment.
+      const rowGone = await page.waitForFunction((undone) => ![...document.querySelectorAll("#sidebar li.side-item")].some((li) => li.textContent.includes(undone)),
+        undone, { timeout: 2000 }).then(() => true, () => false);
+      check(`${width}: Undo removes the row`, rowGone, "row stays");
+      await sleep(7000);
+      check(`${width}: Undo sends nothing`, posts.length === before, posts.length - before);
+      await page.keyboard.press("Escape");
+      if (width === 390) {
+        // Undo while the Add box is open on another to-do's Add more: the words go back to a new to-do.
+        const moved = `Undo into a new to-do ${width}`;
+        await page.locator(".phone-add").click();
+        await page.locator('#add-box textarea[data-key="add:new"]').fill(moved);
+        await page.keyboard.press("Enter");
+        const into = await page.evaluate(() => {
+          const other = ui.state.items.find((item) => /^todo-/.test(item.key) && typeof item.id === "number");
+          openAddMore(other);
+          [...document.querySelectorAll("#toast button")].find((button) => button.textContent === "Undo").click();
+          return { addTo: ui.addTo, words: document.querySelector('#add-box textarea[data-key="add:new"]')?.value };
+        });
+        check(`${width}: Undo during another to-do's Add more goes back to a new to-do`, into.addTo === null && into.words === moved, JSON.stringify(into));
+        await page.keyboard.press("Escape");
+        await page.evaluate(() => { ui.drafts.delete(ADD_KEY); ui.addImages = []; });
+        // The page goes to the background: the Add goes out at once, and the notice offers Open in place of Undo.
+        const hidden = `Sent on hiding ${width}`;
+        const sentBefore = posts.length;
+        await page.locator(".phone-add").click();
+        await page.locator('#add-box textarea[data-key="add:new"]').fill(hidden);
+        await page.keyboard.press("Enter");
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+          delete document.hidden;
+        });
+        await sleep(1000);
+        const buttons = await page.locator("#toast button").allInnerTexts();
+        check(`${width}: hiding the page sends the Add at once`, posts.length === sentBefore + 1, posts.length - sentBefore);
+        check(`${width}: the notice then offers Open and Add more, no Undo`, buttons.includes("Open") && buttons.includes("Add more") && !buttons.includes("Undo"), JSON.stringify(buttons));
+        // The same while the notice waits behind another notice's open follow-up box: it shows with Open and Add more after.
+        const queued = `Sent while queued ${width}`;
+        await page.locator(".phone-add").click();
+        await page.locator('#add-box textarea[data-key="add:new"]').fill(queued);
+        await page.evaluate(() => {
+          const el = document.getElementById("toast");
+          el.hidden = false;
+          el.classList.add("following");
+        });
+        await page.keyboard.press("Enter");
+        const later = await page.evaluate(() => {
+          const waited = ui.toastWaiting && ui.toastWaiting.action && ui.toastWaiting.action.label;
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+          delete document.hidden;
+          document.getElementById("toast").classList.remove("following");
+          hideToast();
+          return { waited, buttons: [...document.querySelectorAll("#toast button")].map((button) => button.textContent) };
+        });
+        check(`${width}: a queued notice sent on hiding shows Open and Add more`,
+          later.waited === "Undo" && later.buttons.includes("Open") && later.buttons.includes("Add more") && !later.buttons.includes("Undo"), JSON.stringify(later));
+      }
       if (width === 1280) {
         // Two Adds of the same text: the first answers at once, the second's answer is held while polls bring both.
         const twin = "Book dentist 1280";
@@ -136,7 +267,7 @@ async function up(work, server) {
           await page.locator('#add-box textarea[data-key="add:new"]').fill(twin);
           await page.keyboard.press("Enter");
         }
-        for (let i = 0; i < 4; i++) { await sleep(800); await page.evaluate(() => refresh()); }
+        for (let i = 0; i < 12; i++) { await sleep(800); await page.evaluate(() => refresh()); }
         await page.waitForFunction((twin) => [...document.querySelectorAll("#sidebar li.side-item")]
           .filter((li) => li.textContent.includes(twin) && /^\d+$/.test(li.dataset.item)).length === 2, twin, { timeout: 90000 }).catch(() => {});
         await page.evaluate(() => refresh());

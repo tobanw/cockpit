@@ -150,7 +150,8 @@ async function main() {
       await area.fill(`Dialog add ${width}`);
       await area.press("Enter");
       check(`${width} px: Enter adds it and closes the dialog`, await dialog.isHidden(), "still open");
-      const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean);
+      // The Add goes out once its Undo is over, 6 s on (CONTROL-18).
+      const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean, 10000);
       check(`${width} px: the item exists`, made, "no item");
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
@@ -165,8 +166,8 @@ async function main() {
 }
 
 // The value `read` gives once `ok` holds it, or its last value after 3 s.
-async function waitFor(read, ok) {
-  const end = Date.now() + 3000;
+async function waitFor(read, ok, ms) {
+  const end = Date.now() + ms;
   let value = await read();
   while (!ok(value) && Date.now() < end) {
     await sleep(100);
