@@ -2319,7 +2319,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's priorities (UI-64): one box holding the list as plain text, one per line, or "[empty]"; a click opens
+/* The user's priorities (UI-65): one box holding the list as plain text, one per line, or "[empty]"; a click opens
    the editor over the page. At rest the box shows six lines, a fade over the rest. */
 .goals-label { margin: 0 0 4px; padding: 0 2px; color: var(--text-2); font: 600 var(--fs-meta)/20px var(--sans); }
 .goals-box {

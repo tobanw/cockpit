@@ -3103,7 +3103,7 @@ def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
 
 
 def set_goals(conn: sqlite3.Connection, texts: list[str]) -> list[dict[str, Any]]:
-    """The user writes the whole list at once, one goal per entry, most important first (UI-64).
+    """The user writes the whole list at once, one goal per entry, most important first (UI-65).
 
     Every goal in the list holds: the box shows no pause, so a paused goal the list keeps is resumed. A goal whose text
     stays keeps its id and items, wherever it moves. A changed entry rewords the goal that

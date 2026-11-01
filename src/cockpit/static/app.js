@@ -9067,7 +9067,7 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's priorities (SPEC CONTROL-12, UI-64): one box at the top of the rail, above Search, holding the list as
+// The user's priorities (SPEC CONTROL-12, UI-65): one box at the top of the rail, above Search, holding the list as
 // plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
 // editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {

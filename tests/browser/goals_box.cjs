@@ -1,4 +1,4 @@
-// Priorities as one box above Search (SPEC UI-64; to-do 430: "move the priorities above the search bar, have a
+// Priorities as one box above Search (SPEC UI-65; to-do 430: "move the priorities above the search bar, have a
 // "[empty]" if nothing is there and otherwise make it just a single text box, and editing it will just open a modal
 // for editing"). Checks, on a copy of the live database:
 // - in the rail, Priorities sit above Search;

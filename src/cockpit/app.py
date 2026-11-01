@@ -1713,7 +1713,7 @@ def create_app(
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
 
-    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-64).
+    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-65).
     @app.put("/api/goals", dependencies=[Depends(user_only)])
     def set_goals(body: GoalsIn, conn: Conn) -> list[dict[str, Any]]:
         sweeper.resume(conn, "changed their goals")
