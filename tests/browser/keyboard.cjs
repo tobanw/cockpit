@@ -44,6 +44,12 @@ let page;
   page.on("request", (request) => {
     if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url()) && !/\/hold$/.test(request.url())) writes.push(request.url());
   });
+  const wrote = async (pathname) => {
+    for (let at = 0; !writes.some((url) => new URL(url).pathname === pathname); at++) {
+      if (at > 50) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
+      await delay(100);
+    }
+  };
   const timerStart = await fetch(origin + "/api/steps/1/timer/start", { method: "POST", headers: { Cookie: cookie, Origin: origin } });
   assert.equal(timerStart.ok, true);
   await page.goto(origin + "/classic");
@@ -184,6 +190,8 @@ let page;
   await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
+  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19).
+  await wrote("/api/steps/1/timer/start");
   await press("j");
   assert.equal(await page.locator("#queue .keyboard-current").count(), 1);
   const selected = await page.locator(".keyboard-current").getAttribute("data-step");
@@ -208,6 +216,11 @@ let page;
   await press("Enter");
   await page.locator(`#queue [data-step="${selected}"].open`).waitFor();
   await press("r");
+  // Writing in another step's reply box leaves the step on the clock, which pauses its timer (TRACK-6). Those two
+  // timer writes are the only ones so far; the checks below count what typing and IME input write.
+  await wrote("/api/steps/1/timer/pause");
+  assert.deepEqual(writes.map((url) => new URL(url).pathname), ["/api/steps/1/timer/start", "/api/steps/1/timer/pause"]);
+  writes.length = 0;
   assert.equal(await page.locator(`#queue [data-step="${selected}"] .composer textarea`).evaluate((node) => node === document.activeElement), true);
   console.log("PASS J/K, arrows, Enter and R navigate, open and reply to a highlighted row");
   console.log("PASS Row identity and focus survive a real polling redraw");
