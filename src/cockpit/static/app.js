@@ -179,7 +179,8 @@ const ui = {
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
-  drafts: new Map(readStored(DRAFTS_KEY, [])),
+  // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
+  drafts: new Map(readStored(DRAFTS_KEY, []).filter(([key]) => !String(key).startsWith("fb:step:"))),
   choices: new Map(readStored(TARGETS_KEY, [])),
   // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
   // picks with it, and a refused send puts them back with its words.
@@ -651,20 +652,16 @@ function isoUtc(date) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// The snooze choices in a step's menu (VIEW-29, the user's words of 1 Nov: "the snooze options should be 5m 2h 12h
+// 3d"); "Other time…" takes the user's own words (`openSnoozeWords`). Z snoozes Next up for SNOOZE_KEY_HOURS.
+const SNOOZE_KEY_HOURS = 2;
 function snoozeTimes() {
-  const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  tomorrow.setHours(8, 0, 0, 0);
-  // On a Sunday tomorrow is Monday, so "Next Monday" is the one after.
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + (now.getDay() === 0 ? 8 : (8 - now.getDay()) % 7 || 7));
-  monday.setHours(8, 0, 0, 0);
+  const now = Date.now();
   return [
-    ["1 hour", new Date(now.getTime() + 3600e3)],
-    ["4 hours", new Date(now.getTime() + 4 * 3600e3)],
-    ["Tomorrow", tomorrow],
-    ["Monday", monday],
+    ["5 minutes", new Date(now + 5 * 60e3)],
+    ["2 hours", new Date(now + SNOOZE_KEY_HOURS * 3600e3)],
+    ["12 hours", new Date(now + 12 * 3600e3)],
+    ["3 days", new Date(now + 3 * 86400e3)],
   ];
 }
 
@@ -1137,7 +1134,7 @@ function afterSentence(step) {
 
 // Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
 // Task done completes it in one press (feedback 265), with what the reply box holds as the user's last message
-// (item 393); a closing answer completes it with that reply; Close item, in the step's More menu, asks
+// (item 393); a closing answer completes it with that reply; Close task…, in the step's ⋯ menu, asks
 // why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
@@ -2913,12 +2910,6 @@ function heldForFeedback(step) {
   return Boolean(ui.feedbackHold && ui.feedbackHold.stepId === step.id);
 }
 
-// A feedback box holds the step's timer from its first word; emptied, it lets go.
-function holdWhileWriting(area) {
-  area.addEventListener("input", () => { if (area.value.trim()) holdForFeedback(); else releaseFeedbackHold(); });
-  return area;
-}
-
 // Feedback leaves its box at once; if the server refuses, the words go back and
 // `reopen` (or null) shows the box again.
 function sendFeedback(key, body, reopen) {
@@ -3552,24 +3543,6 @@ function sessionMark(session) {
   return h("span", { class: `dot session-mark ${state}`, "aria-hidden": "true" });
 }
 
-// The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
-// Its hover card names it, says what it is doing and that it prepared the step and gets your reply
-// (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
-// session no longer on this machine has neither, so the bar leaves the key out.
-function stepSession(step, state) {
-  // The page with the list of items names the session in the card's head instead (`stepSessionKeys`, feedback 369).
-  if (SIDEBAR || !step.target || !step.target.id) return null;
-  const session = sessionMap(state).get(step.target.session_id) || step.target;
-  const label = sessionLabel(session, "");
-  const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
-  const doingWords = capitalize(doing || (session.alive ? "live" : "stopped"));
-  const mark = sessionMark(session);
-  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
-  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: `${label} · ${doingWords}` }, mark);
-  opens.title = `${label} · ${doingWords}`;
-  return opens;
-}
-
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
 // in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
 // command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5); `cockpit attach`
@@ -3774,12 +3747,21 @@ function stepPageChoices(step, state) {
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
 // already holds is left out, except the item's pages, which are always listed (API-3, feedback 220).
 // `html`: the rendered text the links go with, or "".
-function linkList(key, links, html) {
+// The links worth listing beside a text: a page always, any other link only when the text does not already hold it.
+function shownLinks(links, html) {
   const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
-  const shown = links.filter((link) => link.page || !inText(link));
-  if (!shown.length) return null;
-  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer" },
+  return links.filter((link) => link.page || !inText(link));
+}
+
+function linkAnchor(link, props) {
+  return h("a", { ...props, href: link.url, target: "_blank", rel: "noopener noreferrer" },
     icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
+}
+
+function linkList(key, links, html) {
+  const shown = shownLinks(links, html);
+  if (!shown.length) return null;
+  const anchor = (link) => linkAnchor(link, {});
   const rest = shown.slice(LINKS_TOP);
   const more = rest.length > 0 && h("details", { class: "menu links-more" },
     h("summary", { class: "button small ghost", title: `${rest.length} more link${rest.length === 1 ? "" : "s"}` }, `+${rest.length}`),
@@ -4349,19 +4331,6 @@ function quoteIntoReply({ text, key }) {
   else area.setSelectionRange(area.value.length, area.value.length);
 }
 
-function feedbackBox(key, body, placeholder) {
-  const area = holdWhileWriting(draftArea(key, placeholder, 2, ""));
-  const send = () => sendFeedback(key, body, () => ui.expanded.add(key));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  return h("div", { class: "feedback-box composer filled" },
-    area,
-    h("div", { class: "composer-foot" },
-      iconButton("x", "Cancel", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
-      iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-}
-
 // Step card, used for Next up and for an expanded queue row.
 
 // A draft longer than this folds to its first lines, with "Show whole draft".
@@ -4375,7 +4344,7 @@ function stepItem(step, state) {
   return state.items.find((other) => other.id === step.item_id) || null;
 }
 
-// What the More menu says about the step, a line each: when it was checked, what is ready, where the step's work
+// What the step's ⋯ menu says about the step, a line each: when it was checked, what is ready, where the step's work
 // sits, who prepared it, why it ranks where it does. `checked`: when the step was last checked against live state,
 // for a top step in Next up, or null. `ready`: what the agent made ready, or "".
 function aboutStep(step, group, checked, ready) {
@@ -4430,7 +4399,6 @@ function stepBody(step, state, group) {
   const isNext = group === "next";
   const item = step.item;
   const key = `step:${step.id}`;
-  const feedbackKey = `fb:step:${step.id}`;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
   if (body) pageComments(body, step);
@@ -4458,45 +4426,10 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
-  const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
   const secretOpen = ui.expanded.has(secretKey);
-  // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
-  const more = menu(`menu:more:${step.id}`, icon("more"), [
-    ...about.map((line) => [line, null, null]),
-    [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
-    [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
-    [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
-    [[icon("key"), secretOpen ? "Cancel the secret" : "Give a secret…"], null, () => openSecret(secretKey)],
-  ], "more");
-  // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
-  // own after the step's keys, which wraps to the next row where the two do not fit beside them. The verdict the
-  // step's text holds shows pressed; the other replaces it (feedback 358), and pressing it again clears it (feedback 366).
-  const writingKey = (verdict, name, words) => {
-    const on = step.writing_verdict === verdict;
-    return iconButton(name, on ? `${words.split("\n")[0]}\nPress again to clear the mark` : words, {
-      class: `button writing-${verdict}${on ? " on" : ""}${on && step.writing_pending ? " writing-pending" : ""}`,
-      "aria-pressed": String(on),
-      onclick: () => (on ? clearStepWriting(step) : markStepWriting(step, verdict)),
-    });
-  };
-  const writingMarks = [
-    writingKey("good", "writing-good", "Good writing"),
-    writingKey("bad", "writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid"),
-  ];
-  labelSummary(more, "More", true);
-  let snooze;
-  if (group === "snoozed") {
-    snooze = h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) },
-      icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
-  } else {
-    snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
-      snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
-    labelSummary(snooze, isNext ? "Snooze\nZ: 1 hour" : "Snooze", true);
-    if (isNext) snooze.querySelector("summary").dataset.key = "Z";
-  }
   const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
@@ -4507,7 +4440,7 @@ function stepBody(step, state, group) {
   const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
   // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
   // feedback 265), in place of Done and Archive; what the user typed in the reply box goes with it as their last
-  // message (`taskDone`). Close item, for work not needed, sits in the More menu.
+  // message (`taskDone`). Close task, for work not needed, sits in the step menu (`stepMenu`).
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
@@ -4517,8 +4450,8 @@ function stepBody(step, state, group) {
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
-    linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
   ].filter(Boolean);
+  const links = shownLinks(full ? itemLinks(full, step) : item.links, linkHtml);
   const doneKey = readAsksNext(step) ? null : completes
     ? h("button", {
       class: "button task-done", type: "button",
@@ -4540,7 +4473,8 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, SIDEBAR && !step.left && stepSessionKeys(step, state), isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"),
+        !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -4554,20 +4488,14 @@ function stepBody(step, state, group) {
     !step.left && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
-    // screen's bottom carries them and never covers them. The step's keys (square, their words in the
-    // tooltips), its session's key last, make the row under them.
-    !step.left && h("div", { class: "actions" },
+    // screen's bottom carries them and never covers them. The done key makes the row under them; every other
+    // control sits in the ⋯ menu at the head's right (VIEW-29).
+    !step.left && (step.answers.length > 0 || doneKey) && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
-      h("div", { class: "step-tail" },
-        h("span", { class: "step-keys" },
-          doneKey,
-          snooze,
-          more,
-          stepSession(step, state)),
-        h("span", { class: "step-keys writing-keys" }, writingMarks))),
+      doneKey && h("div", { class: "step-tail" }, h("span", { class: "step-keys" }, doneKey))),
     !step.left && closeOpen && closeBox(step),
-    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
-    !step.left && full && taskFold(full, step, state),
+    // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
+    !step.left && full && ui.open.has(`task:${step.id}`) && taskFold(full, step, state),
     askBlock(item.id, step.id, state),
     !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
@@ -4579,6 +4507,201 @@ function stepBody(step, state, group) {
       toSession: true,
     }),
   ];
+}
+
+// The step's one menu, the ⋯ at the right of its head (VIEW-29, design A of page 135; the user, 1 Nov: "A is fine").
+// The head keeps the item's title, its tags and the time; the menu holds the rest in four groups: the step's sessions,
+// each opening its conversation, and Snooze; the two writing marks (FEEDBACK-8); the task's details and links; what
+// the step was checked against, then Dismiss, Close task and Give a secret. Snooze opens its choices inside the menu
+// and turns its chevron, so pressing it only shows more choices (the user: "it should be clear that clicking it just
+// opens more options"); every other entry acts and closes the menu. `about`: the lines from `aboutStep`; `links`:
+// the links the step's text does not already hold; `full`: the step's item as `stepItem` finds it, or null.
+// Where each open step menu's list was scrolled, so a redraw keeps a phone's sheet where the user left it.
+const stepMenuScroll = new Map();
+
+function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }) {
+  const key = `menu:step:${step.id}`;
+  const snoozeKey = `${key}:snooze`;
+  const isNext = group === "next";
+  const el = h("details", { class: "menu step-menu" });
+  el.open = ui.open.has(key);
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); };
+  rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
+  const close = () => {
+    forget();
+    el.open = false;
+    el.querySelector(":scope > summary")?.focus({ preventScroll: true });
+  };
+  // A list taller than the room below the ⋯ scrolls inside, so its last entries stay in reach; a phone's sheet has a
+  // height of its own (style.css). Set through the style object, as the page's CSP refuses style attributes.
+  el.addEventListener("toggle", () => {
+    const list = el.querySelector(".menu-list");
+    list.style.maxHeight = "";
+    // A menu closed without a redraw opens again with Snooze's choices folded, as `forget` dropped their key.
+    if (!el.open) {
+      el.querySelector(".menu-choices")?.setAttribute("hidden", "");
+      el.querySelector(".menu-opens")?.setAttribute("aria-expanded", "false");
+      stepMenuScroll.delete(key);
+    }
+    if (!el.open || !list.offsetParent || getComputedStyle(list).position === "fixed") return;
+    list.style.maxHeight = `${Math.max(window.innerHeight - list.getBoundingClientRect().top - 12, 200)}px`;
+  });
+  // A redraw opens the new list where the old one was scrolled; set on the toggle a menu drawn open fires.
+  el.addEventListener("toggle", () => { if (el.open) el.querySelector(".menu-list").scrollTop = stepMenuScroll.get(key) || 0; });
+  // Up and Down move through the entries the menu shows, Home and End go to its ends (WAI-ARIA menu pattern);
+  // Escape, which closes it, is the page's (keyboard.js).
+  el.addEventListener("keydown", (event) => {
+    if (!el.open || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const entries = [...el.querySelectorAll(".menu-list [role^=menuitem]")].filter((entry) => entry.getClientRects().length);
+    if (entries.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = entries.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+      : event.key === "ArrowDown" ? (at + 1) % entries.length : (at <= 0 ? entries.length : at) - 1;
+    entries[next].focus();
+  });
+  const entry = (iconName, words, hint, onclick) => h("button", { type: "button", role: "menuitem", onclick: () => { close(); onclick(); } },
+    h("span", { class: "menu-label" }, icon(iconName), words), hint && h("span", { class: "when", text: hint }));
+
+  // The step's own session first, then the task's others; a session the page cannot open is a line of text.
+  const own = step.target && step.target.session_id;
+  // A task closed as not needed lists no sessions.
+  const listed = full && full.step_sessions ? itemSessions(full) : [];
+  const ids = [...new Set([own, ...listed].filter(Boolean))];
+  const known = sessionMap(state);
+  const sessions = ids.map((id) => {
+    const session = known.get(id) || (id === own ? step.target : { session_id: id });
+    const doing = capitalize((session.state && AGENT_DOING[sessionState(session)]) || (session.alive ? "live" : "stopped"));
+    const small = h("small", { text: doing });
+    const words = [sessionMark(session), h("span", { class: "menu-two" }, h("span", { class: "menu-name", text: sessionLabel(session, "") }), small)];
+    const opens = itermLink(session, { class: "menu-session", role: "menuitem" }, words);
+    if (!opens) return h("p", { class: "menu-note menu-session" }, words);
+    small.textContent = `${doing} · ${opens.tagName === "A" ? "open it in iTerm2" : "open the conversation"}`;
+    opens.addEventListener("click", close);
+    return opens;
+  });
+
+  let snooze;
+  if (group === "snoozed") {
+    snooze = [entry("clock", "Unsnooze", null, () => act(step, "snooze", { until: null }))];
+  } else {
+    const shown = ui.open.has(snoozeKey);
+    const choices = h("div", { class: "menu-choices", role: "group", "aria-label": "Snooze for", hidden: !shown },
+      snoozeTimes().map(([words, date], index) => h("button", {
+        type: "button", role: "menuitem", title: `Until ${when(date)}`,
+        // Counted from the press, not from when the menu was drawn.
+        onclick: () => { close(); act(step, "snooze", { until: isoUtc(snoozeTimes()[index][1]) }); },
+      }, h("span", { class: "menu-label", text: words }),
+      h("span", { class: "when" }, isNext && words === "2 hours" && h("kbd", { class: "menu-key", text: "Z" }), when(date)))),
+      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step); } },
+        h("span", { class: "menu-label", text: "Other time…" })));
+    const opener = h("button", {
+      type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
+      onclick: () => {
+        const open = choices.hidden;
+        choices.hidden = !open;
+        opener.setAttribute("aria-expanded", String(open));
+        if (open) ui.open.add(snoozeKey); else ui.open.delete(snoozeKey);
+      },
+    }, h("span", { class: "menu-label" }, icon("clock"), "Snooze"), h("span", { class: "when" }, icon("chevron-right")));
+    snooze = [opener, choices];
+  }
+
+  // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
+  // clears it (feedback 366).
+  const mark = (verdict, iconName, words, tip) => {
+    const on = step.writing_verdict === verdict;
+    return h("button", {
+      type: "button", role: "menuitemcheckbox", "aria-checked": String(on),
+      class: `writing-${verdict}${on && step.writing_pending ? " writing-pending" : ""}`,
+      title: on ? "Choose again to clear the mark" : tip,
+      onclick: () => { close(); if (on) clearStepWriting(step); else markStepWriting(step, verdict); },
+    }, h("span", { class: "menu-label" }, icon(iconName), words), on && h("span", { class: "when" }, icon("check")));
+  };
+
+  const taskKey = `task:${step.id}`;
+  const task = full && entry("info", ui.open.has(taskKey) ? "Hide task details" : "Task details", null, () => {
+    if (ui.open.has(taskKey)) ui.open.delete(taskKey); else ui.open.add(taskKey);
+    render(false);
+    if (ui.open.has(taskKey)) document.querySelector(`[data-step="${step.id}"] .task-details`)?.scrollIntoView({ block: "nearest" });
+  });
+  const anchors = links.map((link) => {
+    const anchor = linkAnchor(link, { role: "menuitem" });
+    anchor.addEventListener("click", close);
+    return anchor;
+  });
+
+  const groups = [
+    [...sessions, ...snooze],
+    [mark("good", "writing-good", "Good writing", null),
+      mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
+    [task, ...anchors],
+    [...about.map((line) => h("p", { class: "menu-note", text: line })),
+      // Dismiss closes only this step; Close task closes the whole task and asks why (CONTROL-15).
+      entry("x", "Dismiss this step: not needed", isNext ? "X" : null, () => act(step, "dismiss")),
+      entry("archive", closeOpen ? "Cancel closing the task" : "Close task…", null, () => toggle(`close:${step.id}`)),
+      entry("key", secretOpen ? "Cancel the secret" : "Give a secret…", null, () => openSecret(secretKey))],
+  ].map((members) => members.filter(Boolean)).filter((members) => members.length > 0);
+  el.append(
+    // Back from a session opened here puts the focus on ⋯, as the menu has closed (`closeSessionView`).
+    h("summary", { class: "button icon-only step-menu-key", title: "Session, Snooze and more", "aria-label": "Session, Snooze and more",
+      "data-sessions": ids.join(" ") || null }, icon("more")),
+    h("div", { class: "menu-list", role: "menu", "aria-label": "Session, Snooze and more",
+      onscroll: (event) => stepMenuScroll.set(key, event.currentTarget.scrollTop) },
+      groups.map((members) => h("div", { class: "menu-group", role: "none" }, members))));
+  return el;
+}
+
+// "Other time…" under Snooze (VIEW-29; the user, 1 Nov: "manual box (asks in a modal and the agent will parse it..)"):
+// the user types when the step should come back in their own words, "friday morning" or "after lunch tomorrow".
+// Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
+// snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
+// time keep the dialog open with the reason.
+function openSnoozeWords(step) {
+  const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
+    maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
+    placeholder: "friday morning, in 40 minutes" });
+  const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite", text: "Type a day, a time or both, in your own words" });
+  const set = h("button", { class: "button primary", type: "submit", text: "Snooze" });
+  let reading = false;
+  const show = (words, refused) => { hint.textContent = words; hint.classList.toggle("refused", refused); };
+  const form = h("form", { class: "time-form", onsubmit: async (event) => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (reading) return;
+    if (!text) { show("Type when it should come back first", true); field.focus(); return; }
+    reading = true;
+    field.readOnly = true;
+    set.disabled = true;
+    set.textContent = "Reading…";
+    show("Claude is reading the time", false);
+    try {
+      const response = await fetch("/api/snooze/read", jsonRequest("POST", { text, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      const { until } = answer({ response, data: await answerJson(response) });
+      // Cancelled while Claude read the words: nothing snoozes.
+      if (!field.isConnected || !timeDialog().open) return;
+      timeDialog().close();
+      act(step, "snooze", { until });
+    } catch (error) {
+      if (!field.isConnected) return;
+      show(`Not snoozed: ${error.message}`, true);
+      field.readOnly = false;
+      field.focus();
+    } finally {
+      reading = false;
+      field.readOnly = false;
+      set.disabled = false;
+      set.textContent = "Snooze";
+    }
+  } },
+  h("h2", { id: "time-dialog-title", text: "Snooze until" }),
+  h("p", { class: "time-item", text: step.item.title }),
+  h("div", { class: "time-well" }, field),
+  hint,
+  h("div", { class: "time-actions" }, set,
+    h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
+  showTimeDialog("snooze", form, field);
 }
 
 // Task done on an item's last open step (CONTROL-15, item 393): one press completes the task, and what the user
@@ -4945,7 +5068,7 @@ function markRequestActive(requestId) {
 }
 
 function hasDraft(stepId) {
-  return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
+  return (ui.drafts.get(`msg:step:${stepId}`) || "").trim() !== "";
 }
 
 // A step that holds words the user wrote and did not send (feedback 345): a plain mark on its card and its row.
@@ -5108,9 +5231,11 @@ function tickTimers() {
   }
 }
 
-// The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
-// time so far with play otherwise; the time opens its correction (TRACK-4). On a snoozed step the play wakes
-// it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
+// The timer on an open step's card: the item's running time while this step's timer runs, and the time so far
+// with play otherwise; the time opens its correction (TRACK-4). The running timer has no Pause (VIEW-29; the user,
+// 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off, closes or snoozes it, or
+// goes idle (TRACK-2, TRACK-5). On a
+// snoozed step the play wakes it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
 function stepTimer(step, item, snoozed) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -5125,8 +5250,7 @@ function stepTimer(step, item, snoozed) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."),
-      iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."));
   }
   // A step that ran before shows its stopped clock, pulsing while it stands (TRACK-6).
   return h("span", { class: "step-timer" },
@@ -5590,7 +5714,7 @@ function withLeft(steps, list) {
 function dropLeft(stepId) {
   ui.left.delete(stepId);
   ui.held.delete(stepId);
-  for (const key of [`step:${stepId}`, `msg:step:${stepId}`, `fb:step:${stepId}`]) {
+  for (const key of [`step:${stepId}`, `msg:step:${stepId}`]) {
     ui.expanded.delete(key);
     ui.drafts.delete(key);
     ui.choices.delete(key);
@@ -6393,7 +6517,7 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
-// When a top step was last checked, in words for the More menu: "Checking now", "Check overdue: …" or "Checked …".
+// When a top step was last checked, in words for the step's ⋯ menu: "Checking now", "Check overdue: …" or "Checked …".
 function checkWords(step, state) {
   if (state.checking && state.checking.step_ids.includes(step.id)) return "Checking now";
   if (!step.checked_at) return checkedTitle(step);
@@ -10414,15 +10538,15 @@ function nextStepAction(key) {
   // item's last step E is Task done, which sends the reply box's text as the last message, as its key says.
   const finishing = key === "e" && finishesItem(step, drawn(ui.state));
   const reply = `msg:step:${step.id}`;
-  const unsent = [...(finishing ? [] : [reply]), `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  const unsent = [...(finishing ? [] : [reply]), `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
   if (unsent) {
-    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply, feedback or close reason on this step first.");
+    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply or close reason on this step first.");
     return;
   }
   if (finishing) taskDone(step, reply, document.querySelector(`[data-step="${step.id}"] .task-done`));
   else if (key === "e" && !readAsksNext(step)) act(step, "done");
   else if (key === "x") act(step, "dismiss");
-  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + SNOOZE_KEY_HOURS * 3600e3)) });
 }
 
 document.addEventListener("keydown", (event) => {
@@ -10506,7 +10630,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // under it.
 const KEEPS_TIMER = [
   ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
@@ -11114,7 +11238,7 @@ window.CockpitKeys?.connect({
     ...(ui.next ? [
       { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
       { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
-      { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
+      { id: "snooze", title: "Snooze Next up for two hours", keys: ["Z"], run: () => nextStepAction("z") },
     ] : []),
   ],
 });

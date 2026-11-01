@@ -1,9 +1,10 @@
-// The page has no timer chip; a step's own clock shows its time and holds Pause and play (TRACK-8; feedback 370,
-// 31 Oct, on the chip: "not sure what this area is and for about, I would just remove it"). Checks, on the page
-// at / and at /classic, at laptop and phone width:
+// The page has no timer chip; a step's own clock shows its time, and play when it is stopped (TRACK-8; feedback 370,
+// 31 Oct, on the chip: "not sure what this area is and for about, I would just remove it"; VIEW-29 took Pause away).
+// Checks, on the page at / and at /classic, at laptop and phone width:
 // - while a step's timer runs, the page has no timer chip, and the step's clock on Next up shows the time
-//   ("20:03"), ticks and holds Pause;
-// - Pause on the step's clock stops the timer on Cockpit, and the stopped clock shows the time beside play;
+//   ("20:03"), ticks and holds no Pause;
+// - once the page stops the timer (as going idle does), Cockpit has no timer and the stopped clock shows the time
+//   beside play;
 // - the page has no sideways scroll;
 // - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or
 //   the keyboard does, all through selectItem) stops it on that step with "Paused: you left the step" (the shown
@@ -104,19 +105,19 @@ async function main() {
       check(`${name}: the page has no timer chip`, chips === 0, `${chips} found`);
       check(`${name}: the step's clock shows the time`, CLOCK.test(after) && after.startsWith("20:"), after);
       check(`${name}: the step's clock ticks`, after !== before, `${before} then ${after}`);
-      const pause = running.locator(".timer-button");
-      const label = await pause.getAttribute("aria-label");
-      check(`${name}: the step's clock holds Pause`, label === "Pause timer", label);
+      const keys = await running.locator(".timer-button").count();
+      check(`${name}: the running clock holds no Pause`, keys === 0, `${keys} keys`);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${name}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
       if (shots) await page.screenshot({ path: path.join(shots, `running-${tag}.png`) });
 
-      await pause.click();
+      // The page's own stop, which going idle, leaving the step or snoozing it uses.
+      await page.evaluate((id) => setTimer(id, false), answer.step.id);
       const stopped = page.locator(`#next [data-step="${answer.step.id}"] .step-timer:not(.running)`);
       await stopped.waitFor();
       await sleep(500);
       const state = await user("GET", "/api/state");
-      check(`${name}: Pause stops the timer on Cockpit`, !state.timer, JSON.stringify(state.timer));
+      check(`${name}: the stop reaches Cockpit`, !state.timer, JSON.stringify(state.timer));
       const clockText = (await stopped.textContent()).trim();
       check(`${name}: the stopped clock shows the time`, CLOCK.test(clockText), clockText);
       const play = stopped.locator(".timer-button");

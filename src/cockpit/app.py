@@ -52,6 +52,7 @@ from cockpit import (
     render,
     secret_files,
     sidechat,
+    snooze_words,
     spec,
     spend,
     store,
@@ -455,6 +456,12 @@ class AwayStop(Body):
 
 
 PRESS_ID = r"^[A-Za-z0-9-]{8,64}$"
+
+
+class SnoozeWords(Body):
+    # When the step should come back, in the user's own words (SPEC VIEW-29), and the page's IANA timezone.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    tz: Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 class TimerStart(Body):
@@ -1653,6 +1660,20 @@ def create_app(
             return store.pause_timer(conn, step_id)
         pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
         return store.pause_timer_at(conn, step_id, pressed, body.start_press)
+
+    # A snooze time the user typed (SPEC VIEW-29): Claude reads the words as a time, which the page then snoozes the
+    # step until. Reading changes nothing.
+    @app.post("/api/snooze/read", dependencies=[Depends(user_only)])
+    def read_snooze_words(body: SnoozeWords) -> dict[str, str]:
+        try:
+            zone = ZoneInfo(body.tz)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise store.Invalid(f"unknown time zone {body.tz!r}; send an IANA name like Europe/Amsterdam") from error
+        try:
+            at = snooze_words.read(body.text, zone, datetime.now(UTC))
+        except snooze_words.Unread as exc:
+            raise store.Invalid(str(exc)) from exc
+        return {"until": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
     # The user opened, pressed or started answering a queued step: it keeps its place (SPEC NEXT-16).
     @app.post("/api/steps/{step_id}/hold", dependencies=[Depends(user_only)])
