@@ -5544,8 +5544,30 @@ function warningKey(warnings) {
     h("p", { class: "warn-peek-title" }, icon(next.mark), h("span", { text: next.short })),
     next.fix && h("div", { class: "warn-peek-actions" }, fixButton(next.fix)),
     warnings.length > 1 && h("p", { class: "warn-peek-more", text: `+${warnings.length - 1} more` }));
-  return h("div", { class: "resorted-pin warn-pin" }, key, peek);
+  // A redraw draws a new pin whose card starts hidden, so a pointer resting on the card's button would find the
+  // step card under it and the card would stay shut. A pin drawn while the old one was open starts open; once the
+  // redraw has put it in place and restored focus, it stays open only while the pointer is over it or focus is in
+  // it, and shuts when either leaves.
+  const open = Boolean(document.querySelector("#next .warn-pin:is(:hover, :focus-within)"));
+  const shut = (pin) => pin.classList.remove("peek-open");
+  const pin = h("div", {
+    class: `resorted-pin warn-pin${open ? " peek-open" : ""}`,
+    onmouseleave: (event) => shut(event.currentTarget),
+    onfocusout: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) shut(event.currentTarget); },
+  }, key, peek);
+  if (open) requestAnimationFrame(() => {
+    const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+    if (!pin.contains(document.activeElement) && !(under && pin.contains(under))) shut(pin);
+  });
+  return pin;
 }
+
+// Where a mouse or pen last was, in window coordinates: a pin redrawn under it finds whether it still rests there.
+// A finger rests nowhere once lifted, so touch leaves no position.
+let pointerAt = null;
+document.addEventListener("pointermove", (event) => {
+  pointerAt = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY };
+}, { passive: true });
 
 // How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
 const PLACE_MARGIN = 10;

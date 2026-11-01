@@ -439,7 +439,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   border-radius: var(--radius-lg); background: var(--surface-pop);
   box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--fail-line);
 }
-.warn-pin:hover > .warn-peek, .warn-pin:focus-within > .warn-peek { display: block; }
+.warn-pin:hover > .warn-peek, .warn-pin:focus-within > .warn-peek, .warn-pin.peek-open > .warn-peek { display: block; }
 .warn-peek-title { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
 .warn-peek-title > .icon { flex: none; width: 14px; height: 14px; color: var(--fail); }
 .warn-peek-actions { display: flex; gap: 6px; margin-top: 8px; }

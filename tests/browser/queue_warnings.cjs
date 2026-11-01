@@ -8,7 +8,8 @@
 //   the rows head Your queue;
 // - once the user is on a step, the rows follow that step's row and the change-order arrows on Next up are dark red
 //   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
-//   pressing them opens that warning, also one with long words fits the window; pressing a row opens its warning;
+//   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
+//   words fits the window; pressing a row opens its warning;
 // - closing an opened warning while a step holds its place opens the next warning, not the step;
 // - J/K move onto the warning rows and Enter opens the highlighted one;
 // - nothing is wider than the window, and the page throws no errors.
@@ -157,6 +158,8 @@ async function main() {
         if (phone) await page.evaluate((id) => selectItem(ui.state.queue.find((step) => step.id === id).item_id), stepId);
         else await page.locator(`#sidebar .sidebar-group.queue li[data-step="${stepId}"] .side-row`).click();
         await page.waitForSelector("#next .warn-key", { timeout: 15e3 });
+        // Let the card's scroll into place and the phone's screen change settle before the pointer moves.
+        await sleep(600);
         const on = await page.evaluate((id) => {
           const list = [...document.querySelectorAll("#sidebar .sidebar-group.queue .sidebar-list > li")];
           const at = list.findIndex((row) => Number(row.dataset.step) === id);
@@ -195,7 +198,45 @@ async function main() {
         check(long.left >= 0 && long.right <= width, `${at}: a small card with long words fits the window (${Math.round(long.left)}–${Math.round(long.right)} px)`);
         // The pointer can move from the arrows onto the card's button.
         await page.hover("#next .warn-peek-actions button");
+        await sleep(150);
         check(await page.locator("#next .warn-peek").isVisible(), `${at}: the small card stays open on its button`);
+        // A redraw draws a new pin under the resting pointer; its card stays open, also after the frame that shuts a
+        // card nothing rests on.
+        const redrawn = await page.evaluate(async () => {
+          const old = document.querySelector("#next .warn-pin");
+          render(false);
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const peek = document.querySelector("#next .warn-peek");
+          return { replaced: document.querySelector("#next .warn-pin") !== old, shown: Boolean(peek) && getComputedStyle(peek).display !== "none" };
+        });
+        check(redrawn.replaced && redrawn.shown, `${at}: the small card stays open across a redraw ${JSON.stringify(redrawn)}`);
+        // With the pointer away and focus on the card's button, a redraw keeps the card open; focus leaving shuts it.
+        await page.mouse.move(5, 890);
+        // As Tab gets there: the arrows first, which shows the card, then its button.
+        await page.focus("#next .warn-key");
+        await page.focus("#next .warn-peek-actions button");
+        const focused = await page.evaluate(async () => {
+          ui.pendingRender = true;
+          await refresh();
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const shown = () => getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none";
+          const kept = shown();
+          const where = `${document.activeElement?.tagName}.${document.activeElement?.className} in pin: ${Boolean(document.activeElement?.closest(".warn-pin"))}`;
+          document.activeElement?.blur();
+          return { kept, shut: !shown(), where };
+        });
+        check(focused.kept && focused.shut, `${at}: a focused small card stays open across a redraw and shuts once focus leaves ${JSON.stringify(focused)}`);
+        // A redraw that puts focus outside the new pin, as when the focused button's warning went: the card shuts.
+        await page.focus("#next .warn-key");
+        await page.focus("#next .warn-peek-actions button");
+        const elsewhere = await page.evaluate(async () => {
+          render(false);
+          const outside = [...document.querySelectorAll("#next > .next-card button")].find((button) => button.checkVisibility());
+          outside?.focus();
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return { shown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none", moved: document.activeElement === outside };
+        });
+        check(elsewhere.moved && !elsewhere.shown, `${at}: a redraw that leaves focus outside the arrows shuts the small card ${JSON.stringify(elsewhere)}`);
         await page.screenshot({ path: path.join(work, `queue-warnings-${width}-hover.png`) });
         await page.locator("#next .warn-key").click();
         await page.waitForSelector("#next > .warn-step", { timeout: 15e3 });
