@@ -200,6 +200,7 @@ async function main() {
         await page.hover("#next .warn-peek-actions button");
         await sleep(150);
         check(await page.locator("#next .warn-peek").isVisible(), `${at}: the small card stays open on its button`);
+        await page.screenshot({ path: path.join(work, `queue-warnings-${width}-hover.png`) });
         // A redraw draws a new pin under the resting pointer; its card stays open, also after the frame that shuts a
         // card nothing rests on.
         const redrawn = await page.evaluate(async () => {
@@ -237,7 +238,6 @@ async function main() {
           return { shown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none", moved: document.activeElement === outside };
         });
         check(elsewhere.moved && !elsewhere.shown, `${at}: a redraw that leaves focus outside the arrows shuts the small card ${JSON.stringify(elsewhere)}`);
-        await page.screenshot({ path: path.join(work, `queue-warnings-${width}-hover.png`) });
         await page.locator("#next .warn-key").click();
         await page.waitForSelector("#next > .warn-step", { timeout: 15e3 });
         check((await page.locator("#next > .warn-step .ask").textContent()).startsWith("The work Claude account is signed out"),
