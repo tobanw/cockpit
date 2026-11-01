@@ -10304,7 +10304,9 @@ function captureFocus() {
   const editor = window.CockpitEditor?.captureFocus();
   if (editor) return editor;
   const el = document.activeElement;
-  if (el && el.matches(FIELDS)) return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, scroll: el.scrollTop };
+  if (el && el.matches(FIELDS)) {
+    return { key: el.dataset.key || "", start: el.selectionStart, end: el.selectionEnd, length: el.value?.length, scroll: el.scrollTop };
+  }
   if (!el || !el.matches(CONTROLS)) return null;
   const home = controlHome(el);
   if (!home) return null;
@@ -10359,7 +10361,11 @@ function restoreFocus(focus) {
   if (el === document.activeElement) return;
   refocus(el);
   if (typeof focus.start === "number" && el.setSelectionRange) {
-    try { el.setSelectionRange(focus.start, focus.end); } catch { /* select elements */ }
+    // A caret at the end of the box stays at the end when the redraw brings it words: Take back's words come back
+    // into the box the page focused while it was still empty, and the user adds to them there.
+    const atEnd = focus.start === focus.end && focus.end === focus.length;
+    const [start, end] = atEnd ? [el.value.length, el.value.length] : [focus.start, focus.end];
+    try { el.setSelectionRange(start, end); } catch { /* select elements */ }
   }
   el.scrollTop = focus.scroll;
 }
