@@ -93,7 +93,7 @@ async function main() {
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await page.locator("#banner").screenshot({ path: path.join(work, `wrong-model-${width}.png`) });
 
-      // The main page: a row per warning in Your queue, and the rail starts at the top of the page.
+      // The main page: a row per warning in Inbox, and the rail starts at the top of the page.
       await page.goto(`${info.origin}/`, { waitUntil: "load", timeout: 120e3 });
       const ROW = "#sidebar li.warn-row[data-warning^='wrong-model:']";
       await page.waitForFunction((row) => document.querySelectorAll(row).length === 2, ROW, { timeout: 60e3 });

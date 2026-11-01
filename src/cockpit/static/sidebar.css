@@ -34,21 +34,18 @@ body[data-layout="sidebar"] #overview { display: none; }
 .rail-top { display: flex; align-items: center; gap: 2px; min-height: 32px; }
 .rail .brand-menu { margin: 0 4px 0 0; }
 .rail .brand { margin: 0; }
-.rail .page-tabs { display: flex; gap: 0; margin: 0 0 0 auto; }
-body[data-layout="sidebar"] .rail .page-tabs a {
-  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
-  border-radius: var(--radius-sm, 6px); color: var(--text-3); box-shadow: none;
-}
-.rail .page-tabs a:hover { background: var(--hover); color: var(--text); }
-.rail .page-tabs a[aria-current="page"] { background: var(--selected); color: var(--text); }
-.rail .page-tabs .icon { width: 16px; height: 16px; }
-.rail .page-tabs a.unread { position: relative; }
-.rail .page-tabs a.unread::after { position: absolute; top: 4px; right: 4px; margin: 0; }
-/* The rail has room for every page's icon at every width, so none moves into the brand menu. */
-:root .rail .page-tabs a[href] { display: inline-flex; }
-:root .rail .brand-menu .menu-list > a.phone-only { display: none; }
-/* Feedback's key sits in the list's head once the list is drawn; until then the menu keeps its entry on a phone. */
-:root body:has(.sidebar-head > #feedback-mode) .rail .brand-menu .menu-list > #feedback-menu { display: none; }
+/* The menu under the logo lists every page at every width (to-do 417), with Feedback beside it in the top line. */
+:root .rail .brand-menu .menu-list > a.phone-only { display: flex; }
+:root .rail .brand-menu .menu-list > #feedback-menu { display: none; }
+.rail .brand-menu .menu-list > a[href="/skills"] { margin-bottom: 4px; box-shadow: 0 1px 0 0 var(--margin-line); }
+/* The logo turns into the menu's three lines while the pointer is on it, it has the keyboard's focus or the menu is
+   open; an unread briefing lights its corner, as the menu's Briefing entry does. */
+:root .rail .brand:is(:hover, :focus-visible) .brand-mark::after, :root .rail .brand-menu[open] .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
+.rail .brand-mark { position: relative; }
+body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
+body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background: var(--on-accent); }
+.rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.rail-actions > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
@@ -76,9 +73,8 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   padding: 0 0 8px;
 }
 
-/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light, the counts and the sweep.
-   Restart sweeps takes a line above it while sweeps are stopped, and the keys wrap below usage when alerts or
-   unsent messages leave the gauges too little room. */
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light, unsent messages and Reload,
+   which wrap below usage when they leave the gauges too little room. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; min-width: 0; margin: 0; background: none; box-shadow: none; }
@@ -91,15 +87,6 @@ body[data-layout="sidebar"] .rail .page-tabs a {
 .rail-keys > #reload > .label { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 :root .rail-foot #usage .gcloud-word { display: none; }
-
-.sidebar-head { display: flex; align-items: center; gap: 4px; }
-.sidebar-head > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
-.sidebar-top {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px;
-  border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
-}
-.sidebar-top:hover { background: var(--hover); color: var(--text); }
-.sidebar-top.sel { background: var(--selected); color: var(--text); }
 
 .sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
@@ -338,8 +325,8 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .rail-line > #usage, .rail-keys > * { order: 0; }
   .rail-line > #usage { flex: 1 1 140px; margin: 0; }
   /* The top bar's phone rules hide Feedback and give it a header key's width; beside Add it shows as a small key. */
-  .sidebar-head > #feedback-mode { display: inline-flex; width: 32px; }
-  .sidebar-head > #feedback-mode.counted { width: auto; }
+  .rail-actions > #feedback-mode { display: inline-flex; width: 32px; }
+  .rail-actions > #feedback-mode.counted { width: auto; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
@@ -403,7 +390,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
 }
 
-/* Warnings (SPEC UI-52): each is a row in Your queue, right after the step the user is on, dark red with light text
+/* Warnings (SPEC UI-52): each is a row in Inbox, right after the step the user is on, dark red with light text
    so it stands out from every other row (the user, 1 Nov: "darkish red pulsing with light text to make it properly
    stand out; similarly for the arrows"). The row, the change-order arrows on Next up and the mark on an opened
    warning pulse between a deep and a brighter red on one clock (app.js keeps them in step across redraws). */
