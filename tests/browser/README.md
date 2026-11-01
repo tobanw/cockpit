@@ -108,7 +108,7 @@ step starts with its timer running, as a step the user is on. The run presses:
   itself); then Unsnooze;
 - feedback on a step;
 - Run on a step's command (`true`, in the work dir) and Allow on a step's permission;
-- Allow and Deny on a permission card under Blocked and waiting;
+- Run and Deny on a permission dialog's card;
 - Add (opening the box and submitting a to-do);
 - feedback mode (the button, picking a part, Send);
 - Priorities: Send and Drop;
@@ -467,7 +467,7 @@ options.
 `settled_card.cjs` checks the card of a dialog that closed in its session without the user's answer (PERM-23), at
 laptop and phone width, on the keyboard fixture's isolated database:
 
-- a dialog shows at once as a card with Allow and counts in Blocked;
+- a dialog shows at once as a card with Run and counts in Blocked;
 - once the hook settles it, the card stays in place, marked closed, with nothing to press, out of the count;
 - a minute after it closed, it has gone;
 - nothing is wider than the window, and the page logs no error.

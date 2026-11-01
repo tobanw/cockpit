@@ -6789,8 +6789,8 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 }
 
 // Tool calls the user's permission hooks reported (PERM-1): a session's dialog
-// waiting for an answer, or a call auto mode blocked. A waiting dialog can be
-// allowed once; a blocked call runs again under a rule (Cockpit adds it to the
+// waiting for an answer, or a call auto mode blocked. A waiting dialog's Run lets
+// that one call go ahead (PERM-27); a blocked call runs again under a rule (Cockpit adds it to the
 // settings file and tells the session to retry), or once (PERM-7: a sentence
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
@@ -6900,7 +6900,7 @@ function withdrawnLine(answered) {
 // only a restart of the session answers it now.
 function dialogEndedText(request) {
   return `Cockpit stopped waiting on this dialog at ${clock(request.hook_ended_at)}, and the session still waits at it in its`
-    + " terminal. Your answer restarts the session: Allow has it make the call again, which Cockpit then allows at once;"
+    + " terminal. Your answer restarts the session: Run has it make the call again, which Cockpit then allows at once;"
     + " Deny tells it you refused the call.";
 }
 
@@ -7323,16 +7323,16 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? (asked ? "Run this call and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? (asked ? "Run this call and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
+          : (asked ? "Run this call and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Allow and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
+      : changing ? (asked ? "Run and change rule" : "Change rule and retry")
+        : ruleOpen ? (asked ? "Run and add rule" : "Add rule and retry") : (asked ? "Run and add rule…" : "Add rule…"),
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7346,10 +7346,10 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: ended
-            ? "Allow: only this call runs; nothing is saved.\nCockpit restarts the session, which makes the call again."
-            : "Allow: only this call runs; nothing is saved.\nThe session's own dialog stays open; the first answer counts.",
+            ? "Run: only this call goes ahead; no rule is saved.\nCockpit restarts the session, which makes the call again."
+            : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
-          icon("check"), h("span", { class: "label", text: "Allow" })),
+          icon("play"), h("span", { class: "label", text: "Run" })),
         ruleButton,
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
@@ -7563,7 +7563,8 @@ function codexRequestCard(request) {
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
       type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),
-    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn" : "Allow once"));
+    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn"
+      : request.method === "item/commandExecution/requestApproval" ? "Run" : "Allow once"));
     const denial = !offered || offered.includes("decline") ? "decline" : "cancel";
     content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }, false) }, "Deny"));
   }

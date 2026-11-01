@@ -5,9 +5,9 @@
 // page with the rail, at 1280 px and 390 px,
 // - no Blocked and waiting panel shows above Next up;
 // - each dialog is a dark red, pulsing row in Your queue, named by its heading, as gcloud's warning is;
-// - with nothing picked, Next up shows the newest dialog's full card, with Allow;
+// - with nothing picked, Next up shows the newest dialog's full card, with Run;
 // - on a step, the change-order arrows turn red and their small card names the next dialog; pressing them opens it;
-// - a row opens its dialog; Allow answers it, its row goes, and Next up goes on to the next dialog;
+// - a row opens its dialog; Run answers it, its row goes, and Next up goes on to the next dialog;
 // - nothing is wider than the window, and the page logs no error.
 // The classic page keeps its Blocked and waiting panel.
 "use strict";
@@ -91,7 +91,7 @@ let browser;
     // Nothing picked: the newest dialog is Next up, with its full card.
     const card = page.locator(`#next > .blocked-card[data-request="${newer}"]`);
     await card.waitFor();
-    assert.equal(await card.locator("button", { hasText: "Allow" }).count() > 0, true, `${width}: Next up's dialog has no Allow`);
+    assert.equal(await card.locator("button", { hasText: "Run" }).count() > 0, true, `${width}: Next up's dialog has no Run`);
     await page.screenshot({ path: path.join(work, `next-${width}.png`) });
 
     // On a step: the arrows are red, their small card names the next dialog, and pressing them opens it.
@@ -104,7 +104,7 @@ let browser;
     await card.waitFor();
 
     // The older dialog's row opens it, and a press on the row counts as working on it, so it stays while the session
-    // withdraws it. Allow answers it, its row goes and Next up goes on to the other dialog.
+    // withdraws it. Run answers it, its row goes and Next up goes on to the other dialog.
     if (phone) await page.evaluate(() => setPhoneScreen(true, false));
     await page.locator(`#sidebar li.warn-row[data-request="${older}"] .side-row`).click();
     const olderCard = page.locator(`#next > .blocked-card[data-request="${older}"]`);
@@ -114,7 +114,7 @@ let browser;
     await page.evaluate(async () => { ui.pendingRender = true; await refresh(); });
     await olderCard.locator(".request-note", { hasText: "no longer needs this call" }).waitFor();
     assert.equal(await page.locator(`#sidebar li.warn-row.sel[data-request="${older}"]`).count(), 1, `${width}: the opened dialog's row is not picked`);
-    await olderCard.locator("button.primary", { hasText: "Allow" }).click();
+    await olderCard.locator("button.primary", { hasText: "Run" }).click();
     await page.locator(`#sidebar li.warn-row[data-request="${older}"]`).waitFor({ state: "detached" });
     await card.waitFor();
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -131,7 +131,7 @@ let browser;
     await page.waitForFunction((id) => document.querySelector(`#next [data-request="${id}"] pre.call`)?.classList.contains("clipped"), long);
     await longCall.click();
     await page.waitForFunction((id) => document.querySelector(`#next [data-request="${id}"] pre.call`)?.classList.contains("expanded"), long);
-    await page.locator(`#next > .blocked-card[data-request="${long}"]`).locator("button.primary", { hasText: "Allow" }).click();
+    await page.locator(`#next > .blocked-card[data-request="${long}"]`).locator("button.primary", { hasText: "Run" }).click();
     await page.locator(`#sidebar li.warn-row[data-request="${long}"]`).waitFor({ state: "detached" });
 
     // A dialog that came up on Next up by itself, then closed in its session, stays there marked closed (PERM-23).
@@ -148,7 +148,7 @@ let browser;
     await page.goto(origin + "/");
     const thirdCard = page.locator(`#next > .blocked-card[data-request="${third}"]`);
     await thirdCard.waitFor();
-    await thirdCard.locator("button.primary", { hasText: "Allow" }).click();
+    await thirdCard.locator("button.primary", { hasText: "Run" }).click();
     await page.locator(`#sidebar li.warn-row[data-request="${third}"]`).waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
     console.log(`PASS ${width}: dialogs are red rows in Your queue and open on Next up`);
