@@ -81,10 +81,8 @@ body[data-layout="sidebar"] .rail .page-tabs a {
    unsent messages leave the gauges too little room. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
-.rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; min-width: 0; margin: 0; background: none; box-shadow: none; }
-.rail-line > #usage > .usage { flex: 1 1 0; min-width: 0; }
-.rail-line > #usage > .usage.accts { display: grid; }
-.rail-foot .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
+.rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
+.rail-line > #usage > .usage { flex: 1 1 0; }
 .rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-keys > #reload { width: 32px; padding: 0; justify-content: center; }

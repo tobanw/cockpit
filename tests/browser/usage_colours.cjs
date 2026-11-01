@@ -1,7 +1,7 @@
-// Claude usage's pace colours (SPEC UI-12, UI-37) in both themes: each window's bar fills in its pace's
-// colour (green under, orange near, red over), every fill meets 3:1 on the ground under it, the orange
-// stands apart from the amber and the red, old numbers keep their colours with the bars dimmed, and no
-// bar changes width (UI-16). The 5-hour bar is the short one, the 7-day bar the long one.
+// The usage display's pace colours (SPEC UI-12, UI-37, UI-57) in both themes: each Claude account's week bar
+// fills in its pace's colour (green under, orange near, red over), every fill meets 3:1 on the capsule's
+// track, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
+// dimmed, no bar changes width (UI-16), and Claude's track is warm while Codex's is grey.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -26,7 +26,7 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The usage colours, each window's ground and the tokens they should match, read off the page as sRGB.
+// The usage colours, each bar's track and the tokens they should match, read off the page as sRGB.
 function usageNow() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
@@ -59,12 +59,13 @@ function usageNow() {
     return colour;
   };
   return {
-    stale: Boolean(document.querySelector("#usage .acct.stale")),
-    tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
-    windows: [...document.querySelectorAll("#usage .acct .acct-bar")].map((bar) => ({
+    stale: Boolean(document.querySelector("#usage .cap.claude .cap-bar.stale")),
+    tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber"),
+      claude: token("--cap-claude"), codex: token("--cap-codex") },
+    windows: [...document.querySelectorAll("#usage .cap.claude .cap-bar")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
-      lit: rgba(getComputedStyle(bar.querySelector(".acct-fill")).backgroundColor),
-      ground: ground(bar.parentElement),
+      lit: rgba(getComputedStyle(bar, "::before").backgroundColor),
+      ground: ground(bar),
       barOpacity: Number(getComputedStyle(bar).opacity),
       width: bar.getBoundingClientRect().width,
     })),
@@ -90,8 +91,10 @@ function oklab([r, g, b]) {
 }
 const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
 const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
+// OKLab chroma: how far from grey a colour is.
+const chroma = (colour) => Math.hypot(...oklab(colour).slice(1));
 
-// The same report for each account the harness signed in (serve_slow.preview_accounts), both windows half
+// The same report for each account the harness signed in (serve_slow.preview_accounts), the week half
 // gone: 30 % used is "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now
 // it was reported.
 function writeUsage(work, fiveHour, sevenDay, ago) {
@@ -131,12 +134,13 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const pageErrors = [];
 
-    // A fresh report with one window under and one near, then a report 40 minutes old with one over
-    // and one under, in each theme.
+    // Fresh reports with the week under and near, then a report 40 minutes old with the week over, in
+    // each theme. The 5-hour figure is in the report but not on the display.
     const schemes = ["light", "dark"];
     const rounds = [
-      { name: "fresh", usage: [30, 55, 0], paces: ["under", "near"] },
-      { name: "40 min old", usage: [70, 30, 40 * 60], paces: ["over", "under"] },
+      { name: "fresh, under", usage: [90, 30, 0], pace: "under" },
+      { name: "fresh, near", usage: [10, 55, 0], pace: "near" },
+      { name: "40 min old", usage: [10, 70, 40 * 60], pace: "over" },
     ];
     const widths = {};
     for (const round of rounds) {
@@ -147,15 +151,14 @@ async function main() {
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/classic`);
-        await page.waitForSelector(`#usage .acct-bar.short.${round.paces[0]} + .acct-bar.long.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
+        await page.waitForSelector(`#usage .cap.claude .cap-bar.${round.pace}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
         await context.close();
         const where = `${scheme}, ${round.name}`;
         const paces = usage.windows.map((win) => win.pace);
-        // Each account's line has both windows, in the same order.
-        const want = usage.windows.map((_, i) => round.paces[i % 2]);
-        check(`usage ${where}: windows ${round.paces.join(" and ")} on each line`, paces.length >= 2 && String(paces) === String(want), JSON.stringify(paces));
+        // Each signed-in account has its bar, all in the round's pace.
+        check(`usage ${where}: every Claude bar ${round.pace}`, paces.length >= 1 && paces.every((pace) => pace === round.pace), JSON.stringify(paces));
         const figures = [];
         for (const win of usage.windows) {
           const want = usage.tokens[win.pace];
@@ -165,10 +168,13 @@ async function main() {
           check(`usage ${where}: ${win.pace} bar meets 3:1 (${fillRatio.toFixed(2)}:1)`, fillRatio >= 3, `${fillRatio.toFixed(2)}:1`);
         }
         console.error(`    ${where}: ${figures.join("; ")}`);
-        const { near, over, amber } = usage.tokens;
+        const { near, over, amber, claude, codex } = usage.tokens;
+        check(`usage ${where}: Claude's track warm (chroma ${chroma(claude).toFixed(3)}), Codex's grey (${chroma(codex).toFixed(3)})`,
+          chroma(claude) >= 0.02 && chroma(codex) <= 0.005, `chroma ${chroma(claude)} and ${chroma(codex)}`);
+        check(`usage ${where}: Claude bars on Claude's track`, usage.windows.every((win) => same(win.ground, claude)), JSON.stringify(usage.windows.map((win) => win.ground)));
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
-        const stale = round.name !== "fresh";
+        const stale = !round.name.startsWith("fresh");
         check(`usage ${where}: ${stale ? "old numbers keep their colours, bars dimmed" : "fresh numbers, bars at full strength"}`,
           usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.4 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
         const key = scheme;

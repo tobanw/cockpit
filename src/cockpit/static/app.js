@@ -5779,11 +5779,11 @@ function signedOut(account) {
   return Boolean(account.sign_in_ends) && new Date(account.sign_in_ends).getTime() <= Date.now();
 }
 
-// A window's bar: `kind` is "short" for the 5-hour window and "long" for the 7-day one. A window with no
-// use since it reset is its track alone. The page's content policy refuses style attributes, so the
-// shares go in through the style object.
-function usageBar(limit, kind) {
-  const bar = h("span", { class: `acct-bar ${kind}` });
+// A week's bar in the hover card: filled to the share used, a tick where the week is. A week with no use
+// since it reset is its track alone. The page's content policy refuses style attributes, so the shares go
+// in through the style object.
+function usageBar(limit) {
+  const bar = h("span", { class: "acct-bar" });
   if (limit.used === null) return bar;
   bar.classList.add(limit.used >= 100 ? "full" : limit.pace);
   bar.style.setProperty("--used", `${Math.min(100, limit.used)}%`);
@@ -5793,11 +5793,25 @@ function usageBar(limit, kind) {
   return bar;
 }
 
-function usageLine(account, starts) {
-  const [five, seven] = account.windows;
-  const cls = ["acct", starts && "starts", usageStale(account) && "stale"].filter(Boolean).join(" ");
-  const key = signInEnding(account) ? icon("key") : null;
-  return h("span", { class: cls }, usageBar(five, "short"), usageBar(seven, "long"), h("span", { class: "acct-key" }, key));
+function weekOf(account) {
+  return account.windows.find((limit) => limit.key === "seven_day");
+}
+
+// One account's week in a capsule (SPEC UI-57), `width` pixels long: filled to the share used in its pace colour,
+// and cut by a 1-pixel gap where the week is. The lengths are whole pixels, so the cut stays sharp. A week with no
+// use since it reset is the track alone; a full one has no cut.
+function capsuleBar(week, stale, width) {
+  const bar = h("span", { class: stale ? "cap-bar stale" : "cap-bar" });
+  if (!week || week.used === null) return bar;
+  const full = week.used >= 100;
+  bar.classList.add(full ? "full" : week.pace);
+  const fill = full ? width : week.used > 0 ? Math.max(2, Math.round((width * week.used) / 100)) : 0;
+  bar.style.setProperty("--fill", `${fill}px`);
+  if (!full) {
+    bar.classList.add("cut");
+    bar.style.setProperty("--cut", `${Math.min(width - 1, Math.max(0, Math.round((width * week.elapsed) / 100)))}px`);
+  }
+  return bar;
 }
 
 // A window's two lines beside its label: the shares, then when it resets.
@@ -5831,7 +5845,7 @@ function bankedLines(resets) {
 }
 
 function usageCardAccount(account, starts) {
-  const [five, seven] = account.windows;
+  const seven = weekOf(account);
   const lines = [];
   if (account.at_limit_until) lines.push(h("span", { class: "uc-warn", text: `At its usage limit until ${dayWords(new Date(account.at_limit_until))} at ${clock(account.at_limit_until)}` }));
   if (account.sign_in_ends) {
@@ -5850,18 +5864,32 @@ function usageCardAccount(account, starts) {
   return h("div", { class: starts ? "uc-account starts" : "uc-account" },
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: account.email }),
-      account.folder && h("span", { class: "uc-folder", text: account.folder }),
+      h("span", { class: "uc-folder", text: account.folder ? `Claude, ${account.folder}` : "Claude" }),
       starts && h("span", { class: "uc-tag", text: account.preferred_until ? `New sessions start here, your choice until ${clock(account.preferred_until)}` : "New sessions start here" })),
-    h("div", { class: "uc-graphic" },
-      usageBar(five, "short"), usageBar(seven, "long"),
-      h("span", { class: "uc-caption", text: "5 hours" }), h("span", { class: "uc-caption", text: "7 days" })),
-    h("div", { class: "uc-windows" }, usageWindowLine(five, Boolean(account.captured_at)), usageWindowLine(seven, Boolean(account.captured_at))),
+    h("div", { class: "uc-graphic" }, usageBar(seven)),
+    h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(account.captured_at))),
     lines.length > 0 && h("div", { class: "uc-notes" }, lines));
 }
 
-function usageCard(lines, starting) {
+// A Codex account's week (codex.py, CodexIndex.weeks): Codex's own weekly limit, apart from Claude's.
+function usageCardCodex({ email, folder, week }) {
+  const seven = week ? { ...week, label: "7d" } : { used: null, label: "7d" };
+  const lines = [];
+  if (!week) lines.push(h("span", { class: "uc-dim", text: "No Codex session here has read its meter yet" }));
+  else if (usageStale(week)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(week.captured_at)}` }));
+  return h("div", { class: "uc-account" },
+    h("div", { class: "uc-who" },
+      h("span", { class: "uc-email", text: email || `~/${folder}` }),
+      h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
+    h("div", { class: "uc-graphic" }, usageBar(seven)),
+    h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week))),
+    lines.length > 0 && h("div", { class: "uc-notes" }, lines));
+}
+
+function usageCard(lines, starting, codex) {
   return h("div", { class: "usage-card" },
     lines.map((account) => usageCardAccount(account, account === starting)),
+    codex.map(usageCardCodex),
     usageChoice(lines));
 }
 
@@ -5918,13 +5946,23 @@ function renderUsage(state) {
   fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
 }
 
-function usagePill({ accounts, error }) {
-  // A failed read shows its words in the usage's place, a path's folders left out ("usage.json is unreadable: …").
+// The weekly limits as two capsules side by side (SPEC UI-57): Claude's accounts on a warm track, personal above
+// work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
+// filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
+// they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
+function usagePill({ accounts, error, codex }) {
+  // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
+  // is unreadable: …"); the Codex weeks, read apart from it, still show.
   if (error) {
-    return h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
-      icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") }));
+    return [h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
+      icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") })),
+    usageCaps([], codex)];
   }
-  if (!accounts.length) return null;
+  return usageCaps(accounts, codex);
+}
+
+function usageCaps(accounts, codex) {
+  if (!accounts.length && !codex.length) return null;
   // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
@@ -5932,14 +5970,20 @@ function usagePill({ accounts, error }) {
   // The server puts the account new sessions go to first (SPEC SESSION-17), and a signed-out one last: one
   // signed out first means every one is, and new sessions start nowhere.
   const starting = lines.length > 1 && accounts[0].folder && !signedOut(accounts[0]) ? accounts[0] : null;
-  const said = lines.map((account) => {
-    const [five, seven] = account.windows;
-    const share = (limit) => (limit.used === null ? "unused" : `${limit.used}%`);
-    return `${account.folder || account.email}: 5 hours ${share(five)}, 7 days ${share(seven)}${signInEnding(account) ? ", sign-in ends soon" : ""}`;
-  }).join("; ");
-  const pill = h("span", { class: "usage accts", role: "img", tabindex: "0", "aria-label": `Claude usage. ${said}`, "data-tip-card": "usage" },
-    lines.map((account) => usageLine(account, account === starting)));
-  pill.tipCard = () => usageCard(lines, starting);
+  const ending = lines.some(signInEnding);
+  const width = ending ? 58 : 68;
+  // A week read with no use since its reset is "unused"; a meter no session has read is not reported.
+  const share = (week) => (!week ? "not reported yet" : week.used === null ? "unused" : `${week.used}%`);
+  const said = [
+    lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
+    codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
+  ].filter(Boolean).join("; ");
+  const pill = h("span", { class: "usage caps", role: "img", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
+    lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
+    codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
+    ending && h("span", { class: "acct-key" }, icon("key")));
+  pill.style.setProperty("--cap", `${width}px`);
+  pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
 }
 

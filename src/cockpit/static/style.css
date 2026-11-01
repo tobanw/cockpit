@@ -146,6 +146,10 @@
   --prod: oklch(0.6 0.15 145);
   --done: oklch(0.74 0.008 75);
   --lamp-orange-fill: oklch(0.62 0.19 48);
+  /* The weekly limits' tracks (UI-57): Claude's warm, Codex's a pure grey, light enough that
+     each pace colour meets 3:1 on it. */
+  --cap-claude: oklch(0.92 0.045 68);
+  --cap-codex: oklch(0.92 0 0);
   /* A shell command's words on a blocked card (PERM-22): the command in the text's own colour, the joins in the
      Blocked panel's clay, the rest quieter. */
   --sh-keyword: oklch(0.5 0.15 300);
@@ -219,6 +223,8 @@
     --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
     --lamp-orange: oklch(0.74 0.18 54);
     --lamp-orange-fill: var(--lamp-orange);
+    --cap-claude: oklch(0.4 0.045 60);
+    --cap-codex: oklch(0.41 0 0);
     --lamp-slate: oklch(0.66 0.035 250);
     --sh-keyword: oklch(0.76 0.11 300);
     --sh-string: oklch(0.78 0.1 150);
@@ -445,12 +451,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* Claude usage (UI-12, UI-37): a line per signed-in account (app.js usagePill), each a short bar for its
-   5-hour window in a column of its own, a long bar for its 7-day window, both 6 px high, and a slot for
-   the amber sign-in key. A bar fills in its window's pace colour, as in the terminal's status line: green
-   behind the clock (under), orange a little ahead (near), red well ahead (over), and red when the window
-   is at its limit. The tick marks the share of the window gone. The line new sessions start on is tinted.
-   The words are in the hover card. */
+/* The weekly limits (UI-57, app.js usagePill): two capsules side by side, Claude's accounts on a warm track and
+   Codex's on a grey one, each account a 7-pixel bar, personal above work, 1 pixel apart. A bar fills in its
+   week's pace colour, as in the terminal's status line: green behind the clock (under), orange a little ahead
+   (near), red well ahead (over), and red when the week is at its limit. A 1-pixel cut through the bar, where
+   the background shows, marks the share of the week gone. The words are in the hover card. */
 .usage {
   display: inline-flex;
   align-items: center;
@@ -462,9 +467,19 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   white-space: nowrap;
   cursor: default;
 }
-.usage.accts { display: inline-grid; align-content: center; row-gap: 2px; height: auto; min-height: 28px; border-radius: var(--radius-sm); }
-.acct { display: grid; grid-template-columns: 32px 96px 12px; align-items: center; column-gap: 8px; height: 12px; padding-left: 6px; border-radius: 3px; }
-.acct.starts { background: var(--selected); }
+.usage.caps { display: inline-flex; align-items: flex-start; gap: 8px; min-height: 28px; padding-top: 6px; border-radius: var(--radius-sm); }
+.usage.caps > .acct-key { align-self: center; margin-top: -6px; }
+.cap { display: grid; flex: none; width: var(--cap); grid-auto-rows: 7px; row-gap: 1px; border-radius: 4px; overflow: hidden; }
+.cap.claude { --cap-track: var(--cap-claude); }
+.cap.codex { --cap-track: var(--cap-codex); }
+.cap-bar { position: relative; background: var(--cap-track); }
+.cap-bar.under { --pace: var(--lamp-green); }
+.cap-bar.near { --pace: var(--lamp-orange-fill); }
+.cap-bar:is(.over, .full) { --pace: var(--lamp-red); }
+.cap-bar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--fill, 0); background: var(--pace); }
+.cap-bar.cut { mask-image: linear-gradient(90deg, #000 var(--cut), transparent 0 calc(var(--cut) + 1px), #000 0); }
+/* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
+.cap-bar.stale { opacity: .4; }
 .acct-bar { position: relative; height: 6px; border-radius: 1px; background: var(--line-strong); }
 .acct-bar.under { --pace: var(--lamp-green); }
 .acct-bar.near { --pace: var(--lamp-orange-fill); }
@@ -472,8 +487,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-fill { position: absolute; inset: 0 auto 0 0; width: max(2px, var(--used)); border-radius: inherit; background: var(--pace); }
 .acct-bar.full .acct-fill { width: 100%; }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
-/* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
-.acct.stale .acct-bar { opacity: .4; }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
 /* A report that cannot be read: a red alert and the error's words, cut to fit; the tooltip has them all. */
@@ -481,8 +494,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .usage .icon { width: 16px; height: 16px; }
 
-/* The usage's hover card, drawn in the page's one tooltip (motion.js): per account its address, the
-   header's bars drawn larger and named, the windows' resets, its sign-in and its banked resets. The
+/* The usage's hover card, drawn in the page's one tooltip (motion.js): per Claude and Codex account its address, its
+   week's bar drawn larger, the week's reset, and for Claude its sign-in and its banked resets. The
    tooltip is dark in both themes, so the card brings its own lighter pace colours and track. */
 /* A card taller than a short window scrolls inside itself, so its last buttons stay in reach. */
 .tip.tip-card { max-width: min(400px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 12px 14px; white-space: normal; text-wrap: wrap; pointer-events: auto; }
@@ -502,8 +515,7 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .uc-email { font-weight: 600; }
 .uc-folder { color: var(--uc-dim); }
 .uc-tag { margin-left: auto; padding: 0 6px; border-radius: 3px; background: var(--uc-rule); font-size: 11px; line-height: 18px; }
-.uc-graphic { display: grid; grid-template-columns: 48px 144px; column-gap: 12px; row-gap: 4px; margin-top: 10px; }
-.uc-caption { color: var(--uc-dim); font-size: 11px; line-height: 14px; }
+.uc-graphic { display: grid; grid-template-columns: 204px; margin-top: 10px; }
 .uc-windows { display: grid; grid-template-columns: 20px 1fr; column-gap: 6px; margin-top: 10px; }
 .uc-window { display: grid; }
 .uc-window + .uc-label, .uc-window + .uc-label + .uc-window { margin-top: 4px; }
@@ -678,7 +690,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
      rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
   #usage > .usage { flex: 1 1 0; min-width: 0; }
-  .acct { grid-template-columns: 32px minmax(0, 1fr) 12px; }
   .usage.fail { width: auto; }
 }
 
@@ -1029,7 +1040,6 @@ summary.button::-webkit-details-marker { display: none; }
   .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
   /* The usage's 7-day bars are shorter, so the counts keep their room. */
-  .acct { grid-template-columns: 32px 64px 12px; }
   .usage.fail { width: 132px; }
   /* Usage, Pages, Spec and Skills move into the brand menu, as on a phone; the page the user is on keeps its tab. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }
@@ -1039,7 +1049,6 @@ summary.button::-webkit-details-marker { display: none; }
    the block above, one at a time until they fit (app.js, fitHeader): first the usage, then the tabs. At
    1000 px and below the tabs move when the keys would otherwise wrap to a header line of their own. */
 @media (min-width: 1001px) {
-  .top-inner.tight-usage .acct { grid-template-columns: 32px 64px 12px; }
   .top-inner.tight-usage .usage.fail { width: 132px; }
 }
 .top-inner.tight-tabs .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]:not(.unread)):not([aria-current="page"]) { display: none; }

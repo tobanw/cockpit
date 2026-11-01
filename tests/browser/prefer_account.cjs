@@ -78,7 +78,7 @@ async function main() {
       if (width === 1280) {
         await page.goto(`${info.origin}/classic`);
         await closeAway(page);
-        await page.locator(".usage.accts").hover();
+        await page.locator(".usage.caps").hover();
         const card = await page.locator(".tip.tip-card").textContent({ timeout: 30e3 }).catch(() => "");
         check("the header's card names the choice", /New sessions start here, your choice until \d\d:\d\d/.test(card), card);
         check("the header's card has no line explaining the bars", !/Bars fill/.test(card), card);
@@ -122,7 +122,7 @@ async function chooseInCard(page, check, work) {
   check("after 30 min for personal on the card, the card says personal is the choice",
     /You chose personal for new sessions until \d\d:\d\d/.test(await cardText()), await cardText());
   const starts = await page.locator(".tip.tip-card .uc-account.starts .uc-folder").textContent().catch(() => "");
-  check("the card marks personal as where new sessions start", starts === "personal", starts);
+  check("the card marks personal as where new sessions start", starts === "Claude, personal", starts);
   // The length chosen shows pressed in another colour (todo 346); another length changes it, and pressing the
   // chosen one again undoes the choice.
   const chosen = () => page.evaluate(() => [...document.querySelectorAll(".tip.tip-card .uc-chosen")].map((button) => ({
@@ -166,13 +166,13 @@ async function chooseByKeyboard(page, check) {
   // The mouse's Back to the usual order left focus on the bars when the card dropped that button.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("Shift");
-  await page.locator(".usage.accts").focus();
+  await page.locator(".usage.caps").focus();
   await card.waitFor({ state: "visible", timeout: 5e3 }).catch(() => {});
   check("focus on the bars opens the card", await card.isVisible(), "no card");
   // A poll that redraws only the usage puts new bars in the old ones' place: focus and the card move to them.
   await page.evaluate(() => renderUsage(ui.state));
   await page.waitForTimeout(100);
-  const kept = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.accts")));
+  const kept = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.caps")));
   check("a redraw of the bars keeps focus on them and the card open", kept && await card.isVisible(), `on bars: ${kept}`);
   await page.keyboard.press("Tab");
   check("Tab on the bars steps into the card", /^Start new sessions on \w+ for 30 min$/.test(await focused()), await focused());
@@ -182,7 +182,7 @@ async function chooseByKeyboard(page, check) {
   check("after Enter the card shows the choice and focus stays in it",
     inCard && /You chose/.test(await card.textContent().catch(() => "")), `focus in card: ${inCard}, on ${await focused()}`);
   await page.keyboard.press("Escape");
-  const onBars = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.accts")));
+  const onBars = await page.evaluate(() => Boolean(document.activeElement?.matches(".usage.caps")));
   check("Escape on a card control goes back to the bars", onBars && await card.isVisible(), `on bars: ${onBars}`);
   await page.keyboard.press("Escape");
   check("Escape on the bars closes the card", !(await card.isVisible()), "still open");
@@ -197,7 +197,7 @@ async function shortWindow(browser, info, check, work, pageErrors) {
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto(`${info.origin}/classic`);
   await closeAway(page);
-  await page.locator(".usage.accts").hover();
+  await page.locator(".usage.caps").hover();
   const card = page.locator(".tip.tip-card");
   await card.waitFor({ state: "visible", timeout: 30e3 });
   const box = await card.boundingBox();
@@ -218,12 +218,17 @@ async function shortWindow(browser, info, check, work, pageErrors) {
 }
 
 // The copy of the live database may hold a timer running while the user was away: its dialog asks once per stretch
-// away and covers the header; closing it leaves it closed for that stretch.
+// away and covers the header; closing it leaves it closed for that stretch. A timer that ran on without activity
+// brings the "No activity" dialog, which comes back until answered: Return answers it on the copy.
 async function closeAway(page) {
-  const dialog = page.locator("#time-dialog[open]");
-  if (await dialog.waitFor({ timeout: 3e3 }).then(() => true, () => false)) {
-    await page.evaluate(() => document.getElementById("time-dialog").close());
+  await page.waitForSelector("#usage .usage", { state: "attached", timeout: COUNTED_MS });
+  const dialog = page.locator(":is(#time-dialog, #idle)[open]").first();
+  if (!(await dialog.waitFor({ timeout: 3e3 }).then(() => true, () => false))) return;
+  if (await page.locator("#idle[open]").count()) {
+    await page.locator("#idle[open]").getByRole("button", { name: "Return" }).click();
+    await page.waitForFunction(() => !document.querySelector("#idle[open]"), null, { timeout: 30e3 });
   }
+  await page.evaluate(() => document.getElementById("time-dialog").open && document.getElementById("time-dialog").close());
 }
 
 // The harness's cookie file, once it is written and the server answers.

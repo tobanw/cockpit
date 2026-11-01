@@ -116,16 +116,17 @@ step starts with its timer running, as a step the user is on. The run presses:
 
 ## Usage colours
 
-`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12, UI-37). It starts `serve_preview.py`
-(the same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
-themes, from the harness's `rate-limits.json`: a fresh report with the 5-hour window "under" and the
-7-day window "near", then a report 40 minutes old with one "over" and one "under":
+`usage_colours.cjs` checks the usage display's pace colours (SPEC UI-12, UI-37, UI-57). It starts
+`serve_preview.py` (the same harness with no delay, needing the same things as above) and, in a headless
+Chromium, in both themes, from the harness's `rate-limits.json`: fresh reports with the 7-day window
+"under" and then "near", then a report 40 minutes old with it "over":
 
-- each window's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
-- each fill meets 3:1 on the ground under it (the test prints the figures);
+- each Claude account's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
+- each fill meets 3:1 on the capsule's track (the test prints the figures);
+- Claude's track is warm (`--cap-claude`) and Codex's grey (`--cap-codex`);
 - the orange fill is at least 0.085 in OKLab from the amber and from the red;
 - the old report keeps its colours with the bars at 40 % strength;
-- no bar changes width between the two reports (UI-16);
+- no bar changes width between the reports (UI-16);
 - no page errors.
 
 ```
