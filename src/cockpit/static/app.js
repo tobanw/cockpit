@@ -174,6 +174,8 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
+  // A sign-in waiting for the code its page shows, on its warning (waitForCode).
+  signIn: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
@@ -6139,7 +6141,7 @@ function gcloudChip(status) {
 
 function gcloudTip(status, left, words) {
   const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `gcloud: signed out\nCannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  if (!status.ok) return `${signedOutFor(status.since)}\nIt cannot refresh its sign-in: ${status.error}\nPress to sign in again.`;
   const lines = [`gcloud: ${words}`];
   if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
   else {
@@ -6152,7 +6154,7 @@ function gcloudTip(status, left, words) {
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The sign-in dialog takes the code Google shows.
+// prints its link. The gcloud warning on the card then takes the code Google shows (signInForm).
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
@@ -6167,8 +6169,8 @@ function startGcloudSignIn() {
       throw refused("gcloud sign-in did not start", error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
+    waitForCode({
+      key: "gcloud", url, page: "Google's page",
       send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
         return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
@@ -6177,20 +6179,35 @@ function startGcloudSignIn() {
   });
 }
 
+// How long gcloud has been signed out, as a row's age says it ("32m", "3h"): the clock time read as a moment
+// the user had to place (to-do 434, 1 Nov: "instead of since time say since 32m or something like that").
+function signedOutFor(since) {
+  const how = age(since);
+  return !how ? "gcloud is signed out." : how === "now" ? "gcloud just signed out." : `gcloud has been signed out for ${how}.`;
+}
+
+// gcloud's warning: signed out, or a sign-in the user started from the gcloud light while it still works, which
+// waits on the card for its code.
 function gcloudWarning(status) {
+  if (status && !status.ok) {
+    return {
+      key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
+      short: "gcloud is signed out",
+      title: signedOutFor(status.since),
+      more: "gcloud calls in your sessions fail until you sign in again.",
+      fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
+      close: null, extra: null,
+    };
+  }
   return {
-    key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
-    short: "gcloud is signed out",
-    title: `gcloud is signed out since ${clock(status.since)}.`,
-    more: "gcloud calls in your sessions fail until you sign in again.",
-    fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
-    close: null, extra: null,
+    key: "gcloud", tone: "soon", mark: "cloud", tip: null, short: "Sign in to gcloud again", title: "Sign in to gcloud again",
+    more: null, fix: null, close: null, extra: null,
   };
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
+// page loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
 function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
   return {
@@ -6217,8 +6234,8 @@ function startClaudeSignIn(account) {
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
+    waitForCode({
+      key: `claude:${account}`, url, page: "Claude's page",
       send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
         return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
@@ -6227,55 +6244,82 @@ function startClaudeSignIn(account) {
   });
 }
 
-// The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
-// never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
-// back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
-// closes as soon as the answer comes, and the next try starts over from the banner or the gcloud light. Only the
-// sign-in pressed last opens the dialog (`signInStarts`).
+// Signing in on the page (SPEC UI-17, UI-40, UI-53): once the sign-in page's link is known, the warning it belongs
+// to takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner),
+// with no dialog over the page (to-do 434, 1 Nov: "sign in to gcloud doesn't need a modal anymore one could do all
+// on the main content"). `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
+// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw
+// puts back and which never goes to the browser's storage, being a credential that works once. Only the sign-in
+// pressed last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes
+// back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
+// from the warning or the gcloud light.
 let signInStarts = 0;
 
-function signInDialog() {
-  return document.getElementById("sign-in-dialog");
+function waitForCode({ key, url, page, send }) {
+  ui.signIn = { key, url, page, send, code: "", sending: false };
+  if (SIDEBAR) openWarning(key);
+  else render(false);
+  focusSignInCode();
 }
 
-// `send(code)`: sends the code and resolves to the words that say it signed in.
-function showSignIn({ key, title, url, page, send }) {
-  const dialog = signInDialog();
+function signInKey(key) {
+  return `sign-in:${key}`;
+}
+
+function focusSignInCode() {
+  const field = document.querySelector(".sign-in-code");
+  if (field && !field.readOnly) field.focus();
+}
+
+// The warning with its sign-in waiting: the form in place of its fix.
+function withSignIn(warning) {
+  const signIn = ui.signIn;
+  if (!signIn || signIn.key !== warning.key) return warning;
+  return { ...warning, fix: null, extra: signInForm(signIn) };
+}
+
+function signInForm(signIn) {
   const field = h("input", {
-    class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
-    "aria-label": `Code from ${page}`, autocomplete: "off", spellcheck: "false",
+    class: "field sign-in-code", type: "text", "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
+    "aria-label": `Code from ${signIn.page}`, autocomplete: "off", spellcheck: "false", readonly: signIn.sending,
   });
-  const signIn = h("button", { class: "button primary", type: "submit", disabled: true }, "Sign in");
-  field.addEventListener("input", () => { signIn.disabled = !field.value.trim(); });
-  const form = h("form", { class: "time-form", onsubmit: async (event) => {
-    event.preventDefault();
-    const code = field.value.trim();
-    if (!code || field.readOnly) return;
-    field.readOnly = true;
-    signIn.disabled = true;
-    signIn.textContent = "Signing in…";
-    let words = null, failure = null;
-    try {
-      words = await send(code);
-    } catch (error) {
-      logError(`sign-in ${key}`, error);
-      failure = error;
-    }
-    if (form.isConnected) dialog.close();
-    if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
-    else toast(words);
-    ui.actionRender = true;
-    refresh();
-  } },
-  h("h2", { id: "sign-in-title", text: title }),
-  h("p", { class: "time-note" },
-    h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
-  h("div", { class: "time-well" }, field),
-  h("div", { class: "time-actions" }, signIn,
-    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel")));
-  dialog.replaceChildren(h("div", { class: "time-panel sign-in-panel" }, form));
-  if (!dialog.open) dialog.showModal();
-  field.focus();
+  field.value = signIn.code;
+  const signInButton = h("button", { class: "button primary", type: "submit", disabled: signIn.sending || !signIn.code.trim() },
+    signIn.sending ? "Signing in…" : "Sign in");
+  field.addEventListener("input", () => {
+    signIn.code = field.value;
+    signInButton.disabled = !field.value.trim();
+  });
+  const cancel = () => {
+    if (ui.signIn === signIn && !signIn.sending) ui.signIn = null;
+    render(false);
+  };
+  field.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } });
+  return h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
+    h("a", { class: "sign-in-page", href: signIn.url, target: "_blank", rel: "noopener noreferrer", text: `Open ${signIn.page}` }),
+    h("div", { class: "sign-in-row" }, field, signInButton,
+      h("button", { class: "button ghost", type: "button", disabled: signIn.sending, onclick: cancel }, "Cancel")));
+}
+
+async function sendSignInCode(signIn) {
+  const code = signIn.code.trim();
+  if (!code || signIn.sending || ui.signIn !== signIn) return;
+  signIn.sending = true;
+  render(false);
+  let words = null, failure = null;
+  try {
+    words = await signIn.send(code);
+  } catch (error) {
+    logError(`sign-in ${signIn.key}`, error);
+    failure = error;
+  }
+  if (ui.signIn === signIn) ui.signIn = null;
+  if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
+  else toast(words);
+  // The form goes now: the state from the server may hold nothing new to draw.
+  render(false);
+  ui.actionRender = true;
+  refresh();
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -6437,7 +6481,7 @@ const WARN_TONES = ["fail", "soon", "question"];
 function warningList(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
-  if (state.gcloud && !state.gcloud.ok) list.push(gcloudWarning(state.gcloud));
+  if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
   list.push(...blockedWarnings(state));
@@ -6453,7 +6497,7 @@ function warningList(state) {
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return list.sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -10849,11 +10893,7 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
-signInDialog().addEventListener("close", () => signInDialog().replaceChildren());
-window.addEventListener("focus", () => {
-  const field = signInDialog().querySelector(".sign-in-code");
-  if (field && !field.readOnly) field.focus();
-});
+window.addEventListener("focus", focusSignInCode);
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // A click beside the panel closes the time dialog as Escape does.
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });

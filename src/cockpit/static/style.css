@@ -3111,19 +3111,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
-/* Signing in to gcloud or a Claude account (UI-53): the time dialog's panel, a little wider for the long code, which
-   the user pastes into the well. */
-.sign-in-dialog { width: min(480px, calc(100vw - 32px)); }
-.time-panel .sign-in-code {
-  width: 100%;
-  padding: 10px 14px 12px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--lamp-amber);
-  caret-color: var(--lamp-amber);
-  font: 400 16px/24px var(--mono);
-}
-.sign-in-panel .time-note a { color: var(--shield-lit); }
+/* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
+   code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+.sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
+.sign-in-page { justify-self: start; font-size: var(--fs-body); }
+.sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sign-in-row > .sign-in-code { flex: 1 1 260px; min-width: 0; padding: 8px 12px; font: 400 15px/22px var(--mono); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {
