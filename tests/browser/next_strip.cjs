@@ -123,7 +123,9 @@ async function main() {
           right: Math.max(left + parseFloat(after.width), rect.right), bottom: Math.max(top + parseFloat(after.height), rect.bottom),
         };
       };
-      const taps = [...head.querySelectorAll(".context-marks > :not(.step-timer:not(.held)), .context-marks .timer-button")].filter(shown).map(tapArea);
+      // The ⋯ menu (VIEW-29) takes the tap on its key.
+      const taps = [...head.querySelectorAll(".context-marks > :not(.step-timer:not(.held), .step-menu), .context-marks .timer-button, .context-marks > .step-menu > summary")]
+        .filter(shown).map(tapArea);
       const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *")].filter(shown).map(tapArea);
       const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *")].filter(shown)
         .map((part) => part.getBoundingClientRect());

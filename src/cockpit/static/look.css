@@ -337,6 +337,13 @@
   /* The held timer is 16 px tall, centred in the row: its area reaches down the 4 px to the row's foot,
      past its own 1 px border (an ::after is placed from inside the border). */
   :root .next-card > .step-context > .context-marks > .step-timer.held::after { bottom: -5px; }
+  /* The ⋯ menu (VIEW-29) answers a tap 44 px across too, and stands 20 px from the mark before it, so the two
+     areas meet without overlapping (each reaches 10 px past its 24 px key). */
+  :root .next-card > .step-context > .context-marks > .step-menu { margin-left: 14px; }
+  :root .next-card > .step-context > .context-marks > .step-menu > summary { position: relative; }
+  :root .next-card > .step-context > .context-marks > .step-menu > summary::after {
+    content: ""; position: absolute; left: 50%; top: auto; bottom: 0; width: 44px; height: 44px; transform: translateX(-50%);
+  }
   :root .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer) { color: var(--text-3); }
   :root .next-card > .step-context > .context-marks { --focus: var(--accent); }
   :root .ask { line-height: 30px; }
@@ -439,6 +446,9 @@
   :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* Next up's Updated is its pencil alone (see the phone block). */
   :root .next-card > .step-context > .context-marks > .updated-mark > .label { display: none; }
+  /* The pencil alone is 12 px and its tap area reaches 16 px past it; a held timer answers on its own box, so
+     it stands 16 px off and the two areas meet without overlapping. */
+  :root .next-card > .step-context > .context-marks > .updated-mark + .step-timer.held { margin-left: 10px; }
 }
 
 /* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. Orange up-and-down

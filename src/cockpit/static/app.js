@@ -5133,6 +5133,12 @@ function timedState(state, stepId, running, at) {
 function setTimer(stepId, running) {
   if (running && ui.feedbackHold) ui.feedbackHold.stepId = null;
   ui.pausedStepId = running ? null : stepId;
+  // The user's play, on Next up or a step below it, spends the card's one start (`startOpened`): a play given up or
+  // refused goes back, and the page starts no other step in its place.
+  if (running) {
+    const card = document.querySelector("#next .next-card[data-step]");
+    ui.autoStarted = card ? Number(card.dataset.step) : stepId;
+  }
   return sendTimer(stepId, running);
 }
 
@@ -5637,7 +5643,7 @@ async function answerIdle(add) {
 
 // Opening a step starts its timer (UI-19, TRACK-2): the step on the card, once the user is active on the page and no
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
-// so a start Cockpit refused is not sent again each second.
+// counting the user's own play, so a start Cockpit refused or the page gave up is not sent again each second.
 function startOpened(shown) {
   // While Next up stands "Updating…" (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
