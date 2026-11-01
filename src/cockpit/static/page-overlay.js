@@ -133,6 +133,12 @@
     wait?.remove();
     wait = null;
     document.documentElement.classList.remove("page-overlay-open");
+    // The Pages view keeps a comment being written for the next layer on its page (pages.js).
+    try {
+      leaving.querySelector("iframe")?.contentWindow?.cockpitPagesLeaving?.();
+    } catch (error) {
+      logError("keeping a comment as the page closed", error);
+    }
     if (leaving.open) leaving.close();
     leaving.remove();
     // The keyboard goes back to the link the page was opened from, while the main page still has it.

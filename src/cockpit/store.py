@@ -1399,6 +1399,8 @@ CHOICE_VALUES_MAX = 100
 CHOICES_PER_PAGE_MAX = 200
 # The line that follows the user's words and page comments in a hand-off carrying choices.
 CHOICES_HEADER_END = "on this item's pages:"
+# A choice the user cleared, as a session reads it.
+CLEARED_CHOICE = "(cleared: nothing chosen)"
 
 
 def page_choices(conn: sqlite3.Connection, page_id: int) -> list[dict[str, Any]]:
@@ -1417,9 +1419,11 @@ def set_page_choice(
     conn: sqlite3.Connection, page_id: int, name: str, chosen: str | list[str] | None, label: str, step_id: int | None
 ) -> dict[str, Any]:
     """The user chose on a page (SPEC NEXT-48): `chosen` is the control's value, a list for checkboxes and multiple
-    selects, or None when the user cleared it, which removes the choice. With `step_id`, the choice goes with the
-    user's next answer to that step, which must still take it; without, the session reads it when it asks.
-    Returns the page's choices."""
+    selects, or None (or "" or []) when the user cleared it. A cleared choice is kept as one, so the page shows the
+    control cleared when it opens again and the session reads that the user cleared it, where a control the page
+    checked or filled in to start with would otherwise come back as it began (CODEX-177). With `step_id`, the choice
+    goes with the user's next answer to that step, which must still take it; without, the session reads it when it
+    asks. Returns the page's choices."""
     name = name.strip()
     if not name or len(name) > CHOICE_NAME_MAX:
         raise Invalid(f"a choice needs a name of 1 to {CHOICE_NAME_MAX} characters")
@@ -1427,24 +1431,23 @@ def set_page_choice(
     if len(values) > CHOICE_VALUES_MAX or any(len(value) > CHOICE_VALUE_MAX for value in values):
         raise Invalid(f"a choice holds at most {CHOICE_VALUES_MAX} values of {CHOICE_VALUE_MAX} characters")
     label = _clip(_one_line(label), CHOICE_VALUE_MAX)
+    if chosen == "":
+        chosen = None
     with db.transaction(conn):
         _page_info(conn, page_id)
         if step_id is not None:
             check_open_for_hand_off(get_step(conn, step_id))
-        if chosen is None or chosen == "" or chosen == []:
-            conn.execute("DELETE FROM page_choices WHERE page_id = ? AND name = ?", (page_id, name))
-        else:
-            known = conn.execute(
-                "SELECT COUNT(*) FROM page_choices WHERE page_id = ? AND name != ?", (page_id, name)
-            ).fetchone()[0]
-            if known >= CHOICES_PER_PAGE_MAX:
-                raise Invalid(f"a page keeps at most {CHOICES_PER_PAGE_MAX} choices")
-            conn.execute(
-                "INSERT INTO page_choices (page_id, name, chosen, label, step_id, message_id, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT (page_id, name) DO UPDATE SET chosen = excluded.chosen,"
-                " label = excluded.label, step_id = excluded.step_id, message_id = NULL, updated_at = excluded.updated_at",
-                (page_id, name, json.dumps(chosen), label, step_id, db.now_iso()),
-            )
+        known = conn.execute(
+            "SELECT COUNT(*) FROM page_choices WHERE page_id = ? AND name != ?", (page_id, name)
+        ).fetchone()[0]
+        if known >= CHOICES_PER_PAGE_MAX:
+            raise Invalid(f"a page keeps at most {CHOICES_PER_PAGE_MAX} choices")
+        conn.execute(
+            "INSERT INTO page_choices (page_id, name, chosen, label, step_id, message_id, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT (page_id, name) DO UPDATE SET chosen = excluded.chosen,"
+            " label = excluded.label, step_id = excluded.step_id, message_id = NULL, updated_at = excluded.updated_at",
+            (page_id, name, json.dumps(chosen), "" if chosen in (None, []) else label, step_id, db.now_iso()),
+        )
     return page_choices(conn, page_id)
 
 
@@ -1459,9 +1462,11 @@ def unsent_step_choices(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def _shown_choice(choice: dict[str, Any]) -> str:
-    """A choice as a session reads it: its value, and the words its control shows where they say more. The page's
-    script sets both, so they stay on one line and none passes for a sender header."""
+    """A choice as a session reads it: its value, and the words its control shows where they say more, or that the
+    user cleared it. The page's script sets both, so they stay on one line."""
     chosen = choice["chosen"]
+    if chosen in (None, []):
+        return CLEARED_CHOICE
     value = _one_line(", ".join(chosen) if isinstance(chosen, list) else chosen)
     label = choice["label"]
     return f"{value} ({label})" if label and label != value else value
@@ -1476,7 +1481,9 @@ def _choice_lines(conn: sqlite3.Connection, choices: list[dict[str, Any]]) -> st
     for page_id, on_page in pages.items():
         page = _page_info(conn, page_id)
         lines = [f'On the page "{_one_line(page["title"])}" (page {page_id}; `cockpit page choices {page_id}` lists them):']
-        lines += [f"- {_one_line(choice['name'])}: {_shown_choice(choice)}" for choice in on_page]
+        # The page's author names the controls, so a name can say anything; a line that starts like a sender
+        # header is marked as quoted (CODEX-174, pattern 8).
+        lines += [defused(f"- {_one_line(choice['name'])}: {_shown_choice(choice)}") for choice in on_page]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
@@ -2600,6 +2607,15 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     return carrier | {"joined": joined}
 
 
+def _takes_page_answers(conn: sqlite3.Connection, step_id: int) -> bool:
+    """Whether page comments or choices wait to go with the user's next answer to the step (`hand_off`)."""
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM page_comments WHERE step_id = ? AND state = 'unsent')"
+        " OR EXISTS (SELECT 1 FROM page_choices WHERE step_id = ? AND message_id IS NULL)",
+        (step_id, step_id),
+    ).fetchone()[0] == 1
+
+
 def check_open_for_hand_off(step: dict[str, Any]) -> None:
     if step["status"] != "open" or step["withdrawn_at"]:
         raise Conflict(f"step {step['id']} is not open")
@@ -2921,7 +2937,14 @@ def finish_item(
         if answer is not None and not any(choice["text"] == answer and choice["closes"] for choice in step["answers"]):
             raise Invalid(f"step {step_id} has no closing answer {answer!r}")
         said = answer if answer is not None else note.strip()
-        if said:
+        # Task done with no words still answers the step, so the page comments and choices waiting for that answer
+        # go with it, and the session reads them (SPEC NEXT-38, NEXT-48; CODEX-181). With no session to read them, or
+        # with the step already with its session, they stay on the pages and the finish goes on.
+        carries = (
+            how == "complete" and step["handoff_message_id"] is None and target_session(conn, item_id, step_id) is not None
+            and _takes_page_answers(conn, step_id)
+        )
+        if said or carries:
             target = {"session_id": None, "new_cwd": None}
             message = hand_off(conn, step_id, "user", said, target, checkouts_dir, "hand_off")
             until = _iso(now_moment + TAKE_BACK_LIMIT)

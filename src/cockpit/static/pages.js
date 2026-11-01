@@ -50,6 +50,26 @@ if (stepId) document.body.classList.add("pages-step-mode");
 const overlay = new URLSearchParams(location.search).get("overlay") === "1";
 if (overlay) document.body.classList.add("pages-overlay-mode");
 const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// In the layer, a comment being written outlives the layer, which goes with its frame on the X, Escape or Back:
+// the layer asks this view to keep it as it closes (page-overlay.js), the tab's sessionStorage holds it, and the
+// next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
+const UNFINISHED_KEY = "cockpit-unfinished-comments";
+if (overlay) {
+  try {
+    for (const [id, left] of JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]")) unfinished.set(id, left);
+    sessionStorage.removeItem(UNFINISHED_KEY);
+  } catch {
+    // Storage blocked or its value broken: the layer starts with no comment to bring back.
+  }
+  window.cockpitPagesLeaving = () => {
+    keepWriting();
+    try {
+      sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify([...unfinished]));
+    } catch {
+      // Storage blocked or full: the comment goes with the layer, as it did before.
+    }
+  };
+}
 // The layer stays hidden, with Cockpit's page showing, until this view says its page has drawn (or what stops it).
 let readySent = false;
 function overlayReady() {
@@ -280,7 +300,7 @@ function renderPreview() {
     if (loaded) overlayReady();
     return;
   }
-  if (page.id !== framedPage?.id) commenting = page.id === commentOn || stepCommentsHere(page);
+  if (page.id !== framedPage?.id) commenting = page.id === commentOn || stepCommentsHere(page) || unfinished.has(page.id);
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
   // would lose the reader's place; a new version or another page gets a new frame. It always carries the
   // comment script, so pressing Comment does not reload it either.
@@ -489,7 +509,7 @@ async function send() {
   try {
     const text = savedReply(replyKey(true));
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
-    await CockpitChoices.settled();
+    await CockpitChoices.settled(step.id);
     const message = await write(`/api/steps/${step.id}/hand-off`, { text });
     keepReply(replyKey(true), "");
     sent = { message, text };

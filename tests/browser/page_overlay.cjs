@@ -4,10 +4,16 @@
 //   and the address stays the main page's;
 // - a radio button on the page is a choice: it is saved for the step, the layer says so, and the Comment button
 //   still opens the comment column;
-// - the X closes the layer, and the step card then lists the choice above its reply box;
-// - opened again, the page shows the saved choice; a `cockpit.choose` call saves another; Escape closes it;
+// - the X closes the layer, and the step card then lists the choice above its reply box; a comment being written
+//   when the X closed the layer is back in its box when the layer opens again (CODEX-178);
+// - opened again, the page shows the saved choice; a `cockpit.choose` call saves another; a checkbox the page
+//   checks to start with, and a text box it fills in to start with, once cleared, are saved as cleared and stay
+//   clear when the page opens again, as does a select with no empty option that `cockpit.choose` clears
+//   (CODEX-177);
+//   Escape closes it;
 // - opened again, the browser's Back closes it and stays on the main page;
-// - Send with an empty reply box hands the step off with the choices, and they show as sent;
+// - Send with an empty reply box hands the step off with the choices, and they show as sent, while a choice saved
+//   for another step failed (CODEX-175);
 // - a click with Ctrl (a new tab) leaves the main page as it is;
 // - while the page loads, Cockpit's page stays with an "Opening" note; a slow read of Cockpit's state holds the page
 //   back no longer, and Cancel stops the opening; an Escape the page handles itself leaves the layer open;
@@ -44,6 +50,9 @@ body{font:16px/1.5 system-ui;margin:24px}label{display:block;margin:6px 0}.card{
 <label><input type="radio" name="plan" value="a"> Plan A: ship now</label>
 <label><input type="radio" name="plan" value="b"> Plan B: ship in April</label>
 </fieldset>
+<label><input type="checkbox" name="notify" value="yes" checked> Tell the team</label>
+<label>Report title <input type="text" name="title" value="Signups"></label>
+<label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
 <p><a href="#extra">To the extras</a></p>
 <div class="card" id="extra">Add the weekly chart</div>
 <script>document.getElementById("extra").addEventListener("click", () => cockpit.choose("extras", ["chart"], "Weekly chart"));</script>
@@ -153,6 +162,15 @@ async function main() {
       await layer.locator(".pc-column").waitFor();
       check(`${at}: Comment opens the comment column in the layer`, (await layer.locator(".pc-column").count()) === 1, "no column");
       await shot("3-commenting");
+      // A comment being written as the X closes the layer.
+      await figure.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector("h1").firstChild);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      await layer.locator(".pc-float:not([hidden])").click();
+      await layer.locator(".pc-draft textarea").fill("Say when April starts");
 
       // X closes; the step card lists the choice.
       await page.locator(".page-overlay-close").click();
@@ -170,8 +188,23 @@ async function main() {
       const figure2 = await figureIn(await openLayer(page), options.id);
       const restored = await waitFor(() => figure2.locator("input[value=b]").isChecked().catch(() => false), (on) => on);
       check(`${at}: the page shows the saved choice`, restored, "Plan B not checked");
+      const layer2 = await openLayer(page);
+      const kept = await waitFor(() => layer2.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text !== "");
+      check(`${at}: the comment being written as the X closed the layer is back`, kept === "Say when April starts", JSON.stringify(kept));
+      await layer2.locator(".pc-draft button", { hasText: "Cancel" }).click();
+      // Clearing the checkbox the page checked to start with is a choice too.
+      await figure2.locator("input[name=notify]").uncheck();
+      const cleared = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.some((c) => c.name === "notify"));
+      check(`${at}: a cleared checkbox is saved as cleared`, cleared.choices.some((c) => c.name === "notify" && Array.isArray(c.chosen) && c.chosen.length === 0),
+        JSON.stringify(cleared.choices));
+      await figure2.locator("input[name=title]").fill("");
+      const emptied = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.some((c) => c.name === "title"));
+      check(`${at}: a cleared text box is saved as cleared`, emptied.choices.some((c) => c.name === "title" && c.chosen === null), JSON.stringify(emptied.choices));
+      await figure2.evaluate(() => cockpit.choose("size", null));
+      const unsized = await figure2.locator("select[name=size]").evaluate((select) => select.selectedIndex);
+      check(`${at}: cockpit.choose clears a select with no empty option`, unsized === -1, `selected index ${unsized}`);
       await figure2.locator("#extra").click();
-      const two = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.length === 2);
+      const two = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.length === 5);
       check(`${at}: cockpit.choose saves a choice`, two.choices.some((c) => c.name === "extras" && c.chosen[0] === "chart" && c.label === "Weekly chart"), JSON.stringify(two.choices));
       // A link within the page moves within it and adds no history entry.
       await figure2.locator("a[href='#extra']").click();
@@ -271,7 +304,23 @@ async function main() {
       await dialog.waitFor();
       const figure3 = await figureIn(await openLayer(page), options.id);
       await waitFor(() => figure3.locator("input[value=b]").isChecked().catch(() => false), (on) => on);
+      const notify = await waitFor(() => figure3.locator("input[name=notify]").isChecked().catch(() => true), (on) => !on);
+      check(`${at}: the cleared checkbox stays clear when the page opens again`, !notify, "checked again");
+      const title = await waitFor(() => figure3.locator("input[name=title]").inputValue().catch(() => "?"), (text) => text === "");
+      check(`${at}: the cleared text box stays clear when the page opens again`, title === "", JSON.stringify(title));
+      const size = await waitFor(() => figure3.locator("select[name=size]").evaluate((select) => select.selectedIndex).catch(() => 0), (index) => index === -1);
+      check(`${at}: the cleared select stays empty when the page opens again`, size === -1, `selected index ${size}`);
+      // A choice saved for another step that fails holds up no answer to this one, nor does a choice for this step on
+      // a page since removed (Cockpit answers 404), which has nowhere to go.
+      const refuse = (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ detail: "refused" }) });
+      await page.route("**/api/item-pages/999999999/choices", refuse);
+      await page.evaluate((id) => {
+        CockpitChoices.save(999999999, { name: "other", chosen: "x", label: "", step_id: 999999999 }, () => {});
+        CockpitChoices.save(999999998, { name: "gone", chosen: "x", label: "", step_id: id }, () => {});
+      }, stepId);
       const slow = async (route) => {
+        // The saves for the other step and the removed page above keep their own answers.
+        if (route.request().url().includes("/item-pages/99999999")) return route.fallback();
         if (route.request().method() === "PUT") await sleep(3000);
         await route.continue();
       };
@@ -285,9 +334,10 @@ async function main() {
       await shot("5-card");
       await send.click();
       const sent = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.every((c) => c.sent));
-      check(`${at}: Send carries the choices`, sent.choices.length === 2 && sent.choices.every((c) => c.sent), JSON.stringify(sent.choices));
+      check(`${at}: Send carries the choices`, sent.choices.length === 5 && sent.choices.every((c) => c.sent), JSON.stringify(sent.choices));
       check(`${at}: the answer carries the choice saved after the X`, sent.choices.some((c) => c.name === "plan" && c.chosen === "a"), JSON.stringify(sent.choices));
       await page.unroute("**/api/item-pages/*/choices", slow);
+      await page.unroute("**/api/item-pages/999999999/choices", refuse);
 
       check(`${at}: no page or policy errors`, errors.length === 0, errors.join(" | "));
       await context.close();

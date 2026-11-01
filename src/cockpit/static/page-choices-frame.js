@@ -37,20 +37,25 @@
     return { chosen: first.value || null, label: "" };
   }
 
+  // A cleared choice (null, or an empty list) clears its control, also one the page checked or filled in to start
+  // with (CODEX-177).
   function write(name, chosen) {
-    const values = Array.isArray(chosen) ? chosen : [chosen];
+    const values = Array.isArray(chosen) ? chosen : chosen === null ? [] : [chosen];
     for (const control of named(name)) {
       if (control.type === "radio" || control.type === "checkbox") control.checked = values.includes(control.value);
+      // A cleared select shows its empty option ("Pick one"), or none: setting the value leaves a select with no such
+      // option empty, where deselecting each option would have the browser pick its first again.
+      else if (control.localName === "select" && chosen === null) control.value = "";
       else if (control.localName === "select") for (const option of control.options) option.selected = values.includes(option.value);
-      else if (typeof chosen === "string") control.value = chosen;
+      else control.value = typeof chosen === "string" ? chosen : "";
     }
   }
 
+  // By name, what the user chose; null or an empty list for a choice the user cleared.
   const choices = {};
   const tell = (name, chosen, label) => {
-    if (chosen === null || (Array.isArray(chosen) && !chosen.length)) delete choices[name];
-    else choices[name] = chosen;
-    post({ type: "chose", name, chosen: chosen === "" ? null : chosen, label: label || "" });
+    choices[name] = chosen === "" ? null : chosen;
+    post({ type: "chose", name, chosen: choices[name], label: label || "" });
   };
 
   // Names the user chose since the page loaded: the saved choices that arrive later leave those as they are.

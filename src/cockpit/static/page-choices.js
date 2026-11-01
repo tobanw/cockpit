@@ -33,8 +33,10 @@
   // Saves go through the topmost Cockpit window, the main page when the Pages view is its layer (page-overlay.js),
   // so a save outlives a layer closed while it runs and one queue orders the saves of every view. For one page and
   // name they go one at a time, so the last choice is the one saved: a choice made while one saves waits, and a
-  // newer one replaces it while it waits. `settled` resolves once every save is done, and fails while a choice's
-  // last save failed; a hand-off waits for it, so the answer carries the choices just made, or does not go.
+  // newer one replaces it while it waits. `settled(stepId)` resolves once every save is done, tries once more each
+  // choice made for that step whose last save failed, and fails while one still fails; an answer to the step waits
+  // for it, so it carries the choices just made, or does not go. A failed save for another step holds up no other
+  // answer, and a choice on a page since removed holds up none, as it has nowhere to go (CODEX-175).
   const queue = (() => {
     try {
       if (window.top !== window && window.top.CockpitChoices) return window.top.CockpitChoices;
@@ -43,32 +45,36 @@
     }
     const waiting = new Map();
     const running = new Set();
-    // Per page and name, why its last save failed; a later save that works clears it.
+    // Per page and name, the save that failed last, to try again, and why; a later save that works clears it.
     const failed = new Map();
     return {
-      save(pageId, body, done) {
-        const key = `${pageId} ${body.name}`;
-        const queued = waiting.has(key);
-        waiting.set(key, { body, done });
-        if (queued) return;
-        const work = (async () => {
-          while (waiting.get(key)) {
-            const next = waiting.get(key);
-            waiting.set(key, null);
-            const error = await save(pageId, next.body, next.done);
-            if (error) failed.set(key, error);
-            else failed.delete(key);
-          }
-          waiting.delete(key);
-        })();
-        running.add(work);
-        work.finally(() => running.delete(work));
-      },
-      async settled() {
+      save,
+      async settled(stepId) {
         while (running.size) await Promise.all(running);
-        if (failed.size) throw new Error(`A choice on a page was not saved (${[...failed.values()][0]}); choose it again, then send`);
+        for (const failure of failed.values()) if (failure.body.step_id === stepId) save(failure.pageId, failure.body, failure.done);
+        while (running.size) await Promise.all(running);
+        const failure = [...failed.values()].find((entry) => entry.body.step_id === stepId);
+        if (failure) throw new Error(`A choice on a page was not saved (${failure.error}); choose it again, then send`);
       },
     };
+    function save(pageId, body, done) {
+      const key = `${pageId} ${body.name}`;
+      const queued = waiting.has(key);
+      waiting.set(key, { body, done });
+      if (queued) return;
+      const work = (async () => {
+        while (waiting.get(key)) {
+          const next = waiting.get(key);
+          waiting.set(key, null);
+          const error = await saveOne(pageId, next.body, next.done);
+          if (error) failed.set(key, { pageId, ...next, error });
+          else failed.delete(key);
+        }
+        waiting.delete(key);
+      })();
+      running.add(work);
+      work.finally(() => running.delete(work));
+    }
   })();
   window.CockpitChoices = queue;
 
@@ -78,8 +84,9 @@
     queue.save(pageId, body, saved);
   }
 
-  // `done` tells the view the choice came from; that view may be gone by then. Returns why the save failed, or null.
-  async function save(pageId, body, done) {
+  // `done` tells the view the choice came from; that view may be gone by then. Returns why the save failed, or null
+  // when it was saved or its page is gone.
+  async function saveOne(pageId, body, done) {
     const tell = (detail) => {
       try {
         done(detail);
@@ -106,7 +113,7 @@
       }
       logError("saving a choice on a page", error);
       tell({ pageId, stepId: body.step_id, name: body.name, ok: false, error: error.message });
-      return error.message;
+      return error.status === 404 ? null : error.message;
     }
   }
 

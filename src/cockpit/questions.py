@@ -272,7 +272,7 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
     weighs it like any question step (CODEX-57: a handed `decide:` step that kept its need was weighed by no poll and
     covered the session, so its next question never showed); a merge or approve step's action needs an answer that
     offers it, a result to read covers no session (`_covered`), and a finish step ranks first. The question
-    replaces what the step offered (its answers, Run, Allow, draft and details), which answered the earlier ask, and
+    replaces what the step offered (its answers, Run, Allow, tasks to close, draft and details), which answered the earlier ask, and
     the step names the session that asks it, so the user's answer goes there."""
     need = f"question:{session.session_id}:{session.updated_at}"
     if need != step["need"]:
@@ -291,6 +291,8 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
         "command": None,
         "permission": None,
         "answers": [],
+        # A question closes no tasks: the list the earlier ask offered goes with it (CODEX-180).
+        "closes": None,
     }
     store.upsert_step(conn, fields, ACTOR)
     return True

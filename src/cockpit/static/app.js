@@ -1256,10 +1256,15 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   const finishing = run(key, async () => {
     try {
       outcome.answer = await optimistic((state) => finished(state, step, how, said, reason),
-        () => {
+        async () => {
           // The session the page showed: the server refuses the finish when the step goes elsewhere now.
           const body = { step_id: step.id, how, answer, note, reason, session_id: step.target ? step.target.session_id : null };
-          return inTurn(() => (words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body)));
+          // Task done answers the step, so it carries the choices too; Close item goes without them. The wait is
+          // inside the finish's turn, so an Undo pressed meanwhile goes after it rather than holding it up.
+          return inTurn(async () => {
+            if (how === "complete") await choicesSaved(step);
+            return words ? apiWritten("POST", `/api/items/${step.item_id}/finish`, body, words) : api("POST", `/api/items/${step.item_id}/finish`, body);
+          });
         }, giveBack);
       answered(true);
     } catch (error) {
@@ -1279,7 +1284,9 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
     giveBack();
     return reopenItem(step, finishing, before);
   };
-  const shown = closedToast(first, undo, said ? () => releaseHandOff(finishing, mark) : null, tip);
+  // Task done with no words still carries the step's page comments and choices when it has some; the release
+  // does nothing when the finish told no session.
+  const shown = closedToast(first, undo, said || how === "complete" ? () => releaseHandOff(finishing, mark) : null, tip);
   // What becomes of the session goes in the tooltip, so the notice stays its two words and Undo.
   finishing.then((done) => {
     if (!done || !outcome.answer) return;
@@ -1563,8 +1570,11 @@ function sendSecret(step, replyKey, key, name, value, target) {
   const giving = run(key, async () => {
     try {
       await optimistic((state) => handedOff(state, step, handoff),
-        () => apiCredential(`/api/steps/${step.id}/secret`,
-          { name, value, text: sent.trim(), session_id: step.target.session_id }),
+        async () => {
+          await choicesSaved(step);
+          return apiCredential(`/api/steps/${step.id}/secret`,
+            { name, value, text: sent.trim(), session_id: step.target.session_id });
+        },
         () => {
           back = putBack(replyKey, sent, choice, picks) !== false;
           if (!secretFields.has(key)) secretFields.set(key, { name, value });
@@ -2598,6 +2608,15 @@ function handOffDraft(key, step, where, label) {
   return handOffStep(step, text, where, label, fromRect, { key, text: sent, choice, picks }, () => putBack(key, sent, choice, picks));
 }
 
+// Choices still saving from a page go with the user's answer to the step (SPEC NEXT-48): every answer waits for
+// them, Send, Task done and a secret alike (CODEX-176), and refuses with the reason while one made for this step
+// failed to save. Leaving asks first while they save, as the answer is not on its way yet.
+async function choicesSaved(step) {
+  const choices = CockpitChoices.settled(step.id);
+  holdLeave(choices.catch(() => {}));
+  await choices;
+}
+
 // Hand off: like Send, and the step leaves the user's queue at once for You handed these under With agents,
 // a copy of its ask flying there. If the server refuses, the step comes back and
 // `undo` (or null) puts back what else changed, and returns false when the words stay in the refusal's notice
@@ -2623,12 +2642,8 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        // Choices still saving from a page go with this answer (SPEC NEXT-48).
         async () => {
-          const choices = CockpitChoices.settled();
-          // Leaving asks first while they save, as the hand-off is not on its way yet.
-          holdLeave(choices.catch(() => {}));
-          await choices;
+          await choicesSaved(step);
           return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
         },
         () => {
@@ -4191,7 +4206,7 @@ function pendingComments(step, comments) {
 // what was chosen; the page changes or clears a choice.
 function pendingChoices(step, choices) {
   const count = choices.length;
-  const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen);
+  const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen) || "cleared";
   return h("details", { class: "page-comments-pending" },
     h("summary", null, h("b", { text: `${count} choice${count === 1 ? "" : "s"}` }), " on pages go with this answer"),
     h("ul", null, choices.map((choice) => h("li", null,

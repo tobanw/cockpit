@@ -248,6 +248,21 @@ def test_each_briefing_comes_in_as_a_high_priority_step_to_read(world: World) ->
 
 
 @pytest.mark.usefixtures("team")
+def test_the_read_check_and_the_read_step_are_one_transaction(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CODEX-179: an open of the briefing's page between the check and the step's put left an open step to read
+    for a briefing already read; in one transaction, the open waits for the put and completes the step."""
+    seen = []
+    read_id = briefing._read_id
+    monkeypatch.setattr(briefing, "_read_id", lambda conn: seen.append(conn.in_transaction) or read_id(conn))
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    launch(world, SEVEN)
+    put = agent.post("/api/briefings", json={"day": "2026-10-08", "body": BRIEFING}, headers=world.agent("briefing"))
+    assert put.status_code == 200, put.text
+    assert seen == [True]
+    assert _read_step(world, "2026-10-08")["status"] == "open"
+
+
+@pytest.mark.usefixtures("team")
 def test_reading_a_briefing_on_its_page_completes_only_its_own_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     put = lambda day, body: agent.post("/api/briefings", json={"day": day, "body": body}, headers=world.agent("briefing"))

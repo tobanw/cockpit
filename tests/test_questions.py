@@ -206,6 +206,19 @@ def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(wo
         conn.close()
 
 
+def test_the_session_s_question_drops_the_handed_step_s_tasks_to_close(world: World) -> None:
+    """CODEX-180: a question closes no tasks, so the list the earlier ask offered goes with its answers."""
+    put_item(world, "note:a", [SESSION_A])
+    put_item(world, "note:b", [])
+    other = agent(world).get("/api/items", params={"key": "note:b"}, headers=world.agent()).json()["id"]
+    fields = {"need": "close:done", "ask": "Close these finished tasks?", "closes": [{"item_id": other, "why": "Merged."}]}
+    step = handed_step(world, fields, SESSION_B)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
+    sync(world)
+    [shown] = [each for each in state(world)["queue"] if each["id"] == step["id"]]
+    assert (shown["ask"], shown["closes"]) == ("Pick A or B", None)
+
+
 def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
     """CODEX-50: a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
     put_item(world, "note:a", [SESSION_A])
