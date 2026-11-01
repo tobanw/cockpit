@@ -77,6 +77,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
+# The user leaves Keeper on 6 Nov 2026. Agent work resting until then or later would rest past the user's time,
+# so an agent's `until` from this moment on is refused and the session asks the user instead (SPEC SWEEP-22).
+USER_LEAVES_AT = "2026-11-06T00:00:00Z"
 # The spec and skills pages show read comments this long after the user wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
@@ -250,6 +253,11 @@ class Waiting(Body):
     def _until_on_an_agent(self) -> Waiting:
         if self.until is not None and self.kind != "agent":
             raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        if self.until is not None and self.until >= USER_LEAVES_AT:
+            raise ValueError(
+                f"{user_name()} leaves Keeper on 6 Nov 2026, so work cannot rest until {self.until}. Put a step asking "
+                f"{user_name()} how it finishes before then: another account, paid credits, a smaller run, or handing it "
+                "to its next owner")
         return self
 
 
@@ -473,6 +481,10 @@ class AddedTime(Body):
 
 class GoalIn(Body):
     text: Text
+
+
+class GoalsIn(Body):
+    texts: list[Text]
 
 
 class GoalMove(Body):
@@ -1297,6 +1309,8 @@ def create_app(
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
+        # The user's home folder, which a blocked call's folder shows as `~` (SPEC PERM-26).
+        result["home"] = str(Path.home())
         # What a new session may start with (SPEC SESSION-22): each enabled provider's models and efforts, its
         # defaults, and the Claude accounts to pick from.
         result["session_options"] = {
@@ -1736,6 +1750,12 @@ def create_app(
     def add_goal(body: GoalIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
+
+    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-65).
+    @app.put("/api/goals", dependencies=[Depends(user_only)])
+    def set_goals(body: GoalsIn, conn: Conn) -> list[dict[str, Any]]:
+        sweeper.resume(conn, "changed their goals")
+        return store.set_goals(conn, body.texts)
 
     @app.put("/api/goals/{goal_id}", dependencies=[Depends(user_only)])
     def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:
