@@ -6158,7 +6158,7 @@ function gcloudTip(status, left, words) {
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run("gcloud", async () => {
     let url;
     try {
@@ -6223,7 +6223,7 @@ function claudeSignInWarning(entry) {
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6254,6 +6254,15 @@ function startClaudeSignIn(account) {
 // back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
 // from the warning or the gcloud light.
 let signInStarts = 0;
+
+// A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
+function startSignIn() {
+  if (ui.signIn && !ui.signIn.sending) {
+    ui.signIn = null;
+    render(false);
+  }
+  return ++signInStarts;
+}
 
 function waitForCode({ key, url, page, send }) {
   ui.signIn = { key, url, page, send, code: "", sending: false };
@@ -6294,11 +6303,12 @@ function signInForm(signIn) {
     if (ui.signIn === signIn && !signIn.sending) ui.signIn = null;
     render(false);
   };
-  field.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } });
-  return h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
+  const form = h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
     h("a", { class: "sign-in-page", href: signIn.url, target: "_blank", rel: "noopener noreferrer", text: `Open ${signIn.page}` }),
     h("div", { class: "sign-in-row" }, field, signInButton,
       h("button", { class: "button ghost", type: "button", disabled: signIn.sending, onclick: cancel }, "Cancel")));
+  form.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } });
+  return form;
 }
 
 async function sendSignInCode(signIn) {

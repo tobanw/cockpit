@@ -4,7 +4,7 @@
 // over the page: the code field has the focus, has it again when the user comes back to the tab, and keeps it and the
 // typed code through the page's refreshes. A wrong code is refused and the form goes; the right one signs in, says so,
 // and the warning goes. Pressing the gcloud light while gcloud still works puts the same form on the card, and Cancel
-// takes it away. Nothing is wider than the window.
+// or Escape takes it away. Nothing is wider than the window.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs),
 // whose gcloud is tests/fake_gcloud.py, writes the signed-out check into the copy, and drives a headless Chromium.
@@ -129,6 +129,16 @@ async function main() {
         const renewTitle = (await page.locator('#next .warn-step[data-warning="gcloud"] h1').textContent()).trim();
         check(renewTitle === "Sign in to gcloud again", `${at}: the gcloud light puts the sign-in on the card (${renewTitle})`);
         check(await codeFocused(page), `${at}: its code field has the focus`);
+        await page.keyboard.type("4/0x");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector('[data-warning="gcloud"]'), null, { timeout: 5e3 }).then(
+          () => check(true, `${at}: Escape on the Sign in key takes the sign-in away`),
+          () => check(false, `${at}: Escape on the Sign in key takes the sign-in away`),
+        );
+        const [renewAgain] = await Promise.all([context.waitForEvent("page"), page.locator(".gcloud-chip").first().click()]);
+        await page.waitForSelector(`#next [data-key="${FIELD}"]`, { timeout: 90e3 });
+        await renewAgain.close();
         await page.locator("#next .sign-in-form button", { hasText: "Cancel" }).click();
         await page.waitForFunction(() => !document.querySelector('[data-warning="gcloud"]'), null, { timeout: 5e3 }).then(
           () => check(true, `${at}: Cancel takes the sign-in away`),
