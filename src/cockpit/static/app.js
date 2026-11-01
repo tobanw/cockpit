@@ -5192,8 +5192,8 @@ function timeCorrected(state, itemId, seconds, at) {
 // in another window or app counts as none. A step opens with its timer running (`startOpened`). While a timer runs
 // and FADE_AFTER_MS pass without activity, a veil fades in slowly over the whole page through FADE_MS, and any
 // activity clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page
-// asks (the state's `away`, which Cockpit keeps until the user answers): Return runs the timer on from now, and Add
-// also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
+// asks in an ordinary dialog, the veil gone (the state's `away`, which Cockpit keeps until the user answers): Return
+// runs the timer on from now, and Add also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
 // hide the whole site with an overlay asking two options one to return and one to add the time"; "start slowly so
 // one can just move the mouse to undo as it's slowly becoming blurred".
 const FADE_AFTER_MS = 2 * 60 * 1000;
@@ -5345,9 +5345,9 @@ function showIdle(away) {
   const shownAway = ui.idle;
   ui.idle = away;
   if (shownAway && shownAway.step_id === away.step_id && shownAway.since === away.since) return;
-  const veil = document.getElementById("idle-veil");
-  veil.style.animationDelay = `-${FADE_MS}ms`;
-  veil.hidden = false;
+  // The question is an ordinary dialog over the dimmed page: the veil that warned of it goes. The user,
+  // 2026-11-01 (item 413): "it can be just a normal modal, doesn't need to hide what is below".
+  clearIdleVeil();
   const { item_title: title, since, seconds } = away;
   const dialog = document.getElementById("idle");
   dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
@@ -5437,7 +5437,7 @@ addEventListener("cockpit:input", (event) => {
     event.preventDefault();
     askIdle();
   } else if (ui.stopping) event.preventDefault();
-  else if (!ui.idle) clearIdleVeil();
+  else clearIdleVeil();
 });
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 

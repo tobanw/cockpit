@@ -5,7 +5,9 @@
 // - Next up shows the step's whole content, and the first move of the mouse on the page starts its timer;
 // - after two and a half minutes without activity a veil covers the page, half faded in, and the timer runs;
 // - a move of the mouse clears the veil and the timer runs on;
-// - after three minutes without activity the timer stops and a box asks "No activity for …" with Return and Add;
+// - after three minutes without activity the timer stops and a box asks "No activity for …" with Return and Add,
+//   as an ordinary dialog with the veil gone (item 413, the user on 2026-11-01: "it can be just a normal modal,
+//   doesn't need to hide what is below");
 // - Add runs the stopped timer on, so the time without activity counts;
 // - a page that slept and wakes to an input asks about the gap before the input counts;
 // - a reload asks the same question again;
@@ -150,8 +152,10 @@ async function main() {
       check(`${width}: the box offers Return and Add`, keys.length === 2 && keys[0].trim() === "Return" && /^Add \+\S/.test(keys[1].trim()), JSON.stringify(keys));
       const stopped = await timerUntil((timer) => timer === null);
       check(`${width}: the timer stopped`, stopped === null, JSON.stringify(stopped));
-      const covered = await veil(page);
-      check(`${width}: the veil covers the page in full`, !covered.hidden && covered.opacity > 0.95, JSON.stringify(covered));
+      const under = await veil(page);
+      check(`${width}: the question is an ordinary dialog: the veil is gone`, under.hidden, JSON.stringify(under));
+      const backdrop = await page.evaluate(() => getComputedStyle(document.getElementById("idle"), "::backdrop").backgroundColor);
+      check(`${width}: the dialog's backdrop dims the page`, !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(backdrop), backdrop);
       if (shots) await page.screenshot({ path: path.join(shots, `asked-${width}.png`) });
 
       await box(page).getByRole("button", { name: /^Add/ }).click();

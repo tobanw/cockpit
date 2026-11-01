@@ -3061,7 +3061,8 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-dialog::backdrop { background: oklch(0.14 0.012 258 / .6); }
 /* A stretch without activity while a timer runs (TRACK-5): a veil over the whole page, blurring it and taking its
    colour away, fades in slowly over a minute, gentle at first, so a move of the mouse clears it while it barely
-   shows; whole, it holds the question in the time dialog's panel. The question's own backdrop adds nothing. */
+   shows. Once the timer stops, the veil goes and the question opens as an ordinary time dialog over the page,
+   dimmed by the dialog's own backdrop (item 413). */
 .idle-veil {
   position: fixed;
   inset: 0;
@@ -3076,7 +3077,6 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   from { opacity: 0; backdrop-filter: blur(0) grayscale(0); }
   to { opacity: 1; backdrop-filter: blur(10px) grayscale(1); }
 }
-.idle-dialog::backdrop { background: transparent; }
 .idle-dialog .time-actions .button { min-width: 112px; justify-content: center; }
 .time-panel {
   --focus: var(--shield-text);
