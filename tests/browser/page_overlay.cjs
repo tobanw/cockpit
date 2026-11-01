@@ -84,6 +84,10 @@ async function main() {
       // A cookie the browser keeps, so a new tab is signed in too.
       await context.addCookies([{ name: info.name, value: info.value, domain: new URL(info.origin).hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle;
+      // answer it with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(20000);
       const errors = [];
       const watch = (target) => {
