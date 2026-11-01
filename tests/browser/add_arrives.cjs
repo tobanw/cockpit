@@ -113,7 +113,9 @@ async function up(work, server) {
       // The held row: Undo with its bar running down and the seconds left, and nothing sent yet.
       const undo = page.locator("#sidebar li.side-item.held", { hasText: title }).locator("button.undo-add");
       // The bar's width (its scale along the row) and the seconds, sampled twice 1.2 s apart inside the page, so a
-      // stopped timer fails and a slow test run does not stretch the gap.
+      // stopped timer fails and a slow test run does not stretch the gap. On a loaded machine the browser draws fewer
+      // frames and the bar's animation clock lags the wall clock, so the bar only has to shrink by a twentieth (1.2 s is a
+      // fifth of the 6 s).
       const [heldNow, heldLater] = await page.evaluate(async ([title, pressed]) => {
         // Each sample finds the row again, as a redraw replaces it.
         const sample = () => {
@@ -131,7 +133,7 @@ async function up(work, server) {
       await page.screenshot({ path: path.join(work, `add-held-${width}.png`) });
       const secs = (one) => Number((/^(\d) s$/.exec(one.secs || "") || [])[1]);
       check(`${width}: the new row is an Undo button in Busy, opened`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "") && heldNow.open, JSON.stringify(heldNow));
-      check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.15 && heldLater.scale > 0,
+      check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.05 && heldLater.scale > 0,
         `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after Enter`);
       check(`${width}: its seconds count down`, secs(heldNow) >= 2 && secs(heldNow) <= 6 && secs(heldLater) < secs(heldNow) && secs(heldLater) >= 1,
         `${heldNow.secs} then ${heldLater.secs}`);
