@@ -110,12 +110,12 @@ async function main() {
       const head = await page.evaluate((id) => [...document.querySelectorAll(`#next [data-step="${id}"] > .step-context .timer-clock`)]
         .filter((clock) => !clock.closest(".step-menu")).length, answer.step.id);
       check(`${name}: the card's head shows no clock; it is in the ⋯ menu`, head === 0, `${head} on the head`);
-      // The ⋯ key carries a dot while the timer runs, and none once it stops.
+      // The ⋯ key carries no dot, whether the timer runs or not (the user, 1 Nov: "that time is running shouldn't add a dot here").
       const dotOn = (id) => page.evaluate((stepId) => {
         const key = document.querySelector(`#next [data-step="${stepId}"] .step-menu > summary`);
         return getComputedStyle(key, "::before").content !== "none";
       }, id);
-      check(`${name}: ⋯ carries a dot while the timer runs`, await dotOn(answer.step.id), "no dot");
+      check(`${name}: ⋯ carries no dot while the timer runs`, !(await dotOn(answer.step.id)), "a dot");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${name}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
       if (shots) {

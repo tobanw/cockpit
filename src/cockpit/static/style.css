@@ -1804,9 +1804,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .step-menu > summary.step-menu-key { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-3); }
 .step-menu > summary.step-menu-key:hover, .step-menu[open] > summary.step-menu-key { color: var(--text); }
 .step-menu > summary.step-menu-key > .icon { width: 16px; height: 16px; }
-/* While the step's timer runs: a small accent dot on ⋯'s corner, as the time itself is in the menu (VIEW-29). */
-.on-clock .step-menu > summary.step-menu-key { position: relative; }
-.on-clock .step-menu > summary.step-menu-key::before { content: ""; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 /* The dialog for a snooze time in the user's words takes a sentence. */
 .time-panel .time-field.snooze-words { width: 100%; text-align: left; font: 400 17px/24px var(--sans); }
 /* On a phone the menu is a sheet across the screen's foot, each entry a 44 px row. */

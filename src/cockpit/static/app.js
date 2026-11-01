@@ -4647,7 +4647,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   const menuName = step.timer && step.timer.started_at ? "Timing this task; session, Snooze and more" : "Session, Snooze and more";
   el.append(
     // Back from a session opened here puts the focus on ⋯, as the menu has closed (`closeSessionView`).
-    // While the step's timer runs, ⋯ carries a dot and says so (VIEW-29): the menu holds the step's time.
+    // While the step's timer runs, ⋯'s label says so (VIEW-29): the menu holds the step's time. It carries no dot.
     h("summary", { class: "button icon-only step-menu-key", title: menuName, "aria-label": menuName,
       "data-sessions": ids.join(" ") || null }, icon("more")),
     h("div", { class: "menu-list", role: "menu", "aria-label": "Session, Snooze and more",
