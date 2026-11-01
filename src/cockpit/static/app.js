@@ -4701,7 +4701,9 @@ function parkFigures(ids) {
 
 function placeFigures() {
   const parked = new Map();
-  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  // A frame loaded ahead for a step about to show (`warmNext`) serves too, once its frames are parked and kept.
+  const kept = figurePark.moveBefore ? [...figurePark.children, ...figureWarm.querySelectorAll("iframe.figure-frame")] : [];
+  for (const frame of kept) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
   for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
@@ -4714,6 +4716,50 @@ function placeFigures() {
     }
   }
   figurePark.replaceChildren();
+}
+
+// The steps that may take Next up's card next, the first few of the queue the card does not show, load ahead
+// (UI-16): their histories, figure images and figure pages. The card that takes over after a Send or a close then
+// draws at its full height at once, rather than growing as each part arrives and pushing the rest down. A figure
+// page loads in a frame out of sight, in a paragraph as wide as one on the card, so it reports the height it will
+// have there before its card shows, and that frame then moves onto the card (`placeFigures`).
+const WARM_STEPS = 3;
+const figureWarm = h("div", { class: "prose figure-warm", "aria-hidden": "true" });
+let warmImages = new Map();
+
+function warmNext(state) {
+  const onCard = new Set([...document.querySelectorAll("#next [data-step]")].map((el) => Number(el.dataset.step)));
+  const byId = new Map(state.queue.map((step) => [step.id, step]));
+  const steps = ui.order.filter((id) => byId.has(id) && !onCard.has(id)).slice(0, WARM_STEPS).map((id) => byId.get(id));
+  const images = new Map();
+  const frames = new Map();
+  for (const step of steps) {
+    warmHistory(step.item_id, state);
+    for (const id of figureImages(step)) {
+      const image = warmImages.get(id) || new Image();
+      if (!image.src) image.src = `/api/item-images/${id}`;
+      images.set(id, image);
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    for (const frame of holder.content.querySelectorAll("iframe.figure-frame")) frames.set(frame.getAttribute("src"), frame);
+  }
+  warmImages = images;
+  if (!figureWarm.isConnected) document.body.append(figureWarm);
+  const card = document.querySelector("#next .prose");
+  figureWarm.style.width = `${card ? card.clientWidth : document.getElementById("next").clientWidth}px`;
+  for (const holder of [...figureWarm.children]) {
+    const frame = holder.querySelector("iframe.figure-frame");
+    if (frame && frames.has(figureAddress(frame))) frames.delete(figureAddress(frame));
+    else holder.remove();
+  }
+  const shown = new Set([...document.querySelectorAll("iframe.figure-frame")].map(figureAddress));
+  for (const [address, frame] of frames) {
+    if (shown.has(address)) continue;
+    // Out of sight a lazy frame would wait to load until it shows.
+    frame.removeAttribute("loading");
+    figureWarm.append(h("p", {}, frame));
+  }
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -7844,8 +7890,20 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, false);
+  // A fetch begun ahead (`warmHistory`) now has a card waiting for it, so it redraws when it lands.
+  if (known && known.loading) known.quiet = false;
   return known || null;
+}
+
+// The history of an item whose step is about to show on Next up (`warmNext`), fetched before it shows so its card
+// draws whole at once rather than with a ghost the history then pushes down. It redraws nothing when it lands,
+// unless a card asked for it in the meantime.
+function warmHistory(itemId, state) {
+  const version = historyVersion(itemId, state);
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, true);
 }
 
 // What a history says, without the times that run on with the clock: `now` and each gap's time split.
@@ -7854,17 +7912,19 @@ function historyPrint(data) {
 }
 
 // Fetches an item's history and redraws when what it says changed or it did not load.
-function loadHistory(itemId, known, version) {
-  ui.histories.set(itemId, { ...known, loading: true });
+function loadHistory(itemId, known, version, quiet) {
+  ui.histories.set(itemId, { ...known, loading: true, quiet });
   api("GET", `/api/items/${itemId}/history`).then(
     (data) => {
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
-      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+      if (wanted && (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data))) safeRender();
     },
     (error) => {
       console.error(`history of item ${itemId} did not load`, error);
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      safeRender();
+      if (wanted) safeRender();
     },
   );
 }
@@ -7875,7 +7935,7 @@ function refreshShownHistories() {
   for (const section of document.querySelectorAll("section.history[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
-    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
   }
 }
 
@@ -10323,6 +10383,7 @@ function render(keepFocused) {
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
+  warmNext(state);
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
