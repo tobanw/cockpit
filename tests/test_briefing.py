@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import briefing, cli, config, db, store
+from cockpit import briefing, cli, config, db, render, store
 from tests.conftest import ORIGIN, SESSION_B, World
 from tests.test_cli import route_cli_to
 
@@ -183,3 +183,162 @@ def test_a_briefing_finished_after_the_next_request_does_not_replace_that_days(w
     listing = world.client.get("/api/briefings").json()["briefings"]
     assert [each["day"] for each in listing] == ["2026-10-09"]
     assert world.client.get(f"/api/briefings/{listing[0]['id']}").json()["body"] == "## Executive summary\n\nToday."
+
+
+BRIEFING = """## Executive summary
+
+- Nameer merged the [ranking fix](https://example.test/1) at commit 3f9c2ab71.
+- Cody asks you to review the label export.
+
+## Nameer
+
+- Merged the ranking fix.
+
+## Cody
+
+- Opened the label export."""
+
+
+def _read_step(world: World, day: str) -> dict | None:
+    """The read step of the briefing for `day`, with its item."""
+    conn = db.connect(world.db_path)
+    try:
+        found = conn.execute(
+            "SELECT s.id FROM steps s JOIN items i ON i.id = s.item_id WHERE i.key = ? AND s.need = ?",
+            (f"{briefing.ITEM_PREFIX}{day}", briefing.READ_NEED),
+        ).fetchone()
+        if found is None:
+            return None
+        step = store.get_step(conn, found[0])
+        return step | {"item": store.get_item(conn, step["item_id"])}
+    finally:
+        conn.close()
+
+
+@pytest.mark.usefixtures("team")
+def test_each_briefing_comes_in_as_a_high_priority_step_to_read(world: World) -> None:
+    """To-do 420: "reading briefing should be very high priority tasks that come in daily"."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = lambda day, body: agent.post("/api/briefings", json={"day": day, "body": body}, headers=world.agent("briefing"))
+    launch(world, SEVEN)
+    stored = put("2026-10-08", BRIEFING).json()
+    step = _read_step(world, "2026-10-08")
+    assert step is not None and step["status"] == "open" and step["queued_at"] is not None
+    assert step["item"]["priority"] == "high" and step["item"]["title"] == "Briefing Thu 8 Oct"
+    assert step["item"]["sessions"] == [] and step["ask"] == briefing.READ_ASK and step["size"] == "small"
+    # The executive summary is on the card, without the commit hash a body may not hold; the rest is folded.
+    assert "Cody asks you to review the label export." in step["body"] and "3f9c2ab71" not in step["body"]
+    assert step["body"].endswith(f"[Open the whole briefing]({ORIGIN}/briefing?id={stored['id']})")
+    assert step["item"]["links"] == [{"label": "Briefing page", "url": f"{ORIGIN}/briefing?id={stored['id']}"}]
+    assert [each["title"] for each in step["details"]] == ["The rest of the briefing"]
+    assert "**Nameer**" in step["details"][0]["body"] and "Executive summary" not in step["details"][0]["body"]
+
+    # A second put the same day rewrites the step.
+    put("2026-10-08", "## Executive summary\n\nQuiet day.")
+    assert _read_step(world, "2026-10-08")["body"].startswith("Quiet day.")
+
+    # Task done on the step marks the briefing read on its page.
+    finish = {"step_id": step["id"], "how": "complete", "answer": None, "note": "", "reason": "", "session_id": None}
+    done = world.client.post(f"/api/items/{step['item_id']}/finish", json=finish, headers=world.user())
+    assert done.status_code == 200, done.text
+    assert world.client.get("/api/state").json()["briefing"]["unread"] is False
+    # A later put that day leaves the read step closed.
+    assert put("2026-10-08", BRIEFING).status_code == 200
+    assert _read_step(world, "2026-10-08")["status"] == "done"
+
+
+@pytest.mark.usefixtures("team")
+def test_reading_a_briefing_on_its_page_completes_only_its_own_step(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    put = lambda day, body: agent.post("/api/briefings", json={"day": day, "body": body}, headers=world.agent("briefing"))
+    launch(world, SEVEN)
+    put("2026-10-08", BRIEFING)
+    launch(world, SEVEN.replace(day=9))
+    newest = put("2026-10-09", "No headings, one line.").json()
+    assert _read_step(world, "2026-10-09")["details"] == []
+    assert world.client.post(f"/api/briefings/{newest['id']}/read", headers=world.user()).status_code == 200
+    read = _read_step(world, "2026-10-09")
+    assert read["status"] == "done" and read["item"]["stage"] == "done"
+    # Each briefing covers its own day, so yesterday's step stays to read, and the page marks yesterday's read
+    # again when it opens it, which completes its step (CODEX review: the page sent no read for an older one).
+    older = _read_step(world, "2026-10-08")
+    assert older["status"] == "open"
+    older_id = newest["id"] - 1
+    assert world.client.get(f"/api/briefings/{older_id}").json()["to_read"] is True
+    assert world.client.get(f"/api/briefings/{newest['id']}").json()["to_read"] is False
+    assert world.client.post(f"/api/briefings/{older_id}/read", headers=world.user()).status_code == 200
+    assert _read_step(world, "2026-10-08")["status"] == "done"
+
+
+LINK = "[Open the whole briefing](https://cockpit.example.test/briefing?id=7)"
+
+
+def test_a_long_briefing_is_cut_to_the_step_s_limits_with_a_link() -> None:
+    long = "## Executive summary\n\n" + "\n".join(f"- Point {n}: " + "word " * 30 for n in range(40))
+    long += "\n\n## Cody\n\n" + "\n".join(f"- Did {n}: " + "thing " * 30 for n in range(40))
+    text = briefing.step_text({"id": 7, "body": long}, ORIGIN)
+    assert briefing._visible(text["body"]) <= store.TEXT_LIMITS["body"]
+    assert briefing._visible(text["details"][0]["body"]) <= store.DETAIL_CHARS
+    assert text["body"].endswith("…\n\n" + LINK)
+    assert text["details"][0]["body"].endswith(LINK)
+    # Each length up to the limit fits exactly (CODEX review: the cut counted one line break fewer than it wrote).
+    for size in range(1700, 1830):
+        body = briefing.step_text({"id": 7, "body": "## Executive summary\n\n" + "x" * size + "\nshort line"}, ORIGIN)["body"]
+        assert briefing._visible(body) <= store.TEXT_LIMITS["body"]
+
+
+def test_the_link_to_the_whole_briefing_shows_as_a_link() -> None:
+    assert '<a href="https://cockpit.example.test/briefing?id=7"' in render.step_markdown_html(LINK, {})
+
+
+def test_ids_leave_the_summary_but_link_addresses_stay_whole() -> None:
+    text = briefing.step_text({"id": 7, "body": "## Executive summary\n\n- [The fix](https://example.test/commit/3f9c2ab71) at 3f9c2ab71."}, ORIGIN)
+    assert text["body"].startswith("- [The fix](https://example.test/commit/3f9c2ab71) at ….")
+    # An id split by bold marks shows whole on the card, so it leaves too (CODEX review).
+    split = briefing.step_text({"id": 7, "body": "## Executive summary\n\nThe value is abc**1234**."}, ORIGIN)["body"]
+    store._check_step_text({"ask": "Read it", "body": split})
+    assert "1234" not in split
+    # So does one in an address the check shows as text, a link that lost its label.
+    bare = briefing.step_text({"id": 7, "body": "## Executive summary\n\nSee ](/commit/3f9c2ab71)."}, ORIGIN)["body"]
+    store._check_step_text({"ask": "Read it", "body": bare})
+
+
+def test_a_briefing_of_headings_only_gets_a_step_with_its_link() -> None:
+    assert briefing.step_text({"id": 7, "body": "## Executive summary"}, ORIGIN)["body"] == LINK
+
+
+@pytest.mark.usefixtures("team")
+def test_a_handed_briefing_step_stays_with_its_session(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    launch(world, SEVEN)
+    stored = agent.post("/api/briefings", json={"day": "2026-10-08", "body": BRIEFING}, headers=world.agent("briefing")).json()
+    handed = _read_step(world, "2026-10-08")
+    conn = db.connect(world.db_path)
+    try:
+        message = conn.execute(
+            "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt) VALUES ('user', ?, 'Why?', 'sent', ?, 0)",
+            (SESSION_B, db.now_iso()),
+        ).lastrowid
+        conn.execute("UPDATE steps SET handoff_message_id = ? WHERE id = ?", (message, handed["id"]))
+        conn.execute("UPDATE items SET sessions = ? WHERE id = ?", (f'["{SESSION_B}"]', handed["item_id"]))
+    finally:
+        conn.close()
+    assert world.client.post(f"/api/briefings/{stored['id']}/read", headers=world.user()).status_code == 200
+    assert _read_step(world, "2026-10-08")["status"] == "open"
+    assert world.client.get("/api/state").json()["briefing"]["unread"] is False
+
+
+@pytest.mark.usefixtures("team")
+def test_a_briefing_opened_before_its_step_was_put_gets_none(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    launch(world, SEVEN)
+    stored = agent.post("/api/briefings", json={"day": "2026-10-08", "body": BRIEFING}, headers=world.agent("briefing")).json()
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("DELETE FROM steps")
+        conn.execute("DELETE FROM items")
+        db.kv_set(conn, "briefing_read", stored["id"])
+        briefing.ask_to_read(conn, stored, ORIGIN)
+    finally:
+        conn.close()
+    assert _read_step(world, "2026-10-08") is None

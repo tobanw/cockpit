@@ -1691,6 +1691,7 @@ def create_app(
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
+        briefing.read_on_finish(conn, finished["item"])
         return finished
 
     @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
