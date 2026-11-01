@@ -2,7 +2,7 @@
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
 // PERM-23 (item 379, a dialog's card that went while the user read it): at desktop and phone width,
-// - a dialog shows at once as a card with Allow, and counts in Blocked;
+// - a dialog shows at once as a card with Run, and counts in Blocked;
 // - once the hook sees it close in its session, the card stays in place below a newer open dialog, marked closed,
 //   with nothing to press, and leaves the Blocked count;
 // - a minute after it closed, it has gone;
@@ -79,7 +79,7 @@ function closedAgo(id, seconds) {
     await page.goto(origin + "/classic");
     const card = page.locator(`#blocked .blocked-card[data-request="${newer}"]`);
     await card.waitFor();
-    assert.equal(await card.locator("button", { hasText: "Allow" }).count() > 0, true, "the open dialog has no Allow");
+    assert.equal(await card.locator("button", { hasText: "Run" }).count() > 0, true, "the open dialog has no Run");
     assert.equal((await state()).counts.blocked, 2);
     assert.deepEqual(await order(), [newer, id]);
     await page.locator("#blocked").screenshot({ path: path.join(work, `open-${width}.png`) });

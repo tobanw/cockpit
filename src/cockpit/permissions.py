@@ -2596,7 +2596,7 @@ def allow_once(
     """
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
-        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Run")
     # Its exact rules would let any session read those credentials until they expire (CODEX-86).
     refused = once_refusal(request["tool_name"], request["tool_input"])
     if refused is not None:

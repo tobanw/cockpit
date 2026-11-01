@@ -570,9 +570,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Allow (permission card)", async () => {
+  await control("Run (permission card)", async () => {
     const el = await openRequest(requests.allow);
-    await press("Allow (permission card)", el.locator(".actions button.primary", { hasText: "Allow" }).first(),
+    await press("Run (permission card)", el.locator(".actions button.primary", { hasText: "Run" }).first(),
       `!window.__live('#blocked [data-request="${requests.allow}"]').length`, {});
   });
   await settle();
