@@ -6528,10 +6528,39 @@ function emptyNotice(state) {
     older && iconButton("retry", "Update", { class: "button small ghost", onclick: update }));
 }
 
+// The sweeper's ideas for a next step under the empty Inbox (SPEC NEXT-45, to-do 433, 1 Nov: "have it prepare ideas
+// somewhere for what might be a next step in case not busy"). Each says why; Start makes it a to-do whose session
+// starts at once, and Not now takes it off the list for good. Null with no ideas.
+function ideasList(state) {
+  if (!state.ideas.length) return null;
+  return h("section", { class: "ideas", "aria-label": "Ideas for a next step" },
+    h("h3", { class: "ideas-head" }, icon("stack"), h("span", { text: "Ideas for a next step" })),
+    h("ul", { class: "ideas-list" }, state.ideas.map((idea) => h("li", { class: "idea", "data-idea": idea.id },
+      h("div", { class: "idea-words" }, h("strong", { class: "idea-text", text: idea.text }), idea.why && h("span", { class: "idea-why", text: idea.why })),
+      h("div", { class: "idea-keys" },
+        h("button", { class: "button small primary", type: "button", title: "Make this a to-do; a session starts on it now",
+          onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "label", text: "Start" })),
+        h("button", { class: "button small ghost", type: "button", title: "Take it off the list; the sweeper does not offer it again",
+          onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
+}
+
+// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does.
+function takeIdea(idea, how) {
+  return run(`idea:${idea.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
+        () => api("POST", `/api/ideas/${idea.id}/${how}`, {}));
+    } catch (error) {
+      throw refused(how === "start" ? "Not started" : "Not put aside", error);
+    }
+    if (how === "start") toast(`Started: ${clip(idea.text, 60)}. A session starts on it.`);
+  }, null);
+}
+
 function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
-  if (!step) { fill("next", emptyNotice(state)); return; }
+  if (!step) { fill("next", emptyNotice(state), ideasList(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);

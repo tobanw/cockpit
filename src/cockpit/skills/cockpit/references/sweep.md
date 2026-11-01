@@ -92,11 +92,21 @@ skill under `skills_repo`/`skills_folder`.
 
 # Fill
 
-The user's queue is empty and they have Cockpit open. Register and finish as in
-"Sweep", but stop at the first few things you can make ready at once: reviews
-requested of the user, PRs assigned to them with no obvious next step, fairly urgent
-tickets of theirs with nothing happening. Put one or two short, prepared steps and
-finish; do not run a full sweep or invent work.
+The user's queue is about to run dry (at most one step besides early looks) and they
+have Cockpit open. Register and finish as in "Sweep", but stop at the first few things
+you can make ready at once: reviews requested of the user, PRs assigned to them with
+no obvious next step, tickets of theirs with nothing happening, replies they owe,
+follow-ups that closed items named. The bar is low: any piece of work the user can do
+now, with a clear first action, goes in. Put one to three short, prepared steps.
+
+Then put three to five ideas for the user's next step with `cockpit ideas put --as
+sweep < ideas.json`, a JSON list of `{"text", "why", "project"}`: work they could
+start now that no item covers yet, best first. `text` is a to-do in their words (at
+most 120 characters), `why` one sentence on why now, `project` the checkout its
+session starts in ("" for the checkouts folder). Read `cockpit ideas list` first, keep
+the ideas that still hold, and offer nothing listed there as started or put aside. The
+page lists the ideas under the empty Inbox with Start and Not now. Do the same at the
+end of every full sweep. Finish with "ideas: <n>" in the summary.
 
 # Check
 

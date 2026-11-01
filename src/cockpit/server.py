@@ -210,7 +210,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                         purpose = "checking the top of the queue"
                     if message_id is None:
                         message_id = sweeper.fill_once(conn, config.setup().checkouts, exists)
-                        purpose = f"a quick sweep for work while {user_name()}'s queue is empty"
+                        purpose = f"a quick sweep for work while {user_name()}'s queue is about to run dry"
                 except Exception:
                     log.exception("starting a sweep failed")
                     message_id = None

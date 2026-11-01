@@ -431,8 +431,9 @@ function renderSidebar(state) {
   queueRows.splice(after + 1, 0, ...warningList(state).map(warningRow));
   // Every item shows once, in its first group: the queue, Ready next, the steps handed to agents (first in Busy),
   // Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
+  // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
   const mine = [
-    ["queue", "Inbox", queueRows, true],
+    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow(state)], true, queueRows.length],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -467,8 +468,8 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
-    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
+  fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
+    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: count })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
@@ -600,6 +601,21 @@ function warningRow(warning) {
       onclick: () => openWarning(warning.key) },
     h("span", { class: "sidebar-lead" }, icon(warning.mark)),
     h("span", { class: "sidebar-title", text: warning.short })));
+}
+
+// The empty Inbox's one row (to-do 433, 1 Nov: "when the inbox is empty after the last task it should still select
+// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked, and it names how
+// many ideas for a next step the card lists (SPEC NEXT-45).
+function inboxEmptyRow(state) {
+  const selected = ui.shownItem === null && ui.shownWarning === null;
+  const ideas = state.ideas.length;
+  return h("li", { class: `side-item inbox-empty${selected ? " sel" : ""}`, "data-glide": "inbox-empty" },
+    h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
+      title: ideas ? `Nothing waits for you. ${plural(ideas, "idea", "ideas")} for a next step on the card.` : "Nothing waits for you",
+      onclick: () => showOnCard(null, null) },
+    h("span", { class: "sidebar-lead" }, icon("check")),
+    h("span", { class: "sidebar-title", text: "Nothing waiting" }),
+    ideas > 0 && h("span", { class: "sidebar-age", text: plural(ideas, "idea", "ideas") })));
 }
 
 // The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).
