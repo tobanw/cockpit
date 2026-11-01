@@ -221,16 +221,17 @@ a:is(.src-github, .src-linear)::before {
   .next-card > .step-context:hover ~ .chips, .next-card > .chips:hover { opacity: 1; pointer-events: auto; }
   .next-card.left > .chips { opacity: 0; }
   .next-card.left > .step-context:hover ~ .chips, .next-card.left > .chips:hover { opacity: .55; }
+  /* The step's ⋯ menu also stands on that line; while the pointer is on it or it is open, the plate
+     stays away, so it does not cover the title under the menu. */
+  .next-card > .step-context:has(.step-menu:is(:hover, [open])) ~ .chips { opacity: 0; pointer-events: none; }
 }
-/* Next up's running timer (TRACK-6): a steady amber light, the ticking clock, which opens the time's
-   correction, and the pause key. look.css sets it on a soft amber block. */
+/* Next up's running timer (TRACK-6): a steady amber light and the ticking clock, which opens the time's
+   correction. look.css sets it on a soft amber block. */
 .next-card .step-timer.running { gap: 0; height: 24px; padding-left: 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
 .next-card .step-timer.running > .timer-dot { background: var(--lamp-amber); box-shadow: 0 0 6px var(--lamp-amber); }
 .next-card .step-timer.running > .time-edit { height: 24px; padding: 0 6px; border-radius: 0; color: var(--lamp-amber); }
 .next-card .step-timer.running > .time-edit:hover { background: var(--shield-hover); color: var(--lamp-amber); }
-.next-card .step-timer.running > .timer-button { border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); color: var(--shield-label); }
-.next-card .step-timer.running > .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
-/* Its pause mark is 12 px. */
+/* The play mark of a stopped timer is 12 px. */
 .next-card > .step-context .timer-button > .icon { width: 12px; height: 12px; padding: 0; }
 
 /* Side headings: a hairline from the heading to the panel's right edge (look.css removes it); a key in

@@ -1668,7 +1668,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links-more > .menu-list a > span { white-space: normal; }
 
 /* Time on a step runs or stands, and the page says which at a glance (TRACK-6). Running: the step's clock
-   is lit, everything else on the page steps back, and a press there pauses. Paused: the stopped clock
+   is lit and everything else on the page steps back. Paused: the stopped clock
    breathes slowly with the seconds (the page's pulse-dim class, toggled each second), on the card and in the
    header. */
 .paused-time { transition: opacity 900ms ease-in-out; }
