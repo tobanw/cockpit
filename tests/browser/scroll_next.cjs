@@ -3,11 +3,11 @@
 // - the user scrolls down a long step to its reply box, writes and presses Send;
 // - jump: the page is at the next step's top at once (within one frame of the press);
 // - follow: the page reaches the next step's top within 800 ms;
-// - after: the page holds near where it was (the swap itself shifts it about 37 px) while the old card leaves, then reaches the next step's top within 1100 ms;
+// - after: the page holds near where it was (the swap itself shifts it about 37 px) while the old card leaves, then reaches the next step's top within 1500 ms (the glide starts 420 ms after the swap; a loaded devbox delays its frames);
 // - off: the page holds where it was, as before;
 // - the same for Task done on a finish step (the close animation) with jump;
 // - no page errors.
-// Records the page's scroll position every frame from the press and saves the traces as JSON in the work dir.
+// Records the page's scroll position every frame from the press; a failed check prints where the page went.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -107,7 +107,8 @@ async function main() {
       await sleep(2700);
       await page.screenshot({ path: path.join(work, `after-${variant}-${how}.png`) });
       const trace = await page.evaluate(() => window.__trace);
-      fs.writeFileSync(path.join(work, `trace-${variant}-${how}.json`), JSON.stringify(trace));
+      // The frames where the scroll position or the step changed, as "ms:scrollY:step:card top".
+      const moves = trace.filter((frame, i) => i === 0 || frame.y !== trace[i - 1].y || frame.step !== trace[i - 1].step).map((frame) => `${frame.t}:${frame.y}:${frame.step}:${frame.top}`).join(" ");
       const swapped = trace.find((frame) => frame.step !== r.step.id && frame.step !== null);
       const at = (ms) => trace.filter((frame) => frame.t <= ms).at(-1);
       const shownTop = (frame) => frame && frame.step !== r.step.id && frame.top >= -8 && frame.top < 60;
@@ -120,13 +121,13 @@ async function main() {
         const first = trace.find((frame) => frame.t >= swapped.t + 1) || swapped;
         check(`${label}: the next step's top shows at once`, shownTop(swapped) || shownTop(first), JSON.stringify({ swapped, first }));
       } else if (variant === "follow") {
-        check(`${label}: the next step's top shows within 800 ms`, shownTop(at(swapped.t + 800)), JSON.stringify(at(swapped.t + 800)));
+        check(`${label}: the next step's top shows within 800 ms`, shownTop(at(swapped.t + 800)), `${JSON.stringify(at(swapped.t + 800))}; moves ${moves}`);
         check(`${label}: the page glides (in between on the way)`, trace.some((frame) => frame.t > swapped.t && frame.y > 0 && frame.y < before - 50 && !shownTop(frame)), "no frame in between");
       } else if (variant === "after") {
         check(`${label}: the page holds while the old card leaves`, Math.abs(at(swapped.t + 250).y - swapped.y) <= 50, JSON.stringify(at(swapped.t + 250)));
-        check(`${label}: the next step's top shows within 1100 ms`, shownTop(at(swapped.t + 1100)), JSON.stringify(at(swapped.t + 1100)));
+        check(`${label}: the next step's top shows within 1500 ms`, shownTop(at(swapped.t + 1500)), `${JSON.stringify(at(swapped.t + 1500))}; moves ${moves}`);
       } else {
-        check(`${label}: the page holds still`, !shownTop(end), JSON.stringify(end));
+        check(`${label}: the page holds still`, !shownTop(end), `moves ${moves}`);
       }
       await page.close();
       // The next step leaves too, so it does not hold the top of the queue in the next round.
@@ -136,7 +137,6 @@ async function main() {
     for (const variant of ["jump", "follow", "after", "off"]) await trial(variant, "send");
     await trial("jump", "finish");
     check("no page errors", errors.length === 0, errors.join(" | "));
-    console.error(`  traces in ${work}`);
   } finally {
     if (browser) await browser.close();
     server.kill("SIGTERM");

@@ -1629,19 +1629,20 @@
   const GLIDE_MS = 360;
   const AFTER_MS = 420;
   let glide = 0;
+  let later = 0;
 
-  function revealPick() {
-    try {
-      const asked = new URLSearchParams(location.search).get("scroll-next");
-      if (REVEALS.includes(asked)) localStorage.setItem(REVEAL_KEY, asked);
-      const kept = localStorage.getItem(REVEAL_KEY);
-      return REVEALS.includes(kept) ? kept : "jump";
-    } catch {
-      return "jump";
-    }
-  }
+  // The address's pick wins and the browser keeps it; where the browser keeps nothing, it holds for this page's life.
   const revealAsked = new URLSearchParams(location.search).get("scroll-next");
-  let reveal = revealPick();
+  let reveal = REVEALS.includes(revealAsked) ? revealAsked : "jump";
+  try {
+    if (REVEALS.includes(revealAsked)) localStorage.setItem(REVEAL_KEY, revealAsked);
+    else {
+      const kept = localStorage.getItem(REVEAL_KEY);
+      if (REVEALS.includes(kept)) reveal = kept;
+    }
+  } catch (error) {
+    logError("motion: the browser keeps no scroll-next pick", error);
+  }
   if (revealAsked) {
     const url = new URL(location.href);
     url.searchParams.delete("scroll-next");
@@ -1652,28 +1653,36 @@
     });
   }
 
+  // The height of the bar that stays at the window's top over the page: the header, or on a phone the phone bar.
+  function topBar() {
+    const bar = document.querySelector(".phone-bar");
+    const phone = bar && getComputedStyle(bar).position === "sticky" ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+    return Math.max(headerLine(), phone);
+  }
+
   // The scroll position that shows the top of the card column: the page's top when the card is near it.
   function nextTop() {
     const next = document.getElementById("next");
     if (!next || !next.firstElementChild) return null;
     const column = next.closest(".layout > .primary") || next;
     const y = window.scrollY + column.getBoundingClientRect().top - headerLine();
-    const at = window.scrollY + next.getBoundingClientRect().top - headerLine() - 12;
+    const at = window.scrollY + next.getBoundingClientRect().top - topBar() - 12;
     return Math.max(0, at - y < 240 ? y : at);
   }
 
-  // When the user last scrolled or pressed on the page themselves.
-  let movedAt = -Infinity;
+  const shownStep = () => document.querySelector("#next > [data-step]:not(.motion-ghost)")?.dataset.step ?? null;
 
+  // Ends a glide under way and one still waiting to start.
   function stopGlide() {
-    movedAt = performance.now();
     cancelAnimationFrame(glide);
     glide = 0;
+    clearTimeout(later);
+    later = 0;
   }
-  for (const type of ["wheel", "touchmove", "pointerdown"]) window.addEventListener(type, stopGlide, { capture: true, passive: true });
-  window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) stopGlide(); }, true);
+  // Any scroll, press or key of the user's own (typing in the next reply box, moving to another item) ends it.
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) window.addEventListener(type, stopGlide, { capture: true, passive: true });
 
-  // Eases the page to `y` over `ms`; the user's own scroll stops it.
+  // Eases the page to `y` over `ms`. A scroll of the page's own meanwhile (an opened item goes to the top) ends it.
   function glideTo(y, ms) {
     stopGlide();
     const from = window.scrollY;
@@ -1681,9 +1690,12 @@
     if (reduced()) { window.scrollTo({ top: y, behavior: "instant" }); return; }
     const start = performance.now();
     const ease = (t) => 1 - Math.pow(1 - t, 4);
+    let put = from;
     const tick = (now) => {
+      if (Math.abs(window.scrollY - put) > 80) { glide = 0; return; }
       const t = Math.min(1, (now - start) / ms);
       window.scrollTo({ top: from + (y - from) * ease(t), behavior: "instant" });
+      put = window.scrollY;
       glide = t < 1 ? requestAnimationFrame(tick) : 0;
     };
     glide = requestAnimationFrame(tick);
@@ -1691,17 +1703,17 @@
 
   // Returns whether it moved the page (or will), so the redraw does not also hold it still.
   function revealNext() {
-    reveal = revealPick();
     if (reveal === "off") return false;
     const y = nextTop();
     if (y === null || window.scrollY <= y + 1) return false;
     if (reveal === "jump") { stopGlide(); window.scrollTo({ top: y, behavior: "instant" }); return true; }
     if (reveal === "follow") { glideTo(y, GLIDE_MS); return true; }
-    const asked = performance.now();
-    // The page holds where it can until the glide; a scroll of the user's own in between keeps it there.
-    setTimeout(() => {
-      if (movedAt > asked) return;
-      glideTo(nextTop() ?? 0, GLIDE_MS);
+    // The page holds where it can while the old card leaves, then glides, if the same step still shows.
+    stopGlide();
+    const step = shownStep();
+    later = setTimeout(() => {
+      later = 0;
+      if (shownStep() === step) glideTo(nextTop() ?? 0, GLIDE_MS);
     }, AFTER_MS);
     return true;
   }
