@@ -7,6 +7,8 @@
 // - a tab back after longer shows "Updating…" in place of the open card, Blocked and waiting and the queue, with the
 //   cards out of sight, until the state it asked for comes; then a step that left meanwhile is gone, unseen and
 //   not noted as a flash (PERM-24);
+// - a tab back after longer, while nothing it shows has left, shows its cards as soon as the quick list of what the
+//   page lists answers, before the full state comes (item 429: the page stood blank for seconds on every return);
 // - Next up's keys wait meanwhile, as they would act on a card the user cannot see;
 // - a state that fails to come shows the cards again, under the banner that says they are old;
 // - a box the user types in keeps its part in view while the other parts catch up;
@@ -90,6 +92,9 @@ function shown(id) {
     const name = address === "/" ? "side" : "classic";
     const refusal = await refuse(`ls catch-up ${name}`);
     const step = await queued(name);
+    // The step that leaves while the tab is away: another than the one picked, as agents' writes to a step the user
+    // is on wait.
+    const gone = await queued(`${name}-gone`);
     const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
     // Headless Chromium keeps a page in view: the page's view of it is set here instead.
     await context.addInitScript(() => {
@@ -104,16 +109,28 @@ function shown(id) {
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error" && !/Failed to load resource/.test(message.text())) errors.push(message.text()); });
     await page.goto(origin + address);
-    const stepCard = address === "/" ? page.locator(`#sidebar .sidebar-group.queue li[data-step="${step.id}"]`)
-      : page.locator(`#next [data-step="${step.id}"], #queue [data-step="${step.id}"]`).first();
-    const blockedCard = page.locator(`#blocked [data-request="${refusal}"]`).first();
+    const stepRow = (id) => (address === "/" ? page.locator(`#sidebar .sidebar-group.queue li[data-step="${id}"]`)
+      : page.locator(`#next [data-step="${id}"], #queue [data-step="${id}"]`).first());
+    const stepCard = stepRow(step.id);
+    const goneCard = stepRow(gone.id);
+    // The rail page shows a blocked call as a warning row in Your queue (PERM-25); the classic page in Blocked and waiting.
+    const blockedShown = address === "/" ? `#sidebar .sidebar-group.queue [data-request="${refusal}"]` : `#blocked [data-request="${refusal}"]`;
+    const blockedCard = page.locator(blockedShown).first();
     await stepCard.waitFor();
+    await goneCard.waitFor();
     await blockedCard.waitFor();
+    // On the rail page a warning takes Next up until the user picks a step (PERM-25): the step is picked, so Next up's
+    // keys have a step to act on.
+    if (address === "/") {
+      await stepCard.click();
+      await page.locator(`#next [data-step="${step.id}"]`).first().waitFor();
+      // Picking may focus Next up's reply box, which would keep its part in view; the checks below start from no box.
+      await page.evaluate(() => document.activeElement?.blur());
+    }
     const catching = () => page.evaluate(() => document.body.classList.contains("catching-up"));
     const seen = (locator) => locator.evaluate((el) => el.checkVisibility({ visibilityProperty: true }));
     // The redraw that follows may still be moving the card into place (motion.js), or draw it anew: it shows within
     // a few seconds.
-    const blockedShown = `#blocked [data-request="${refusal}"]`;
     const comesBack = (selector, why) => page.waitForFunction((one) => {
       const el = document.querySelector(one);
       return el && el.checkVisibility({ visibilityProperty: true });
@@ -133,11 +150,11 @@ function shown(id) {
     await page.route("**/api/state**", async (route) => { await gate; await route.continue(); });
     await page.evaluate(() => window.setShown(false));
     await delay(6000);
-    await withdrawStep(step.id);
+    await withdrawStep(gone.id);
     await page.evaluate(() => window.setShown(true));
     assert.equal(await catching(), true, "a page back after six seconds away did not catch up");
-    assert.equal(await stepCard.count(), 1, "the withdrawn step should still be drawn, out of sight, until the state comes");
-    assert.equal(await seen(stepCard), false, "the step that left showed while the page caught up");
+    assert.equal(await goneCard.count(), 1, "the withdrawn step should still be drawn, out of sight, until the state comes");
+    assert.equal(await seen(goneCard), false, "the step that left showed while the page caught up");
     assert.equal(await seen(blockedCard), false, "the card in Blocked and waiting showed while the page caught up");
     assert.equal(await label("next"), "\"Updating…\"");
     if (address === "/") {
@@ -150,11 +167,26 @@ function shown(id) {
     assert.equal(await catching(), true, "the page stopped catching up before its state came");
     open();
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
-    await stepCard.waitFor({ state: "detached" });
+    await goneCard.waitFor({ state: "detached" });
     await comesBack(blockedShown, "the card in Blocked and waiting did not come back");
     await page.unroute("**/api/state**");
     await delay(1500);
     assert.equal((await noted()).length, flashesBefore, "the step that left while the tab was away was noted as a flash");
+
+    // Away for longer while nothing shown left: the quick list says so, and the cards show before the state comes.
+    let openQuiet;
+    const quietGate = new Promise((resolve) => { openQuiet = resolve; });
+    await page.route("**/api/state**", async (route) => { await quietGate; await route.continue(); });
+    await page.evaluate(() => window.setShown(false));
+    await delay(6000);
+    await page.evaluate(() => window.setShown(true));
+    await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 })
+      .catch(() => assert.fail("a page back with nothing gone waited for the full state"));
+    assert.equal(await seen(blockedCard), true, "the card in Blocked and waiting stayed out of sight with nothing gone");
+    const stateCame = page.waitForResponse((response) => response.url().includes("/api/state"));
+    openQuiet();
+    await stateCame;
+    await page.unroute("**/api/state**");
 
     // A state Cockpit refuses shows the cards again (the banner says they are old).
     await page.route("**/api/state**", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{\"detail\": \"test refusal\"}" }));
@@ -175,6 +207,8 @@ function shown(id) {
     let openTyped;
     const typedGate = new Promise((resolve) => { openTyped = resolve; });
     await page.route("**/api/state**", async (route) => { await typedGate; await route.continue(); });
+    // The quick list would end the wait at once, as nothing left: it is held back to see the wait.
+    await page.route("**/api/listed**", async (route) => { await typedGate; await route.continue(); });
     await page.evaluate(() => window.setShown(false));
     await delay(6000);
     await page.evaluate(() => window.setShown(true));
@@ -184,11 +218,12 @@ function shown(id) {
     openTyped();
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
     await page.unroute("**/api/state**");
+    await page.unroute("**/api/listed**");
     assert.equal(await box.inputValue(), "half a reply");
     await box.fill("");
 
     assert.deepEqual(errors, []);
-    console.log(`PASS ${address}: back after a poll's time away, "Updating…" stands in place of the cards until the state comes; not after a second away; Next up's keys wait; a box in use stays; a failed state shows the cards under the banner`);
+    console.log(`PASS ${address}: back after a poll's time away, "Updating…" stands in place of the cards until the state comes; not after a second away; Next up's keys wait; nothing gone shows the cards before the state; a box in use stays; a failed state shows the cards under the banner`);
     await context.close();
     await fetch(`${origin}/api/permissions/requests/${refusal}/withdraw`, { method: "POST", headers: AGENT, body: JSON.stringify({ session_id: SESSION_A }) });
   }

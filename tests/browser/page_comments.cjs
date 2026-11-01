@@ -168,7 +168,7 @@ async function main() {
       if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
       const listed = await card.locator(".page-comments-pending summary").textContent().catch(() => "");
       check(`${at}: the step card lists the comments`, listed === "2 page comments go with this answer", listed);
-      const link = await card.locator(".links a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
+      const link = await card.locator(".step-menu .menu-list a[href*='/pages?id=']").first().getAttribute("href").catch(() => "");
       check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
       await home.close();
 

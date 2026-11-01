@@ -708,6 +708,28 @@ def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> 
     assert "<strong>A</strong>" in session["last_message_html"]
 
 
+def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
+    # A page back from the background checks its cards against /api/listed before the state comes (SPEC UI-60).
+    put_item(world)
+    steps = [put_step(world, need=f"decide:{n}", ask=f"Decide {n}?")["step"] for n in range(6)]
+    world.client.post(f"/api/steps/{steps[2]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    world.cache.sessions = [make_session(SESSION_A, pid=None), at_dialog(SESSION_B)]
+    body = {"kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/dev/algo", "tool_name": "Bash",
+            "tool_input": {"command": "git push"}, "tool_use_id": "toolu_1", "reason": ""}
+    response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
+    assert response.status_code == 200, response.text
+    state = world.client.get("/api/state").json()
+    listed = world.client.get("/api/listed").json()
+    ids = lambda key: [entry["id"] for entry in state[key]]  # noqa: E731
+    assert listed["steps"] == {key: ids(key) for key in ("queue", "ready_next", "snoozed", "with_agents")}
+    assert steps[2]["id"] in listed["steps"]["snoozed"] and listed["steps"]["ready_next"]
+    for key in ("permission_requests", "settled_requests", "moved_past", "held_requests", "codex_requests"):
+        assert listed[key] == ids(key), key
+    assert listed["permission_requests"] == [response.json()["id"]]
+    assert listed["waiting_sessions"] == [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_B]
+    assert sorted(listed["items"]) == sorted(item["id"] for item in state["items"])
+
+
 def test_sessions_working_counts_only_sessions_doing_work_now(world: World) -> None:
     sweep_id = "33333333-3333-4333-8333-333333333333"
     world.cache.sessions = [

@@ -1,6 +1,7 @@
 // A timer press goes through a connection that is not back yet (error 4, 17 Oct: a phone that just woke).
 // Checks, on the main page:
 // - a play whose first two requests fail to connect shows at once, reaches Cockpit, and shows no failure;
+// A pause is the page's own (idle, or another step taken up; the card has no Pause since VIEW-29).
 // - presses made offline (pause one step, play another) show at once and reach Cockpit in the order made,
 //   each counted from when it was made;
 // - play, pause and play made offline leave the step running; pause, play and pause leave none running;
@@ -108,6 +109,9 @@ async function main() {
       if (await folded.count()) await folded.click();
       await start.click();
     };
+    // The card has no Pause (VIEW-29): the page pauses a step itself, when the user goes idle or moves to another
+    // step, through the same call; like a press, it returns once the page has made it, not when Cockpit answers.
+    const pause = (id) => page.evaluate((stepId) => { void setTimer(stepId, false); }, id);
     // Answers Cockpit gave to timer presses, and a wait for their count to reach `count`.
     let answered = 0;
     page.on("response", (response) => { if (/\/timer\/(start|pause)$/.test(response.url())) answered += 1; });
@@ -136,7 +140,7 @@ async function main() {
 
     // 2. Offline: pause step one, then play step two; once online they reach Cockpit in that order.
     await context.setOffline(true);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     await sleep(1500);
     await play(steps.two);
     await sleep(300);
@@ -156,7 +160,7 @@ async function main() {
     await context.setOffline(true);
     await play(steps.one);
     await sleep(300);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     await sleep(300);
     await play(steps.one);
     await sleep(300);
@@ -170,11 +174,11 @@ async function main() {
 
     // 4. Offline: pause, then play and pause step one; once all three reached Cockpit, no timer runs.
     await context.setOffline(true);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     await sleep(300);
     await play(steps.one);
     await sleep(300);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     await sleep(300);
     before = answered;
     await context.setOffline(false);
@@ -220,7 +224,7 @@ async function main() {
     check("step one runs again", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
     const failedBefore = (await failed()).length;
     await context.setOffline(true);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     const pausedAt = Date.now();
     await sleep(65e3);
     const waiting = await page.locator("#unsent").evaluate((el) => el.hidden ? "" : el.textContent).catch(() => "");
@@ -240,7 +244,7 @@ async function main() {
     await play(steps.one);
     check("step one runs once more", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
     await page.route("**/timer/pause", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"detail": "test refusal"}' }));
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     const retry = page.locator("#toast button", { hasText: "Pause" });
     const offered = await retry.waitFor({ timeout: 10e3 }).then(() => true, () => false);
     check("a refused pause shows the failure with Pause", offered && (await failed()).some((text) => /Timer not paused/.test(text)),
@@ -256,7 +260,7 @@ async function main() {
     await play(steps.one);
     check("step one runs for the last time", await timerBecomes(steps.one, 15e3) === steps.one, `Cockpit's timer is on ${await serverTimer()}`);
     await context.setOffline(true);
-    await card(steps.one).locator(".step-timer.running .timer-button").click();
+    await pause(steps.one);
     const heldAt = Date.now();
     await sleep(5000);
     await user("POST", `/api/steps/${steps.one}/timer/pause`);

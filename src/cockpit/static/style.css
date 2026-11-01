@@ -1626,7 +1626,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 
 /* One-click answers (NEXT-21): the replies the user most likely sends, each a button, on a row of their own
    at the head of the step's actions; the step's keys (`.step-keys`: square, joined into one toolbar, their
-   words in the tooltips; the step's session the last of them) start the row under them, as they do on a step
+   words in the tooltips) start the row under them, as they do on a step
    with no answers. Each answer shows its whole words, over two lines at most (its hover card holds them too),
    and the answers wrap onto more rows when they need them, 4 px apart. Every key in the bar is one height:
    36 px, 40 px on a phone; an answer on two lines is taller, and the answers beside it grow to match. */
@@ -1636,39 +1636,25 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answers { display: flex; gap: 4px; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; margin: 0; }
 .step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
-/* Good writing and Hard to understand (FEEDBACK-8) are a second toolbar of two keys at the row's end. */
-.step-keys.writing-keys { margin-right: 0; }
-/* The verdict a step's text holds shows pressed in its colour: faintly while Cockpit has not yet kept the press, with
-   its colour's ring once it has (FEEDBACK-8, feedback 358). */
-.writing-keys > .writing-good { --verdict: var(--ok); }
-.writing-keys > .writing-bad { --verdict: var(--fail); }
-.writing-keys > .button.on, .writing-keys > .button.on:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 16%, transparent); box-shadow: inset 0 0 0 1px var(--verdict); }
-.writing-keys > .button.on.writing-pending, .writing-keys > .button.on.writing-pending:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 8%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .answers .button { min-width: 0; max-width: 100%; height: auto; min-height: var(--bar-key); padding: 8px 12px; white-space: normal; text-align: left; line-height: 20px; border-radius: var(--radius-sm); }
 .answer-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
    answer is solid plum (motion.css, CONTROL-17). */
-:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)) {
   background: var(--key);
   box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
 }
-/* A key whose menu is open shows it is on. */
-.next-card > .actions .step-keys > details[open] > summary.button { background: var(--key); box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 2px 0 0 var(--key-edge); }
-.step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
-.step-keys > .button.icon-only, .step-keys > details > summary.icon-only { width: var(--bar-key); height: var(--bar-key); }
+.step-keys > .button { height: var(--bar-key); }
+.step-keys > .button.icon-only { width: var(--bar-key); height: var(--bar-key); }
 /* The step's keys are one toolbar: neighbours share their 1 px frame, so the row reads as one strip
    split by hairlines, rounded at its two ends only. A lit key (the main one, a
    latched one) lies over its neighbours' frames, so its own frame shows whole. */
 .step-keys { gap: 0; }
 .step-keys > * + * { margin-left: -1px; }
-.step-keys > :is(.button, details > summary.button), .step-keys > details > summary.button { border-radius: 0; }
-.step-keys > :first-child:is(.button), .step-keys > details:first-child > summary.button { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
-.step-keys > :last-child:is(.button), .step-keys > details:last-child > summary.button { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
-.step-keys > :is(.button.primary, .button.on, details[open]) { position: relative; z-index: 1; }
-/* An open menu's list lies over the keys beside it, which a phone's upward menu crossed. */
-.step-keys > details.menu[open] { z-index: 3; }
-/* The session's key carries its dot, in its state's colour. */
-.session-key > .session-mark { margin: 0; }
+.step-keys > .button { border-radius: 0; }
+.step-keys > .button:first-child { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
+.step-keys > .button:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+.step-keys > :is(.button.primary, .button.on) { position: relative; z-index: 1; }
 /* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
    ends in an ellipsis past that, its full words in its tooltip; "+N" holds the links past the first four. */
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; min-width: 0; }
@@ -1808,6 +1794,54 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* A closed menu's list takes no room: the browser lays out a closed <details>'s content, and the sweep
    menu's list, anchored right in the header, reached past a phone's edge. */
 details.menu:not([open]) > .menu-list { display: none; }
+
+/* The step's one menu, the ⋯ at the right of its head (VIEW-29): it opens leftwards from the card's right edge, its
+   groups set apart by a hairline. Each entry's words start on one edge, after an icon or the session's dot. */
+.step-menu > .menu-list { left: auto; right: 0; width: max-content; min-width: 260px; max-width: min(340px, calc(100vw - 16px)); padding: 4px 0; overflow-y: auto; overscroll-behavior: contain; }
+.step-menu .menu-group { display: flex; flex-direction: column; padding: 0 4px; }
+.step-menu .menu-group + .menu-group { margin-top: 4px; padding-top: 4px; box-shadow: inset 0 1px 0 var(--line); }
+.step-menu .menu-group > :is(button, a) { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; }
+.step-menu .menu-group > a { padding: 6px 8px; border-radius: var(--radius-xs); color: var(--text); text-decoration: none; }
+.step-menu .menu-group > a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-menu .menu-group > a { justify-content: flex-start; gap: 8px; }
+.step-menu .menu-group > a > .icon { color: var(--text-3); flex: none; }
+.step-menu .menu-group > :is(button, a):hover { background: var(--hover); }
+.step-menu .menu-label { align-items: center; }
+.step-menu .menu-group > .menu-note { max-width: none; margin: 0; padding: 4px 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.step-menu .menu-group > .menu-note:last-of-type { margin-bottom: 4px; }
+/* A session: its dot, its name, and under them what it does and that the press opens it. */
+.step-menu .menu-group > .menu-session { justify-content: flex-start; gap: 10px; padding-block: 8px; color: var(--text); }
+.step-menu .menu-session > .session-mark { margin: 0 4px; }
+.menu-two { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
+.menu-two > .menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.menu-two > small { color: var(--text-3); font-size: var(--fs-meta); white-space: normal; }
+/* Snooze opens its choices in place: its chevron points down while they show, and they sit indented under it. */
+.menu-opens > .when > .icon { transition: transform 120ms ease; }
+.menu-opens[aria-expanded="true"] > .when > .icon { transform: rotate(90deg); }
+.menu-choices { display: flex; flex-direction: column; }
+.menu-choices[hidden] { display: none; }
+.step-menu .menu-choices > button { padding-left: 32px; }
+.menu-key { display: inline-block; min-width: 18px; margin-right: 8px; padding: 0 4px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line); font: inherit; text-align: center; }
+/* The writing mark the step holds shows its check; one on its way to Cockpit shows faintly. */
+.step-menu [role="menuitemcheckbox"][aria-checked="true"] .menu-label { font-weight: 550; }
+.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-good .menu-label > .icon { color: var(--ok); }
+.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-bad .menu-label > .icon { color: var(--fail); }
+.step-menu .writing-pending { opacity: 0.6; }
+/* The ⋯ itself: a quiet square key at the end of the head's line. */
+.step-menu > summary.step-menu-key { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-3); }
+.step-menu > summary.step-menu-key:hover, .step-menu[open] > summary.step-menu-key { color: var(--text); }
+.step-menu > summary.step-menu-key > .icon { width: 16px; height: 16px; }
+/* The dialog for a snooze time in the user's words takes a sentence. */
+.time-panel .time-field.snooze-words { width: 100%; text-align: left; font: 400 17px/24px var(--sans); }
+/* On a phone the menu is a sheet across the screen's foot, each entry a 44 px row. */
+@media (max-width: 640px) {
+  .step-menu > .menu-list {
+    position: fixed; z-index: 25; top: auto; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto; max-width: none; max-height: 78vh; overflow-y: auto; overscroll-behavior: contain;
+  }
+  .step-menu .menu-group > :is(button, a) { min-height: 44px; padding: 10px 12px; }
+  .step-menu .menu-choices > button { padding-left: 36px; }
+}
 .vim-setting .when { margin-left: auto; }
 /* Composer: one box with the target, the text and the send buttons. */
 
@@ -1884,7 +1918,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
 
-.feedback-box { margin-top: 12px; }
 /* A secret for the step's session (MSG-15): its name and its masked value side by side, stacked on a phone. */
 .secret-box { margin-top: 12px; }
 .secret-fields { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2750,7 +2783,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
-  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
+  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
@@ -2902,7 +2935,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Menus in a row of actions open as a sheet across that row. */
   .actions { position: relative; }
-  .actions details.menu, .actions .step-keys > details[open] { position: static; }
+  .actions details.menu { position: static; }
   .actions .menu-list { left: 0; right: 0; }
   .next-card > .actions, .next-card .step-tail { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
@@ -3111,19 +3144,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
-/* Signing in to gcloud or a Claude account (UI-53): the time dialog's panel, a little wider for the long code, which
-   the user pastes into the well. */
-.sign-in-dialog { width: min(480px, calc(100vw - 32px)); }
-.time-panel .sign-in-code {
-  width: 100%;
-  padding: 10px 14px 12px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--lamp-amber);
-  caret-color: var(--lamp-amber);
-  font: 400 16px/24px var(--mono);
-}
-.sign-in-panel .time-note a { color: var(--shield-lit); }
+/* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
+   code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+.sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
+.sign-in-page { justify-self: start; font-size: var(--fs-body); }
+.sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sign-in-row > .sign-in-code { flex: 1 1 260px; min-width: 0; padding: 8px 12px; font: 400 16px/22px var(--mono); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {

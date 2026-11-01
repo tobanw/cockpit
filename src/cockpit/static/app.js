@@ -174,10 +174,13 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
+  // A sign-in waiting for the code its page shows, on its warning (waitForCode).
+  signIn: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
-  drafts: new Map(readStored(DRAFTS_KEY, [])),
+  // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
+  drafts: new Map(readStored(DRAFTS_KEY, []).filter(([key]) => !String(key).startsWith("fb:step:"))),
   choices: new Map(readStored(TARGETS_KEY, [])),
   // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
   // picks with it, and a refused send puts them back with its words.
@@ -649,20 +652,16 @@ function isoUtc(date) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// The snooze choices in a step's menu (VIEW-29, the user's words of 1 Nov: "the snooze options should be 5m 2h 12h
+// 3d"); "Other time…" takes the user's own words (`openSnoozeWords`). Z snoozes Next up for SNOOZE_KEY_HOURS.
+const SNOOZE_KEY_HOURS = 2;
 function snoozeTimes() {
-  const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  tomorrow.setHours(8, 0, 0, 0);
-  // On a Sunday tomorrow is Monday, so "Next Monday" is the one after.
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + (now.getDay() === 0 ? 8 : (8 - now.getDay()) % 7 || 7));
-  monday.setHours(8, 0, 0, 0);
+  const now = Date.now();
   return [
-    ["1 hour", new Date(now.getTime() + 3600e3)],
-    ["4 hours", new Date(now.getTime() + 4 * 3600e3)],
-    ["Tomorrow", tomorrow],
-    ["Monday", monday],
+    ["5 minutes", new Date(now + 5 * 60e3)],
+    ["2 hours", new Date(now + SNOOZE_KEY_HOURS * 3600e3)],
+    ["12 hours", new Date(now + 12 * 3600e3)],
+    ["3 days", new Date(now + 3 * 86400e3)],
   ];
 }
 
@@ -1135,7 +1134,7 @@ function afterSentence(step) {
 
 // Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
 // Task done completes it in one press (feedback 265), with what the reply box holds as the user's last message
-// (item 393); a closing answer completes it with that reply; Close item, in the step's More menu, asks
+// (item 393); a closing answer completes it with that reply; Close task…, in the step's ⋯ menu, asks
 // why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
@@ -2911,12 +2910,6 @@ function heldForFeedback(step) {
   return Boolean(ui.feedbackHold && ui.feedbackHold.stepId === step.id);
 }
 
-// A feedback box holds the step's timer from its first word; emptied, it lets go.
-function holdWhileWriting(area) {
-  area.addEventListener("input", () => { if (area.value.trim()) holdForFeedback(); else releaseFeedbackHold(); });
-  return area;
-}
-
 // Feedback leaves its box at once; if the server refuses, the words go back and
 // `reopen` (or null) shows the box again.
 function sendFeedback(key, body, reopen) {
@@ -3550,24 +3543,6 @@ function sessionMark(session) {
   return h("span", { class: `dot session-mark ${state}`, "aria-hidden": "true" });
 }
 
-// The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
-// Its hover card names it, says what it is doing and that it prepared the step and gets your reply
-// (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
-// session no longer on this machine has neither, so the bar leaves the key out.
-function stepSession(step, state) {
-  // The page with the list of items names the session in the card's head instead (`stepSessionKeys`, feedback 369).
-  if (SIDEBAR || !step.target || !step.target.id) return null;
-  const session = sessionMap(state).get(step.target.session_id) || step.target;
-  const label = sessionLabel(session, "");
-  const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
-  const doingWords = capitalize(doing || (session.alive ? "live" : "stopped"));
-  const mark = sessionMark(session);
-  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
-  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: `${label} · ${doingWords}` }, mark);
-  opens.title = `${label} · ${doingWords}`;
-  return opens;
-}
-
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
 // in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
 // command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5); `cockpit attach`
@@ -3772,12 +3747,21 @@ function stepPageChoices(step, state) {
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
 // already holds is left out, except the item's pages, which are always listed (API-3, feedback 220).
 // `html`: the rendered text the links go with, or "".
-function linkList(key, links, html) {
+// The links worth listing beside a text: a page always, any other link only when the text does not already hold it.
+function shownLinks(links, html) {
   const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
-  const shown = links.filter((link) => link.page || !inText(link));
-  if (!shown.length) return null;
-  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer" },
+  return links.filter((link) => link.page || !inText(link));
+}
+
+function linkAnchor(link, props) {
+  return h("a", { ...props, href: link.url, target: "_blank", rel: "noopener noreferrer" },
     icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
+}
+
+function linkList(key, links, html) {
+  const shown = shownLinks(links, html);
+  if (!shown.length) return null;
+  const anchor = (link) => linkAnchor(link, {});
   const rest = shown.slice(LINKS_TOP);
   const more = rest.length > 0 && h("details", { class: "menu links-more" },
     h("summary", { class: "button small ghost", title: `${rest.length} more link${rest.length === 1 ? "" : "s"}` }, `+${rest.length}`),
@@ -4347,19 +4331,6 @@ function quoteIntoReply({ text, key }) {
   else area.setSelectionRange(area.value.length, area.value.length);
 }
 
-function feedbackBox(key, body, placeholder) {
-  const area = holdWhileWriting(draftArea(key, placeholder, 2, ""));
-  const send = () => sendFeedback(key, body, () => ui.expanded.add(key));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  return h("div", { class: "feedback-box composer filled" },
-    area,
-    h("div", { class: "composer-foot" },
-      iconButton("x", "Cancel", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
-      iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-}
-
 // Step card, used for Next up and for an expanded queue row.
 
 // A draft longer than this folds to its first lines, with "Show whole draft".
@@ -4373,7 +4344,7 @@ function stepItem(step, state) {
   return state.items.find((other) => other.id === step.item_id) || null;
 }
 
-// What the More menu says about the step, a line each: when it was checked, what is ready, where the step's work
+// What the step's ⋯ menu says about the step, a line each: when it was checked, what is ready, where the step's work
 // sits, who prepared it, why it ranks where it does. `checked`: when the step was last checked against live state,
 // for a top step in Next up, or null. `ready`: what the agent made ready, or "".
 function aboutStep(step, group, checked, ready) {
@@ -4428,7 +4399,6 @@ function stepBody(step, state, group) {
   const isNext = group === "next";
   const item = step.item;
   const key = `step:${step.id}`;
-  const feedbackKey = `fb:step:${step.id}`;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
   if (body) pageComments(body, step);
@@ -4456,45 +4426,10 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
-  const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
   const secretOpen = ui.expanded.has(secretKey);
-  // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
-  const more = menu(`menu:more:${step.id}`, icon("more"), [
-    ...about.map((line) => [line, null, null]),
-    [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
-    [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
-    [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
-    [[icon("key"), secretOpen ? "Cancel the secret" : "Give a secret…"], null, () => openSecret(secretKey)],
-  ], "more");
-  // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
-  // own after the step's keys, which wraps to the next row where the two do not fit beside them. The verdict the
-  // step's text holds shows pressed; the other replaces it (feedback 358), and pressing it again clears it (feedback 366).
-  const writingKey = (verdict, name, words) => {
-    const on = step.writing_verdict === verdict;
-    return iconButton(name, on ? `${words.split("\n")[0]}\nPress again to clear the mark` : words, {
-      class: `button writing-${verdict}${on ? " on" : ""}${on && step.writing_pending ? " writing-pending" : ""}`,
-      "aria-pressed": String(on),
-      onclick: () => (on ? clearStepWriting(step) : markStepWriting(step, verdict)),
-    });
-  };
-  const writingMarks = [
-    writingKey("good", "writing-good", "Good writing"),
-    writingKey("bad", "writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid"),
-  ];
-  labelSummary(more, "More", true);
-  let snooze;
-  if (group === "snoozed") {
-    snooze = h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) },
-      icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
-  } else {
-    snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
-      snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
-    labelSummary(snooze, isNext ? "Snooze\nZ: 1 hour" : "Snooze", true);
-    if (isNext) snooze.querySelector("summary").dataset.key = "Z";
-  }
   const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
@@ -4505,7 +4440,7 @@ function stepBody(step, state, group) {
   const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
   // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
   // feedback 265), in place of Done and Archive; what the user typed in the reply box goes with it as their last
-  // message (`taskDone`). Close item, for work not needed, sits in the More menu.
+  // message (`taskDone`). Close task, for work not needed, sits in the step menu (`stepMenu`).
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
@@ -4515,8 +4450,8 @@ function stepBody(step, state, group) {
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
-    linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
   ].filter(Boolean);
+  const links = shownLinks(full ? itemLinks(full, step) : item.links, linkHtml);
   const doneKey = readAsksNext(step) ? null : completes
     ? h("button", {
       class: "button task-done", type: "button",
@@ -4538,7 +4473,8 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, SIDEBAR && !step.left && stepSessionKeys(step, state), isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"),
+        !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
@@ -4552,20 +4488,14 @@ function stepBody(step, state, group) {
     !step.left && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
-    // screen's bottom carries them and never covers them. The step's keys (square, their words in the
-    // tooltips), its session's key last, make the row under them.
-    !step.left && h("div", { class: "actions" },
+    // screen's bottom carries them and never covers them. The done key makes the row under them; every other
+    // control sits in the ⋯ menu at the head's right (VIEW-29).
+    !step.left && (step.answers.length > 0 || doneKey) && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
-      h("div", { class: "step-tail" },
-        h("span", { class: "step-keys" },
-          doneKey,
-          snooze,
-          more,
-          stepSession(step, state)),
-        h("span", { class: "step-keys writing-keys" }, writingMarks))),
+      doneKey && h("div", { class: "step-tail" }, h("span", { class: "step-keys" }, doneKey))),
     !step.left && closeOpen && closeBox(step),
-    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
-    !step.left && full && taskFold(full, step, state),
+    // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
+    !step.left && full && ui.open.has(`task:${step.id}`) && taskFold(full, step, state),
     askBlock(item.id, step.id, state),
     !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
@@ -4577,6 +4507,201 @@ function stepBody(step, state, group) {
       toSession: true,
     }),
   ];
+}
+
+// The step's one menu, the ⋯ at the right of its head (VIEW-29, design A of page 135; the user, 1 Nov: "A is fine").
+// The head keeps the item's title, its tags and the time; the menu holds the rest in four groups: the step's sessions,
+// each opening its conversation, and Snooze; the two writing marks (FEEDBACK-8); the task's details and links; what
+// the step was checked against, then Dismiss, Close task and Give a secret. Snooze opens its choices inside the menu
+// and turns its chevron, so pressing it only shows more choices (the user: "it should be clear that clicking it just
+// opens more options"); every other entry acts and closes the menu. `about`: the lines from `aboutStep`; `links`:
+// the links the step's text does not already hold; `full`: the step's item as `stepItem` finds it, or null.
+// Where each open step menu's list was scrolled, so a redraw keeps a phone's sheet where the user left it.
+const stepMenuScroll = new Map();
+
+function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }) {
+  const key = `menu:step:${step.id}`;
+  const snoozeKey = `${key}:snooze`;
+  const isNext = group === "next";
+  const el = h("details", { class: "menu step-menu" });
+  el.open = ui.open.has(key);
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); };
+  rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
+  const close = () => {
+    forget();
+    el.open = false;
+    el.querySelector(":scope > summary")?.focus({ preventScroll: true });
+  };
+  // A list taller than the room below the ⋯ scrolls inside, so its last entries stay in reach; a phone's sheet has a
+  // height of its own (style.css). Set through the style object, as the page's CSP refuses style attributes.
+  el.addEventListener("toggle", () => {
+    const list = el.querySelector(".menu-list");
+    list.style.maxHeight = "";
+    // A menu closed without a redraw opens again with Snooze's choices folded, as `forget` dropped their key.
+    if (!el.open) {
+      el.querySelector(".menu-choices")?.setAttribute("hidden", "");
+      el.querySelector(".menu-opens")?.setAttribute("aria-expanded", "false");
+      stepMenuScroll.delete(key);
+    }
+    if (!el.open || !list.offsetParent || getComputedStyle(list).position === "fixed") return;
+    list.style.maxHeight = `${Math.max(window.innerHeight - list.getBoundingClientRect().top - 12, 200)}px`;
+  });
+  // A redraw opens the new list where the old one was scrolled; set on the toggle a menu drawn open fires.
+  el.addEventListener("toggle", () => { if (el.open) el.querySelector(".menu-list").scrollTop = stepMenuScroll.get(key) || 0; });
+  // Up and Down move through the entries the menu shows, Home and End go to its ends (WAI-ARIA menu pattern);
+  // Escape, which closes it, is the page's (keyboard.js).
+  el.addEventListener("keydown", (event) => {
+    if (!el.open || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const entries = [...el.querySelectorAll(".menu-list [role^=menuitem]")].filter((entry) => entry.getClientRects().length);
+    if (entries.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = entries.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+      : event.key === "ArrowDown" ? (at + 1) % entries.length : (at <= 0 ? entries.length : at) - 1;
+    entries[next].focus();
+  });
+  const entry = (iconName, words, hint, onclick) => h("button", { type: "button", role: "menuitem", onclick: () => { close(); onclick(); } },
+    h("span", { class: "menu-label" }, icon(iconName), words), hint && h("span", { class: "when", text: hint }));
+
+  // The step's own session first, then the task's others; a session the page cannot open is a line of text.
+  const own = step.target && step.target.session_id;
+  // A task closed as not needed lists no sessions.
+  const listed = full && full.step_sessions ? itemSessions(full) : [];
+  const ids = [...new Set([own, ...listed].filter(Boolean))];
+  const known = sessionMap(state);
+  const sessions = ids.map((id) => {
+    const session = known.get(id) || (id === own ? step.target : { session_id: id });
+    const doing = capitalize((session.state && AGENT_DOING[sessionState(session)]) || (session.alive ? "live" : "stopped"));
+    const small = h("small", { text: doing });
+    const words = [sessionMark(session), h("span", { class: "menu-two" }, h("span", { class: "menu-name", text: sessionLabel(session, "") }), small)];
+    const opens = itermLink(session, { class: "menu-session", role: "menuitem" }, words);
+    if (!opens) return h("p", { class: "menu-note menu-session" }, words);
+    small.textContent = `${doing} · ${opens.tagName === "A" ? "open it in iTerm2" : "open the conversation"}`;
+    opens.addEventListener("click", close);
+    return opens;
+  });
+
+  let snooze;
+  if (group === "snoozed") {
+    snooze = [entry("clock", "Unsnooze", null, () => act(step, "snooze", { until: null }))];
+  } else {
+    const shown = ui.open.has(snoozeKey);
+    const choices = h("div", { class: "menu-choices", role: "group", "aria-label": "Snooze for", hidden: !shown },
+      snoozeTimes().map(([words, date], index) => h("button", {
+        type: "button", role: "menuitem", title: `Until ${when(date)}`,
+        // Counted from the press, not from when the menu was drawn.
+        onclick: () => { close(); act(step, "snooze", { until: isoUtc(snoozeTimes()[index][1]) }); },
+      }, h("span", { class: "menu-label", text: words }),
+      h("span", { class: "when" }, isNext && words === "2 hours" && h("kbd", { class: "menu-key", text: "Z" }), when(date)))),
+      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step); } },
+        h("span", { class: "menu-label", text: "Other time…" })));
+    const opener = h("button", {
+      type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
+      onclick: () => {
+        const open = choices.hidden;
+        choices.hidden = !open;
+        opener.setAttribute("aria-expanded", String(open));
+        if (open) ui.open.add(snoozeKey); else ui.open.delete(snoozeKey);
+      },
+    }, h("span", { class: "menu-label" }, icon("clock"), "Snooze"), h("span", { class: "when" }, icon("chevron-right")));
+    snooze = [opener, choices];
+  }
+
+  // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
+  // clears it (feedback 366).
+  const mark = (verdict, iconName, words, tip) => {
+    const on = step.writing_verdict === verdict;
+    return h("button", {
+      type: "button", role: "menuitemcheckbox", "aria-checked": String(on),
+      class: `writing-${verdict}${on && step.writing_pending ? " writing-pending" : ""}`,
+      title: on ? "Choose again to clear the mark" : tip,
+      onclick: () => { close(); if (on) clearStepWriting(step); else markStepWriting(step, verdict); },
+    }, h("span", { class: "menu-label" }, icon(iconName), words), on && h("span", { class: "when" }, icon("check")));
+  };
+
+  const taskKey = `task:${step.id}`;
+  const task = full && entry("info", ui.open.has(taskKey) ? "Hide task details" : "Task details", null, () => {
+    if (ui.open.has(taskKey)) ui.open.delete(taskKey); else ui.open.add(taskKey);
+    render(false);
+    if (ui.open.has(taskKey)) document.querySelector(`[data-step="${step.id}"] .task-details`)?.scrollIntoView({ block: "nearest" });
+  });
+  const anchors = links.map((link) => {
+    const anchor = linkAnchor(link, { role: "menuitem" });
+    anchor.addEventListener("click", close);
+    return anchor;
+  });
+
+  const groups = [
+    [...sessions, ...snooze],
+    [mark("good", "writing-good", "Good writing", null),
+      mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
+    [task, ...anchors],
+    [...about.map((line) => h("p", { class: "menu-note", text: line })),
+      // Dismiss closes only this step; Close task closes the whole task and asks why (CONTROL-15).
+      entry("x", "Dismiss this step: not needed", isNext ? "X" : null, () => act(step, "dismiss")),
+      entry("archive", closeOpen ? "Cancel closing the task" : "Close task…", null, () => toggle(`close:${step.id}`)),
+      entry("key", secretOpen ? "Cancel the secret" : "Give a secret…", null, () => openSecret(secretKey))],
+  ].map((members) => members.filter(Boolean)).filter((members) => members.length > 0);
+  el.append(
+    // Back from a session opened here puts the focus on ⋯, as the menu has closed (`closeSessionView`).
+    h("summary", { class: "button icon-only step-menu-key", title: "Session, Snooze and more", "aria-label": "Session, Snooze and more",
+      "data-sessions": ids.join(" ") || null }, icon("more")),
+    h("div", { class: "menu-list", role: "menu", "aria-label": "Session, Snooze and more",
+      onscroll: (event) => stepMenuScroll.set(key, event.currentTarget.scrollTop) },
+      groups.map((members) => h("div", { class: "menu-group", role: "none" }, members))));
+  return el;
+}
+
+// "Other time…" under Snooze (VIEW-29; the user, 1 Nov: "manual box (asks in a modal and the agent will parse it..)"):
+// the user types when the step should come back in their own words, "friday morning" or "after lunch tomorrow".
+// Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
+// snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
+// time keep the dialog open with the reason.
+function openSnoozeWords(step) {
+  const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
+    maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
+    placeholder: "friday morning, in 40 minutes" });
+  const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite", text: "Type a day, a time or both, in your own words" });
+  const set = h("button", { class: "button primary", type: "submit", text: "Snooze" });
+  let reading = false;
+  const show = (words, refused) => { hint.textContent = words; hint.classList.toggle("refused", refused); };
+  const form = h("form", { class: "time-form", onsubmit: async (event) => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (reading) return;
+    if (!text) { show("Type when it should come back first", true); field.focus(); return; }
+    reading = true;
+    field.readOnly = true;
+    set.disabled = true;
+    set.textContent = "Reading…";
+    show("Claude is reading the time", false);
+    try {
+      const response = await fetch("/api/snooze/read", jsonRequest("POST", { text, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      const { until } = answer({ response, data: await answerJson(response) });
+      // Cancelled while Claude read the words: nothing snoozes.
+      if (!field.isConnected || !timeDialog().open) return;
+      timeDialog().close();
+      act(step, "snooze", { until });
+    } catch (error) {
+      if (!field.isConnected) return;
+      show(`Not snoozed: ${error.message}`, true);
+      field.readOnly = false;
+      field.focus();
+    } finally {
+      reading = false;
+      field.readOnly = false;
+      set.disabled = false;
+      set.textContent = "Snooze";
+    }
+  } },
+  h("h2", { id: "time-dialog-title", text: "Snooze until" }),
+  h("p", { class: "time-item", text: step.item.title }),
+  h("div", { class: "time-well" }, field),
+  hint,
+  h("div", { class: "time-actions" }, set,
+    h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
+  showTimeDialog("snooze", form, field);
 }
 
 // Task done on an item's last open step (CONTROL-15, item 393): one press completes the task, and what the user
@@ -4943,7 +5068,7 @@ function markRequestActive(requestId) {
 }
 
 function hasDraft(stepId) {
-  return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
+  return (ui.drafts.get(`msg:step:${stepId}`) || "").trim() !== "";
 }
 
 // A step that holds words the user wrote and did not send (feedback 345): a plain mark on its card and its row.
@@ -5106,9 +5231,11 @@ function tickTimers() {
   }
 }
 
-// The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
-// time so far with play otherwise; the time opens its correction (TRACK-4). On a snoozed step the play wakes
-// it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
+// The timer on an open step's card: the item's running time while this step's timer runs, and the time so far
+// with play otherwise; the time opens its correction (TRACK-4). The running timer has no Pause (VIEW-29; the user,
+// 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off, closes or snoozes it, or
+// goes idle (TRACK-2, TRACK-5). On a
+// snoozed step the play wakes it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
 function stepTimer(step, item, snoozed) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -5123,8 +5250,7 @@ function stepTimer(step, item, snoozed) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."),
-      iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."));
   }
   // A step that ran before shows its stopped clock, pulsing while it stands (TRACK-6).
   return h("span", { class: "step-timer" },
@@ -5588,7 +5714,7 @@ function withLeft(steps, list) {
 function dropLeft(stepId) {
   ui.left.delete(stepId);
   ui.held.delete(stepId);
-  for (const key of [`step:${stepId}`, `msg:step:${stepId}`, `fb:step:${stepId}`]) {
+  for (const key of [`step:${stepId}`, `msg:step:${stepId}`]) {
     ui.expanded.delete(key);
     ui.drafts.delete(key);
     ui.choices.delete(key);
@@ -6139,7 +6265,7 @@ function gcloudChip(status) {
 
 function gcloudTip(status, left, words) {
   const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `gcloud: signed out\nCannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  if (!status.ok) return `${signedOutFor(status.since)}\nIt cannot refresh its sign-in: ${status.error}\nPress to sign in again.`;
   const lines = [`gcloud: ${words}`];
   if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
   else {
@@ -6152,11 +6278,11 @@ function gcloudTip(status, left, words) {
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The sign-in dialog takes the code Google shows.
+// prints its link. The gcloud warning on the card then takes the code Google shows (signInForm).
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run("gcloud", async () => {
     let url;
     try {
@@ -6167,8 +6293,8 @@ function startGcloudSignIn() {
       throw refused("gcloud sign-in did not start", error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
+    waitForCode({
+      key: "gcloud", url, page: "Google's page",
       send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
         return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
@@ -6177,20 +6303,35 @@ function startGcloudSignIn() {
   });
 }
 
+// How long gcloud has been signed out, as a row's age says it ("32m", "3h"): the clock time read as a moment
+// the user had to place (to-do 434, 1 Nov: "instead of since time say since 32m or something like that").
+function signedOutFor(since) {
+  const how = age(since);
+  return !how ? "gcloud is signed out." : how === "now" ? "gcloud just signed out." : `gcloud has been signed out for ${how}.`;
+}
+
+// gcloud's warning: signed out, or a sign-in the user started from the gcloud light while it still works, which
+// waits on the card for its code.
 function gcloudWarning(status) {
+  if (status && !status.ok) {
+    return {
+      key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
+      short: "gcloud is signed out",
+      title: signedOutFor(status.since),
+      more: "gcloud calls in your sessions fail until you sign in again.",
+      fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
+      close: null, extra: null,
+    };
+  }
   return {
-    key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
-    short: "gcloud is signed out",
-    title: `gcloud is signed out since ${clock(status.since)}.`,
-    more: "gcloud calls in your sessions fail until you sign in again.",
-    fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
-    close: null, extra: null,
+    key: "gcloud", tone: "soon", mark: "cloud", tip: null, short: "Sign in to gcloud again", title: "Sign in to gcloud again",
+    more: null, fix: null, close: null, extra: null,
   };
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
+// page loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
 function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
   return {
@@ -6206,7 +6347,7 @@ function claudeSignInWarning(entry) {
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6217,8 +6358,8 @@ function startClaudeSignIn(account) {
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
+    waitForCode({
+      key: `claude:${account}`, url, page: "Claude's page",
       send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
         return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
@@ -6227,55 +6368,92 @@ function startClaudeSignIn(account) {
   });
 }
 
-// The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
-// never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
-// back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
-// closes as soon as the answer comes, and the next try starts over from the banner or the gcloud light. Only the
-// sign-in pressed last opens the dialog (`signInStarts`).
+// Signing in on the page (SPEC UI-17, UI-40, UI-53): once the sign-in page's link is known, the warning it belongs
+// to takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner),
+// with no dialog over the page (to-do 434, 1 Nov: "sign in to gcloud doesn't need a modal anymore one could do all
+// on the main content"). `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
+// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw
+// puts back and which never goes to the browser's storage, being a credential that works once. Only the sign-in
+// pressed last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes
+// back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
+// from the warning or the gcloud light.
 let signInStarts = 0;
 
-function signInDialog() {
-  return document.getElementById("sign-in-dialog");
+// A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
+function startSignIn() {
+  if (ui.signIn && !ui.signIn.sending) {
+    ui.signIn = null;
+    render(false);
+  }
+  return ++signInStarts;
 }
 
-// `send(code)`: sends the code and resolves to the words that say it signed in.
-function showSignIn({ key, title, url, page, send }) {
-  const dialog = signInDialog();
+function waitForCode({ key, url, page, send }) {
+  ui.signIn = { key, url, page, send, code: "", sending: false };
+  if (SIDEBAR) openWarning(key);
+  else render(false);
+  focusSignInCode();
+}
+
+function signInKey(key) {
+  return `sign-in:${key}`;
+}
+
+function focusSignInCode() {
+  const field = document.querySelector(".sign-in-code");
+  if (field && !field.readOnly) field.focus();
+}
+
+// The warning with its sign-in waiting: the form in place of its fix.
+function withSignIn(warning) {
+  const signIn = ui.signIn;
+  if (!signIn || signIn.key !== warning.key) return warning;
+  return { ...warning, fix: null, extra: signInForm(signIn) };
+}
+
+function signInForm(signIn) {
   const field = h("input", {
-    class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
-    "aria-label": `Code from ${page}`, autocomplete: "off", spellcheck: "false",
+    class: "field sign-in-code", type: "text", "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
+    "aria-label": `Code from ${signIn.page}`, autocomplete: "off", spellcheck: "false", readonly: signIn.sending,
   });
-  const signIn = h("button", { class: "button primary", type: "submit", disabled: true }, "Sign in");
-  field.addEventListener("input", () => { signIn.disabled = !field.value.trim(); });
-  const form = h("form", { class: "time-form", onsubmit: async (event) => {
-    event.preventDefault();
-    const code = field.value.trim();
-    if (!code || field.readOnly) return;
-    field.readOnly = true;
-    signIn.disabled = true;
-    signIn.textContent = "Signing in…";
-    let words = null, failure = null;
-    try {
-      words = await send(code);
-    } catch (error) {
-      logError(`sign-in ${key}`, error);
-      failure = error;
-    }
-    if (form.isConnected) dialog.close();
-    if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
-    else toast(words);
-    ui.actionRender = true;
-    refresh();
-  } },
-  h("h2", { id: "sign-in-title", text: title }),
-  h("p", { class: "time-note" },
-    h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
-  h("div", { class: "time-well" }, field),
-  h("div", { class: "time-actions" }, signIn,
-    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel")));
-  dialog.replaceChildren(h("div", { class: "time-panel sign-in-panel" }, form));
-  if (!dialog.open) dialog.showModal();
-  field.focus();
+  field.value = signIn.code;
+  const signInButton = h("button", { class: "button primary", type: "submit", disabled: signIn.sending || !signIn.code.trim() },
+    signIn.sending ? "Signing in…" : "Sign in");
+  field.addEventListener("input", () => {
+    signIn.code = field.value;
+    signInButton.disabled = !field.value.trim();
+  });
+  const cancel = () => {
+    if (ui.signIn === signIn && !signIn.sending) ui.signIn = null;
+    render(false);
+  };
+  const form = h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
+    h("a", { class: "sign-in-page", href: signIn.url, target: "_blank", rel: "noopener noreferrer", text: `Open ${signIn.page}` }),
+    h("div", { class: "sign-in-row" }, field, signInButton,
+      h("button", { class: "button ghost", type: "button", disabled: signIn.sending, onclick: cancel }, "Cancel")));
+  form.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } });
+  return form;
+}
+
+async function sendSignInCode(signIn) {
+  const code = signIn.code.trim();
+  if (!code || signIn.sending || ui.signIn !== signIn) return;
+  signIn.sending = true;
+  render(false);
+  let words = null, failure = null;
+  try {
+    words = await signIn.send(code);
+  } catch (error) {
+    logError(`sign-in ${signIn.key}`, error);
+    failure = error;
+  }
+  if (ui.signIn === signIn) ui.signIn = null;
+  if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
+  else toast(words);
+  // The form goes now: the state from the server may hold nothing new to draw.
+  render(false);
+  ui.actionRender = true;
+  refresh();
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -6339,7 +6517,7 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
-// When a top step was last checked, in words for the More menu: "Checking now", "Check overdue: …" or "Checked …".
+// When a top step was last checked, in words for the step's ⋯ menu: "Checking now", "Check overdue: …" or "Checked …".
 function checkWords(step, state) {
   if (state.checking && state.checking.step_ids.includes(step.id)) return "Checking now";
   if (!step.checked_at) return checkedTitle(step);
@@ -6437,7 +6615,7 @@ const WARN_TONES = ["fail", "soon", "question"];
 function warningList(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
-  if (state.gcloud && !state.gcloud.ok) list.push(gcloudWarning(state.gcloud));
+  if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
   list.push(...blockedWarnings(state));
@@ -6453,7 +6631,7 @@ function warningList(state) {
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return list.sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -10331,15 +10509,15 @@ function nextStepAction(key) {
   // item's last step E is Task done, which sends the reply box's text as the last message, as its key says.
   const finishing = key === "e" && finishesItem(step, drawn(ui.state));
   const reply = `msg:step:${step.id}`;
-  const unsent = [...(finishing ? [] : [reply]), `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  const unsent = [...(finishing ? [] : [reply]), `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
   if (unsent) {
-    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply, feedback or close reason on this step first.");
+    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply or close reason on this step first.");
     return;
   }
   if (finishing) taskDone(step, reply, document.querySelector(`[data-step="${step.id}"] .task-done`));
   else if (key === "e" && !readAsksNext(step)) act(step, "done");
   else if (key === "x") act(step, "dismiss");
-  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + SNOOZE_KEY_HOURS * 3600e3)) });
 }
 
 document.addEventListener("keydown", (event) => {
@@ -10423,7 +10601,7 @@ for (const type of ["pointerdown", "focusin"]) {
 // under it.
 const KEEPS_TIMER = [
   ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
@@ -10611,6 +10789,63 @@ function startCatchUp() {
     && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
   document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
   document.body.classList.add("catching-up");
+  checkListed(ui.catchUpFrom, ui.state);
+}
+
+// The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
+// seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
+// at once; the state follows and draws what is new. Otherwise "Updating…" stays until the state came.
+async function checkListed(from, shown) {
+  let listed;
+  try {
+    listed = await api("GET", "/api/listed");
+  } catch {
+    return;
+  }
+  if (ui.catchUpFrom === from && stillListed(shown, listed)) endCatchUp();
+}
+
+// Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
+// `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
+// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
+// work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
+// answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
+// refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
+const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
+
+function stillListed(shown, listed) {
+  if (ui.pendingRender) return false;
+  const ids = (list) => (list || []).map((entry) => entry.id);
+  const groups = (lists) => new Map(Object.entries(lists).flatMap(([group, members]) => members.map((id) => [id, group])));
+  const stepWas = groups({ queue: ids(shown.queue), ready_next: ids(shown.ready_next), snoozed: ids(shown.snoozed), with_agents: ids(shown.with_agents) });
+  const stepIs = groups(listed.steps);
+  const requestWas = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, ids(shown[key])])));
+  const requestIs = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, listed[key]])));
+  const waiting = new Set(listed.waiting_sessions);
+  const codex = new Set(listed.codex_requests.map(String));
+  const items = new Set(listed.items);
+  const itemsWere = new Set(shown.items.map((item) => item.id));
+  const drawn = (selector) => [...document.querySelectorAll(`:is(#next, #blocked, #queue, #sidebar .sidebar-group.queue) ${selector}`)]
+    .filter((el) => !el.closest(".motion-ghost, .close-copy"));
+  const stepStands = (id) => ui.left.has(id) || (stepIs.has(id) && stepIs.get(id) === stepWas.get(id));
+  const requestStands = (id) => requestIs.has(id) && requestIs.get(id) === requestWas.get(id);
+  const warningStands = (key) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "request") return requestStands(Number(id));
+    if (kind === "session") return waiting.has(id);
+    if (kind === "codex") return codex.has(id);
+    return false;
+  };
+  return (shown.queue[0]?.id ?? null) === (listed.steps.queue[0] ?? null)
+    && drawn("[data-step]").every((el) => stepStands(Number(el.dataset.step)))
+    && drawn("[data-request]").every((el) => requestStands(Number(el.dataset.request)))
+    && drawn("[data-warning]").every((el) => warningStands(el.dataset.warning))
+    && drawn(".waiting-card[data-session]").every((el) => waiting.has(el.dataset.session))
+    && drawn("[data-codex]").every((el) => codex.has(el.dataset.codex))
+    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)) === itemsWere.has(Number(el.dataset.item)))
+    && drawn("[data-handed]").every((el) => stepIs.get(Number(el.dataset.handed)) === "with_agents")
+    && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
 }
 
 // Whether the section with this id stands "Updating…".
@@ -10792,11 +11027,7 @@ document.getElementById("add").addEventListener("click", () => { if (ui.adding) 
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
-signInDialog().addEventListener("close", () => signInDialog().replaceChildren());
-window.addEventListener("focus", () => {
-  const field = signInDialog().querySelector(".sign-in-code");
-  if (field && !field.readOnly) field.focus();
-});
+window.addEventListener("focus", focusSignInCode);
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // A click beside the panel closes the time dialog as Escape does.
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
@@ -10978,7 +11209,7 @@ window.CockpitKeys?.connect({
     ...(ui.next ? [
       { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
       { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
-      { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
+      { id: "snooze", title: "Snooze Next up for two hours", keys: ["Z"], run: () => nextStepAction("z") },
     ] : []),
   ],
 });

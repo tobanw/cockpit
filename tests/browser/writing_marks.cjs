@@ -1,14 +1,12 @@
-// Good writing and Hard to understand are two icons on a step card, one press each (SPEC FEEDBACK-8, feedback on step 766).
-// Checks, at 320, 390 and 1280 px in the light and the dark theme:
-// - Next up's card shows both icons in its row of keys, visible and not clipped, with their words as tooltips;
-// - Good writing is drawn in green and Hard to understand in red;
-// - the More menu no longer lists them;
+// Good writing and Hard to understand are two checkable entries in a step card's ⋯ menu, one press each (SPEC
+// FEEDBACK-8, VIEW-29). Checks, at 320, 390 and 1280 px in the light and the dark theme:
+// - Next up's ⋯ menu lists both, visible and not clipped once it is open; the card shows no writing keys outside it;
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
 // - a press on each keeps the step as an example with that verdict, with no notice (feedback 366);
-// - a press shows at once: the key is pressed while Cockpit has the request, settles once it kept the mark, and the
-//   other verdict replaces it (one example per step text); pressing the pressed key again clears the mark (feedback
-//   366); a refused press comes back up with an error; after a reload the kept verdict shows pressed (feedback 358,
-//   at 390 and 1280 px);
+// - a press shows at once: the entry is checked while Cockpit has the request, settles once it kept the mark, with
+//   Good writing's icon in green and Hard to understand's in red, and the other verdict replaces it (one example per
+//   step text); choosing the checked entry again clears the mark (feedback 366); a refused press comes back unchecked
+//   with an error; after a reload the kept verdict shows checked (feedback 358, at 390 and 1280 px);
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
@@ -91,54 +89,23 @@ async function main() {
       await card.waitFor({ timeout: 120e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-${width}-${scheme}.png`), timeout: 60e3 });
 
-      const good = card.locator('.step-keys button[aria-label="Good writing"]');
-      const bad = card.locator('.step-keys button[aria-label="Hard to understand"]');
-      check(`${at}: the card shows Good writing as an icon`, await shows(good), await describe(good));
-      check(`${at}: the card shows Hard to understand as an icon`, await shows(bad), await describe(bad));
-      // motion.js moves a title into data-tip, which the page's own tooltip shows.
-      const tip = async (button) => (await button.getAttribute("data-tip")) || (await button.getAttribute("title")) || "";
-      check(`${at}: their tooltips say what a press keeps`,
-        /^Good writing(\nPress again to clear the mark)?$/.test(await tip(good)) && /writing to avoid|Press again to clear/.test(await tip(bad)),
-        `${await tip(good)} / ${await tip(bad)}`);
-      // Good writing is drawn in the theme's green, Hard to understand in its red. The icons and the theme's colours
-      // are read in one pass, retried, since a redraw of the card replaces its icons.
-      const paints = () => page.evaluate((id) => {
-        const card = document.querySelector(`#next [data-step="${id}"]`);
-        const drawn = (label) => card && card.querySelector(`.step-keys button[aria-label="${label}"] svg`);
-        const theme = (name) => {
-          const probe = document.createElement("span");
-          probe.style.color = `var(${name})`;
-          document.body.append(probe);
-          const colour = getComputedStyle(probe).color;
-          probe.remove();
-          return colour;
-        };
-        const [good, bad] = [drawn("Good writing"), drawn("Hard to understand")];
-        return { good: good && getComputedStyle(good).color, bad: bad && getComputedStyle(bad).color, ok: theme("--ok"), fail: theme("--fail") };
-      }, stepId);
-      let painted = await paints();
-      for (let tries = 0; tries < 30 && !(painted.good === painted.ok && painted.bad === painted.fail); tries++) {
-        await sleep(500);
-        painted = await paints();
-      }
-      check(`${at}: Good writing is green and Hard to understand red`,
-        painted.good === painted.ok && painted.bad === painted.fail, JSON.stringify(painted));
-
-      const more = card.locator("details.more").first();
-      await more.locator("summary").click();
-      const menuText = await more.innerText();
-      check(`${at}: the More menu no longer lists them`, !/good writing|hard to understand/i.test(menuText), menuText);
-      await more.locator("summary").click();
-
+      const [good, bad] = [mark(card, "Good writing"), mark(card, "Hard to understand")];
+      check(`${at}: the card shows no writing keys outside its menu`,
+        await card.locator(".writing-keys, .step-keys button[aria-label='Good writing']").count() === 0, "old keys shown");
+      await openMenu(card);
+      check(`${at}: the open menu lists Good writing`, await shows(good), await describe(good));
+      check(`${at}: the open menu lists Hard to understand`, await shows(bad), await describe(bad));
+      check(`${at}: Hard to understand's tooltip says what a press keeps`, /writing to avoid|again to clear/.test(await tip(bad)), await tip(bad));
+      await closeMenu(card);
       if (width === 390 || width === 1280) await pressChecks(page, at, card, stepId, user, check, work);
       else {
         // Each width leaves the step marked Good writing, where the press checks start.
         if ((await user("GET", "/api/state")).queue.find((step) => step.id === stepId).writing_verdict !== "bad") {
-          await bad.click();
-          await card.locator('.step-keys button[aria-label="Hard to understand"][aria-pressed="true"]:not(.writing-pending)').waitFor();
+          await choose(card, bad);
+          await card.locator('.step-menu [role=menuitemcheckbox].writing-bad[aria-checked="true"]:not(.writing-pending)').waitFor({ state: "attached" });
         }
-        await good.click();
-        await card.locator('.step-keys button[aria-label="Good writing"][aria-pressed="true"]:not(.writing-pending)').waitFor();
+        await choose(card, good);
+        await card.locator('.step-menu [role=menuitemcheckbox].writing-good[aria-checked="true"]:not(.writing-pending)').waitFor({ state: "attached" });
         const kept = (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId && example.kind === "step");
         check(`${at}: a press on each keeps one example of the step, with the last verdict`,
           kept.length === 1 && kept[0].verdict === "good", JSON.stringify(kept.map((example) => example.verdict)));
@@ -159,7 +126,7 @@ async function main() {
       page.setDefaultTimeout(180e3);
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${longStep}"]`).first();
-      await card.locator(".writing-keys").waitFor({ timeout: 60e3 });
+      await card.locator(".step-menu").waitFor({ timeout: 60e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-long-${width}.png`), timeout: 60e3 });
       check(`${width} px: with three long answers every key stays inside the card`, ...await inside(card));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -177,11 +144,24 @@ async function main() {
 
 // The press as feedback 358 asks for it, with Cockpit's answer to the press held back until the pressed look is checked.
 async function pressChecks(page, at, card, stepId, user, check, work) {
-  const key = (label) => card.locator(`.step-keys button[aria-label="${label}"]`);
-  const [good, bad] = [key("Good writing"), key("Hard to understand")];
-  const look = (button) => button.evaluate((el) => ({
-    pressed: el.getAttribute("aria-pressed"), pending: el.classList.contains("writing-pending"), background: getComputedStyle(el).backgroundColor,
-  }));
+  const [good, bad] = [mark(card, "Good writing"), mark(card, "Hard to understand")];
+  // The entry's checked state and, once checked, whether its icon has the theme's green (Good writing) or red.
+  const look = (entry) => entry.evaluate((el) => {
+    const theme = (name) => {
+      const probe = document.createElement("span");
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    };
+    const svg = el.querySelector(".menu-label svg");
+    const colour = svg && getComputedStyle(svg).color;
+    return {
+      pressed: el.getAttribute("aria-checked"), pending: el.classList.contains("writing-pending"),
+      themed: colour === theme(el.classList.contains("writing-good") ? "--ok" : "--fail"),
+    };
+  });
   const kept = async () => (await user("GET", "/api/writing")).filter((example) => example.step_id === stepId && example.kind === "step");
   // While `holding`, each POST to /api/writing waits in `held` until the test lets it through; when `refuse` is set,
   // it is refused. A try the page gives up on after 30 s is sent again (CODE-5) and waits again. `letThrough` sends
@@ -208,28 +188,33 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   // The step holds Good writing (or no verdict, on the first width): press Hard to understand first, then Good writing.
   const start = (await kept()).map((example) => example.verdict);
   holding = true;
-  await bad.click();
+  await choose(card, bad);
   const pending = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && shown.pending; }, 3e3);
-  check(`${at}: Hard to understand shows pressed at once, before Cockpit answers`, pending, JSON.stringify(await look(bad)));
-  await card.screenshot({ path: path.join(work, `press-pending-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  check(`${at}: Hard to understand shows checked at once, before Cockpit answers`, pending, JSON.stringify(await look(bad)));
+  await openMenu(card);
+  await page.screenshot({ path: path.join(work, `press-pending-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  await closeMenu(card);
   await until(async () => held.length > 0);
   releaseHeld();
   const settled = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && !shown.pending; });
   const settledLook = await look(bad);
-  check(`${at}: it settles once Cockpit kept it, tinted`, settled && settledLook.background !== "rgba(0, 0, 0, 0)", JSON.stringify(settledLook));
-  await card.screenshot({ path: path.join(work, `press-settled-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
-  check(`${at}: Good writing stays up`, (await look(good)).pressed === "false", JSON.stringify(await look(good)));
-  // The settled key is the confirmation (feedback 366): no notice.
+  check(`${at}: it settles once Cockpit kept it, its icon red`, settled && settledLook.themed, JSON.stringify(settledLook));
+  await openMenu(card);
+  await page.screenshot({ path: path.join(work, `press-settled-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+  await closeMenu(card);
+  check(`${at}: Good writing stays unchecked`, (await look(good)).pressed === "false", JSON.stringify(await look(good)));
+  // The checked entry is the confirmation (feedback 366): no notice.
   const notice = await page.locator("#toast").evaluate((el) => (el.hidden ? "" : el.innerText));
   check(`${at}: a kept mark shows no notice`, !/Saved as/.test(notice), notice);
 
   holding = true;
-  await good.click();
+  await choose(card, good);
   const swapped = await until(async () => (await look(good)).pressed === "true" && (await look(bad)).pressed === "false", 3e3);
   check(`${at}: Good writing replaces it on the card at once`, swapped, `${JSON.stringify(await look(good))} ${JSON.stringify(await look(bad))}`);
   await until(async () => held.length > 0);
   releaseHeld();
   await until(async () => !(await look(good)).pending, 120e3);
+  check(`${at}: Good writing's icon shows green`, (await look(good)).themed, JSON.stringify(await look(good)));
   const after = (await kept()).map((example) => example.verdict);
   check(`${at}: Cockpit keeps one example of the step's text, with the last verdict`,
     after.length === 1 && after[0] === "good", `before ${JSON.stringify(start)}, after ${JSON.stringify(after)}`);
@@ -237,9 +222,9 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   // Hard to understand, then Good writing before Cockpit answered the first: both show at once, and Good writing,
   // sent once the first has its answer, is the one kept.
   holding = true;
-  await bad.click();
+  await choose(card, bad);
   await until(async () => held.length > 0);
-  await good.click();
+  await choose(card, good);
   const shownLast = await until(async () => (await look(good)).pressed === "true" && (await look(bad)).pressed === "false", 3e3);
   // Good writing waits in the page until Cockpit answered Hard to understand.
   await sleep(1000);
@@ -252,20 +237,19 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   check(`${at}: the other key pressed while the first is on its way shows at once and is kept`,
     shownLast && waited && last.length === 1 && last[0] === "good", `shown ${shownLast}, waited ${waited}, kept ${JSON.stringify(last)}`);
 
-  // Pressing the pressed key again clears the mark (feedback 366); a press after that marks the step again.
-  const tip = (await good.getAttribute("data-tip")) || (await good.getAttribute("title"));
-  check(`${at}: the pressed key's tooltip says a press clears it`, /Press again to clear/.test(tip), tip);
-  await good.click();
+  // Choosing the checked entry again clears the mark (feedback 366); a press after that marks the step again.
+  check(`${at}: the checked entry's tooltip says a press clears it`, /again to clear/.test(await tip(good)), await tip(good));
+  await choose(card, good);
   const cleared = await until(async () => (await look(good)).pressed === "false" && (await look(bad)).pressed === "false", 3e3);
   const gone = await until(async () => (await kept()).length === 0);
-  check(`${at}: pressing the pressed key again clears the mark`, cleared && gone, `${JSON.stringify(await look(good))}, kept ${JSON.stringify(await kept())}`);
-  await good.click();
+  check(`${at}: choosing the checked entry again clears the mark`, cleared && gone, `${JSON.stringify(await look(good))}, kept ${JSON.stringify(await kept())}`);
+  await choose(card, good);
   await until(async () => (await look(good)).pressed === "true" && !(await look(good)).pending, 120e3);
 
   refuse = true;
   // The error shows for a few seconds: watch for it from the press.
   const errorShown = page.getByText("Not saved as hard to understand").first().waitFor({ timeout: 60e3 }).then(() => true, () => false);
-  await bad.click();
+  await choose(card, bad);
   const backUp = await until(async () => (await look(bad)).pressed === "false" && (await look(good)).pressed === "true");
   const error = await errorShown;
   check(`${at}: a refused press comes back up with an error, and the kept verdict shows again`, backUp && error,
@@ -276,7 +260,35 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   await page.reload();
   await card.waitFor({ timeout: 60e3 });
   const reloaded = await until(async () => (await look(good)).pressed === "true" && !(await look(good)).pending);
-  check(`${at}: after a reload the kept verdict shows pressed`, reloaded, JSON.stringify(await look(good)));
+  check(`${at}: after a reload the kept verdict shows checked`, reloaded, JSON.stringify(await look(good)));
+}
+
+// The card's ⋯ menu and its writing entries. A choice closes the menu, so each press opens it first.
+function mark(card, words) {
+  return card.locator(".step-menu [role=menuitemcheckbox]", { hasText: words }).first();
+}
+
+async function openMenu(card) {
+  const menu = card.locator(".step-menu").first();
+  if (!(await menu.evaluate((el) => el.open))) await menu.locator(":scope > summary").click();
+}
+
+async function closeMenu(card) {
+  const menu = card.locator(".step-menu").first();
+  // Escape closes it as the page does (keyboard.js); once the page scrolls, the sticky header can cover ⋯.
+  if (!(await menu.evaluate((el) => el.open))) return;
+  await card.page().keyboard.press("Escape");
+  await menu.evaluate((el) => new Promise((done) => { const at = Date.now(); (function wait() { if (!el.open || Date.now() - at > 5000) done(); else setTimeout(wait, 50); })(); }));
+}
+
+async function choose(card, entry) {
+  await openMenu(card);
+  await entry.click();
+}
+
+// motion.js moves a title into data-tip, which the page's own tooltip shows.
+async function tip(entry) {
+  return (await entry.getAttribute("data-tip")) || (await entry.getAttribute("title")) || "";
 }
 
 // Visible, and inside every ancestor that clips, within 15 s: the card's entrance can clip it for a moment.
