@@ -1597,7 +1597,7 @@
     draw();
     try {
       const started = before ? play(before, carried, ghosts, covered) : [];
-      // After a Send or close on the card, the next step shows from its top (to-do 424), not where the old one was read.
+      // After a Send or close on the card, the next step shows from its top (SPEC UI-64), not where the old one was read.
       const revealed = covered && revealNext();
       if (anchor.length && !revealed) holdAnchor(anchor, started, cause);
     } catch (error) {
@@ -1617,42 +1617,6 @@
     coveredAt = performance.now();
   }
 
-  // Prototypes for to-do 424: where the page scrolls when a Send or close on the card brings the next step, with
-  // the page scrolled down the old card. The user picks one with ?scroll-next=<name> in the address; the page keeps
-  // the pick in this browser.
-  //   jump    the page is at the next step's top at once, under the leaving card's animation
-  //   follow  the page glides up to the next step's top while the leaving card's animation plays
-  //   after   the page holds still while the old card leaves, then glides up to the next step's top
-  //   off     the page holds still, as before
-  const REVEALS = ["jump", "follow", "after", "off"];
-  const REVEAL_KEY = "cockpit:scroll-next";
-  const GLIDE_MS = 360;
-  const AFTER_MS = 420;
-  let glide = 0;
-  let later = 0;
-
-  // The address's pick wins and the browser keeps it; where the browser keeps nothing, it holds for this page's life.
-  const revealAsked = new URLSearchParams(location.search).get("scroll-next");
-  let reveal = REVEALS.includes(revealAsked) ? revealAsked : "jump";
-  try {
-    if (REVEALS.includes(revealAsked)) localStorage.setItem(REVEAL_KEY, revealAsked);
-    else {
-      const kept = localStorage.getItem(REVEAL_KEY);
-      if (REVEALS.includes(kept)) reveal = kept;
-    }
-  } catch (error) {
-    logError("motion: the browser keeps no scroll-next pick", error);
-  }
-  if (revealAsked) {
-    const url = new URL(location.href);
-    url.searchParams.delete("scroll-next");
-    history.replaceState(history.state, "", url);
-    // app.js's toast is there once the page has loaded.
-    window.addEventListener("load", () => {
-      setTimeout(() => { if (typeof toast === "function") toast(`Scroll after Send or close: prototype "${reveal}"`); }, 800);
-    });
-  }
-
   // The height of the bar that stays at the window's top over the page: the header, or on a phone the phone bar.
   function topBar() {
     const bar = document.querySelector(".phone-bar");
@@ -1670,53 +1634,12 @@
     return Math.max(0, at - y < 240 ? y : at);
   }
 
-  const shownStep = () => document.querySelector("#next > [data-step]:not(.motion-ghost)")?.dataset.step ?? null;
-
-  // Ends a glide under way and one still waiting to start.
-  function stopGlide() {
-    cancelAnimationFrame(glide);
-    glide = 0;
-    clearTimeout(later);
-    later = 0;
-  }
-  // Any scroll, press or key of the user's own (typing in the next reply box, moving to another item) ends it.
-  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) window.addEventListener(type, stopGlide, { capture: true, passive: true });
-
-  // Eases the page to `y` over `ms`. A scroll of the page's own meanwhile (an opened item goes to the top) ends it.
-  function glideTo(y, ms) {
-    stopGlide();
-    const from = window.scrollY;
-    if (Math.abs(from - y) < 1) return;
-    if (reduced()) { window.scrollTo({ top: y, behavior: "instant" }); return; }
-    const start = performance.now();
-    const ease = (t) => 1 - Math.pow(1 - t, 4);
-    let put = from;
-    const step = shownStep();
-    const tick = (now) => {
-      // Another step shows (an item was opened), or something else scrolled the page far: the page stays as it is.
-      if (shownStep() !== step || Math.abs(window.scrollY - put) > 80) { glide = 0; return; }
-      const t = Math.min(1, (now - start) / ms);
-      window.scrollTo({ top: from + (y - from) * ease(t), behavior: "instant" });
-      put = window.scrollY;
-      glide = t < 1 ? requestAnimationFrame(tick) : 0;
-    };
-    glide = requestAnimationFrame(tick);
-  }
-
-  // Returns whether it moved the page (or will), so the redraw does not also hold it still.
+  // With the page scrolled down the card a Send or close took away, the page goes at once to the next step's top,
+  // under the leaving card's animation. Returns whether it moved the page, so the redraw does not also hold it still.
   function revealNext() {
-    if (reveal === "off") return false;
     const y = nextTop();
     if (y === null || window.scrollY <= y + 1) return false;
-    if (reveal === "jump") { stopGlide(); window.scrollTo({ top: y, behavior: "instant" }); return true; }
-    if (reveal === "follow") { glideTo(y, GLIDE_MS); return true; }
-    // The page holds where it can while the old card leaves, then glides, if the same step still shows.
-    stopGlide();
-    const step = shownStep();
-    later = setTimeout(() => {
-      later = 0;
-      if (shownStep() === step) glideTo(nextTop() ?? 0, GLIDE_MS);
-    }, AFTER_MS);
+    window.scrollTo({ top: y, behavior: "instant" });
     return true;
   }
 

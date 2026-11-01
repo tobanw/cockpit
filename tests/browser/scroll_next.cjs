@@ -1,14 +1,8 @@
-// After a Send or a close on the card, the next step shows from its top (to-do 424). On a copy of the live data, at
-// 1440 x 560 px, on the page with the list at its left, for each prototype the address picks (?scroll-next=):
-// - the user scrolls down a long step to its reply box, writes and presses Send;
-// - jump: the page is at the next step's top at once (within one frame of the press);
-// - follow: the page starts up at once and reaches the next step's top;
-// - after: the page holds near where it was (the swap itself shifts it about 37 px) while the old card leaves, then
-//   reaches the next step's top;
-// The glides' own timing is judged by eye: on the loaded devbox (load average about 120, 1 Nov 2026) the browser
-// draws no frame for up to a second at a time, so "reaches the top" means within the 2.5 s the trace runs.
-// - off: the page holds where it was, as before;
-// - the same for Task done on a finish step (the close animation) with jump;
+// After a Send or a close on the card, the next step shows from its top (SPEC UI-64). On a copy of the live data, on
+// the page with the list at its left (1440 x 560 px) and on a phone (390 x 700 px):
+// - the user scrolls down a long step to its reply box, writes and presses Send; the page is at the next step's top
+//   at once (within one frame of the step changing) and stays there;
+// - the same for Task done on a finish step (the close animation), on the wide page;
 // - no page errors.
 // Records the page's scroll position every frame from the press; a failed check prints where the page went.
 //
@@ -77,17 +71,18 @@ async function main() {
     if (timer) await call("POST", `/api/steps/${timer.step_id}/timer/pause`, user);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 560 } });
-    await context.setExtraHTTPHeaders({ cookie: user.cookie });
     const errors = [];
 
-    const trial = async (variant, how) => {
+    const trial = async (width, height, how) => {
+      const variant = `${width}px`;
       const r = await round(`${variant}-${how}`, how === "send" ? "decide:scroll" : "complete");
+      const context = await browser.newContext({ viewport: { width, height } });
+      await context.setExtraHTTPHeaders({ cookie: user.cookie });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       page.on("pageerror", (error) => errors.push(`${variant}/${how}: ${error.message}`));
-      await page.goto(`${info.origin}/?scroll-next=${variant}`);
-      await page.locator("#sidebar").waitFor({ timeout: 20000 });
+      await page.goto(`${info.origin}/`);
+      await page.locator("#next").waitFor({ timeout: 20000 });
       const card = page.locator(`#next [data-step="${r.step.id}"]`);
       await card.waitFor();
       await sleep(400);
@@ -102,14 +97,19 @@ async function main() {
       } else {
         button = card.locator(".actions button.finish, .actions button", { hasText: "Task done" }).first();
       }
-      // A trace of the scroll position and the next card's top on screen, every frame for 1.5 s from the press.
+      // A trace of the scroll position and the next card's top on screen, every frame for 2.5 s from the press.
       await page.evaluate(() => {
         window.__trace = [];
         const start = performance.now();
+        // The bottom of the phone bar while it stays over the page's top; 0 on the wide page, which has none.
+        const barBottom = () => {
+          const bar = document.querySelector(".phone-bar");
+          return bar && getComputedStyle(bar).position === "sticky" ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+        };
         const tick = (now) => {
           const card = [...document.querySelectorAll("#next > [data-step]")].find((el) => !el.classList.contains("motion-ghost"));
           window.__trace.push({ t: Math.round(now - start), y: Math.round(window.scrollY), step: card ? Number(card.dataset.step) : null,
-            top: card ? Math.round(card.getBoundingClientRect().top) : null });
+            top: card ? Math.round(card.getBoundingClientRect().top) : null, bar: Math.round(barBottom()) });
           if (now - start < 2500) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -121,35 +121,25 @@ async function main() {
       // The frames where the scroll position or the step changed, as "ms:scrollY:step:card top".
       const moves = trace.filter((frame, i) => i === 0 || frame.y !== trace[i - 1].y || frame.step !== trace[i - 1].step).map((frame) => `${frame.t}:${frame.y}:${frame.step}:${frame.top}`).join(" ");
       const swapped = trace.find((frame) => frame.step !== r.step.id && frame.step !== null);
-      const at = (ms) => trace.filter((frame) => frame.t <= ms).at(-1);
-      const shownTop = (frame) => frame && frame.step !== r.step.id && frame.top >= -8 && frame.top < 60;
+      // The next step's card, with its top in view: on a phone below the phone bar that stays over the page's top.
+      const shownTop = (frame) => Boolean(frame) && frame.step === r.next.id && frame.top >= frame.bar - 8 && frame.top < frame.bar + 60;
       const label = `${variant}, ${how}`;
       // Down at the reply box, well past the next step's top, however tall the sidebar page draws the step.
       check(`${label}: the page was scrolled down before the press`, before > 300 && before >= bottom - 2, `scrollY ${before} of ${bottom}`);
       check(`${label}: the next step came`, Boolean(swapped), JSON.stringify(trace.slice(0, 5)));
-      if (!swapped) { await page.close(); await call("POST", `/api/steps/${r.next.id}/dismiss`, user, {}); return; }
-      const end = trace.at(-1);
-      if (variant === "jump") {
+      if (swapped) {
         const first = trace.find((frame) => frame.t >= swapped.t + 1) || swapped;
-        check(`${label}: the next step's top shows at once`, shownTop(swapped) || shownTop(first), JSON.stringify({ swapped, first }));
-      } else if (variant === "follow") {
-        // The first frame that moves the page after the swap goes up, not down by the swap's shift.
-        const moved = trace.find((frame) => frame.t > swapped.t && Math.abs(frame.y - swapped.y) > 50);
-        check(`${label}: the page's first move goes up`, Boolean(moved) && moved.y < swapped.y, `moves ${moves}`);
-        check(`${label}: the next step's top shows`, shownTop(end), `moves ${moves}`);
-      } else if (variant === "after") {
-        check(`${label}: the page holds while the old card leaves`, Math.abs(at(swapped.t + 250).y - swapped.y) <= 50, JSON.stringify(at(swapped.t + 250)));
-        check(`${label}: the next step's top shows`, shownTop(end), `moves ${moves}`);
-      } else {
-        check(`${label}: the page holds still`, !shownTop(end), `moves ${moves}`);
+        check(`${label}: the next step's top shows at once`, shownTop(swapped) || shownTop(first), `moves ${moves}`);
+        check(`${label}: the next step's top still shows at the end`, shownTop(trace.at(-1)), `moves ${moves}`);
       }
-      await page.close();
+      await context.close();
       // The next step leaves too, so it does not hold the top of the queue in the next round.
       await call("POST", `/api/steps/${r.next.id}/dismiss`, user, {});
     };
 
-    for (const variant of ["jump", "follow", "after", "off"]) await trial(variant, "send");
-    await trial("jump", "finish");
+    await trial(1440, 560, "send");
+    await trial(1440, 560, "finish");
+    await trial(390, 700, "send");
     check("no page errors", errors.length === 0, errors.join(" | "));
   } finally {
     if (browser) await browser.close();
