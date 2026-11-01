@@ -1,9 +1,12 @@
-// The picked row in the list at the left of / is in reversed colours (SPEC UI-58, to-do 418): dark with light text on
-// the light page, light with dark text on the dark one. Checks, at desktop width, in both schemes:
-// - Next up, picked when the page opens, has the page's text colour as its ground and the page's colour as its words;
-// - an item picked from the list has the same, and Next up and the other rows go back to a clear ground;
+// The picked row in the list at the left of / stands out in the accent's family (SPEC UI-58, to-do 418): a deep burnt
+// amber with light text on the light page, a light amber with dark text on the dark one. Checks, at desktop width, in
+// both schemes:
+// - the row picked when the page opens takes the --picked-bg ground and --picked-text words, and the ground is
+//   neither the page's text colour nor its plain grey (the user, 1 Nov: "black is not a color that quite fits");
+// - another item picked from the list has the same, and the other rows go back to a clear ground;
 // - the picked row's age keeps at least 4.5:1 contrast on that ground, and its words at least 7:1;
-// - a just-added row (Just added lights it up for four seconds) keeps the reversed colours when picked;
+// - an urgent title's red and the unsent-draft pencil keep at least 4.5:1 on it;
+// - a just-added row (Just added lights it up for four seconds) keeps the picked colours when picked;
 // - no page errors.
 // Screenshots of the list in each scheme go to the work folder.
 //
@@ -68,7 +71,8 @@ async function main() {
           .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
         const ratio = (x, y) => { const [hi, lo] = [lum(x), lum(y)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
         const root = getComputedStyle(document.documentElement);
-        const pageBg = rgb(root.getPropertyValue("--bg").trim());
+        const pickedBg = rgb(root.getPropertyValue("--picked-bg").trim());
+        const pickedText = rgb(root.getPropertyValue("--picked-text").trim());
         const pageText = rgb(root.getPropertyValue("--text").trim());
         const same = (x, y) => Math.abs(x.r - y.r) + Math.abs(x.g - y.g) + Math.abs(x.b - y.b) <= 6;
         const of = (el) => {
@@ -76,41 +80,44 @@ async function main() {
           const bg = rgb(style.backgroundColor);
           return { bg, text: rgb(style.color), clear: bg.a === 0 };
         };
-        const top = of(document.querySelector(".sidebar-top"));
         const picked = document.querySelector(".sidebar-list li.sel:not(.warn-row) > .side-row");
         const pickedOf = picked && of(picked);
         const age = picked && picked.querySelector(".sidebar-age");
         const others = [...document.querySelectorAll(".sidebar-list li[data-item]:not(.sel) > .side-row")].map(of);
         return {
-          topReversed: same(top.bg, pageText) && same(top.text, pageBg),
-          topClear: top.clear,
+          warm: !same(pickedBg, pageText) && pickedBg.r - pickedBg.b > 40,
           picked: Boolean(picked),
-          pickedReversed: Boolean(pickedOf) && same(pickedOf.bg, pageText) && same(pickedOf.text, pageBg),
+          pickedReversed: Boolean(pickedOf) && same(pickedOf.bg, pickedBg) && same(pickedOf.text, pickedText),
           textRatio: pickedOf ? ratio(pickedOf.bg, pickedOf.text) : 0,
           ageRatio: pickedOf && age ? ratio(pickedOf.bg, rgb(getComputedStyle(age).color)) : 0,
           othersClear: others.every((row) => row.clear),
+          // An urgent title's red and the unsent-draft pencil on the picked ground (tokens, so no urgent row is needed).
+          failRatio: ratio(pickedBg, rgb(root.getPropertyValue("--picked-fail").trim())),
+          pencilRatio: ratio(pickedBg, rgb(root.getPropertyValue("--picked-accent").trim())),
         };
       });
 
       const start = await colours();
-      check(`${scheme}: Next up, picked at the start, is in reversed colours`, start.topReversed, JSON.stringify(start));
+      check(`${scheme}: the row picked at the start is in the picked colours, a warm amber`, start.picked && start.pickedReversed && start.warm, JSON.stringify(start));
       await page.locator(".sidebar").screenshot({ path: path.join(work, `picked-row-${scheme}-next-up.png`) });
 
-      // The second item row, so the pick is a change from what the page opened on.
-      const row = page.locator(".sidebar-list li[data-item] > .side-row").nth(1);
+      // A row not picked yet, so the pick is a change from what the page opened on.
+      const row = page.locator(".sidebar-list li[data-item]:not(.sel) > .side-row").nth(1);
       await row.click();
       await sleep(500);
       const after = await colours();
-      check(`${scheme}: the picked item's row is in reversed colours`, after.picked && after.pickedReversed, JSON.stringify(after));
-      check(`${scheme}: Next up and the other rows go back to a clear ground`, after.topClear && after.othersClear, JSON.stringify(after));
+      check(`${scheme}: the picked item's row is in the picked colours`, after.picked && after.pickedReversed, JSON.stringify(after));
+      check(`${scheme}: the other rows go back to a clear ground`, after.othersClear, JSON.stringify(after));
       check(`${scheme}: the picked row's words reach 7:1 and its age 4.5:1`, after.textRatio >= 7 && after.ageRatio >= 4.5,
         `words ${after.textRatio.toFixed(2)}, age ${after.ageRatio.toFixed(2)}`);
+      check(`${scheme}: an urgent title's red and the pencil reach 4.5:1 on the picked row`, after.failRatio >= 4.5 && after.pencilRatio >= 4.5,
+        `red ${after.failRatio.toFixed(2)}, pencil ${after.pencilRatio.toFixed(2)}`);
       await page.locator(".sidebar").screenshot({ path: path.join(work, `picked-row-${scheme}-item.png`) });
-      // A to-do just added lights up for four seconds; picked during that time, its row keeps the reversed colours.
+      // A to-do just added lights up for four seconds; picked during that time, its row keeps the picked colours.
       await page.evaluate(() => document.querySelector(".sidebar-list li.sel[data-item]").classList.add("arrived"));
       await sleep(100);
       const arrived = await colours();
-      check(`${scheme}: a just-added row, picked, keeps the reversed colours`, arrived.pickedReversed && arrived.textRatio >= 7, JSON.stringify(arrived));
+      check(`${scheme}: a just-added row, picked, keeps the picked colours`, arrived.pickedReversed && arrived.textRatio >= 7, JSON.stringify(arrived));
       check(`${scheme}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }

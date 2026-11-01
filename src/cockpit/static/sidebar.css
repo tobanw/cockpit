@@ -88,23 +88,25 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 :root .rail-foot #usage .gcloud-word { display: none; }
 
-/* The picked row in the list is in reversed colours, dark with light text on the light page and
-   light with dark text on the dark one, so it is found at a glance (UI-58). Its age, pencil, red title and working dot
-   take the other scheme's shades, which read on the reversed ground. */
+/* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the
+   page's warm colours (UI-58): a deep burnt amber with light text on the light page, a light amber with dark text on
+   the dark one. Its age, pencil, red title and working dot take shades that read on that ground. */
 :root {
-  --picked-bg: var(--text);
-  --picked-text: var(--bg);
-  --picked-text-2: oklch(0.79 0.01 80);
-  --picked-accent: oklch(0.8 0.11 65);
-  --picked-fail: oklch(0.75 0.15 25);
-  --picked-working: oklch(0.75 0.13 255);
+  --picked-bg: oklch(0.42 0.11 48);
+  --picked-text: oklch(0.982 0.005 85);
+  --picked-text-2: oklch(0.87 0.04 70);
+  --picked-accent: oklch(0.88 0.1 80);
+  --picked-fail: oklch(0.87 0.08 22);
+  --picked-working: oklch(0.8 0.1 255);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --picked-text-2: oklch(0.44 0.012 65);
-    --picked-accent: oklch(0.5 0.125 50);
-    --picked-fail: oklch(0.52 0.19 27);
-    --picked-working: oklch(0.53 0.17 262);
+    --picked-bg: oklch(0.8 0.1 65);
+    --picked-text: oklch(0.195 0.006 65);
+    --picked-text-2: oklch(0.36 0.04 60);
+    --picked-accent: oklch(0.4 0.12 48);
+    --picked-fail: oklch(0.4 0.17 27);
+    --picked-working: oklch(0.43 0.17 262);
   }
 }
 .sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -150,6 +152,8 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .sidebar-list li.sel:not(.warn-row) .sidebar-draft { color: var(--picked-accent); }
 .sidebar-list li.sel.urgent .sidebar-title { color: var(--picked-fail); }
 .sidebar-list li.sel .sidebar-working { background: var(--picked-working); }
+/* The Cockpit logo is amber too, so on the picked row it gets a thin ring in the row's words' colour. */
+.sidebar-list li.sel:not(.warn-row) .sidebar-lead .cockpit-mark { box-shadow: 0 0 0 1px var(--picked-text); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
 /* The row's start holds the Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact
    lists (UI-43), and nothing on other work, so every title starts at the same place. */
@@ -399,7 +403,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 }
 
 /* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
-   holds it, then fades over four seconds; the picked row keeps its reversed colours instead (UI-58). `--arrived-delay` picks the light up where the last
+   holds it, then fades over four seconds; the picked row keeps its picked colours instead (UI-58). `--arrived-delay` picks the light up where the last
    drawing of the row left it. */
 .sidebar-group.added > summary { color: var(--accent-text); }
 .sidebar-list > li.arrived:not(.sel) > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
