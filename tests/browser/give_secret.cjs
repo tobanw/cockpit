@@ -1,4 +1,4 @@
-// A secret for a step's session (SPEC MSG-15): More → Give a secret… on a step opens a box with a name and a masked
+// A secret for a step's session (SPEC MSG-15): ⋯ → Give a secret… on a step opens a box with a name and a masked
 // value; Give secret writes the value to <work>/secrets/<name> (0600 in a 0700 folder), the step leaves the queue at
 // once, and the notice names the secret. The value never reaches the page's storage, nor the message the session gets.
 // A bad name is refused on the page before anything is sent; a refusal brings the box back with its fields.
@@ -67,9 +67,9 @@ async function main() {
     // The first load reads the whole copied database; on a busy devbox that takes a while.
     await card.waitFor({ timeout: 90000 });
 
-    // More → Give a secret… opens the box with the cursor in its name.
-    await card.locator("details.menu.more > summary").first().click();
-    await card.locator("details.menu.more .menu-list button", { hasText: "Give a secret" }).click();
+    // ⋯ → Give a secret… opens the box with the cursor in its name.
+    await card.locator("details.step-menu > summary").first().click();
+    await card.locator("details.step-menu .menu-list button", { hasText: "Give a secret" }).click();
     const box = card.locator(".secret-box");
     await box.waitFor();
     check("the box opens with the cursor in the name", await page.evaluate(() => document.activeElement?.classList.contains("secret-name")), "focus elsewhere");

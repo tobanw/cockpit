@@ -1,5 +1,5 @@
-// A step card lists its item's pages in its links section, like its GitHub and Linear links (SPEC API-3,
-// feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
+// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links
+// (SPEC API-3, feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
 // and desktop width, for the step in Next up and for a step opened in the queue:
 // - each of the item's pages is listed once, with the page icon, though the item's links name it as well;
 // - a GitHub link the step's text already holds stays out of the list.
@@ -84,14 +84,14 @@ async function main() {
         const folded = card(steps[name]).locator('.row-title[aria-expanded="false"]');
         if (await folded.count()) await folded.click();
         // The links lie under the overlay until the step's timer runs; they are in the card either way.
-        const links = card(steps[name]).locator(".links a");
+        const links = card(steps[name]).locator(".step-menu .menu-list a");
         await links.first().waitFor({ state: "attached" });
         const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
         // On a step a page opens in the Pages view for that step, where comments go with the answer (NEXT-38).
         const forStep = `${info.origin}/pages?id=${pages[name].id}&step=${steps[name]}`;
         check(`${width} px, ${name}: the item's page is listed once, for the step`, hrefs.filter((href) => href === forStep).length === 1 && !hrefs.includes(pages[name].url), JSON.stringify(hrefs));
         check(`${width} px, ${name}: the GitHub link the text holds stays out`, !hrefs.includes(GITHUB), JSON.stringify(hrefs));
-        const pageIcon = await card(steps[name]).locator(`.links a[href="${forStep}"] svg.icon-doc`).count();
+        const pageIcon = await card(steps[name]).locator(`.step-menu .menu-list a[href="${forStep}"] svg.icon-doc`).count();
         check(`${width} px, ${name}: the page link has the page icon`, pageIcon === 1, `${pageIcon} page icons`);
       }
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));

@@ -123,11 +123,10 @@
 }
 :root .button.on { box-shadow: none; }
 /* A closing answer keeps its solid plum (motion.css, CONTROL-17). */
-:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
 }
-:root .next-card > .actions .step-keys > details[open] > summary.button { background: var(--hover); box-shadow: var(--shadow-button); }
 :root .answers .button { border-radius: var(--radius); }
 :root .button:active:not(:disabled) { transform: none; }
 :root .side { box-shadow: none; }

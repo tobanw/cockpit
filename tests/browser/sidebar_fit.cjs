@@ -7,8 +7,8 @@
 //   still shows (UI-43);
 // - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26), the foot is
 //   one line and Feedback sits beside Add at the rail's top (UI-50);
-// - the step's session is a named button in the card's head, the task's other sessions in a "+N" menu, each opening
-//   its conversation, and the sidebar lists no sessions (feedback 369);
+// - the card's ⋯ menu lists the step's session first and the task's other sessions after it, each opening its
+//   conversation, and the sidebar lists no sessions (feedback 369, VIEW-29);
 // - pressing a session's button counts a control named by place, without the session's name
 //   (UI-45).
 //
@@ -271,30 +271,34 @@ async function main() {
         check(`${width}: Feedback sits beside Add at the rail's top`, foot.feedback === "rail-actions" && foot.shown, JSON.stringify(foot));
       }
 
-      // The card's head names the step's session on a button that opens its conversation, with the task's other
-      // sessions in a "+1" menu; the sidebar lists no sessions under the row (feedback 369).
-      await row.click();
-      const head = page.locator("main .step-context .card-sessions").first();
-      await head.waitFor({ timeout: 15000 }).catch(() => {});
-      const viewKey = head.locator(`.session-open[data-opens="${SESSION_B}"]:visible`).first();
-      const keyName = await viewKey.count() ? (await viewKey.getAttribute("aria-label")) : "";
-      const sessionName = keyName ? (await viewKey.locator(".label").textContent()).trim() : "";
+      // The card's ⋯ menu lists the step's session first, then the task's other sessions, each opening its
+      // conversation (VIEW-29); the sidebar lists no sessions under the row (feedback 369).
+      const openMenu = async () => {
+        await row.click();
+        const key = page.locator("main .step-context .step-menu > summary").first();
+        await key.waitFor({ timeout: 15000 }).catch(() => {});
+        if (await key.isVisible().catch(() => false)) await key.click();
+      };
+      await openMenu();
+      const entries = page.locator("main .step-context .step-menu .menu-list .menu-session[data-opens]");
+      const viewKey = entries.first();
+      const firstId = await viewKey.count() ? await viewKey.getAttribute("data-opens") : "";
+      const keyName = firstId ? (await viewKey.getAttribute("aria-label")) : "";
+      const sessionName = keyName ? (await viewKey.locator(".menu-name").textContent()).trim() : "";
       const sidebarRows = await page.locator("#sidebar .sidebar-sessions, #sidebar [data-opens]").count();
-      check(`${width}: the card's head names the step's session on a button, and the sidebar lists no sessions`,
-        Boolean(sessionName) && sidebarRows === 0, JSON.stringify({ keyName, sessionName, sidebarRows }));
+      check(`${width}: the card's menu names the step's session first, and the sidebar lists no sessions`,
+        firstId === SESSION_B && Boolean(sessionName) && sidebarRows === 0, JSON.stringify({ firstId, keyName, sessionName, sidebarRows }));
       if (keyName) await viewKey.click();
       const opened = await page.waitForFunction((id) => sessionView.id === id, SESSION_B, { timeout: 10000 }).then(() => true, () => false);
-      check(`${width}: the session's button opens its conversation in the page`, opened, "the conversation did not open");
+      check(`${width}: the session's entry opens its conversation in the page`, opened, "the conversation did not open");
       await page.evaluate(() => closeSessionView(false));
-      await row.click();
-      const more = page.locator("main .step-context .card-sessions .session-more > summary").first();
-      const moreWords = await more.isVisible().catch(() => false) ? (await more.textContent()).trim() : "";
-      if (moreWords) await more.click();
-      const other = page.locator("main .step-context .card-sessions .session-more .menu-list button").first();
-      if (await other.isVisible().catch(() => false)) await other.click();
+      await openMenu();
+      const other = page.locator(`main .step-context .step-menu .menu-list .menu-session[data-opens="${SESSION_A}"]`).first();
+      const otherShown = await other.isVisible().catch(() => false);
+      if (otherShown) await other.click();
       const openedOther = await page.waitForFunction((id) => sessionView.id === id, SESSION_A, { timeout: 10000 }).then(() => true, () => false);
-      check(`${width}: the task's other session sits in a "+1" menu that opens its conversation`,
-        moreWords === "+1" && openedOther, JSON.stringify({ moreWords, openedOther }));
+      check(`${width}: the task's other session is in the same menu and opens its conversation`,
+        otherShown && openedOther, JSON.stringify({ otherShown, openedOther }));
       await sleep(300);
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
