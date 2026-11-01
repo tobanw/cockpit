@@ -148,6 +148,9 @@ def serve(work: Path) -> None:
     # A timer running on the live page would start the copy's page counting toward "No activity" from its start,
     # which covers the page and catches every click; in the copy the user paused it now.
     copy.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'pause' WHERE ended_at IS NULL", (db.now_iso(),))
+    # The live page's question after a stop for no activity (SPEC TRACK-5, kv `away`) would cover the copy's page
+    # and catch every click; in the copy the user answered it.
+    db.kv_set(copy, "away", None)
     copy.commit()
     copy.close()
     shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
