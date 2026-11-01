@@ -184,6 +184,14 @@ def database(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "configured.db")
 
 
+@pytest.fixture(autouse=True)
+def own_git_repos(monkeypatch) -> None:
+    """Git commands in a test act on the test's own repos. `git bisect run` and git hooks export GIT_DIR (and hooks
+    GIT_INDEX_FILE), which outrank `git -C`: under them the spec repo's first commit landed in the outer checkout."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     checkouts = tmp_path / "checkouts"

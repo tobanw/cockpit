@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -2081,12 +2082,17 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
 
 def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(world: World) -> None:
     put_item(world, sessions=[SESSION_A], stage="review")
-    # The paused step ranks below the step that waits, which takes the place the hand-off frees.
+    # The user starts and pauses the weakest step in its place. The step put next ranks above it by more than
+    # PLACE_MARGIN, yet waits, and takes the place the hand-off frees.
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((80, 79, 78, 30))]
-    waiting = put_step(world, need="next", ask="Next step", score=50)["step"]
     start_timer(world, steps[3]["id"])
     assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
+    waiting = put_step(world, need="next", ask="Next step", score=50)["step"]
+    assert queue_ids(world) == ([step["id"] for step in steps], [waiting["id"]])
+    # A second between the pause and the hand-off, as on a busy machine: the hold must not depend on the clock.
+    time.sleep(1.1)
     hand_off(world, steps[0]["id"])
+    assert sorted(queue_ids(world)[0]) == sorted([waiting["id"], *(step["id"] for step in steps[1:])])
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
     assert returned.status_code == 200, returned.text
     queue, ready = queue_ids(world)
