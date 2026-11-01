@@ -47,7 +47,7 @@ function pageHelpers() {
       if (!group) return "queue";
       const name = group.querySelector(":scope > summary .group-name");
       const words = name && name.firstChild ? name.firstChild.textContent : "";
-      if (words === "Ready next") return "ready";
+      if (words === "Waiting next") return "ready";
       if (words === "Snoozed") return "snoozed";
     }
     return null;
@@ -319,7 +319,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
         throw new Error(`step ${id} is not on the page (${await whereIs(id)}; traffic: ${trafficTail()})`);
       }
       if (where === "agents") throw new Error(`step ${id} is under You handed these`);
-      if (where === "ready") await openGroup("Ready next");
+      if (where === "ready") await openGroup("Waiting next");
       if (where === "snoozed") await openGroup("Snoozed");
       const row = page.locator(`#queue .row[data-step="${id}"]`).first();
       if (!(await row.evaluate((el) => el.classList.contains("open")))) {

@@ -174,7 +174,6 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
-  warnAfter: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
@@ -5584,9 +5583,9 @@ function reorderButton(step, state, isNext) {
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
   const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
-  const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const news = waiting ? `${name} waits in Waiting next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
-    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Waiting next.`
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
@@ -5683,7 +5682,7 @@ function holdPlace(stepId) {
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
     title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you have not worked on since it took its place waits in Ready next;"
+      + "With all four places taken, the last step you have not worked on since it took its place waits in Waiting next;"
       + " when you worked on all of them, the last one you are not on waits.",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
@@ -6828,7 +6827,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const ready = readySteps.length
-    ? disclosure("ready-next", "group ready-next", groupSummary("Ready next", readySteps.length,
+    ? disclosure("ready-next", "group ready-next", groupSummary("Waiting next", readySteps.length,
         "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
@@ -7668,7 +7667,7 @@ function openOnSentence(request) {
 }
 
 // On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
-// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row in Your queue after the step the user is on, which
+// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user is on, which
 // opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
 // The classic page keeps the Blocked and waiting panel above Next up.
 function blockedWarnings(state) {
@@ -7714,7 +7713,7 @@ function blockedWarnings(state) {
 }
 
 function renderBlocked(state) {
-  // The page with the rail shows these as warnings in Your queue (blockedWarnings).
+  // The page with the rail shows these as warnings in Inbox (blockedWarnings).
   if (SIDEBAR) { fill("blocked"); return; }
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -9368,7 +9367,7 @@ function sessionOrigin(session, ended) {
   const by = !start ? "Started outside Cockpit"
     : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
       + (day === "today" ? " today" : ` on ${day}`);
-  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Your queue" : "under Blocked and waiting"}.`;
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Inbox" : "under Blocked and waiting"}.`;
   if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
   if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
   // Cockpit stops only a background session (one with a job file) once it is idle.
