@@ -40,13 +40,24 @@ let page;
   const errors = [];
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  // Opening a step's row holds its place (NEXT-16, `/hold`); every other write to the work counts.
+  // Opening a step's row holds its place (NEXT-16, `/hold`); every other write to the work counts, once: a write the
+  // page sends again after a try that got no answer carries the same action id, which Cockpit does once (CODE-5).
+  const actions = new Set();
   page.on("request", (request) => {
-    if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url()) && !/\/hold$/.test(request.url())) writes.push(request.url());
+    if (request.method() === "GET" || !/\/api\/(steps|messages|items)/.test(request.url()) || /\/hold$/.test(request.url())) return;
+    const action = request.headers()["x-cockpit-action"];
+    if (action && actions.has(action)) return;
+    if (action) actions.add(action);
+    // Home (/) starts its card's timer too (UI-19): it did in 11 of 12 runs. The test leaves / for /classic right
+    // away, so /classic finds step 1 on the clock or, while Home's start is still on its way, starts it as well. The
+    // checks count /classic's writes.
+    if (/\/timer\/start$/.test(request.url()) && new URL(request.frame().url()).pathname === "/") return;
+    writes.push(request.url());
   });
+  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy devbox.
   const wrote = async (pathname) => {
     for (let at = 0; !writes.some((url) => new URL(url).pathname === pathname); at++) {
-      if (at > 50) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
+      if (at > 150) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
       await delay(100);
     }
   };
@@ -190,8 +201,9 @@ let page;
   await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
-  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19).
-  await wrote("/api/steps/1/timer/start");
+  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or
+  // already on Home.
+  await page.locator('#next [data-step="1"].on-clock').waitFor({ timeout: 15e3 });
   await press("j");
   assert.equal(await page.locator("#queue .keyboard-current").count(), 1);
   const selected = await page.locator(".keyboard-current").getAttribute("data-step");
@@ -216,10 +228,12 @@ let page;
   await press("Enter");
   await page.locator(`#queue [data-step="${selected}"].open`).waitFor();
   await press("r");
-  // Writing in another step's reply box leaves the step on the clock, which pauses its timer (TRACK-6). Those two
-  // timer writes are the only ones so far; the checks below count what typing and IME input write.
+  // Writing in another step's reply box leaves the step on the clock, which pauses its timer (TRACK-6). That pause,
+  // after at most one start, is all /classic wrote so far; the checks below count what typing and IME input write.
   await wrote("/api/steps/1/timer/pause");
-  assert.deepEqual(writes.map((url) => new URL(url).pathname), ["/api/steps/1/timer/start", "/api/steps/1/timer/pause"]);
+  const timerWrites = writes.map((url) => new URL(url).pathname);
+  assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), ["/api/steps/1/timer/pause"]);
+  assert.ok(timerWrites.filter((pathname) => pathname === "/api/steps/1/timer/start").length <= 1, JSON.stringify(timerWrites));
   writes.length = 0;
   // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
   const reply = page.locator(`#queue [data-step="${selected}"] .composer textarea`);

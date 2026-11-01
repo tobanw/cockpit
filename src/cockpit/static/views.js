@@ -442,7 +442,23 @@
       else showList(smooth);
     };
     toList(false);
-    window.addEventListener("hashchange", () => toList(true));
+    // A hash changes at once and its hashchange comes later: on a busy machine after keys typed since, such as G S
+    // and then Ctrl+K to open a session's message box. So G S (keyboard.js) shows the list as it changes the hash,
+    // and its hashchange, one per G S and in their order, finds its address shown; a hashchange to an address the
+    // page has left meanwhile is followed by the one to where it went, or the page left by Find's replaceState.
+    // Either way the late hashchange leaves focus where the user put it.
+    const shown = [];
+    window.showWorkList = () => {
+      if (sidebar()) return false;
+      shown.push(location.href);
+      showList(false);
+      return true;
+    };
+    window.addEventListener("hashchange", (event) => {
+      const handled = shown[0] === event.newURL;
+      if (handled) shown.shift();
+      if (!handled && event.newURL === location.href) toList(true);
+    });
     let marking = false;
     window.addEventListener("scroll", () => {
       if (marking) return;

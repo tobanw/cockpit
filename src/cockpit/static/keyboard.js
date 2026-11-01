@@ -137,11 +137,14 @@
     const section = COCKPIT_PAGES.has(target.pathname) ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
     if (target.pathname === location.pathname && target.search === location.search) {
       if (section) bridge.showSection?.(section[1]);
-      if (target.hash !== location.hash) location.hash = target.hash;
+      const changing = target.hash !== location.hash;
+      if (changing) location.hash = target.hash;
       else followRoute();
-      // Sessions is the list of work lower on the page (VIEW-3): G S scrolls down to it.
-      if (target.hash === "#sessions") document.getElementById("work")?.scrollIntoView({ block: "start" });
-      else if (!target.hash) window.scrollTo(0, 0);
+      // Sessions is the list of work lower on the page (VIEW-3): G S scrolls down to it, and on /classic views.js
+      // shows and focuses it at once rather than at the hashchange, which can come after the keys typed since.
+      if (target.hash === "#sessions") {
+        if (!(changing && window.showWorkList?.())) document.getElementById("work")?.scrollIntoView({ block: "start" });
+      } else if (!target.hash) window.scrollTo(0, 0);
     } else {
       if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
       location.assign(target.href);
