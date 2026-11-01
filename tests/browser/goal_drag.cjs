@@ -183,7 +183,7 @@ async function main() {
         await drag(last, [top.y - 12]);
         await sleep(500);
         await page.keyboard.press("Escape");
-        check(`${where}: while feedback picks a part, a drag moves nothing`, picking === "feedback" && moves.length === 2, `picking ${picking}, ${JSON.stringify(moves)}`);
+        check(`${where}: while feedback picks a part, a drag moves nothing`, picking === "add" && moves.length === 2, `picking ${picking}, ${JSON.stringify(moves)}`);
 
         // Goal F added from the page, its save held back: until it lands, a drag moves nothing.
         let landed;

@@ -41,8 +41,8 @@ function buildRail() {
   label.append(Icons.icon("terminal"), "Sessions");
   sessions.append(label);
   brand.querySelector(".menu-list").prepend(sessions);
-  // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
-  // different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
+  // Feedback, then Add (to-do 422): both make a tracked item, Feedback with a part of the page picked first, and
+  // Feedback is styled as the + (feedback on item 369, 30 Oct: "no reason to have two different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
   // closes it (renderSidebar).
   const add = document.createElement("button");
   add.className = "button small ghost icon-only sidebar-add";
@@ -51,14 +51,14 @@ function buildRail() {
   add.setAttribute("aria-keyshortcuts", "C");
   add.title = "Add to your work: a tracked item a session starts on";
   add.append(Icons.icon("plus"));
-  add.addEventListener("click", () => (ui.adding ? closeAddBox() : openAddBox()));
+  add.addEventListener("click", (event) => (ui.adding ? closeAddBox() : openAddBox(event.detail > 0)));
   const feedback = byId("feedback-mode");
   feedback.classList.add("small", "ghost");
   const rail = document.createElement("aside");
   rail.className = "rail";
   rail.setAttribute("aria-label", "Menu, priorities and your items");
   rail.append(
-    div("rail-top", brand, div("rail-actions", add, feedback)),
+    div("rail-top", brand, div("rail-actions", feedback, add)),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
     div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
@@ -204,7 +204,7 @@ function buildPhoneBar() {
   const reload = h("button", { class: "button small accent phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
     onclick: () => document.getElementById("reload").click() }, icon("retry"), h("span", { class: "label", text: "Reload" }));
   const add = h("button", { class: "button small ghost icon-only phone-add", type: "button", "aria-label": "Add to your work",
-    title: "Add to your work: a tracked item a session starts on", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));
+    title: "Add to your work: a tracked item a session starts on", onclick: (event) => (ui.adding ? closeAddBox() : openAddBox(event.detail > 0)) }, icon("plus"));
   const bar = h("div", { class: "phone-bar" }, back, reload, add);
   document.querySelector(".layout > .primary").prepend(bar);
   document.addEventListener("cockpit:redraw", () => {

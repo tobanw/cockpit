@@ -324,6 +324,10 @@ const ui = {
   addImages: [],
   // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
   addPart: null,
+  // True while Feedback's pick runs before the Add box opens (openAddWithPart).
+  addPartFirst: false,
+  // Whether the Add box was opened with a click or tap, so closing it gives no key the focus (closeAddBox).
+  addByPointer: false,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
   // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
@@ -2961,7 +2965,7 @@ function markHover(el) {
 function startPicking(purpose) {
   ui.picking = purpose;
   document.body.classList.add("picking");
-  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
+  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback" || ui.addPartFirst);
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
   renderPickBar();
@@ -2973,7 +2977,7 @@ function startPicking(purpose) {
 function renderPickBar() {
   const purpose = ui.picking;
   const tap = TOUCH.matches ? "Tap" : "Click";
-  const words = purpose === "add" ? `${tap} the part to attach to your to-do`
+  const words = purpose === "add" ? (ui.addPartFirst ? `${tap} the part your to-do is about` : `${tap} the part to attach to your to-do`)
     : ui.pick ? `${tap} it again for another guess`
       : `${tap} the part your feedback is about`;
   document.getElementById("pick-bar").replaceChildren(
@@ -2993,7 +2997,9 @@ function stopPicking() {
   document.getElementById("feedback-mode").classList.remove("on");
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
-  if (purpose === "add") renderAddBox();
+  // Feedback's pick stopped before a part was picked: there is no to-do to write, so the Add box stays closed.
+  if (purpose === "add" && ui.addPartFirst) closeAddBox();
+  else if (purpose === "add") renderAddBox();
   // Leaving feedback mode without a part ends the feedback's time.
   if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
@@ -5781,8 +5787,8 @@ function renderCounts(state) {
     count.textContent = feedback || "";
   }
   document.getElementById("feedback-mode").title = feedback > 0
-    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
-    : "Feedback on a part of the page";
+    ? `Feedback: pick a part of the page, then add a to-do about it\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback: pick a part of the page, then add a to-do about it";
 }
 
 // Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
@@ -8581,8 +8587,10 @@ function closeLightbox() {
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
-function openAddBox() {
+// `byPointer`: opened with a click or tap rather than a key, so closing it leaves no key focused (feedback 372).
+function openAddBox(byPointer) {
   ui.adding = true;
+  ui.addByPointer = byPointer;
   renderAddBox();
 }
 
@@ -8620,11 +8628,29 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  ui.addPartFirst = false;
   // A list left open in Add does not open again with the next Add.
   for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+  // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
+  // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  if (inside && ui.addByPointer) document.activeElement.blur();
+  else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+  ui.addByPointer = false;
+}
+
+// Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
+// part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
+// before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
+function openAddWithPart(byPointer) {
+  if (ui.picking) { stopPicking(); return; }
+  ui.addTo = null;
+  ui.adding = true;
+  ui.addByPointer = byPointer;
+  ui.addPartFirst = true;
+  startPicking("add");
+  renderAddBox();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
@@ -8645,6 +8671,7 @@ function addAsFeedback() {
 // Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
+  ui.addPartFirst = false;
   stopPicking();
   renderAddBox();
 }
@@ -10377,12 +10404,12 @@ document.addEventListener("keydown", (event) => {
   if (ui.adding && !ui.picking) return;
   if (event.key === "a") {
     event.preventDefault();
-    openAddBox();
+    openAddBox(false);
     return;
   }
   if (event.key === "f") {
     event.preventDefault();
-    if (ui.picking) stopPicking(); else startPicking("feedback");
+    openAddWithPart(false);
     return;
   }
   if (ui.picking) return;
@@ -10801,13 +10828,14 @@ document.getElementById("update").addEventListener("click", (event) => {
   const arrow = event.currentTarget.querySelector(".icon");
   if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
 });
-document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
+// A click a key makes (Enter or Space on the key) has no pointer, and its `detail` is 0.
+document.getElementById("feedback-mode").addEventListener("click", (event) => openAddWithPart(event.detail > 0));
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {
   event.target.closest("details").open = false;
-  startPicking("feedback");
+  openAddWithPart(event.detail > 0);
 });
-document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
+document.getElementById("add").addEventListener("click", (event) => { if (ui.adding) closeAddBox(); else openAddBox(event.detail > 0); });
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });

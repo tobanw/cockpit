@@ -45,7 +45,8 @@ body[data-layout="sidebar"] #overview { display: none; }
 body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
 body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background: var(--on-accent); }
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.rail-actions > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
+/* Feedback is the same square key as + (to-do 422): its count of notes for the sweep stays in its hover. */
+.rail-actions > #feedback-mode .feedback-count { display: none; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
@@ -355,9 +356,10 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
   .rail-line > #usage, .rail-keys > * { order: 0; }
   .rail-line > #usage { flex: 1 1 140px; margin: 0; }
-  /* The top bar's phone rules hide Feedback and give it a header key's width; beside Add it shows as a small key. */
-  .rail-actions > #feedback-mode { display: inline-flex; width: 32px; }
-  .rail-actions > #feedback-mode.counted { width: auto; }
+  /* The top bar's phone rules hide Feedback and give icon keys a header key's width; at the rail's top Feedback
+     shows, and both keys keep the small key's size. */
+  .rail-actions > #feedback-mode { display: inline-flex; }
+  .rail-actions > :is(#feedback-mode, .button.icon-only) { width: 32px; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
