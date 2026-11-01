@@ -18,11 +18,12 @@ const SESSION_LOG_IDLE_MS = 15000;
 const sidebar = { restored: false };
 
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
-// 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand
-// menu and the pages as icons, Search, Priorities, Pinned, the list of items, and a foot with both accounts' use,
-// gcloud, the light, Feedback and the sweep. Add and a new session are the two keys beside Next up (UI-50). The parts move here whole, so every script that fills or reads them by id keeps
-// working; keyboard.js has put Search into the top bar before this runs.
-const PAGE_ICONS = { "/": "step", "/classic#sessions": "terminal", "/briefing": "log", "/pages": "chart", "/usage": "meter", "/spec": "doc", "/skills": "bolt" };
+// 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand menu,
+// which holds every page, with Add and Feedback beside it; Search, Priorities, Pinned, the list of items, and a foot
+// with both accounts' use, gcloud and the light (to-do 417, 1 Nov: "all itmes here should move to the menu, + and
+// feedback instead move to the top + bar ... sweeper active and restart can be deleted"). The parts move here whole,
+// so every script that fills or reads them by id keeps working; keyboard.js has put Search into the top bar before
+// this runs. The page tabs stay in the hidden header, where views.js still marks them.
 function buildRail() {
   const byId = (id) => document.getElementById(id);
   const div = (cls, ...parts) => {
@@ -31,32 +32,41 @@ function buildRail() {
     el.append(...parts.filter(Boolean));
     return el;
   };
-  const tabs = document.querySelector(".page-tabs");
-  for (const link of tabs.querySelectorAll("a")) {
-    const name = link.textContent;
-    link.setAttribute("aria-label", name);
-    link.title = name;
-    link.replaceChildren(Icons.icon(PAGE_ICONS[link.getAttribute("href")] || "doc"));
-  }
-  const keys = document.querySelector(".top-right");
+  const brand = document.querySelector(".brand-menu");
+  // Sessions joins the pages the menu lists on a phone, which the rail's menu lists at every width.
+  const sessions = document.createElement("a");
+  sessions.href = "/classic#sessions";
+  const label = document.createElement("span");
+  label.className = "menu-label";
+  label.append(Icons.icon("terminal"), "Sessions");
+  sessions.append(label);
+  brand.querySelector(".menu-list").prepend(sessions);
+  // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
+  // different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
+  // closes it (renderSidebar).
+  const add = document.createElement("button");
+  add.className = "button small ghost icon-only sidebar-add";
+  add.type = "button";
+  add.setAttribute("aria-label", "Add to your work");
+  add.setAttribute("aria-keyshortcuts", "C");
+  add.title = "Add to your work: a tracked item a session starts on";
+  add.append(Icons.icon("plus"));
+  add.addEventListener("click", () => (ui.adding ? closeAddBox() : openAddBox()));
+  const feedback = byId("feedback-mode");
+  feedback.classList.add("small", "ghost");
   const rail = document.createElement("aside");
   rail.className = "rail";
-  rail.setAttribute("aria-label", "Pages, priorities and your items");
+  rail.setAttribute("aria-label", "Menu, priorities and your items");
   rail.append(
-    div("rail-top", document.querySelector(".brand-menu"), tabs),
+    div("rail-top", brand, div("rail-actions", add, feedback)),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("goals"), byId("pinned"), byId("sidebar"),
-    div("rail-foot", byId("resume-sweeps"),
-      div("rail-line", byId("usage"),
-        div("rail-keys", byId("live"), ...[...keys.children].filter((el) => !["live", "add", "resume-sweeps"].includes(el.id))))));
+    div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
   document.querySelector("main.layout").prepend(rail);
   // Warnings head the card's column, so the rail keeps the top of the page.
   document.querySelector(".layout > .primary").prepend(byId("banner"));
-  // The header's Add stays hidden in the header: Next up's + opens the same box.
+  // The header's Add stays hidden in the header: the rail's + opens the same box.
   byId("add").hidden = true;
-  // Feedback leaves the foot for the list's head, beside Add, so the foot is one line (feedback 365); renderSidebar
-  // moves the key there on each drawing.
-  byId("feedback-mode").classList.add("small", "ghost");
   byId("reload").setAttribute("aria-label", "Reload");
 }
 if (document.body.dataset.layout === "sidebar") buildRail();
@@ -271,7 +281,7 @@ function stepOfItem(itemId, lists) {
 // user; with nothing picked, the queue's first step, as Next up shows it without the sidebar. Warnings rank above
 // every step but the one the user is on (SPEC UI-52): with nothing picked, the first warning takes Next up unless
 // the user opened, pressed or took the queue's first step. `ui.warnAfter` is the queue step whose row the warnings'
-// rows follow in Your queue, null for the top.
+// rows follow in Inbox, null for the top.
 function renderSelected(state, lists) {
   let itemId = selectedItem();
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -420,7 +430,7 @@ function renderSidebar(state) {
   // Every item shows once, in its first group: the queue, Ready next, the steps handed to agents (first in Busy),
   // Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
   const mine = [
-    ["queue", "Your queue", queueRows, true],
+    ["queue", "Inbox", queueRows, true],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -443,35 +453,24 @@ function renderSidebar(state) {
     return [group, label, [...(handed[group] || []), ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
   });
   const groups = [...mine, ...byGroup, snoozed];
+  // While a new session's message box is open, an x beside Add closes it.
   const starting = ui.expanded.has("msg:new-session");
-  // Feedback moves into each new head, which takes its focus; the page's own focus keeping passes over it, since it
-  // stays on the page.
-  const feedback = document.getElementById("feedback-mode");
-  const feedbackFocused = document.activeElement === feedback;
-  const head = h("div", { class: "sidebar-head" },
-    h("button", { class: `sidebar-top${selectedItem() === null && !sessionView.id ? " sel" : ""}`, type: "button",
-      onclick: () => selectItem(null) },
-    icon("arrow"), h("span", { text: "Next up" })),
-    // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
-    // different plusses", and feedback 365: "this should replace the feedback button in the bottom"). A session on
-    // no item starts from Search; while its message box is open, an x here closes it.
-    h("button", { class: "button small ghost icon-only sidebar-add", type: "button", "aria-label": "Add to your work",
-      title: "Add to your work: a tracked item a session starts on", "aria-keyshortcuts": "C",
-      onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus")),
-    feedback,
-    starting && h("button", { class: "button small ghost icon-only", type: "button", "aria-expanded": "true",
+  const actions = document.querySelector(".rail-actions");
+  const close = actions.querySelector(".close-new-session");
+  if (starting && !close) {
+    actions.append(h("button", { class: "button small ghost icon-only close-new-session", type: "button", "aria-expanded": "true",
       "aria-label": "Close the new session's message box", title: "Close the new session's message box",
       onclick: () => toggle("msg:new-session") }, icon("x")));
+  } else if (!starting && close) close.remove();
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  fill("sidebar", head, h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
+  fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, added, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open]) => {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: rows.length })],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
   })));
-  if (feedbackFocused) refocus(feedback);
   showArrived();
 }
 
@@ -590,7 +589,7 @@ async function closeEmergency(session) {
   }
 }
 
-// A warning's line in Your queue (SPEC UI-52): dark red with light text, pulsing, with the warning's few words; it
+// A warning's line in Inbox (SPEC UI-52): dark red with light text, pulsing, with the warning's few words; it
 // opens the warning on the card. It goes once the warning is fixed or closed.
 function warningRow(warning) {
   const selected = ui.shownWarning === warning.key;

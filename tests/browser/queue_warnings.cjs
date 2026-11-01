@@ -1,11 +1,11 @@
-// The warnings on the main page as rows in Your queue (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark
+// The warnings on the main page as rows in Inbox (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark
 // with reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
 // soon, gcloud signed out, a session on the wrong model, a warning the server sends, an account problem). Checks that
 // - no warning is a card above the step; only the question about the user's team stays there;
-// - each warning is a row in Your queue, red ones first, dark red with light text, pulsing (still with reduced
+// - each warning is a row in Inbox, red ones first, dark red with light text, pulsing (still with reduced
 //   motion), all on one clock that a redraw keeps;
 // - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
-//   the rows head Your queue;
+//   the rows head Inbox;
 // - once the user is on a step, the rows follow that step's row and the change-order arrows on Next up are dark red
 //   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
 //   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
@@ -117,7 +117,7 @@ async function main() {
           pulse: button.getAnimations().map((one) => one.animationName).join(",") };
       }));
       check(rows.length === ROWS.length && ROWS.every((words, index) => rows[index]?.words.startsWith(words)),
-        `${at}: a row per warning in Your queue, red first ${JSON.stringify(rows.map((row) => row.words.slice(0, 32)))}`);
+        `${at}: a row per warning in Inbox, red first ${JSON.stringify(rows.map((row) => row.words.slice(0, 32)))}`);
       check(rows.every((row) => lightness(row.background) < 0.6 && lightness(row.color) > 0.9),
         `${at}: dark red rows with light text ${JSON.stringify(rows.slice(0, 1).map((row) => [row.background, row.color]))}`);
       if (motion === "reduce") check(rows.every((row) => row.pulse === ""), `${at}: with reduced motion the rows hold still`);
@@ -138,7 +138,7 @@ async function main() {
         await page.screenshot({ path: path.join(work, `queue-warnings-${width}-list.png`) });
         await page.evaluate(() => setPhoneScreen(false, false));
       }
-      // Nothing picked: the first warning is Next up, and the rows head Your queue.
+      // Nothing picked: the first warning is Next up, and the rows head Inbox.
       const card = await page.evaluate(() => {
         const next = document.querySelector("#next > .warn-step");
         const list = [...document.querySelectorAll("#sidebar .sidebar-group.queue .sidebar-list > li")];
@@ -148,7 +148,7 @@ async function main() {
       });
       check(card.ask.startsWith("The work Claude account is signed out") && card.button === "Sign in to work",
         `${at}: Next up shows the first warning with its fix ${JSON.stringify(card)}`);
-      check(card.firstRow && card.sel.startsWith(ROWS[0]), `${at}: the rows head Your queue, the shown one picked`);
+      check(card.firstRow && card.sel.startsWith(ROWS[0]), `${at}: the rows head Inbox, the shown one picked`);
       await page.screenshot({ path: path.join(work, `queue-warnings-${width}-next.png`) });
 
       if (card.steps === 0) check(false, `${at}: the preview's queue has a step to stand on`);

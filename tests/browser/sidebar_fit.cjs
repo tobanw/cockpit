@@ -6,7 +6,7 @@
 // - an item of Cockpit's own work carries the Cockpit tag, its key alone, in the sidebar list, and the row's age
 //   still shows (UI-43);
 // - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26), the foot is
-//   one line and Feedback sits beside Add in the list's head (UI-50);
+//   one line and Feedback sits beside Add at the rail's top (UI-50);
 // - the step's session is a named button in the card's head, the task's other sessions in a "+N" menu, each opening
 //   its conversation, and the sidebar lists no sessions (feedback 369);
 // - pressing a session's button counts a control named by place, without the session's name
@@ -268,7 +268,7 @@ async function main() {
             feedback: feedback.parentElement.className, shown: Boolean(feedback.getClientRects().length) };
         });
         check(`${width}: the rail's foot is one line`, foot.height <= 48 && foot.spread < 12, JSON.stringify(foot));
-        check(`${width}: Feedback sits beside Add in the list's head`, foot.feedback === "sidebar-head" && foot.shown, JSON.stringify(foot));
+        check(`${width}: Feedback sits beside Add at the rail's top`, foot.feedback === "rail-actions" && foot.shown, JSON.stringify(foot));
       }
 
       // The card's head names the step's session on a button that opens its conversation, with the task's other
