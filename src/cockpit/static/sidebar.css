@@ -136,7 +136,7 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }
 
 .sidebar-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-/* The queue's rows while the page catches up after the tab comes back (SPEC UI-58; style.css has the cards). */
+/* The queue's rows while the page catches up after the tab comes back (SPEC UI-60; style.css has the cards). */
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list { position: relative; }
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li { visibility: hidden; }
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list::before {

@@ -1,7 +1,7 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/catch_up.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// UI-58 (item 379, cards that closed while the tab was away showed for seconds on return): on the sidebar page and
+// UI-60 (item 379, cards that closed while the tab was away showed for seconds on return): on the sidebar page and
 // the classic page,
 // - a tab back after less than a poll (5 s) away shows its cards as they are;
 // - a tab back after longer shows "Updating…" in place of the open card, Blocked and waiting and the queue, with the

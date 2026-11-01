@@ -151,7 +151,7 @@ const ui = {
   lastOk: null,
   // When the page asked for the state it holds (ms; 0 before the first), which may be well before it came.
   stateAskedAt: 0,
-  // While the page catches up after the tab comes back (SPEC UI-58): when it started (ms), else null.
+  // While the page catches up after the tab comes back (SPEC UI-60): when it started (ms), else null.
   catchUpFrom: null,
   // The parts that stay in view meanwhile because the user types in them.
   catchUpKept: [],
@@ -5426,7 +5426,7 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // so a start Cockpit refused is not sent again each second.
 function startOpened(shown) {
-  // While Next up stands "Updating…" (UI-58), its card may be a step that already went.
+  // While Next up stands "Updating…" (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
   const card = document.querySelector("#next .next-card[data-step]");
@@ -10554,7 +10554,7 @@ document.addEventListener("click", () => releasePress(0), true);
 
 // Back from the background, the cards the page shows may have left meanwhile: the state takes seconds to come, and
 // they would show until it does. When the state the page holds is older than a poll, "Updating…" stands in place of
-// the open card, Blocked and waiting and the queue until a state asked after the return is drawn (SPEC UI-58).
+// the open card, Blocked and waiting and the queue until a state asked after the return is drawn (SPEC UI-60).
 // A part with a box the user types in stays in view; a state that fails to come shows the cards under the banner.
 // The sidebar part is its queue group (sidebar.css). The page's redraws meanwhile are still (motion.js), so no
 // card that left plays its exit, and Next up's keys wait.

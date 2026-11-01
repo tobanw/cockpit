@@ -60,7 +60,7 @@
   }
 
   function look() {
-    // A hidden tab shows nothing, nor does a page that came back and stands "Updating…" in place of its cards (UI-58).
+    // A hidden tab shows nothing, nor does a page that came back and stands "Updating…" in place of its cards (UI-60).
     if (document.visibilityState !== "visible" || document.body.classList.contains("catching-up")) { shown = new Map(); return; }
     const now = performance.now();
     const present = drawn();
