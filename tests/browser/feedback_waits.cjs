@@ -4,10 +4,10 @@
 // the refused ones back too, and a Good writing note refused the same way waits as well. Words a page the user left
 // did not send wait the same way behind kept words, and waiting words outlive leaving the page (to sign in).
 //
-// Usage: node tests/browser/feedback_waits.cjs <work-dir>   (a serve_preview.py work dir)
+// Usage, from the checkout: node tests/browser/feedback_waits.cjs   (it starts serve_preview.py)
 
-const fs = require("node:fs");
 const path = require("node:path");
+const { startPreview } = require("./work.cjs");
 
 const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
@@ -26,7 +26,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function pick(page, selector) {
   await page.keyboard.press("Escape");
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
-  await page.evaluate(() => startPicking("feedback"));
+  // The main page picks for feedback through its own call; feedback.js, on the other pages, through its key.
+  await page.evaluate(() => typeof startPicking === "function" ? startPicking("feedback") : document.getElementById("feedback-mode").click());
   await page.locator(selector).first().click();
   await page.waitForSelector("#pick-box:not([hidden]) textarea");
 }
@@ -37,23 +38,34 @@ const box = (page) => page.evaluate(() => ({
   text: (document.querySelector("#pick-box textarea") || {}).value || "",
 }));
 
-// Holds each feedback or writing request `ms`, then refuses it if `refuse()` held when it came, else lets it through.
-async function refuseWhile(page, refuse, ms) {
+// Holds each feedback or writing request until the check lets it go, then refuses it if `refuse()` held when it came,
+// else lets it through. Gives back `answer(count)`: once `count` requests wait, it answers them and gives the page a
+// moment to take the answers in, so the user's words and picks land before the answer however slow the browser is.
+async function holdRequests(page, refuse) {
+  let waiting = [];
   for (const url of ["**/api/feedback", "**/api/writing"]) {
     await page.route(url, async (route) => {
       if (route.request().method() !== "POST") { await route.continue(); return; }
       const no = refuse();
-      await wait(ms);
+      await new Promise((go) => waiting.push(go));
       if (no) await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "refused for the test" }) });
       else await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: 1, ok: true }) });
     });
   }
+  return async (count) => {
+    for (const end = Date.now() + 15e3; waiting.length < count && Date.now() < end;) await wait(100);
+    if (waiting.length !== count) throw new Error(`${waiting.length} feedback requests wait, not ${count}`);
+    const go = waiting;
+    waiting = [];
+    go.forEach((release) => release());
+    await wait(800);
+  };
 }
 
 async function run(page, origin, where, [partA, partB]) {
   await page.goto(origin + where, { waitUntil: "networkidle" });
   let refusing = true;
-  await refuseWhile(page, () => refusing, 1200);
+  let answer = await holdRequests(page, () => refusing);
 
   // Feedback on part A is refused while the user writes on part B.
   await pick(page, partA);
@@ -64,7 +76,7 @@ async function run(page, origin, where, [partA, partB]) {
   const b = (await box(page)).target;
   check(a !== b, `${where}: two different parts picked (${a} / ${b})`);
   await page.keyboard.type("words about B");
-  await wait(1800);
+  await answer(1);
   let now = await box(page);
   check(now.open && now.target === b && now.text === "words about B", `${where}: the open box keeps part B and only its words after A's refusal`);
 
@@ -76,14 +88,14 @@ async function run(page, origin, where, [partA, partB]) {
   check(now.open && now.target === a && now.text === "words about A", `${where}: after B is sent, A's box is back on part A with its words`);
 
   // Closed with kept words, the box holds a refused Good writing note back until it is empty.
-  await wait(1200);
+  await answer(1);
   refusing = true;
   await page.locator("#pick-box textarea").fill("a note on A");
   await page.locator("#pick-box").getByRole("button", { name: "Good writing" }).click();
   await pick(page, partB);
   await page.keyboard.type("kept words");
   await page.keyboard.press("Escape");
-  await wait(1800);
+  await answer(1);
   now = await box(page);
   check(!now.open, `${where}: no box opens over the kept words of a closed box`);
   await pick(page, partB);
@@ -126,13 +138,13 @@ async function run(page, origin, where, [partA, partB]) {
   await page.locator("#pick-box textarea").dispatchEvent("input");
   await page.keyboard.press("Escape");
   refusing = true;
-  await refuseWhile(page, () => refusing, 1500);
+  answer = await holdRequests(page, () => refusing);
   await pick(page, partA);
   await page.keyboard.type("waiting at sign-in");
   await page.keyboard.press("Control+Enter");
   await pick(page, partB);
   await page.keyboard.type("open at sign-in");
-  await wait(2000);
+  await answer(1);
   now = await box(page);
   check(now.text === "open at sign-in", `${where}: the refused words wait behind the open box before the sign-in`);
   // The page then leaves for another site, as the sign-in does (Google's). With no requests routed, Chromium keeps
@@ -181,7 +193,7 @@ const stores = {
 };
 
 (async () => {
-  const cookie = JSON.parse(fs.readFileSync(path.join(process.argv[2], "cookie.json"), "utf8"));
+  const { info: cookie } = await startPreview("cockpit-feedback-waits-");
   // Playwright turns the back-forward cache off unless asked.
   const browser = await chromium.launch({ executablePath: CHROMIUM, ignoreDefaultArgs: ["--disable-back-forward-cache"] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });

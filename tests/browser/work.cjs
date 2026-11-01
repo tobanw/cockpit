@@ -7,6 +7,7 @@
 // Usage: const { workFolder } = require("./work.cjs"); const work = workFolder("cockpit-held-step-");
 "use strict";
 
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -56,4 +57,22 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
   process.on(signal, () => process.exit(code));
 }
 
-module.exports = { workFolder };
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions) in a new work folder
+// and gives back that folder and the harness's cookie file ({name, value, origin}) once the server answers. The server
+// stops with the test's process (parent_watch.py), and does not keep that process running once the test is done.
+async function startPreview(prefix) {
+  const work = workFolder(prefix);
+  const python = path.join(__dirname, "..", "..", ".venv", "bin", "python");
+  const server = spawn(python, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  server.unref();
+  const file = path.join(work, "cookie.json");
+  for (const end = Date.now() + 60e3; Date.now() < end; await new Promise((done) => setTimeout(done, 200))) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (!fs.existsSync(file)) continue;
+    const info = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false)) return { work, info };
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+module.exports = { workFolder, startPreview };

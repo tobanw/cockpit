@@ -1,6 +1,6 @@
-// Ask and Fork (SPEC MSG-11). Links the item of the first step in the queue (else of one handed to a session) to the
-// harness's working fake session in the page's state responses, then checks, at desktop width in the light scheme
-// and at phone width in the dark one:
+// Ask and Fork (SPEC MSG-11). Puts its own item, whose step asks for the harness's working fake session, into the user's
+// queue, then checks, at desktop width in the light scheme (the step's card) and at phone width in the dark one (the
+// item's row, once the first width's Send handed the step to the session):
 // - the box where the item shows (its step's card when the step is in the queue, VIEW-18; else the item's row) shows
 //   Ask and Fork in the menu of the arrow beside Send once the user writes;
 // - Ask shows the question above the box within 300 ms, with a line saying a copy is answering, and a toast, while
@@ -30,8 +30,9 @@ const { workFolder } = require("./work.cjs");
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
-// serve_slow.py's working session.
+// serve_slow.py's working session, and the harness's agent token (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "ask-fork-test", "content-type": "application/json" };
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -51,16 +52,28 @@ async function main() {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
     const getState = () => fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
+    const call = async (method, url, headers, body) => {
+      const response = await fetch(info.origin + url, { method, headers, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    };
+    // The copied database's open steps are snoozed, so this run's step takes Next up.
+    const user = { cookie, origin: info.origin, "content-type": "application/json" };
+    const copied = await getState();
+    await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    const itemKey = `note:ask-fork-${Date.now()}`;
+    await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Reranker trial", sessions: [SESSION_B] });
+    const { step: own } = await call("POST", "/api/steps", AGENT,
+      { item_key: itemKey, need: "decide:trial", ask: "Run the reranker trial on staging?", score: 100, session_id: SESSION_B });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
-      // A step in the user's queue, else one handed to a session (the queue can be empty; the first width's Send
-      // hands its step off). A queued step's item shows as the step's card (VIEW-18); a handed step's item has its
-      // row below the queue.
+      // The step is in the user's queue, where its item shows as the step's card (VIEW-18), until the first width's
+      // Send hands it to the session; its item then has its row below the queue.
       const state = await getState();
-      const step = state.queue[0] || state.with_agents[0];
-      if (!step) throw new Error("the copied database has no step in the queue or with a session");
-      const queued = step === state.queue[0];
+      const queued = state.queue.some((one) => one.id === own.id);
+      const step = own;
+      if (!queued && !state.with_agents.some((one) => one.id === own.id)) throw new Error(`step ${own.id} is neither queued nor handed`);
       const itemId = step.item_id;
 
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme });
@@ -70,19 +83,6 @@ async function main() {
       page.setDefaultTimeout(90000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.route("**/api/state*", async (route) => {
-        const response = await route.fetch().catch(() => null);
-        if (!response) return;
-        const body = await response.json();
-        for (const item of body.items) if (item.id === itemId) item.sessions = [SESSION_B];
-        for (const group of ["queue", "ready_next", "snoozed", "with_agents"]) {
-          for (const each of body[group]) {
-            if (each.item_id === itemId && each.target) Object.assign(each.target, { session_id: SESSION_B, provider: "claude" });
-          }
-        }
-        await route.fulfill({ response, json: body }).catch(() => {});
-      });
-
       await page.goto(`${info.origin}/classic`);
       let row;
       let key;

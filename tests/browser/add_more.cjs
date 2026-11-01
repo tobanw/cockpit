@@ -28,6 +28,11 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The harness's agent token and its first fake session, which is stopped (tests/conftest.py).
+const SESSION_A = "11111111-1111-4111-8111-111111111111";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "add-more-test", "content-type": "application/json" };
+const ENDED_TITLE = "Dashboard review";
+
 async function main() {
   const work = workFolder("cockpit-add-more-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
@@ -40,6 +45,20 @@ async function main() {
   };
   try {
     const info = await harnessUp(work, server);
+    // A task the user completed, whose session is the stopped fake one and on no open item. The session joins the item
+    // after the finish, which would archive a session it finished with (SESSION-4) and take it off the list.
+    const call = async (method, url, auth, body) => {
+      const response = await fetch(info.origin + url, { method, headers: auth, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    };
+    const user = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const endedKey = `note:add-more-ended-${Date.now()}`;
+    await call("PUT", "/api/items", AGENT, { key: endedKey, title: ENDED_TITLE });
+    const { step: last } = await call("POST", "/api/steps", AGENT, { item_key: endedKey, need: "decide:keep", ask: "Keep the dashboard?" });
+    await call("POST", `/api/items/${last.item_id}/finish`, user,
+      { step_id: last.id, how: "complete", answer: null, note: "", reason: "", session_id: null });
+    await call("PUT", "/api/items", AGENT, { key: endedKey, sessions: [SESSION_A] });
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1280, "dark"], [390, "light"]]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
@@ -118,12 +137,13 @@ async function main() {
       check(`${width} px: Open shows the item's row, opened, on screen`, shown && shown.open && shown.inView, JSON.stringify(shown));
 
       // Feedback 336: a session whose task ended goes by the task's title, marked done or closed.
-      // The copy's fake sessions belong to no ended task, so the page gets one more: the session of a done task.
-      const ended = await page.evaluate(() => {
-        const done = ui.state.items.find((one) => one.ball === "done" && one.sessions.length);
+      // The stopped fake session is the closed task's; the page gets it as one the user started today, and the
+      // sweep's and the briefing's.
+      const ended = await page.evaluate(({ sessionId, endedTitle }) => {
+        const done = [...ui.state.items, ...ui.state.ended_items].find((one) => one.title === endedTitle);
         const base = { ...ui.state.sessions[0], alive: false, pid: null, is_sweep: false, is_briefing: false, started: null };
-        ui.state = { ...ui.state, sessions: [...ui.state.sessions,
-          { ...base, session_id: done.sessions[0], name: "No idea what happened with my review of the new dashboard bu",
+        ui.state = { ...ui.state, sessions: [...ui.state.sessions.filter((one) => one.session_id !== sessionId),
+          { ...base, session_id: sessionId, name: "No idea what happened with my review of the new dashboard bu",
             started: { author: "user", new_name: "No idea", item_id: done.id, created_at: new Date().toISOString() } },
           { ...base, session_id: "sweep-337", name: "cockpit check sweep", is_sweep: true },
           { ...base, session_id: "briefing-337", name: "friday morning briefing", is_briefing: true }] };
@@ -132,7 +152,7 @@ async function main() {
         const titles = new Set(ui.state.items.map((one) => one.title));
         return { done: done.title, count: rows.length, named: rows.every((row) => titles.has(row.querySelector(".row-title").textContent)),
           chips: [...new Set(rows.map((row) => row.querySelector(".ended-chip").textContent))] };
-      });
+      }, { sessionId: SESSION_A, endedTitle: ENDED_TITLE });
       check(`${width} px: sessions of ended tasks show the task's title and a done or closed mark`,
         ended.count > 0 && ended.named && ended.chips.every((chip) => chip === "Task done" || chip === "Task closed"), JSON.stringify(ended));
       // Feedback 337: each session on no item says who started it and what is left to do; the sweep and the briefing

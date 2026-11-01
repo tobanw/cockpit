@@ -1,5 +1,5 @@
-// Bare web addresses in a step's text are links (SPEC UI-38; feedback 260 on step 415). Takes step 415 back
-// into the queue on a copy of the live data, presses play on its card, and checks its body at 1440 and 390 px:
+// Bare web addresses in a step's text are links (SPEC UI-38; feedback 260 on step 415). Puts its own step, whose body
+// is like step 415's was then, into the user's queue and checks its body at 1440 and 390 px:
 // - every web address in the body is a link: the bare dev link, the Markdown links, and the screenshot,
 //   which is not loaded and whose words open it;
 // - the dev link stops before the full stop that ends its sentence;
@@ -14,11 +14,9 @@
 
 "use strict";
 
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { startPreview } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -26,17 +24,22 @@ const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chr
 
 const { chromium } = require(PLAYWRIGHT);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const STEP = 415;
+// The harness's agent token and second fake session (tests/conftest.py).
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "bare-links-test", "content-type": "application/json" };
 const DEV_LINK = "https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393";
 const SCREENSHOT = "https://github.com/Keeper-Dating/admin-portal/blob/175fcab6fc35cd11888fc971c3c700446d1f5567/14-pair-no-rated-photos.png?raw=true";
 const SCREENSHOT_WORDS = "Pair view: Alice rated none of Bob's photos";
+// Markdown links, a screenshot, and a bare address that ends its sentence, as step 415 had on 21 Oct.
+const BODY = [
+  "**The scatter** ([admin-portal#2093](https://github.com/Keeper-Dating/admin-portal/pull/2093)) plots the two percentiles;"
+    + " [algo#1805](https://github.com/Keeper-Dating/algo/pull/1805) sends them.",
+  `![${SCREENSHOT_WORDS}](${SCREENSHOT})`,
+  `**Dev test, after both are on dev:** ${DEV_LINK}. Staging is then the place to compare.`,
+].join("\n\n");
 
 async function main() {
-  const work = workFolder("cockpit-bare-links-");
-  const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
-    { stdio: ["ignore", "inherit", "inherit"] });
+  const { work, info } = await startPreview("cockpit-bare-links-");
   let browser = null;
   const results = [];
   const check = (name, ok, detail) => {
@@ -44,16 +47,19 @@ async function main() {
     console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
   };
   try {
-    const info = await harnessUp(work, server);
     const headers = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
-    const state = await fetch(`${info.origin}/api/state`, { headers }).then((response) => response.json());
-    if (state.with_agents.some((step) => step.id === STEP)) {
-      const back = await fetch(`${info.origin}/api/steps/${STEP}/return`, { method: "POST", headers, body: "{}" });
-      check(`step ${STEP} comes back into the queue`, back.ok, `HTTP ${back.status}: ${await back.text()}`);
-    }
-    const after = await fetch(`${info.origin}/api/state`, { headers }).then((response) => response.json());
-    const step = after.queue.concat(after.ready_next).find((one) => one.id === STEP);
-    if (!step) throw new Error(`step ${STEP} is not in the queue of the copied database`);
+    const call = async (method, url, auth, body) => {
+      const response = await fetch(info.origin + url, { method, headers: auth, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    };
+    // The copied database's open steps are snoozed, so this run's step takes Next up.
+    const copied = await call("GET", "/api/state", headers);
+    await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
+    const key = `note:bare-links-${Date.now()}`;
+    await call("PUT", "/api/items", AGENT, { key, title: "Bare links test" });
+    const { step } = await call("POST", "/api/steps", AGENT, { item_key: key, need: "read:links", ask: "Bare links test", body: BODY, score: 100, session_id: SESSION_B });
+    const STEP = step.id;
     // Each address in the Markdown source, less the punctuation that ends its sentence; & as the page has it.
     const expected = [...new Set((step.body.match(/https?:\/\/[^\s)\]]+/g) || []).map((url) => url.replace(/[.,;:!?]+$/, "")))];
 
@@ -107,27 +113,10 @@ async function main() {
     }
   } finally {
     if (browser) await browser.close();
-    server.kill();
   }
   const failedChecks = results.filter((result) => !result.ok);
   console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
   process.exitCode = failedChecks.length ? 1 : 0;
-}
-
-// The harness's cookie file, once it is written and the server answers.
-async function harnessUp(work, server) {
-  const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
-  while (Date.now() < end) {
-    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
-    if (fs.existsSync(file)) {
-      const info = JSON.parse(fs.readFileSync(file, "utf8"));
-      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
-      if (up) return info;
-    }
-    await sleep(200);
-  }
-  throw new Error("serve_preview.py did not come up within 60 s");
 }
 
 main().catch((error) => {

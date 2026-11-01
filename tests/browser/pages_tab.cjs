@@ -1,5 +1,6 @@
 // The Pages tab lists every page sessions shared on an item, open or closed, and shows a chosen one across the
-// whole width (SPEC API-4, to-do 209 of 19 Oct, feedback of 28 Oct). Checks, on a copy of the live database:
+// whole width (SPEC API-4, to-do 209 of 19 Oct, feedback of 28 Oct). Checks, on a copy of the live database whose
+// pages it removes, so the list holds only the pages this run adds on an item of its own:
 // - at 1280 px the list shows alone with one row per page, last changed first; a click draws that page in the
 //   list's place, most of the screen, without comments until Comment is pressed, and names it in the address;
 //   All pages and Back return to the list; the box finds pages by page or item title;
@@ -17,11 +18,10 @@
 
 "use strict";
 
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { startPreview } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -35,8 +35,12 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = workFolder("cockpit-pages-");
-  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  const { work, info } = await startPreview("cockpit-pages-");
+  // The copy's own pages go (their comments and choices with them), so the rows are this run's pages only and no
+  // page the run did not write loads a resource the test cannot vouch for.
+  execFileSync(PYTHON, ["-c",
+    "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('PRAGMA foreign_keys = ON'); c.execute('DELETE FROM item_pages'); c.commit()",
+    path.join(work, "cockpit.db")]);
   let browser = null;
   const results = [];
   const check = (name, ok, detail) => {
@@ -44,9 +48,22 @@ async function main() {
     console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
   };
   try {
-    const info = await harnessUp(work, server);
+    const agent = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "pages-test", "content-type": "application/json" };
+    const own = await (await fetch(`${info.origin}/api/items`, {
+      method: "PUT", headers: agent, body: JSON.stringify({ key: `note:pages-test-${Date.now()}`, title: "Pages test" }),
+    })).json();
+    const addPage = async (title, html) => {
+      const response = await fetch(`${info.origin}/api/items/${own.id}/pages`, { method: "POST", headers: agent, body: JSON.stringify({ title, html }) });
+      if (!response.ok) throw new Error(`adding page ${title}: HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    };
+    // Four pages to start; the list puts the last added first.
+    for (const [title, words] of [["Ranking notes", "How the queue ranks"], ["Release plan", "What ships when"],
+      ["Timer study", "Where the time went"], ["Weekly figures", "This week in numbers"]]) {
+      await addPage(title, `<h1>${title}</h1><p>${words}</p>`);
+    }
     const listed = (await (await fetch(`${info.origin}/api/pages`, { headers: { cookie: `${info.name}=${info.value}` } })).json()).pages;
-    check("the copy holds at least two pages", listed.length >= 2, `${listed.length} pages`);
+    check("the list holds this run's four pages", listed.length === 4, `${listed.length} pages`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const problems = [];
@@ -63,14 +80,6 @@ async function main() {
 
     // Desktop: the list alone, then a page across the whole width (Sam, 28 Oct: "the main content I think is
     // less than half of the area of the page").
-    const agent = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "pages-test", "content-type": "application/json" };
-    const addPage = async (title, html) => (await fetch(`${info.origin}/api/items/${own.id}/pages`, {
-      method: "POST", headers: agent, body: JSON.stringify({ title, html }),
-    })).json();
-    // On an item of its own: an item in the copy may already hold the most pages it can.
-    const own = await (await fetch(`${info.origin}/api/items`, {
-      method: "PUT", headers: agent, body: JSON.stringify({ key: `note:pages-test-${Date.now()}`, title: "Pages test" }),
-    })).json();
     const wide = await open(1280, 860, "light");
     await wide.goto(`${info.origin}/pages`);
     await wide.waitForSelector(".pages-row");
@@ -149,7 +158,7 @@ async function main() {
     await wide.locator(".pages-back").click();
 
     // J picks a row and Enter shows it, staying on Pages.
-    await wide.locator("body").click({ position: { x: 5, y: 600 } });
+    await wide.mouse.click(5, 600);
     await wide.keyboard.press("j");
     const picked = await wide.locator(".pages-row.keyboard-current").getAttribute("data-page");
     await wide.keyboard.press("Enter");
@@ -238,25 +247,8 @@ async function main() {
     console.error(`  screenshots in ${work}`);
   } finally {
     if (browser) await browser.close();
-    server.kill();
   }
   if (results.some((result) => !result.ok)) process.exitCode = 1;
-}
-
-// The harness's cookie file, once it is written and the server answers.
-async function harnessUp(work, server) {
-  const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
-  while (Date.now() < end) {
-    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
-    if (fs.existsSync(file)) {
-      const info = JSON.parse(fs.readFileSync(file, "utf8"));
-      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
-      if (up) return info;
-    }
-    await sleep(200);
-  }
-  throw new Error("serve_preview.py did not come up within 60 s");
 }
 
 main().catch((error) => {

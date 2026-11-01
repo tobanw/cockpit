@@ -66,10 +66,25 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
+    // The copied database's open steps are snoozed, and five steps of this run's own fill the user's four places and
+    // wait in Waiting next: the queue then has the groups Waiting next and Snoozed.
+    const copied = await call(headers, "GET", "/api/state");
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    const run = Date.now();
+    for (let n = 1; n <= 5; n += 1) {
+      const key = `note:one-view-mine-${run}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key, title: `One view: yours ${n}`, stage: "review", summary: `Waits for your look at part ${n}` });
+      await call(AGENT, "POST", "/api/steps", { item_key: key, need: "decide", ask: `One view: decide part ${n}?`, score: 100 - n, session_id: SESSION_B });
+    }
+    // Three items in progress that wait on someone other than the user, for Matters most.
+    const waiting = [];
+    for (const [n, who] of ["IG-11", "Cody", "Tony"].entries()) {
+      const key = `note:one-view-waiting-${run}-${n}`;
+      await call(AGENT, "PUT", "/api/items", { key, title: `One view: waits on ${who}`, stage: "building", waiting_on: [{ kind: who === "IG-11" ? "bot" : "person", who }] });
+      waiting.push(key);
+    }
     const state = await call(headers, "GET", "/api/state");
-    const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
-    const picked = state.items.filter((item) => !item.archived && item.stage !== "done" && item.ball !== "you" && !asSteps.has(item.id)).slice(0, 3);
-    if (picked.length < 3) throw new Error(`the copied database has ${picked.length} items in progress; the check needs 3`);
+    const picked = waiting.map((key) => state.items.find((item) => item.key === key));
     const put = (entries) => fetch(`${info.origin}/api/in-progress`, { method: "PUT", headers, body: JSON.stringify({ entries }) });
     const stored = await put(picked.map((item, index) => ({ item_id: item.id, line: LINES[index] })));
     check("the list is stored", stored.ok, `HTTP ${stored.status}: ${await stored.text()}`);
@@ -196,8 +211,12 @@ async function main() {
         return shown ? { step: Number(shown.dataset.step), open: shown.classList.contains("open") } : null;
       }, mine.item);
       check(`${width} px: opening an item that waits for you opens its step`, stepShown && stepShown.step === mine.step && stepShown.open, JSON.stringify(stepShown));
+      // Task details is an entry of the card's ⋯ menu (VIEW-29), which draws the fold open.
+      const card = page.locator(`#queue .row[data-step="${mine.step}"]`);
+      await card.locator(".step-menu > summary").click();
+      await card.locator(".step-menu").getByRole("menuitem", { name: "Task details" }).click();
       const fold = page.locator(`#queue .row[data-step="${mine.step}"] .task-details`);
-      await fold.locator(":scope > details > summary").click();
+      await fold.waitFor();
       const task = await fold.evaluate((el, id) => {
         const item = ui.state.items.find((one) => one.id === id);
         const note = item.summary && item.summary !== item.title ? item.summary : "";
