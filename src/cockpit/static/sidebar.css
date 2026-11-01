@@ -88,6 +88,25 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 :root .rail-foot #usage .gcloud-word { display: none; }
 
+/* The picked row in the list is in reversed colours, dark with light text on the light page and
+   light with dark text on the dark one, so it is found at a glance (UI-58). Its age, pencil, red title and working dot
+   take the other scheme's shades, which read on the reversed ground. */
+:root {
+  --picked-bg: var(--text);
+  --picked-text: var(--bg);
+  --picked-text-2: oklch(0.79 0.01 80);
+  --picked-accent: oklch(0.8 0.11 65);
+  --picked-fail: oklch(0.75 0.15 25);
+  --picked-working: oklch(0.75 0.13 255);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --picked-text-2: oklch(0.44 0.012 65);
+    --picked-accent: oklch(0.5 0.125 50);
+    --picked-fail: oklch(0.52 0.19 27);
+    --picked-working: oklch(0.53 0.17 262);
+  }
+}
 .sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 /* Motion in the list (motion.js): a row that changes group glides there over the rows between, on the page's colour;
@@ -126,8 +145,11 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
    sessions. */
 .sidebar .keyboard-current { outline: none !important; }
 .sidebar-list li.keyboard-current:not(.sel) > .side-row { background: var(--hover); box-shadow: inset 2px 0 0 0 var(--accent-line); }
-.sidebar-list li.sel > .side-row { background: var(--selected); }
-.sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
+.sidebar-list li.sel:not(.warn-row) > .side-row { background: var(--picked-bg); color: var(--picked-text); }
+.sidebar-list li.sel:not(.warn-row) .sidebar-age { color: var(--picked-text-2); }
+.sidebar-list li.sel:not(.warn-row) .sidebar-draft { color: var(--picked-accent); }
+.sidebar-list li.sel.urgent .sidebar-title { color: var(--picked-fail); }
+.sidebar-list li.sel .sidebar-working { background: var(--picked-working); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
 /* The row's start holds the Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact
    lists (UI-43), and nothing on other work, so every title starts at the same place. */
@@ -139,7 +161,6 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .sidebar-draft[hidden] { display: none; }
 .sidebar-draft .icon { width: 13px; height: 13px; }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 .sidebar-list li.urgent .sidebar-title { color: var(--fail); }
 
@@ -378,16 +399,16 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 }
 
 /* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
-   holds it, then fades over four seconds. `--arrived-delay` picks the light up where the last
+   holds it, then fades over four seconds; the picked row keeps its reversed colours instead (UI-58). `--arrived-delay` picks the light up where the last
    drawing of the row left it. */
 .sidebar-group.added > summary { color: var(--accent-text); }
-.sidebar-list > li.arrived > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
+.sidebar-list > li.arrived:not(.sel) > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
 @keyframes arrived {
   0%, 60% { background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent), 0 0 0 1px var(--accent-line); }
   100% { background: transparent; box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+  .sidebar-list > li.arrived:not(.sel) > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
 }
 
 /* Warnings (SPEC UI-52): each is a row in Inbox, right after the step the user is on, dark red with light text
