@@ -64,14 +64,46 @@
 .ghost-pill { flex: 0 1 112px; min-width: 0; height: 32px; border-radius: var(--radius); }
 .ghost-chart { height: 180px; border-radius: var(--radius); }
 
-/* The step card's shape, as the Next up card draws it. */
+/* The open step's shape, as Next up draws it: the item's name, the question in two large lines, the line under it,
+   the history set in from the left, the text, and the reply box at the bottom. The text keeps to the step's measure;
+   the reply box spans the column, as the real one does. The classic page frames it as a card; the sidebar page draws
+   the step on the page itself (sidebar.css, to-do 389), so its ghost has no frame either (to-do 426). */
 .ghost-card {
   padding: 28px 36px 24px;
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-next);
-  gap: 12px;
+  gap: 0;
 }
+.ghost-column { display: flex; flex-direction: column; max-width: var(--measure); }
+.ghost-context { width: 150px; margin: 7px 0 22px; }
+.ghost-title { height: 24px; margin-bottom: 10px; border-radius: var(--radius-sm); }
+.ghost-column > .ghost-bar:not(.ghost-context, .ghost-title) { margin-bottom: 11px; }
+.ghost-why { margin-top: 10px; }
+.ghost-history { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 34px; padding-left: 76px; }
+/* The reply box stays still: a field, not content on its way. */
+.ghost-reply {
+  display: block;
+  height: 40px;
+  margin-top: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+body[data-layout="sidebar"] #next > .ghost-card {
+  flex: 1 0 auto;
+  padding: 20px 24px 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+/* Like the real reply box, it holds at the screen's bottom when the column runs below it. */
+body[data-layout="sidebar"] #next > .ghost-card > .ghost-reply { position: sticky; bottom: 12px; margin-top: auto; }
+body[data-layout="sidebar"] #next > .ghost-card > .ghost-column { margin-bottom: 20px; }
+@media (max-width: 1000px) {
+  body[data-layout="sidebar"] #next > .ghost-card { padding: 4px 16px 0; }
+}
+
 /* The list of items at the page's left. */
 .ghost-list { gap: 14px; padding: 6px 4px; }
 
