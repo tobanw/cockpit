@@ -118,13 +118,14 @@ def test_a_queue_of_only_early_looks_still_asks_the_sweeper_for_work(world: Worl
     try:
         message_id = sweeper.fill_once(conn, world.checkout, lambda session_id: False)
         assert message_id is not None
-        assert "their queue is empty, or holds only early looks" in store.get_message(conn, message_id)["text"]
+        assert "it holds at most one step besides early looks" in store.get_message(conn, message_id)["text"]
     finally:
         conn.close()
     put_step(world, need="ordinary", ask="Ordinary step", score=10)
+    put_step(world, need="ordinary:2", ask="Another ordinary step", score=12)
     conn = db.connect(world.db_path)
     try:
-        assert not sweeper.fill_due(conn, datetime.now(UTC))  # a step waits for the user
+        assert not sweeper.fill_due(conn, datetime.now(UTC))  # two steps wait for the user
     finally:
         conn.close()
     assert early["id"] in queue_ids(world)[0]

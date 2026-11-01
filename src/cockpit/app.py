@@ -43,6 +43,7 @@ from cockpit import (
     flashes,
     gcloud,
     history,
+    ideas,
     logins,
     page_errors,
     patterns,
@@ -784,6 +785,17 @@ class PageErrorIn(Body):
     _loaded = field_validator("loaded_at")(_utc_time)
 
 
+class IdeaIn(Body):
+    # What the user would start, in the words of a to-do; why now; the checkout its session starts in ("" for none).
+    text: Line
+    why: Line
+    project: Annotated[str, StringConstraints(max_length=100)]
+
+
+class IdeasPut(Body):
+    ideas: list[IdeaIn]
+
+
 class PageErrorsTake(Body):
     ids: list[int] = Field(min_length=1)
     note: Line
@@ -1382,6 +1394,7 @@ def create_app(
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
         result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
+        result["ideas"] = ideas.shown(conn)
         result["sweep_launch"] = sweeper.launch_status(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
@@ -2387,6 +2400,38 @@ def create_app(
     @app.post("/api/page-errors/take")
     def take_page_errors(body: PageErrorsTake, conn: Conn) -> dict[str, int]:
         return {"taken": page_errors.take(conn, sorted(set(body.ids)), body.note)}
+
+    # Ideas for the user's next step (SPEC NEXT-45): the sweeper puts the list, the page shows it under the empty
+    # Inbox, and Start makes an idea a to-do whose session starts at once, as Add and its first message do.
+    @app.get("/api/ideas")
+    def get_ideas(conn: Conn) -> dict[str, Any]:
+        return ideas.listing(conn)
+
+    @app.put("/api/ideas")
+    def put_ideas(body: IdeasPut, request: Request, conn: Conn) -> dict[str, Any]:
+        if request.state.me == "user":
+            raise store.Forbidden("the sweeper puts the ideas; the user starts them or puts them aside")
+        return ideas.put(conn, [idea.model_dump() for idea in body.ideas], request.state.actor)
+
+    @app.post("/api/ideas/{idea_id}/start", dependencies=[Depends(user_only)])
+    def start_idea(idea_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "started an idea")
+        with db.transaction(conn):
+            idea = ideas.take(conn, idea_id, "started")
+            item = store.add_item(conn, idea["text"] + (f"\n\n{idea['why']}" if idea["why"] else ""), None, False,
+                                  dict.fromkeys(("provider", *store.START_OPTION_KEYS)), False)
+            folders = store.checkouts(settings.checkouts_dir)
+            cwd = next((folder for folder in folders[1:] if idea["project"] and Path(folder).name == idea["project"]), folders[0])
+            message = store.create_message(
+                conn, "user", item["summary"], {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": cwd},
+                settings.checkouts_dir,
+            )
+        background.add_task(deliverer.send, message["id"])
+        return {"item": item, "message": message}
+
+    @app.post("/api/ideas/{idea_id}/set-aside", dependencies=[Depends(user_only)])
+    def set_idea_aside(idea_id: int, conn: Conn) -> dict[str, Any]:
+        return ideas.take(conn, idea_id, "set aside")
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:

@@ -2046,6 +2046,21 @@ details.menu:not([open]) > .menu-list { display: none; }
 .empty-card strong { grid-column: 2; color: var(--text); font-weight: 600; }
 .empty-more { grid-column: 2; font-size: var(--fs-meta); color: var(--text-3); }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
+/* The sweeper's ideas for a next step under the empty Inbox (NEXT-45): a quiet list on the page's ground, one idea a
+   line with its why under it, Start and Not now at its end; on a phone the keys go under the words. */
+.ideas { margin-top: 20px; padding: 0 4px; }
+.ideas-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
+.ideas-head .icon { width: 14px; height: 14px; color: var(--text-3); }
+.ideas-list { list-style: none; margin: 0; padding: 0; }
+.idea { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.idea-words { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.idea-text { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.idea-why { font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; }
+.idea-keys { display: flex; gap: 6px; flex: none; }
+@media (max-width: 600px) {
+  .idea { flex-direction: column; align-items: stretch; gap: 8px; }
+  .idea-keys { justify-content: flex-start; }
+}
 
 .note { font-size: var(--fs-meta); color: var(--text-2); }
 .group-caption, .section-caption { margin: 2px 0 6px; }
