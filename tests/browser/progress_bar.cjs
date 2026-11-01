@@ -19,7 +19,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -84,15 +84,7 @@ async function main() {
         check(`${width} px, ${name}: the words say so`, seen.title.split("\n")[0] === words, seen.title);
         if (name === "corrected") {
           const shot = path.join(work, `progress-bar-${width}.png`);
-          // A poll can redraw the card while the shot is taken; the next try takes the new one.
-          for (let tries = 1; ; tries++) {
-            try {
-              await page.locator(`[data-step="${step.id}"]`).first().screenshot({ path: shot });
-              break;
-            } catch (error) {
-              if (tries === 3 || !/not attached/.test(error.message)) throw error;
-            }
-          }
+          await screenshotRedrawn(page.locator(`[data-step="${step.id}"]`).first(), { path: shot });
           console.error(`  screenshot ${shot}`);
           await bar.click();
           const note = await waitFor(() => page.evaluate(() => document.querySelector("#estimates .note")?.textContent || ""),

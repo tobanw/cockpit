@@ -19,7 +19,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -122,15 +122,7 @@ async function main() {
         await page.screenshot({ path: shot, clip: { x: 0, y: top, width, height: Math.min(box.y + box.height - top, page.viewportSize().height - top, 560) } });
         console.error(`  screenshot ${shot}`);
         const stepsShot = path.join(work, `closed-steps-${width}-${scheme}.png`);
-        // A state update can redraw the fold while the shot is taken; the next try takes the new one.
-        for (let tries = 1; ; tries++) {
-          try {
-            await fold.screenshot({ path: stepsShot });
-            break;
-          } catch (error) {
-            if (tries === 3 || !/not attached/.test(error.message)) throw error;
-          }
-        }
+        await screenshotRedrawn(fold, { path: stepsShot });
         console.error(`  screenshot ${stepsShot}`);
 
         if (scheme === "dark" && width === 390) {

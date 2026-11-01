@@ -12,7 +12,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 const { spawn, spawnSync } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
@@ -103,7 +103,7 @@ function explained(id) {
     assert.equal(await card.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: no Send as you`);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the card fits the page`);
-    await card.screenshot({ path: path.join(work, `secrets-${width}-${colorScheme}.png`) });
+    await screenshotRedrawn(card, { path: path.join(work, `secrets-${width}-${colorScheme}.png`) });
     const other = await open(plain);
     await other.getByRole("button", { name: "Send as you" }).waitFor();
     assert.equal(await other.getByText(NOTE).count(), 0, `${width}: another card has no note`);
@@ -117,7 +117,7 @@ function explained(id) {
     await longCard.locator("pre.call.expanded").waitFor();
     const fitsOpen = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fitsOpen, true, `${width}: the opened call fits the page`);
-    await longCard.screenshot({ path: path.join(work, `long-${width}-${colorScheme}.png`) });
+    await screenshotRedrawn(longCard, { path: path.join(work, `long-${width}-${colorScheme}.png`) });
     // A call under the summary's 2,000 characters, with no description and no heading from Claude: the heading is
     // the call, which a phone clamps, so the card shows it whole too.
     const shortCard = await open(short);
@@ -137,7 +137,7 @@ function explained(id) {
     assert.equal((await unboxedCard.locator("pre.call").textContent()).includes('"dangerouslyDisableSandbox":true'), true, `${width}: a shell call's options show`);
     const fitsOptions = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fitsOptions, true, `${width}: the options fit the page`);
-    await unboxedCard.screenshot({ path: path.join(work, `options-${width}-${colorScheme}.png`) });
+    await screenshotRedrawn(unboxedCard, { path: path.join(work, `options-${width}-${colorScheme}.png`) });
     assert.deepEqual(errors, []);
     console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Send as you and says why;`
       + " a long call, shell or not, shows whole");

@@ -76,6 +76,8 @@ async function main() {
       check(`${width}: the page holds every line`, lines.every((line) => shown.includes(escapeHtml(line))),
         `${shown.length} characters of HTML`);
 
+      // The page opens only items its own state holds, which its next poll brings.
+      await page.waitForFunction((id) => ui.state?.items.some((entry) => entry.id === id), item.id);
       await page.evaluate((id) => openKeyboardItem(id), item.id);
       const cut = page.getByText(`The text continues on this item's page "Your whole text"`).first();
       const shownCut = await cut.waitFor({ state: "visible" }).then(() => true, () => false);

@@ -29,7 +29,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { workFolder } = require("./work.cjs");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -165,7 +165,7 @@ async function main() {
       await page.setViewportSize({ width, height });
       await sleep(300);
       const shot = path.join(work, `draft-marker-${width}-${scheme}.png`);
-      await card.screenshot({ path: shot, timeout: 30e3 });
+      await screenshotRedrawn(card, { path: shot, timeout: 30e3 });
       console.error(`  screenshot: ${shot}`);
 
       await page.reload();
