@@ -4164,7 +4164,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
-  return [box, step ? sendReceipt(step, state) : keyReceipt(key, state)];
+  // A box that writes only to its own session leaves the session's name out of the receipt: the step or card
+  // above it already says whose it is, and a long name would hide the user's words (to-do 438).
+  return [box, step ? sendReceipt(step, state, fixed) : keyReceipt(key, state, fixed)];
 }
 
 // Above a step's reply box: the user's page comments that go with the answer (NEXT-38), each with what it is on
@@ -4217,12 +4219,13 @@ function deliveryMark(delivery, detail) {
 // A message that did not arrive also says why, on its own line (feedback 245).
 // `action`: Retry for a message that did not arrive, Interrupt and send for one that waits, or null.
 // The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
+// `to`: the target's name, or null for a box that writes only to its own session.
 const RECEIPT_WORDS = {
-  sending: (to) => `Sending to ${to}`,
-  waiting: (to) => `Waits for ${to} to finish its turn`,
-  held: (to) => `In the queue of ${to}`,
-  failed: (to) => `Did not reach ${to}`,
-  sent: (to) => `Sent to ${to}`,
+  sending: (to) => (to ? `Sending to ${to}` : "Sending"),
+  waiting: (to) => `Waits for ${to || "the session"} to finish its turn`,
+  held: (to) => (to ? `In the queue of ${to}` : "In the session's queue"),
+  failed: (to) => `Did not reach ${to || "the session"}`,
+  sent: (to) => (to ? `Sent to ${to}` : "You sent"),
 };
 
 function receiptLine(delivery, detail, to, at, text, action) {
@@ -4235,10 +4238,11 @@ function receiptLine(delivery, detail, to, at, text, action) {
 }
 
 // Under a step's composer: the user's last message from it, until an agent rewrites the step.
-function sendReceipt(step, state) {
+// `bare`: the box writes only to its own session, so the receipt leaves out where the message went.
+function sendReceipt(step, state, bare) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
-  return receipt(mark, state);
+  return receipt(mark, state, bare);
 }
 
 // A delivered message's receipt under a composer with no step stays this long; one on its way,
@@ -4246,17 +4250,17 @@ function sendReceipt(step, state) {
 const KEY_RECEIPT_MS = 5 * 60000;
 
 // Under a composer with no step, also while its box is closed: the user's last message from it (UX-9).
-function keyReceipt(key, state) {
+function keyReceipt(key, state, bare) {
   const mark = ui.sentByKey.get(key);
   if (!mark) return null;
   const message = state.messages.find((other) => other.id === mark.id);
   const delivered = message ? message.state === "sent" : typeof mark.id !== "string";
   const since = Date.parse((message && message.sent_at) || mark.at);
   if (delivered && Date.now() - since > KEY_RECEIPT_MS) return null;
-  return receipt(mark, state);
+  return receipt(mark, state, bare);
 }
 
-function receipt(mark, state) {
+function receipt(mark, state, bare) {
   const message = state.messages.find((other) => other.id === mark.id);
   // A failure the user set aside, as Take back does in any tab, needs nothing more from them.
   if (message && message.state === "failed" && message.dismissed_at) return null;
@@ -4267,7 +4271,7 @@ function receipt(mark, state) {
     : delivery === "failed" ? iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) })
     : delivery === "waiting" ? interruptButton(message)
     : null;
-  return receiptLine(delivery, message ? message.detail : "", mark.to || "the session", mark.at, mark.text, action);
+  return receiptLine(delivery, message ? message.detail : "", bare ? null : mark.to || "the session", mark.at, mark.text, action);
 }
 
 // Inline comments (NEXT-33): words the user selects in a step get a Comment button under them. It quotes

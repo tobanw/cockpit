@@ -1066,6 +1066,6 @@ document.addEventListener("cockpit:redraw", () => {
   const area = document.querySelector(`#session-composer textarea[data-key="${CSS.escape(sessionKey())}"]`);
   const slot = document.querySelector("#session-composer > :last-child");
   if (!area || area.value !== (ui.drafts.get(sessionKey()) || "")) { drawSessionComposer(); return; }
-  const receipt = keyReceipt(sessionKey(), ui.state);
+  const receipt = keyReceipt(sessionKey(), ui.state, true);
   if (slot && slot !== area.closest(".composer")) slot.replaceWith(receipt || h("span", { class: "receipt-slot" }));
 });

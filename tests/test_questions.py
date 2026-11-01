@@ -828,14 +828,19 @@ def test_a_handed_off_question_leaves_the_session_s_next_question_to_a_new_step(
     assert [entry["ask"] for entry in board["queue"]] == ["Pick C"]
 
 
-def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
+def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out(world: World) -> None:
     session = make_session(SESSION_A, pid=None)
     long = replace(session, needs="decide " + "whether to keep the export " * 8)
-    assert len(questions._ask(long)) <= 120
-    assert questions._ask(long).endswith("…")
-    assert questions._ask(replace(session, needs="merge abc1234f")) == 'Answer session "session 1111"'
-    assert questions._ask(replace(session, needs="")) == 'Answer session "session 1111"'
-    assert questions._why(replace(session, name="fix 0123abcd")) == "A session stopped to ask you this and waits for your answer."
+    conn = db.connect(world.db_path)
+    try:
+        assert len(questions._ask(conn, long)) <= 120
+        assert questions._ask(conn, long).endswith("…")
+        assert questions._ask(conn, replace(session, needs="merge abc1234f")) == 'Answer session "session 1111"'
+        assert questions._ask(conn, replace(session, needs="")) == 'Answer session "session 1111"'
+        assert questions._why(conn, replace(session, name="fix 0123abcd")) == (
+            "A session stopped to ask you this and waits for your answer.")
+    finally:
+        conn.close()
 
 
 def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
