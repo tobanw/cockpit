@@ -1691,8 +1691,10 @@
     const start = performance.now();
     const ease = (t) => 1 - Math.pow(1 - t, 4);
     let put = from;
+    const step = shownStep();
     const tick = (now) => {
-      if (Math.abs(window.scrollY - put) > 80) { glide = 0; return; }
+      // Another step shows (an item was opened), or something else scrolled the page far: the page stays as it is.
+      if (shownStep() !== step || Math.abs(window.scrollY - put) > 80) { glide = 0; return; }
       const t = Math.min(1, (now - start) / ms);
       window.scrollTo({ top: from + (y - from) * ease(t), behavior: "instant" });
       put = window.scrollY;
