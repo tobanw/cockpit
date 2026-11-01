@@ -106,6 +106,8 @@ async function main() {
 
     // One close: the key is plum, the press plays the close, and the notice is plum and counts it.
     async function close(name, key, gone) {
+      // The pointer rests where the last key was pressed, often on this key's spot: off it, the key shows its own colour, not its hover.
+      await page.mouse.move(0, 0);
       check(`${name}: the key is solid plum`, await key.evaluate((el) => window.__plum(el)),
         await key.evaluate((el) => {
           const rules = [];
@@ -182,10 +184,11 @@ async function main() {
     const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls-row button.close-item`).first();
     await rowKey.waitFor();
     await rowKey.screenshot({ path: path.join(work, "key-row.png") });
-    await close("Close in All work", rowKey, { check: (id) => !document.querySelector(`#work .row[data-item="${id}"]`), arg: row.id });
+    // The closed item moves to Finished this week (VIEW-20), so the row leaves the open groups.
+    await close("Close in All work", rowKey, { check: (id) => ![...document.querySelectorAll(`#work .row[data-item="${id}"]`)].some((el) => !el.closest(".group.done")), arg: row.id });
     await page.locator("#toast button", { hasText: "Undo" }).click();
     closes -= 1;
-    const back = await page.waitForFunction((id) => document.querySelector(`#work .row[data-item="${id}"]`), row.id, { timeout: 4000 }).then(() => true, () => false);
+    const back = await page.waitForFunction((id) => [...document.querySelectorAll(`#work .row[data-item="${id}"]`)].some((el) => !el.closest(".group.done")), row.id, { timeout: 4000 }).then(() => true, () => false);
     check("Close in All work: Undo brings the row back", back, "the row did not come back");
     await sleep(800);
     const item = (await user("GET", "/api/state")).items.find((other) => other.id === row.id);

@@ -115,12 +115,16 @@ async function main() {
         `${await otherRow.count()} rows`);
       const workTag = page.locator(`#work .row[data-item="${toolWork.id}"] .chip.cockpit`);
       const otherRow2 = page.locator(`#work .row[data-item="${otherWork.id}"]`).first();
+      const handedRow = page.locator(`#work .with-agents li[data-step="${handed.step}"]`).first();
+      // Busy and Waiting start folded (VIEW-27): open the groups that hold the rows checked below.
+      for (const row of [workTag.first(), handedRow]) {
+        await row.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; }).catch(() => {});
+      }
       check(`${at}: the item's row in the work list shows the tag`, await shows(workTag, true), await describe(workTag));
       check(`${at}: other work's row in the work list shows none`, await otherRow2.count() === 1 && await otherRow2.locator(".chip.cockpit").count() === 0,
         `${await otherRow2.count()} rows`);
       const pinTag = page.locator(`#pinned [data-pinned="${toolWork.id}"] .chip.cockpit`);
       check(`${at}: Pinned shows the tag`, await shows(pinTag, true), await describe(pinTag));
-      const handedRow = page.locator(`#work .with-agents li[data-step="${handed.step}"]`).first();
       check(`${at}: You handed these shows the tag${phone ? ", the key alone" : ""}`, await shows(handedRow.locator(".chip.cockpit"), !phone),
         await describe(handedRow.locator(".chip.cockpit")));
       const askWidth = (step) => page.locator(`#work .with-agents li[data-step="${step}"] .row-title`).first()

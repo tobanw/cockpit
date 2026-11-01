@@ -72,14 +72,14 @@ async function main() {
     await next.waitForLoadState("networkidle");
     await sleep(1500);
     const found = await next.evaluate(() => {
-      const menu = document.querySelector(".next-card > .actions details.menu");
+      const menu = document.querySelector(".next-card .step-context details.step-menu");
       if (!menu) return false;
       menu.open = true;
       menu.closest(".next-card").remove();
       return true;
     });
     await sleep(500);
-    check("Next up has a menu to open", found, "no menu in .next-card > .actions");
+    check("Next up has a menu to open", found, "no ⋯ menu in Next up's card (.step-context, VIEW-29)");
     check("a menu taken off the page before its toggle throws nothing", found && nextErrors.length === 0, JSON.stringify(nextErrors));
   } finally {
     if (browser) await browser.close();

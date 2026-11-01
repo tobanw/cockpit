@@ -119,7 +119,9 @@ async function main() {
         } else {
           await page.reload({ timeout: 90000 });
           const handed = page.locator(`.with-agents li[data-step="${id}"] button[aria-label^="Take back"]`).first();
-          await handed.waitFor({ timeout: 90000 });
+          await handed.waitFor({ state: "attached", timeout: 90000 });
+          // Busy and Waiting start folded (VIEW-27): open the group that holds the handed step.
+          await handed.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
           await handed.click();
         }
         await page.waitForFunction((key) => document.querySelector(`#next textarea[data-key="${key}"]`)?.value, draftKey, { timeout: 20000 }).catch(() => {});
@@ -224,7 +226,12 @@ async function main() {
       await agent("PUT", "/api/items", { key, sessions: [SESSION_B, SESSION_A] });
       await page.goto(`${info.origin}/`, { timeout: 90000 });
       const row = page.locator(`#sidebar li[data-item="${answer.step.item_id}"] > .side-row`).first();
-      await row.waitFor({ timeout: 90000 });
+      await row.waitFor({ state: "attached", timeout: 90000 });
+      // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
+      if (await page.locator(".phone-back").isVisible()) await page.locator(".phone-back").click();
+      // The sidebar's Busy and Waiting start folded (sidebar.js): open the group that holds the row.
+      await row.evaluate((el) => { for (let at = el.closest("details"); at; at = at.parentElement.closest("details")) at.open = true; });
+      await row.waitFor({ timeout: 15000 });
       // The first draws of a copy of the live board replace the row; it is measured once it stays in the page.
       await row.locator(".chip.cockpit").waitFor({ timeout: 15000 }).catch(() => {});
       await sleep(1000);
@@ -237,7 +244,8 @@ async function main() {
         return {
           words: getComputedStyle(chip.querySelector(".chip-words")).display,
           inside: key.left >= box.left && key.right <= box.right + 0.5 && age.right <= box.right + 0.5,
-          oneLine: Math.abs(key.top - age.top) < 12 && box.height < 40,
+          // A phone's row is 44 px tall, its tap height; one line of words still.
+          oneLine: Math.abs(key.top - age.top) < 12 && box.height < (innerWidth <= 640 ? 52 : 40),
         };
       });
       check(`${width}: the Cockpit tag shows on the item's sidebar row, its key alone`,
@@ -274,7 +282,8 @@ async function main() {
       // The card's ⋯ menu lists the step's session first, then the task's other sessions, each opening its
       // conversation (VIEW-29); the sidebar lists no sessions under the row (feedback 369).
       const openMenu = async () => {
-        await row.click();
+        // On a phone the first press slides the item's screen in over the list (UI-56), and the item stays picked.
+        if (await row.isVisible()) await row.click();
         const key = page.locator("main .step-context .step-menu > summary").first();
         await key.waitFor({ timeout: 15000 }).catch(() => {});
         if (await key.isVisible().catch(() => false)) await key.click();

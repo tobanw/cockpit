@@ -62,7 +62,8 @@ async function main() {
       const context = await browser.newContext({ viewport });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      await page.goto(`${info.origin}/`, { waitUntil: "networkidle" });
+      // All work's rows are on the page from before the sidebar (SPEC VIEW-26), at /classic.
+      await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
       await page.locator(`#work .row[data-item="${pick.item.id}"]`).waitFor({ state: "attached", timeout: 60e3 });
       await page.evaluate(([id, group]) => window.openInWork(id, group), [pick.item.id, pick.item.group]);
       const row = page.locator(`.row.open[data-item="${pick.item.id}"]`);

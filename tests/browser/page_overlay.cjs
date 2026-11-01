@@ -105,7 +105,8 @@ async function main() {
         if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
       };
       await openCard();
-      const link = card.locator(`a[href*="/pages?id=${options.id}&step=${stepId}"]`).first();
+      // The link in the step's text; the folded ⋯ menu holds another to the same page (VIEW-29).
+      const link = card.locator(`a[href*="/pages?id=${options.id}&step=${stepId}"]:visible`).first();
       const before = page.url();
       const depth = await page.evaluate(() => history.length);
 
