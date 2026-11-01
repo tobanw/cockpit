@@ -1,6 +1,6 @@
 // Add more (SPEC CONTROL-18; to-do 330, feedbacks 336 and 337). On 27 Oct the user sent an Add before they finished writing
 // and could not find the item again. Checks, on the main page at 1280 and 390 px:
-// - the notice after Add names the item and offers Open and Add more;
+// - the notice after Add names the item and offers Undo and Add more;
 // - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
 // - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came
 //   back unsent shows there, with Open and Add more; Open shows its row, opened;
@@ -45,6 +45,11 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while Fela's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(15000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -60,10 +65,10 @@ async function main() {
       await page.keyboard.press("Enter");
       const notice = page.locator("#toast");
       const words = await notice.innerText();
-      check(`${width} px: the notice names the new item and offers Open and Add more`,
-        words.includes(`Added: ${title}`) && (await notice.locator("button", { hasText: "Open" }).count()) === 1
+      check(`${width} px: the notice names the new item and offers Undo and Add more`,
+        words.includes(`Added: ${title}`) && (await notice.locator("button", { hasText: "Undo" }).count()) === 1
           && (await notice.locator("button.toast-more", { hasText: "Add more" }).count()) === 1, words);
-      // Add more from the notice: the box opens on the item, and the rest joins its text.
+      // Add more from the notice sends the Add at once: the box opens on the item, and the rest joins its text.
       await notice.locator("button.toast-more").click();
       const made = await waitFor(item, Boolean);
       check(`${width} px: the item exists`, made !== null, "no item");

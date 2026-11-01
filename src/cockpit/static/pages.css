@@ -106,3 +106,30 @@
   .pages-head h1 { font-size: 24px; }
   .pages-row { min-height: 44px; padding: 8px 6px; }
 }
+
+/* Inside the layer over Cockpit's page (SPEC NEXT-47): the page alone, edge to edge, and its buttons floating in the
+   top right corner, left of the layer's X. While commenting, the column beside the page starts below them. */
+.pages-overlay-mode .top, .pages-overlay-mode .pages-index { display: none; }
+.pages-overlay-mode .pages-layout { max-width: none; padding: 0; }
+.pages-overlay-mode.pages-reading .pages-preview { height: 100dvh; gap: 0; }
+.pages-overlay-mode .pages-reader { gap: 0; }
+.pages-overlay-mode .pages-frame { border-radius: 0; box-shadow: none; }
+.pages-overlay-mode .pages-side { padding: 52px 12px 12px; border-left: 1px solid var(--line); background: var(--surface); }
+.pages-overlay-mode .pages-reply:not(:empty) { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+/* The head spans to the left edge so a long note wraps under the buttons instead of pushing them under the X;
+   only its buttons and note take clicks, so the page under the rest of it stays usable. */
+.pages-overlay-head { position: fixed; z-index: 10; top: 10px; right: 52px; left: 12px; pointer-events: none; }
+.pages-overlay-head .pages-preview-buttons { flex-wrap: wrap; justify-content: flex-end; flex-shrink: 1; width: 100%; }
+.pages-overlay-head .pages-preview-buttons > * { pointer-events: auto; }
+.pages-overlay-head .pages-choice-note { order: -1; }
+@media (max-width: 900px) { .pages-overlay-head .pages-choice-note { order: 1; } }
+.pages-overlay-head .button { background: var(--surface-pop); box-shadow: 0 2px 10px #0002; }
+.pages-overlay-head .button.on { background: var(--selected); }
+/* A choice just saved on the page (SPEC NEXT-48): a few quiet words beside the buttons, gone after a moment. */
+.pages-choice-note { align-self: center; padding: 3px 8px; border-radius: 999px; font-size: var(--fs-meta); color: var(--text-2); background: var(--surface-pop); }
+.pages-choice-note.failed { color: var(--fail); }
+@media (max-width: 900px) {
+  .pages-overlay-mode.pages-reading .pages-preview { height: auto; }
+  .pages-overlay-mode .pages-reader .pages-frame { height: 100dvh; }
+  .pages-overlay-mode .pages-side { padding-top: 12px; border-left: 0; border-top: 1px solid var(--line); }
+}

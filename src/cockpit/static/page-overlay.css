@@ -1,0 +1,38 @@
+/* A shared page opened over Cockpit's page (SPEC NEXT-47, page-overlay.js): the whole window, the page edge to edge
+   in it, and the X in the top right corner over it. The Pages view inside draws the page's own buttons beside the X
+   (pages.css, .pages-overlay-mode). */
+.page-overlay {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+.page-overlay::backdrop { background: #05080c66; }
+.page-overlay[open] { animation: page-overlay-in 160ms cubic-bezier(.2, .7, .2, 1); }
+@keyframes page-overlay-in { from { opacity: 0; transform: translateY(6px); } }
+.page-overlay-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.page-overlay-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-pop);
+  box-shadow: 0 2px 10px #0002;
+}
+.page-overlay-close:hover { background: var(--hover); }
+.page-overlay-close:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
+html.page-overlay-open { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .page-overlay[open] { animation: none; }
+}

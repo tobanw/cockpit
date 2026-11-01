@@ -1291,12 +1291,15 @@ def remove_page_comment(conn: sqlite3.Connection, comment_id: int) -> dict[str, 
 COMMENTS_HEADER_END = "on this step:"
 
 
-def _own_words(text: str) -> str:
-    """The text of a hand-off message that carried page comments, without the comments `hand_off` added after the
-    user's words: what Take back puts back in the reply box, as the comments themselves wait again (SPEC NEXT-38)."""
-    header = re.compile(rf"(?:^|\n\n){re.escape(user_name())}'s \d+ page comments? {re.escape(COMMENTS_HEADER_END)}\n\n")
-    found = list(header.finditer(text))
-    return text[:found[-1].start()] if found else text
+def _own_words(message: dict[str, Any]) -> str:
+    """A hand-off message's text without the page comments and choices `hand_off` added after the user's words
+    (`page_answers`): what Take back puts back in the reply box, as the comments and choices themselves wait again,
+    and where Add more joins its words (SPEC NEXT-38, NEXT-48)."""
+    added = message["page_answers"]
+    text = message["text"]
+    if not added or not text.endswith(added):
+        return text
+    return text[: len(text) - len(added)].removesuffix("\n\n")
 
 
 def _one_line(text: str) -> str:
@@ -1385,6 +1388,97 @@ def send_page_comments(
             (message["id"], db.now_iso(), *[comment["id"] for comment in comments]),
         )
     return message
+
+
+# Choices on shared pages (SPEC NEXT-48): a page's named form controls (radio buttons, checkboxes, selects, text
+# boxes) are choices the user makes on the page. Each is saved as the user makes it, and the session reads them with
+# `cockpit page choices`; a choice made while a step had the page open also goes with the user's next answer to it.
+CHOICE_NAME_MAX = 200
+CHOICE_VALUE_MAX = 2000
+CHOICE_VALUES_MAX = 100
+CHOICES_PER_PAGE_MAX = 200
+# The line that follows the user's words and page comments in a hand-off carrying choices.
+CHOICES_HEADER_END = "on this item's pages:"
+
+
+def page_choices(conn: sqlite3.Connection, page_id: int) -> list[dict[str, Any]]:
+    """The user's choices on a page, by control name (SPEC NEXT-48). `sent` says whether the choice went with an
+    answer as it stands now."""
+    _page_info(conn, page_id)
+    return [
+        choice | {"sent": choice["message_id"] is not None}
+        for choice in db.rows(conn.execute(
+            "SELECT * FROM page_choices WHERE page_id = ? ORDER BY name", (page_id,)
+        ).fetchall())
+    ]
+
+
+def set_page_choice(
+    conn: sqlite3.Connection, page_id: int, name: str, chosen: str | list[str] | None, label: str, step_id: int | None
+) -> dict[str, Any]:
+    """The user chose on a page (SPEC NEXT-48): `chosen` is the control's value, a list for checkboxes and multiple
+    selects, or None when the user cleared it, which removes the choice. With `step_id`, the choice goes with the
+    user's next answer to that step, which must still take it; without, the session reads it when it asks.
+    Returns the page's choices."""
+    name = name.strip()
+    if not name or len(name) > CHOICE_NAME_MAX:
+        raise Invalid(f"a choice needs a name of 1 to {CHOICE_NAME_MAX} characters")
+    values = chosen if isinstance(chosen, list) else [] if chosen is None else [chosen]
+    if len(values) > CHOICE_VALUES_MAX or any(len(value) > CHOICE_VALUE_MAX for value in values):
+        raise Invalid(f"a choice holds at most {CHOICE_VALUES_MAX} values of {CHOICE_VALUE_MAX} characters")
+    label = _clip(_one_line(label), CHOICE_VALUE_MAX)
+    with db.transaction(conn):
+        _page_info(conn, page_id)
+        if step_id is not None:
+            check_open_for_hand_off(get_step(conn, step_id))
+        if chosen is None or chosen == "" or chosen == []:
+            conn.execute("DELETE FROM page_choices WHERE page_id = ? AND name = ?", (page_id, name))
+        else:
+            known = conn.execute(
+                "SELECT COUNT(*) FROM page_choices WHERE page_id = ? AND name != ?", (page_id, name)
+            ).fetchone()[0]
+            if known >= CHOICES_PER_PAGE_MAX:
+                raise Invalid(f"a page keeps at most {CHOICES_PER_PAGE_MAX} choices")
+            conn.execute(
+                "INSERT INTO page_choices (page_id, name, chosen, label, step_id, message_id, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT (page_id, name) DO UPDATE SET chosen = excluded.chosen,"
+                " label = excluded.label, step_id = excluded.step_id, message_id = NULL, updated_at = excluded.updated_at",
+                (page_id, name, json.dumps(chosen), label, step_id, db.now_iso()),
+            )
+    return page_choices(conn, page_id)
+
+
+def unsent_step_choices(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """The choices waiting to go with the user's answer to an open step, with their page's title, for the step
+    cards (SPEC NEXT-48)."""
+    return db.rows(conn.execute(
+        "SELECT c.page_id, c.name, c.chosen, c.label, c.step_id, p.title AS page_title FROM page_choices c"
+        " JOIN item_pages p ON p.id = c.page_id JOIN steps s ON s.id = c.step_id"
+        f" WHERE c.message_id IS NULL AND {STEP_TAKES_COMMENTS} ORDER BY c.page_id, c.name"
+    ).fetchall())
+
+
+def _shown_choice(choice: dict[str, Any]) -> str:
+    """A choice as a session reads it: its value, and the words its control shows where they say more. The page's
+    script sets both, so they stay on one line and none passes for a sender header."""
+    chosen = choice["chosen"]
+    value = _one_line(", ".join(chosen) if isinstance(chosen, list) else chosen)
+    label = choice["label"]
+    return f"{value} ({label})" if label and label != value else value
+
+
+def _choice_lines(conn: sqlite3.Connection, choices: list[dict[str, Any]]) -> str:
+    """Choices as text a session reads: per page its title and id, then each control's name and value."""
+    pages: dict[int, list[dict[str, Any]]] = {}
+    for choice in choices:
+        pages.setdefault(choice["page_id"], []).append(choice)
+    blocks = []
+    for page_id, on_page in pages.items():
+        page = _page_info(conn, page_id)
+        lines = [f'On the page "{_one_line(page["title"])}" (page {page_id}; `cockpit page choices {page_id}` lists them):']
+        lines += [f"- {_one_line(choice['name'])}: {_shown_choice(choice)}" for choice in on_page]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
@@ -2233,6 +2327,7 @@ def _set_aside_unsent(conn: sqlite3.Connection, message_id: int, now: str) -> bo
             "UPDATE page_comments SET state = 'unsent', message_id = NULL, updated_at = ? WHERE message_id = ?",
             (now, message_id),
         )
+        conn.execute("UPDATE page_choices SET message_id = NULL WHERE message_id = ?", (message_id,))
         message = get_message(conn, message_id)
         patterns.record(
             conn, "message.dismissed", "user", message["item_id"], message["step_id"], None,
@@ -2358,9 +2453,6 @@ def step_action(
         elif action == "return":
             if step["handoff_message_id"] is None:
                 raise Conflict(f"step {step_id} is not with an agent")
-            carried = conn.execute(
-                "SELECT COUNT(*) FROM page_comments WHERE message_id = ?", (step["handoff_message_id"],)
-            ).fetchone()[0]
             if actor == "user" and _set_aside_unsent(conn, step["handoff_message_id"], now):
                 stopped = get_message(conn, step["handoff_message_id"])
             # The user's Take back puts the step at the top of their queue, as a take; an agent's return takes a
@@ -2411,7 +2503,7 @@ def step_action(
         # picks a new session was to start with.
         step["stopped"] = stopped is not None
         own = stopped is not None and stopped["author"] == "user"
-        step["unsent"] = (_own_words(stopped["text"]) if carried else stopped["text"]) if own else None
+        step["unsent"] = _own_words(stopped) if own else None
         step["unsent_to"] = {
             "session_id": stopped["session_id"], "new_cwd": stopped["new_cwd"], "provider": stopped["provider"],
             "options": stopped["new_options"],
@@ -2485,12 +2577,10 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
             raise Invalid(f"message {message_id} is {first['author']}'s; the user adds only to their own messages")
         if first["dismissed_at"] is not None:
             raise Conflict(f"message {message_id} was not sent: {first['detail'] or 'it was set aside'}")
-        # On a hand-off that carries page comments the follow-up joins the user's words, before the comments, so
+        # On a hand-off that carries page comments or choices the follow-up joins the user's words, before them, so
         # Take back puts all of them back in the reply box (`_own_words`).
-        carries = conn.execute("SELECT 1 FROM page_comments WHERE message_id = ?", (message_id,)).fetchone() is not None
-        own = _own_words(first["text"]) if carries else first["text"]
-        comments = first["text"][len(own):].removeprefix("\n\n")
-        joined_text = "\n\n".join(part for part in (own, text.strip(), comments) if part)
+        own = _own_words(first)
+        joined_text = "\n\n".join(part for part in (own, text.strip(), first["page_answers"]) if part)
         joined = conn.execute(
             "UPDATE messages SET text = ?, take_back_until = CASE WHEN take_back_until IS NULL THEN NULL ELSE ? END"
             " WHERE id = ? AND state = 'queued'",
@@ -2537,15 +2627,27 @@ def hand_off(
     comments = db.rows(conn.execute(
         "SELECT * FROM page_comments WHERE step_id = ? AND state = 'unsent' ORDER BY page_id, id", (step_id,)
     ).fetchall()) if author == "user" else []
+    choices = db.rows(conn.execute(
+        "SELECT * FROM page_choices WHERE step_id = ? AND message_id IS NULL ORDER BY page_id, name", (step_id,)
+    ).fetchall()) if author == "user" else []
+    added = []
     if comments:
         count = f"{len(comments)} page comment{'s' if len(comments) > 1 else ''}"
-        text = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count} {COMMENTS_HEADER_END}", _comment_lines(conn, comments)) if part)
+        added += [f"{user_name()}'s {count} {COMMENTS_HEADER_END}", _comment_lines(conn, comments)]
+    if choices:
+        added += [f"{user_name()}'s choices {CHOICES_HEADER_END}", _choice_lines(conn, choices)]
+    page_answers = "\n\n".join(added) or None
+    text = "\n\n".join(part for part in (text.strip(), page_answers) if part)
     message = create_message(conn, author, text, target | {"item_id": step["item_id"], "step_id": step_id}, checkouts_dir)
-    conn.execute("UPDATE messages SET hands_off = 1 WHERE id = ?", (message["id"],))
+    conn.execute("UPDATE messages SET hands_off = 1, page_answers = ? WHERE id = ?", (page_answers, message["id"]))
     if comments:
         conn.execute(
             f"UPDATE page_comments SET state = 'sent', message_id = ?, updated_at = ? WHERE id IN ({','.join('?' * len(comments))})",
             (message["id"], _iso(now), *[comment["id"] for comment in comments]),
+        )
+    if choices:
+        conn.execute(
+            "UPDATE page_choices SET message_id = ? WHERE step_id = ? AND message_id IS NULL", (message["id"], step_id)
         )
     conn.execute(
         "UPDATE steps SET handoff_message_id = ?, queued_at = NULL, held_at = NULL, updated_at = ?, updated_by = 'user'"
@@ -4577,5 +4679,7 @@ def page_state(
         "checkouts": checkouts(checkouts_dir),
         # Comments on shared pages that go with the user's answer to their step (SPEC NEXT-38).
         "page_comments": unsent_step_comments(conn),
+        # Choices on shared pages that go with the user's answer to their step (SPEC NEXT-48).
+        "page_choices": unsent_step_choices(conn),
         "warnings": state_warnings,
     }
