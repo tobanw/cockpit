@@ -395,7 +395,7 @@ function handedNote(step, state) {
   const handoff = step.handoff;
   const sessions = sessionMap(state);
   const to = handoff.session_id ? sessionLabel(sessions.get(handoff.session_id), "") : `a new session in ${repoOf(handoff.new_cwd)}`;
-  return h("div", { class: "handed-note" },
+  return h("div", { class: "handed-note", "data-handed": step.id },
     h("p", { class: "handed-ask", html: step.ask_html }),
     h("p", { class: "handed-words" }, h("span", { class: "handed-label", text: `${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"} to ${to}, ${ago(handoff.created_at)}` }),
       h("span", { class: "handed-text", text: handoff.text })),

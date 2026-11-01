@@ -10524,8 +10524,8 @@ async function checkListed(from, shown) {
 
 // Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
 // `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
-// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item still
-// on All work; a handed step on Next up still with its agent; and Next up's queue top the same. A warning the quick
+// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
+// work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
 // answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
 // refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
 const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
@@ -10541,6 +10541,7 @@ function stillListed(shown, listed) {
   const waiting = new Set(listed.waiting_sessions);
   const codex = new Set(listed.codex_requests.map(String));
   const items = new Set(listed.items);
+  const itemsWere = new Set(shown.items.map((item) => item.id));
   const drawn = (selector) => [...document.querySelectorAll(`:is(#next, #blocked, #queue, #sidebar .sidebar-group.queue) ${selector}`)]
     .filter((el) => !el.closest(".motion-ghost, .close-copy"));
   const stepStands = (id) => ui.left.has(id) || (stepIs.has(id) && stepIs.get(id) === stepWas.get(id));
@@ -10553,15 +10554,14 @@ function stillListed(shown, listed) {
     if (kind === "codex") return codex.has(id);
     return false;
   };
-  const handed = ids(shown.with_agents.filter((step) => step.item_id === ui.shownItem));
   return (shown.queue[0]?.id ?? null) === (listed.steps.queue[0] ?? null)
     && drawn("[data-step]").every((el) => stepStands(Number(el.dataset.step)))
     && drawn("[data-request]").every((el) => requestStands(Number(el.dataset.request)))
     && drawn("[data-warning]").every((el) => warningStands(el.dataset.warning))
     && drawn(".waiting-card[data-session]").every((el) => waiting.has(el.dataset.session))
     && drawn("[data-codex]").every((el) => codex.has(el.dataset.codex))
-    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)))
-    && (!drawn(".handed-note").length || handed.every((id) => stepIs.get(id) === "with_agents"))
+    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)) === itemsWere.has(Number(el.dataset.item)))
+    && drawn("[data-handed]").every((el) => stepIs.get(Number(el.dataset.handed)) === "with_agents")
     && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
 }
 
