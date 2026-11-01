@@ -1597,7 +1597,9 @@
     draw();
     try {
       const started = before ? play(before, carried, ghosts, covered) : [];
-      if (anchor.length) holdAnchor(anchor, started, cause);
+      // After a Send or close on the card, the next step shows from its top (to-do 424), not where the old one was read.
+      const revealed = covered && revealNext();
+      if (anchor.length && !revealed) holdAnchor(anchor, started, cause);
     } catch (error) {
       logError("motion: the redraw animation failed", error);
     }
@@ -1613,6 +1615,95 @@
   // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
   function coverNext() {
     coveredAt = performance.now();
+  }
+
+  // Prototypes for to-do 424: where the page scrolls when a Send or close on the card brings the next step, with
+  // the page scrolled down the old card. The user picks one with ?scroll-next=<name> in the address; the page keeps
+  // the pick in this browser.
+  //   jump    the page is at the next step's top at once, under the leaving card's animation
+  //   follow  the page glides up to the next step's top while the leaving card's animation plays
+  //   after   the page holds still while the old card leaves, then glides up to the next step's top
+  //   off     the page holds still, as before
+  const REVEALS = ["jump", "follow", "after", "off"];
+  const REVEAL_KEY = "cockpit:scroll-next";
+  const GLIDE_MS = 360;
+  const AFTER_MS = 420;
+  let glide = 0;
+
+  function revealPick() {
+    try {
+      const asked = new URLSearchParams(location.search).get("scroll-next");
+      if (REVEALS.includes(asked)) localStorage.setItem(REVEAL_KEY, asked);
+      const kept = localStorage.getItem(REVEAL_KEY);
+      return REVEALS.includes(kept) ? kept : "jump";
+    } catch {
+      return "jump";
+    }
+  }
+  const revealAsked = new URLSearchParams(location.search).get("scroll-next");
+  let reveal = revealPick();
+  if (revealAsked) {
+    const url = new URL(location.href);
+    url.searchParams.delete("scroll-next");
+    history.replaceState(history.state, "", url);
+    // app.js's toast is there once the page has loaded.
+    window.addEventListener("load", () => {
+      setTimeout(() => { if (typeof toast === "function") toast(`Scroll after Send or close: prototype "${reveal}"`); }, 800);
+    });
+  }
+
+  // The scroll position that shows the top of the card column: the page's top when the card is near it.
+  function nextTop() {
+    const next = document.getElementById("next");
+    if (!next || !next.firstElementChild) return null;
+    const column = next.closest(".layout > .primary") || next;
+    const y = window.scrollY + column.getBoundingClientRect().top - headerLine();
+    const at = window.scrollY + next.getBoundingClientRect().top - headerLine() - 12;
+    return Math.max(0, at - y < 240 ? y : at);
+  }
+
+  // When the user last scrolled or pressed on the page themselves.
+  let movedAt = -Infinity;
+
+  function stopGlide() {
+    movedAt = performance.now();
+    cancelAnimationFrame(glide);
+    glide = 0;
+  }
+  for (const type of ["wheel", "touchmove", "pointerdown"]) window.addEventListener(type, stopGlide, { capture: true, passive: true });
+  window.addEventListener("keydown", (event) => { if (SCROLL_KEYS.has(event.key)) stopGlide(); }, true);
+
+  // Eases the page to `y` over `ms`; the user's own scroll stops it.
+  function glideTo(y, ms) {
+    stopGlide();
+    const from = window.scrollY;
+    if (Math.abs(from - y) < 1) return;
+    if (reduced()) { window.scrollTo({ top: y, behavior: "instant" }); return; }
+    const start = performance.now();
+    const ease = (t) => 1 - Math.pow(1 - t, 4);
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / ms);
+      window.scrollTo({ top: from + (y - from) * ease(t), behavior: "instant" });
+      glide = t < 1 ? requestAnimationFrame(tick) : 0;
+    };
+    glide = requestAnimationFrame(tick);
+  }
+
+  // Returns whether it moved the page (or will), so the redraw does not also hold it still.
+  function revealNext() {
+    reveal = revealPick();
+    if (reveal === "off") return false;
+    const y = nextTop();
+    if (y === null || window.scrollY <= y + 1) return false;
+    if (reveal === "jump") { stopGlide(); window.scrollTo({ top: y, behavior: "instant" }); return true; }
+    if (reveal === "follow") { glideTo(y, GLIDE_MS); return true; }
+    const asked = performance.now();
+    // The page holds where it can until the glide; a scroll of the user's own in between keeps it there.
+    setTimeout(() => {
+      if (movedAt > asked) return;
+      glideTo(nextTop() ?? 0, GLIDE_MS);
+    }, AFTER_MS);
+    return true;
   }
 
   window.Motion = Object.freeze({ redraw, coverNext });
