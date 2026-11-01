@@ -2,7 +2,8 @@
 // and could not find the item again. Checks, on the main page at 1280 and 390 px:
 // - the notice after Add names the item and offers Open and Add more;
 // - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
-// - pressing Add later shows the to-do added last, with Open and Add more; Open shows its row, opened;
+// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came
+//   back unsent shows there, with Open and Add more; Open shows its row, opened;
 // - under Sessions on no item, a session whose task is done or closed goes by the task's title, marked so.
 // Saves screenshots in the work dir.
 //
@@ -83,12 +84,19 @@ async function main() {
       check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith summarized profiles and\n\na cheaper model than Luna`,
         joined && JSON.stringify(joined.summary));
 
-      // Later: the Add box shows the to-do added last, with Open and Add more.
+      // Later: the Add box opens bare; the to-do just added is not repeated above the text box (to-do 416).
+      await page.locator("#add").click();
+      await page.locator('#add-box textarea[data-key="add:new"]').waitFor();
+      check(`${width} px: the Add box does not repeat the to-do just added`, (await page.locator("#add-box .add-recent").count()) === 0, "line shown");
+      await page.keyboard.press("Escape");
+      // Add more words that came back unsent keep their to-do on offer, with Open and Add more.
+      await page.evaluate((id) => ui.drafts.set(addMoreKey(id), "words that did not go"), made.id);
       await page.locator("#add").click();
       const recent = page.locator("#add-box .add-recent");
       await recent.waitFor();
       const line = await recent.innerText();
-      check(`${width} px: the Add box shows the to-do just added`, line.includes(title) && line.includes("Open") && line.includes("Add more"), line);
+      check(`${width} px: the Add box offers the to-do with unsent words`,
+        line.includes("Your unsent words for") && line.includes(title) && line.includes("Open") && line.includes("Add more"), line);
       await page.screenshot({ path: path.join(work, `add-recent-${width}-${scheme}.png`) });
       await recent.locator("button", { hasText: "Add more" }).click();
       check(`${width} px: its Add more opens the box on it`, (await page.locator("#add-box h2").innerText()) === title, "other heading");

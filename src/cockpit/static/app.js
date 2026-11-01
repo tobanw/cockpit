@@ -8518,17 +8518,11 @@ function openAddMore(item) {
   renderAddBox();
 }
 
-// The to-do the user added last, in the last half hour, open: the Add box offers it, so one sent too soon is
-// found again and finished (CONTROL-18). Null when there is none.
+// The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
+// still reach their item (CONTROL-18). A to-do just added shows in the list's Just added group instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
-function justAdded(state) {
-  const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
-  // Words for Add more that came back after a reload (a refusal) keep their to-do on offer, however old.
-  const unsent = state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim());
-  if (unsent) return unsent;
-  return state.items
-    .filter((item) => /^todo-\d+$/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+function unsentAddMore(state) {
+  return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
 }
 
 // Opens a to-do the user added in All work, or its step, once the Add box is out of the way. Until a state from
@@ -8617,7 +8611,7 @@ function renderAddBox() {
   // A redraw replaces the control that has focus; the one with the same name takes it back.
   const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
   const target = ui.addTo;
-  const recent = !target && ui.state ? justAdded(drawn(ui.state)) : null;
+  const unsent = !target && ui.state ? unsentAddMore(drawn(ui.state)) : null;
   const submit = target ? addMore : () => addItem(false);
   const area = target
     ? draftArea(addMoreKey(target.id), "The rest of what you meant to write", 3, "")
@@ -8639,20 +8633,20 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
-  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows only the
-  // to-do added last. Escape or a press beside the panel closes it; Leave feedback instead is in Add's arrow menu.
+  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows a line only
+  // for Add more words that came back unsent, not the to-do added last (to-do 416). Escape or a press beside the
+  // panel closes it; Leave feedback instead is in Add's arrow menu.
   box.setAttribute("aria-label", target ? `Add more to ${target.title}` : "Add to your work");
   const head = target
     ? [h("div", { class: "add-head" },
         h("h2", { text: target.title }),
         h("button", { class: "link-button", type: "button", onclick: () => { ui.addTo = null; renderAddBox(); } },
           "New item instead"))]
-    : [recent && h("div", { class: "add-recent" },
-        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
-            : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
-          h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(recent.id) }, "Open"),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(recent) }, "Add more"))];
+    : [unsent && h("div", { class: "add-recent" },
+        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: "Your unsent words for" }),
+          h("span", { class: "add-recent-title", title: unsent.summary, text: unsent.title })),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(unsent.id) }, "Open"),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(unsent) }, "Add more"))];
   // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
   const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
     onchange: () => stageImages(imageFiles(picker)) });
