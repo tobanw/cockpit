@@ -4701,7 +4701,9 @@ function parkFigures(ids) {
 
 function placeFigures() {
   const parked = new Map();
-  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  // A frame loaded ahead for a step about to show (`warmNext`) serves too, once its frames are parked and kept.
+  const kept = figurePark.moveBefore ? [...figurePark.children, ...figureWarm.querySelectorAll("iframe.figure-frame")] : [];
+  for (const frame of kept) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
   for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
@@ -4714,6 +4716,50 @@ function placeFigures() {
     }
   }
   figurePark.replaceChildren();
+}
+
+// The steps that may take Next up's card next, the first few of the queue the card does not show, load ahead
+// (UI-16): their histories, figure images and figure pages. The card that takes over after a Send or a close then
+// draws at its full height at once, rather than growing as each part arrives and pushing the rest down. A figure
+// page loads in a frame out of sight, in a paragraph as wide as one on the card, so it reports the height it will
+// have there before its card shows, and that frame then moves onto the card (`placeFigures`).
+const WARM_STEPS = 3;
+const figureWarm = h("div", { class: "prose figure-warm", "aria-hidden": "true" });
+let warmImages = new Map();
+
+function warmNext(state) {
+  const onCard = new Set([...document.querySelectorAll("#next [data-step]")].map((el) => Number(el.dataset.step)));
+  const byId = new Map(state.queue.map((step) => [step.id, step]));
+  const steps = ui.order.filter((id) => byId.has(id) && !onCard.has(id)).slice(0, WARM_STEPS).map((id) => byId.get(id));
+  const images = new Map();
+  const frames = new Map();
+  for (const step of steps) {
+    warmHistory(step.item_id, state);
+    for (const id of figureImages(step)) {
+      const image = warmImages.get(id) || new Image();
+      if (!image.src) image.src = `/api/item-images/${id}`;
+      images.set(id, image);
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    for (const frame of holder.content.querySelectorAll("iframe.figure-frame")) frames.set(frame.getAttribute("src"), frame);
+  }
+  warmImages = images;
+  if (!figureWarm.isConnected) document.body.append(figureWarm);
+  const card = document.querySelector("#next .prose");
+  figureWarm.style.width = `${card ? card.clientWidth : document.getElementById("next").clientWidth}px`;
+  for (const holder of [...figureWarm.children]) {
+    const frame = holder.querySelector("iframe.figure-frame");
+    if (frame && frames.has(figureAddress(frame))) frames.delete(figureAddress(frame));
+    else holder.remove();
+  }
+  const shown = new Set([...document.querySelectorAll("iframe.figure-frame")].map(figureAddress));
+  for (const [address, frame] of frames) {
+    if (shown.has(address)) continue;
+    // Out of sight a lazy frame would wait to load until it shows.
+    frame.removeAttribute("loading");
+    figureWarm.append(h("p", {}, frame));
+  }
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -5655,6 +5701,7 @@ function takeButton(step) {
 function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
+  showQueueTop();
   act(step, "take");
   scrollToId("next");
 }
@@ -5669,6 +5716,7 @@ function takeBack(step) {
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  showQueueTop();
   if (timerRuns(step)) setTimer(step.id, false);
   else render(false);
   scrollToId("next");
@@ -6804,6 +6852,14 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
+// Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
+// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
+// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
+// card offers Run and Deny only.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
+  + " stops it asking. Run lets this one call go ahead and saves nothing.";
+
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
 }
@@ -6818,7 +6874,7 @@ function blockTag(request) {
 
 // What stopped the call, as the card's one line: the kind and auto mode's rule class.
 function requestLine(request) {
-  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.kind === "asked") return "Permission dialog · Claude Code asks, not auto mode";
   if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
   const tag = blockTag(request);
   if (tag) return `Auto mode · ${tag}`;
@@ -6829,7 +6885,7 @@ function requestLine(request) {
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
-  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.kind === "asked") return DIALOG_WHY;
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
@@ -6838,12 +6894,9 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
-// when there are any.
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
 function ruleListOf(request) {
-  const chosen = ui.choices.get(`perm:req:${request.id}`);
-  if (chosen) return chosen;
-  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
+  return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -7312,7 +7365,8 @@ function blockedCard(request, sessions, top) {
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
+  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -7332,16 +7386,15 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Run this call and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? "Changes the rule below, in every session.\nThen the session is told to retry."
         : ruleOpen
-          ? (asked ? "Run this call and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Run this call and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? "Adds the rule below, kept for every session.\nThen the session is told to retry."
+          : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry.",
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Run and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Run and add rule" : "Add rule and retry") : (asked ? "Run and add rule…" : "Add rule…"),
+      : changing ? "Change rule and retry" : ruleOpen ? "Add rule and retry" : "Add rule…",
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7359,7 +7412,6 @@ function blockedCard(request, sessions, top) {
             : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("play"), h("span", { class: "label", text: "Run" })),
-        ruleButton,
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
           : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
@@ -7407,7 +7459,9 @@ function blockedCard(request, sessions, top) {
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
     callChanges(request),
-    coveredNote(request),
+    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
+    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
+      : coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
@@ -7836,8 +7890,20 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, false);
+  // A fetch begun ahead (`warmHistory`) now has a card waiting for it, so it redraws when it lands.
+  if (known && known.loading) known.quiet = false;
   return known || null;
+}
+
+// The history of an item whose step is about to show on Next up (`warmNext`), fetched before it shows so its card
+// draws whole at once rather than with a ghost the history then pushes down. It redraws nothing when it lands,
+// unless a card asked for it in the meantime.
+function warmHistory(itemId, state) {
+  const version = historyVersion(itemId, state);
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, true);
 }
 
 // What a history says, without the times that run on with the clock: `now` and each gap's time split.
@@ -7846,17 +7912,19 @@ function historyPrint(data) {
 }
 
 // Fetches an item's history and redraws when what it says changed or it did not load.
-function loadHistory(itemId, known, version) {
-  ui.histories.set(itemId, { ...known, loading: true });
+function loadHistory(itemId, known, version, quiet) {
+  ui.histories.set(itemId, { ...known, loading: true, quiet });
   api("GET", `/api/items/${itemId}/history`).then(
     (data) => {
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
-      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+      if (wanted && (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data))) safeRender();
     },
     (error) => {
       console.error(`history of item ${itemId} did not load`, error);
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      safeRender();
+      if (wanted) safeRender();
     },
   );
 }
@@ -7867,7 +7935,7 @@ function refreshShownHistories() {
   for (const section of document.querySelectorAll("section.history[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
-    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
   }
 }
 
@@ -10315,6 +10383,7 @@ function render(keepFocused) {
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
+  warmNext(state);
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();

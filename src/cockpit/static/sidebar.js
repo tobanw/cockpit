@@ -270,6 +270,17 @@ function followQueue(step) {
   keepSelected(null);
 }
 
+// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list (to-do
+// 427, 1 Nov: "when clicking the button indicating there is something new it should go to the top priority right
+// now"). The card then follows the queue again, as after the user answers a step (followQueue). A step kept as "Left
+// your queue" at the top of that order moves below the first live step, keeping its draft, so it does not take the
+// card. Both keys sit on the card, so the card is already on screen.
+function showQueueTop() {
+  if (!SIDEBAR) return;
+  keepSelected(null);
+  for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
+}
+
 // The step of an item on the card: its step in the queue, Ready next or Snoozed, in that order.
 function stepOfItem(itemId, lists) {
   for (const [group, steps] of [["next", lists.queue], ["ready", lists.ready], ["snoozed", lists.snoozed]]) {
@@ -424,7 +435,11 @@ function renderSidebar(state) {
       row.dataset.step = step.id;
       return row;
     });
-  const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
+  // Inbox lists the queue in its ranked order, also while the card holds the step the user opened in its place
+  // (NEXT-16): a newer step that ranks above it moves up here at once, and the rows glide to their new places
+  // (motion.js), while the card stays on the user's step and shows Resorted (to-do 427, 1 Nov: "when the current task
+  // is not top priority anymore, do move things around already with an animation in the bar on the left").
+  const queue = state.queue;
   // The warnings come right after the step the user is on, or first (renderSelected, SPEC UI-52).
   const queueRows = stepRows(queue, "queue");
   const after = queueRows.findIndex((row) => Number(row.dataset.step) === ui.warnAfter);
