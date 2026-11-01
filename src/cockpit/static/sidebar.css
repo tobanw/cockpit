@@ -402,3 +402,63 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
 }
+
+/* Warnings (SPEC UI-52): each is a row in Your queue, right after the step the user is on, dark red with light text
+   so it stands out from every other row (the user, 1 Nov: "darkish red pulsing with light text to make it properly
+   stand out; similarly for the arrows"). The row, the change-order arrows on Next up and the mark on an opened
+   warning pulse between a deep and a brighter red on one clock (app.js keeps them in step across redraws). */
+:root {
+  --warn-deep: oklch(0.40 0.14 27);
+  --warn-bright: oklch(0.52 0.19 27);
+  --warn-on: oklch(0.97 0.012 27);
+}
+@keyframes warn-pulse { from { background-color: var(--warn-deep); } to { background-color: var(--warn-bright); } }
+.sidebar-list li.warn-row > .side-row {
+  background: var(--warn-deep); color: var(--warn-on);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+.sidebar-list li.warn-row .sidebar-title { font-weight: 600; }
+.sidebar-list li.warn-row .sidebar-lead > .icon { width: 13px; height: 13px; color: currentColor; }
+.sidebar-list li.warn-row > .side-row:hover, .sidebar-list li.warn-row.sel > .side-row { box-shadow: inset 3px 0 0 0 var(--warn-on); }
+.sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 1px; }
+
+/* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
+   with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move
+   onto its button without the card closing. */
+:root .resorted-pin > .reorder.warn-key {
+  width: 28px; height: 28px; padding: 0; justify-content: center; border: 0;
+  transform: translateY(-50%); border-radius: var(--radius-sm);
+  background: var(--warn-deep); color: var(--warn-on); box-shadow: var(--shadow-flat);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+:root .resorted-pin > .reorder.warn-key > .icon { width: 16px; height: 16px; color: currentColor; }
+:root .resorted-pin > .reorder.warn-key:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 2px; }
+.warn-pin > .warn-peek {
+  position: absolute; top: 14px; right: 12px; z-index: 8; display: none;
+  width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 10px 12px;
+  border-radius: var(--radius-lg); background: var(--surface-pop);
+  box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--fail-line);
+}
+.warn-pin:hover > .warn-peek, .warn-pin:focus-within > .warn-peek { display: block; }
+.warn-peek-title { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
+.warn-peek-title > .icon { flex: none; width: 14px; height: 14px; color: var(--fail); }
+.warn-peek-actions { display: flex; gap: 6px; margin-top: 8px; }
+.warn-peek-more { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-meta); }
+@media (max-width: 640px) {
+  /* The card's left edge stays 16px inside the window: the pin sits at the card's right edge, 16px in. */
+  .warn-pin > .warn-peek { right: 56px; top: 12px; max-width: calc(100vw - 88px); }
+}
+
+/* An opened warning is a step card; its mark before the words pulses as its row does. */
+.warn-step .warn-step-mark {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 10px; vertical-align: 3px;
+  border-radius: var(--radius-sm); background: var(--warn-deep); color: var(--warn-on);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+.warn-step .warn-step-mark > .icon { width: 15px; height: 15px; }
+.warn-step > .warn-extra { margin-top: 12px; }
+.warn-step > .answers { margin-top: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-list li.warn-row > .side-row, :root .resorted-pin > .reorder.warn-key, .warn-step .warn-step-mark { animation: none; }
+}
