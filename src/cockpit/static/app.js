@@ -6015,7 +6015,6 @@ function startGcloudSignIn() {
     if (started !== signInStarts) return;
     showSignIn({
       key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
-      text: "Choose your account on Google's page, then paste the code it shows.",
       send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
         return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
@@ -6066,7 +6065,6 @@ function startClaudeSignIn(account) {
     if (started !== signInStarts) return;
     showSignIn({
       key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
-      text: "Approve the sign-in on Claude's page, then paste the code it shows.",
       send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
         return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
@@ -6087,7 +6085,7 @@ function signInDialog() {
 }
 
 // `send(code)`: sends the code and resolves to the words that say it signed in.
-function showSignIn({ key, title, text, url, page, send }) {
+function showSignIn({ key, title, url, page, send }) {
   const dialog = signInDialog();
   const field = h("input", {
     class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
@@ -6116,7 +6114,7 @@ function showSignIn({ key, title, text, url, page, send }) {
     refresh();
   } },
   h("h2", { id: "sign-in-title", text: title }),
-  h("p", { class: "time-note" }, text, " ",
+  h("p", { class: "time-note" },
     h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
   h("div", { class: "time-well" }, field),
   h("div", { class: "time-actions" }, signIn,

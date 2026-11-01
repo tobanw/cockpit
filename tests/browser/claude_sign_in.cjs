@@ -65,6 +65,14 @@ async function main() {
       const at = `${width} px ${scheme}`;
       const banner = page.locator("#banner .warn-card").first();
       await page.waitForSelector("#banner .warn-card.fail", { timeout: 90e3 });
+      // The copy of the live database may hold the inactivity question, which opens over the page: Return answers it.
+      // The page asks it on a one-second timer, so the check waits past a few of its rounds.
+      const idle = page.locator("dialog#idle[open]");
+      await page.waitForTimeout(3000);
+      if (await idle.count()) {
+        await idle.locator("button", { hasText: "Return" }).click();
+        await page.waitForSelector("dialog#idle:not([open])", { state: "attached" });
+      }
       const words = await banner.textContent();
       check(words.startsWith("The work Claude account is signed out: its sessions answer \"Login expired\""), `${at}: the top banner says the work account is signed out (${words})`);
       check(words.includes("new sessions go to the other account"), `${at}: it says where new sessions go`);
@@ -80,8 +88,8 @@ async function main() {
       await page.waitForTimeout(6000);
       check(await codeFocused(page, "claude-code"), `${at}: the page's refreshes leave the focus in the code field`);
       await page.screenshot({ path: path.join(work, `claude-code-${width}.png`) });
-      let wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      check(wide <= 0, `${at}: with the code box, nothing wider than the window (${wide} px over)`);
+      let wide = await overflow(page);
+      check(wide.px <= 0, `${at}: with the code box, nothing wider than the window (${wide.px} px over${wide.by})`);
       await page.fill('[data-key="claude-code"]', "wrong-code");
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.includes("did not sign")), null, { timeout: 90e3 }).catch(() => {});
@@ -103,8 +111,8 @@ async function main() {
         () => check(true, `${at}: the banner goes once the account is signed in`),
         () => check(false, `${at}: the banner goes once the account is signed in`),
       );
-      wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
+      wide = await overflow(page);
+      check(wide.px <= 0, `${at}: nothing wider than the window (${wide.px} px over${wide.by})`);
       if (width === 1280) await gcloudSignIn(page, context, at, work);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await context.close();
@@ -122,6 +130,21 @@ async function codeFocused(page, key) {
 }
 
 // The gcloud light opens Google's page and the same dialog; Escape closes it, and the right code signs in.
+// How far the page reaches past the window's right edge, and the innermost element that reaches furthest.
+async function overflow(page) {
+  return page.evaluate(() => {
+    const px = document.documentElement.scrollWidth - window.innerWidth;
+    if (px <= 0) return { px, by: "" };
+    let worst = null;
+    for (const el of document.body.querySelectorAll("*")) {
+      const right = el.getBoundingClientRect().right;
+      if (right > window.innerWidth && (!worst || right >= worst.right)) worst = { el, right };
+    }
+    const el = worst && worst.el;
+    return { px, by: el ? `, by ${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}.${[...el.classList].join(".")}` : "" };
+  });
+}
+
 async function gcloudSignIn(page, context, at, work) {
   await context.route("https://accounts.google.com/**", (route) => route.fulfill({ body: "Google's page" }));
   const open = () => Promise.all([context.waitForEvent("page"), page.locator(".gcloud-chip").click()]);
