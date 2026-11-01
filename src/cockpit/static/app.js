@@ -7347,6 +7347,15 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
+// something only with it. The user's home folder shows as `~`.
+function callFolder(cwd) {
+  if (!cwd) return null;
+  const home = ui.state.home;
+  const folder = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  return h("p", { class: "call-folder", title: cwd }, "Runs in ", h("code", { text: folder }));
+}
+
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const tell = !asked && Boolean(request.ask_draft);
@@ -7451,6 +7460,7 @@ function blockedCard(request, sessions, top) {
     callExplanation(request),
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
+    callFolder(request.cwd),
     callChanges(request),
     // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
     asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
@@ -7482,6 +7492,7 @@ function settledCard(request, sessions) {
     request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
     clampedText(`call:${request.id}`, request.tool_name === "Bash"
       ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    callFolder(request.cwd),
     h("p", { class: "request-note settled-note" }, h("span", {
       text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
     })));
@@ -7616,6 +7627,9 @@ function codexRequestCard(request) {
     }).filter(([, value]) => value !== undefined && value !== null));
     // The whole request, clamped like a Claude call's, since Allow approves all of it (pattern 14).
     content.append(clampedText(`codex-call:${request.id}`, JSON.stringify(details, null, 2), null));
+    // The folder in plain sight too, as a long command can push it out of the clamped request (PERM-26).
+    const folder = callFolder(p.cwd);
+    if (folder) content.append(folder);
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
       type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),

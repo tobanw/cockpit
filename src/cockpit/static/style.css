@@ -2116,6 +2116,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .explain-note .icon { width: 12px; height: 12px; margin-top: 5px; flex: 0 0 auto; }
 /* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
 .blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+/* The folder the call runs in, under the call (PERM-26). */
+.blocked-card .call-folder { margin: -4px 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+.blocked-card .call-folder code { font: var(--fs-meta)/1.4 var(--mono); color: var(--text); }
 /* The user's own message to the session, which auto mode counts as their request (PERM-13). */
 .blocked-card .tell { display: grid; gap: 4px; }
 .tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
@@ -2248,7 +2251,7 @@ details.menu:not([open]) > .menu-list { display: none; }
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
+  .blocked-card > :is(.call, .call-folder, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
   .blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }

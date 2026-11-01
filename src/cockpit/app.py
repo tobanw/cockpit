@@ -1282,6 +1282,8 @@ def create_app(
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
+        # The user's home folder, which a blocked call's folder shows as `~` (SPEC PERM-26).
+        result["home"] = str(Path.home())
         # What a new session may start with (SPEC SESSION-22): each enabled provider's models and efforts, its
         # defaults, and the Claude accounts to pick from.
         result["session_options"] = {
