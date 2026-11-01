@@ -2955,17 +2955,18 @@ def finish_item(
         session_end = None
         if session is not None:
             others = other_open_steps(conn, session.session_id, step_id)
+            name = shown_session_names(conn, [session])[session.session_id]
             if others:
                 if message is None:
                     send = cockpit_prompt(
                         conn, session.session_id, step_id, finish_text(how, item, reason.strip(), False), checkouts_dir
                     )
-                session_end = {"name": session.name, "how": "kept", "other_steps": others}
+                session_end = {"name": name, "how": "kept", "other_steps": others}
             else:
                 send = archive_session(
                     conn, session, step, checkouts_dir, finish_text(how, item, reason.strip(), True), message
                 )
-                session_end = {"name": session.name, "how": "archiving", "other_steps": 0}
+                session_end = {"name": name, "how": "archiving", "other_steps": 0}
         told = message or send
         conn.execute(
             "INSERT INTO item_finishes (item_id, step_id, how, reason, message_id, before_fields, closed_steps, at)"
@@ -3111,6 +3112,28 @@ def session_starts(conn: sqlite3.Connection, session_ids: set[str]) -> dict[str,
             sorted(session_ids),
         ).fetchall())
     }
+
+
+def shown_session_names(conn: sqlite3.Connection, sessions: list[Session]) -> dict[str, str]:
+    """Each session's name as the page and `cockpit get` show it, by session id (SPEC SESSION-3): a session Cockpit
+    started on an item, still under the name Cockpit gave it, goes by the item's title now, cut as at the start. A
+    to-do's session starts under the user's whole first words, the title the to-do has then, and `claude agents` keeps
+    that name; once an agent gives the item its short title, the session shows that. A session renamed since keeps
+    its own name. Only for showing: checks such as which session is the sweep go by `Session.name`."""
+    starts = session_starts(conn, {session.session_id for session in sessions}) if sessions else {}
+    item_ids = sorted({start["item_id"] for start in starts.values() if start["item_id"] is not None})
+    titles = dict(conn.execute(
+        f"SELECT id, title FROM items WHERE id IN ({','.join('?' * len(item_ids))})", item_ids
+    ).fetchall()) if item_ids else {}
+
+    def shown(session: Session) -> str:
+        start = starts.get(session.session_id)
+        title = titles.get(start["item_id"]) if start else None
+        if not title or not start["new_name"] or session.name != start["new_name"]:
+            return session.name
+        return title[:NEW_SESSION_NAME_CHARS]
+
+    return {session.session_id: shown(session) for session in sessions}
 
 
 def archive_states(conn: sqlite3.Connection, alive: set[str]) -> dict[str, dict[str, Any]]:
@@ -3855,7 +3878,7 @@ def add_writing_example(
         session_id = sessions_of_item[0] if sessions_of_item else None
     if not text.strip():
         raise Invalid("the marked part has no text")
-    session_name = next((session.name for session in sessions if session.session_id == session_id), "")
+    session_name = shown_session_names(conn, sessions).get(session_id, "") if session_id else ""
     # Read before the transaction: a long transcript takes seconds.
     skills = skills_loaded(session_id, written_at) if session_id else []
     with db.transaction(conn):
@@ -4419,6 +4442,7 @@ def page_state(
 ) -> dict[str, Any]:
     """Everything the page and `cockpit get` show, in one response."""
     now = datetime.now(UTC)
+    names = shown_session_names(conn, sessions)
     items = _unarchived_items(conn)
     revisions = dict(conn.execute("SELECT id, revision FROM item_pages").fetchall())
     verdicts = _writing_verdicts(conn)
@@ -4426,7 +4450,7 @@ def page_state(
         group: [_rendered_step(step, revisions, verdicts) for step in steps] for group, steps in _ranked_open(conn, items, now).items()
     }
     by_session = {session.session_id: session for session in sessions}
-    session_names = {session.session_id: f'session "{session.name}"' for session in sessions if session.name}
+    session_names = {session_id: f'session "{name}"' for session_id, name in names.items() if name}
     dialogs = open_dialogs(sessions)
 
     def target(step: dict[str, Any]) -> dict[str, Any] | None:
@@ -4439,7 +4463,7 @@ def page_state(
             "provider": session.provider if session else "claude",
             # The short id `claude attach` takes; empty for a session no longer on this machine.
             "id": session.id if session else "",
-            "name": session.name if session else "",
+            "name": names[session.session_id] if session else "",
             "state": session.state if session else "unknown",
             "alive": session.alive if session else False,
             "working_now": session.working_now if session else False,
@@ -4475,7 +4499,9 @@ def page_state(
     waiting_sessions = []
     for session in at_dialogs(sessions):
         text = last_message(session.session_id)
-        waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
+        waiting_sessions.append(as_dict(session) | {
+            "name": names[session.session_id], "last_message": text, "last_message_html": markdown_html(text),
+        })
     # Read without the recent-history limit, so the sweep's flood guard sees every earlier send.
     last_send_by_session: dict[str, str] = {}
     last_send_by_item: dict[int, str] = {}
@@ -4540,7 +4566,7 @@ def page_state(
     }
     ended = how_done(conn, [item["id"] for item in item_list if item["stage"] == "done"])
     handed_asks = {step["item_id"]: step["ask"] for step in ordered["with_agents"]}
-    session_names_by_id = {session.session_id: session.name for session in sessions if session.name}
+    session_names_by_id = {session_id: name for session_id, name in names.items() if name}
     for item in item_list:
         item["ended"] = ended.get(item["id"]) if item["stage"] == "done" else None
         # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
@@ -4614,6 +4640,7 @@ def page_state(
         "sessions": [
             as_dict(session)
             | {
+                "name": names[session.session_id],
                 "is_sweep": session.name in SWEEP_SESSION_NAMES
                 or starts.get(session.session_id, {}).get("new_name") in SWEEP_SESSION_NAMES,
                 "is_briefing": starts.get(session.session_id, {}).get("new_name") == BRIEFING_SESSION_NAME,

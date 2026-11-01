@@ -1086,10 +1086,12 @@ def create_app(
         if request.state.me != "agent":
             raise store.Forbidden(f"only the session that made the call does this; {user_name()} dismisses or answers it")
 
-    def session_label(session_id: str) -> str:
+    def session_label(conn: sqlite3.Connection, session_id: str) -> str:
         """The session's name, else its short id: the start of its UUID, as `claude agents` prints it."""
         session = next((entry for entry in session_cache.get() if entry.session_id == session_id), None)
-        return (session.name or session.id) if session is not None else session_id[:8]
+        if session is None:
+            return session_id[:8]
+        return store.shown_session_names(conn, [session])[session_id] or session.id
 
     # Sign-in
 
@@ -1406,7 +1408,7 @@ def create_app(
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
-        names = {session.session_id: session.name for session in sessions if session.name}
+        names = store.shown_session_names(conn, sessions)
         result["wrong_models"] = [
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
             for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
@@ -1770,15 +1772,16 @@ def create_app(
         if session is None or session.name in store.SWEEP_SESSION_NAMES:
             return None
         others = store.other_open_steps(conn, session.session_id, step["id"])
+        name = store.shown_session_names(conn, [session])[session.session_id]
         if others:
-            return {"name": session.name, "how": "kept", "other_steps": others}
+            return {"name": name, "how": "kept", "other_steps": others}
         with db.transaction(conn):
             message = store.archive_session(
                 conn, session, step, settings.checkouts_dir, store.archive_text(step["id"]), None
             )
         if message is not None:
             background.add_task(deliverer.send, message["id"])
-        return {"name": session.name, "how": "archiving", "other_steps": 0}
+        return {"name": name, "how": "archiving", "other_steps": 0}
 
     # Complete task and Close item (SPEC CONTROL-15): the user's one action that ends an item, from its step.
     # A closing answer (`answer`) or the last message typed before Task done (`note`) goes to the session as the
@@ -1911,7 +1914,7 @@ def create_app(
     ) -> dict[str, Any]:
         restart = None
         if isinstance(body, PermissionAllowOnce):
-            label = session_label(permissions.get_request(conn, request_id)["session_id"])
+            label = session_label(conn, permissions.get_request(conn, request_id)["session_id"])
             answered, message = permissions.allow_once(
                 conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC), body.note
             )
@@ -2455,7 +2458,7 @@ def create_app(
         else:
             raise store.Invalid(f"period is week or 1 to {spend.HORIZON_DAYS} days, not {period}")
         result = spend_index.summary(since)
-        names = {session.session_id: session.name for session in session_cache.get() if session.name}
+        names = store.shown_session_names(conn, session_cache.get())
         for row in result["sessions"]:
             row["name"] = names.get(row["session_id"]) or row["title"] or row["first_prompt"]
         # The graph per day (SPEC SESSION-14) covers its own days: Claude use per hour and the steps closed.

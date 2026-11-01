@@ -223,8 +223,8 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
             "item_id": _item_id(conn, session),
             "need": f"question:{session.session_id}:{session.updated_at}",
             "session_id": session.session_id,
-            "ask": _ask(session),
-            "why": _why(session),
+            "ask": _ask(conn, session),
+            "why": _why(conn, session),
             "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
         }
         # The user handed the step of this question to an agent: it comes back with what that agent wrote.
@@ -283,8 +283,8 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
         "item_id": step["item_id"],
         "need": need,
         "session_id": session.session_id,
-        "ask": _ask(session),
-        "why": _why(session),
+        "ask": _ask(conn, session),
+        "why": _why(conn, session),
         "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
         "details": [],
         "draft": "",
@@ -311,22 +311,23 @@ def _item_id(conn: sqlite3.Connection, session: Session) -> int:
     return store.upsert_item(conn, fields, ACTOR)["id"]
 
 
-def _label(session: Session) -> str:
+def _label(conn: sqlite3.Connection, session: Session) -> str:
     """The session's name in quotes, or "a session" when it has none or the name holds an id."""
-    if session.name and not store.HEX_ID.search(session.name):
-        return f'session "{session.name}"'
+    name = store.shown_session_names(conn, [session])[session.session_id]
+    if name and not store.HEX_ID.search(name):
+        return f'session "{name}"'
     return "a session"
 
 
-def _ask(session: Session) -> str:
+def _ask(conn: sqlite3.Connection, session: Session) -> str:
     text = " ".join(session.needs.split())
     if not text or store.HEX_ID.search(text):
-        text = f"Answer {_label(session)}"
+        text = f"Answer {_label(conn, session)}"
     return _clip(text[0].upper() + text[1:], store.TEXT_LIMITS["ask"])
 
 
-def _why(session: Session) -> str:
-    label = _label(session)
+def _why(conn: sqlite3.Connection, session: Session) -> str:
+    label = _label(conn, session)
     why = f"{label[0].upper() + label[1:]} stopped to ask you this and waits for your answer."
     return why if len(why) <= store.TEXT_LIMITS["why"] else "A session stopped to ask you this and waits for your answer."
 
