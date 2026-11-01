@@ -125,12 +125,19 @@ async function main() {
           }
         }).observe(document.body, { childList: true, subtree: true });
       }, question);
+      // At once means before Cockpit answers the ask (MSG-11): the test holds that answer until the question shows,
+      // so the check does not depend on how busy the machine is.
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      await page.route("**/api/items/*/ask", async (route) => { await held; await route.continue(); }, { times: 1 });
       await ask.click();
       const entry = row.locator(".ask-block .ask-entry").last();
-      await entry.locator(".ask-question", { hasText: question }).waitFor({ timeout: 30000 });
+      const asked = await entry.locator(".ask-question", { hasText: question }).waitFor({ timeout: 30000 }).then(() => true, () => false);
+      release();
       const timing = await page.evaluate(() => window.__ask);
       const shownAfter = Math.round(timing.shownAt - timing.clickAt);
-      check(`${width}: the question shows at once`, shownAfter <= 300, `${shownAfter} ms (load average ${os.loadavg()[0].toFixed(0)})`);
+      check(`${width}: the question shows at once, before Cockpit answers`, asked,
+        `${asked ? `${shownAfter} ms` : "not shown in 30 s"} (load average ${os.loadavg()[0].toFixed(0)})`);
       const askedToast = await page.locator("#toast").innerText().catch(() => "");
       check(`${width}: a toast says the copy was asked`, askedToast.includes("the answer shows above the box"), askedToast);
       const answering = await entry.locator(".ask-who.asking").count();

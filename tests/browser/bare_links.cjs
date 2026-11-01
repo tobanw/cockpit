@@ -16,7 +16,7 @@
 
 const os = require("node:os");
 const path = require("node:path");
-const { startPreview } = require("./work.cjs");
+const { startPreview, screenshotRedrawn } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -106,7 +106,7 @@ async function main() {
 
       const shot = path.join(work, `bare-links-${width}.png`);
       await body.locator(`a[href="${DEV_LINK}"]`).scrollIntoViewIfNeeded();
-      await card.screenshot({ path: shot });
+      await screenshotRedrawn(card, { path: shot });
       console.error(`  screenshot ${shot}`);
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
