@@ -169,6 +169,11 @@ const ui = {
   // when the step leaves the queue or comes back with a new place time (placeSteps).
   holdAsks: new Map(),
   next: null,
+  // On the sidebar page (SPEC UI-52): the warning the user opened on the card, the one the card shows, and the
+  // queue step whose row the warnings' rows follow (renderSelected).
+  warningOpen: null,
+  shownWarning: null,
+  warnAfter: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
@@ -4469,7 +4474,6 @@ function stepBody(step, state, group) {
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
-    lastRun(key, step),
   ].filter(Boolean);
   const doneKey = readAsksNext(step) ? null : completes
     ? h("button", {
@@ -4497,9 +4501,12 @@ function stepBody(step, state, group) {
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
-    content,
+    // Run and Allow, with what the command does and its last run, come right under the ask, above the
+    // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    lastRun(key, step),
+    content,
     !step.left && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
@@ -5513,7 +5520,13 @@ function leftNote(step) {
 // or a step in Ready next scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
 // step's timer if it runs); with a step waiting, the press takes that step to the top instead (Take it).
 function reorderButton(step, state, isNext) {
-  if (step.left || !ui.placed.has(step.id)) return null;
+  if (step.left) return null;
+  // On the sidebar page a waiting warning comes next, so the arrows on Next up turn red for it (SPEC UI-52).
+  if (SIDEBAR && isNext) {
+    const warnings = warningList(state);
+    if (warnings.length) return warningKey(warnings);
+  }
+  if (!ui.placed.has(step.id)) return null;
   const waiting = keptOut(state);
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
@@ -5529,6 +5542,44 @@ function reorderButton(step, state, isNext) {
   // while any of the card shows.
   return isNext ? h("div", { class: "resorted-pin" }, key) : key;
 }
+
+// The change-order arrows while a warning waits after the step on Next up (SPEC UI-52): dark red and pulsing, in
+// the Resorted key's place. Hovering or focusing them shows a small card with the next warning's few words and its
+// fix; pressing them opens the warning on Next up.
+function warningKey(warnings) {
+  const [next] = warnings;
+  const key = h("button", {
+    class: "button small reorder warn-key", type: "button", "aria-label": `Next: ${next.short}. Press to open it`,
+    onclick: (event) => { event.stopPropagation(); openWarning(next.key); },
+  }, icon("sort"));
+  const peek = h("div", { class: "warn-peek", "data-warning": next.key },
+    h("p", { class: "warn-peek-title" }, icon(next.mark), h("span", { text: next.short })),
+    next.fix && h("div", { class: "warn-peek-actions" }, fixButton(next.fix)),
+    warnings.length > 1 && h("p", { class: "warn-peek-more", text: `+${warnings.length - 1} more` }));
+  // A redraw draws a new pin whose card starts hidden, so a pointer resting on the card's button would find the
+  // step card under it and the card would stay shut. A pin drawn while the old one was open starts open; once the
+  // redraw has put it in place and restored focus, it stays open only while the pointer is over it or focus is in
+  // it, and shuts when either leaves.
+  const open = Boolean(document.querySelector("#next .warn-pin:is(:hover, :focus-within)"));
+  const shut = (pin) => pin.classList.remove("peek-open");
+  const pin = h("div", {
+    class: `resorted-pin warn-pin${open ? " peek-open" : ""}`,
+    onmouseleave: (event) => shut(event.currentTarget),
+    onfocusout: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) shut(event.currentTarget); },
+  }, key, peek);
+  if (open) requestAnimationFrame(() => {
+    const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+    if (!pin.contains(document.activeElement) && !(under && pin.contains(under))) shut(pin);
+  });
+  return pin;
+}
+
+// Where a mouse or pen last was, in window coordinates: a pin redrawn under it finds whether it still rests there.
+// A finger rests nowhere once lifted, so touch leaves no position.
+let pointerAt = null;
+document.addEventListener("pointermove", (event) => {
+  pointerAt = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY };
+}, { passive: true });
 
 // How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
 const PLACE_MARGIN = 10;
@@ -6033,30 +6084,30 @@ function startGcloudSignIn() {
   });
 }
 
-function gcloudBanner(status) {
-  return warnCard({
-    tone: "fail", mark: "alert", tip: status.error,
+function gcloudWarning(status) {
+  return {
+    key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
+    short: "gcloud is signed out",
     title: `gcloud is signed out since ${clock(status.since)}.`,
     more: "gcloud calls in your sessions fail until you sign in again.",
-    actions: h("button", { class: "button small primary", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"),
+    fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
     close: null, extra: null,
-  });
+  };
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
 // page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
-function claudeSignInBanner(entry) {
+function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
-  return warnCard({
-    tone: entry.signed_out ? "fail" : "soon", mark: entry.signed_out ? "alert" : "clock", tip: null,
+  return {
+    key, tone: entry.signed_out ? "fail" : "soon", mark: entry.signed_out ? "alert" : "clock", tip: null,
+    short: entry.signed_out ? `Claude ${entry.account} is signed out` : `Claude ${entry.account}'s sign-in ends soon`,
     title: entry.text, more: null,
-    actions: h("button", {
-      class: `button small${entry.signed_out ? " primary" : ""}`, type: "button", disabled: ui.busy.has(key),
-      onclick: () => startClaudeSignIn(entry.account),
-    }, ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`),
+    fix: { words: ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`, primary: entry.signed_out, busy: ui.busy.has(key),
+      onclick: () => startClaudeSignIn(entry.account) },
     close: null, extra: null,
-  });
+  };
 }
 
 function startClaudeSignIn(account) {
@@ -6256,22 +6307,21 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
-function wrongModelBanner(wrong) {
+function wrongModelWarning(wrong) {
   const intended = wrong.intended;
   const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
   const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
-  return warnCard({
-    tone: "fail", mark: "alert", tip: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}`,
+  const key = `wrong-model:${wrong.session_id}:${wrong.model}`;
+  return {
+    key, tone: "fail", mark: "alert", tip: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}`,
+    short: `“${name}” ran on ${wrong.model}`,
     title: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.`,
     more: wrong.back ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.`,
-    actions: null,
-    close: h("button", {
-      class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning",
-      title: "Close: it comes back only if the session answers on this model again",
-      disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
-    }, icon("x")),
+    fix: null,
+    close: { title: "Close: it comes back only if the session answers on this model again", busy: ui.busy.has(key),
+      onclick: () => dismissWrongModel(wrong) },
     extra: null,
-  });
+  };
 }
 
 // The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
@@ -6280,62 +6330,101 @@ function dismissWrongModel(wrong) {
   return run(`wrong-model:${wrong.session_id}:${wrong.model}`, async () => {
     await api("POST", "/api/wrong-models/dismiss", { session_id: wrong.session_id, model: wrong.model, calls: wrong.calls });
     ui.state.wrong_models = ui.state.wrong_models.filter((row) => row !== wrong);
-    renderBanner(ui.state);
+    render(false);
   });
 }
 
-// Each warning at the top of the main column is a card like a step's, and the warnings come before every step
-// (SPEC UI-52). Red is something broken now, amber something to see to soon; both glow (style.css). The question
-// about the user's team is a plain card after them. `tip` is the card's hover text, `close` its × at the right,
-// `extra` what goes under the words across the card.
+// What is broken now or needs seeing to soon, red before amber (SPEC UI-52), each as one description that the page
+// draws in its places: on the sidebar page a row in Your queue, the card on Next up and the small card under the
+// current step's change-order arrows; on the classic page a card at the top. `key` names it while it lasts, `short`
+// is the few words a row and the small card show, `tip` its hover text, `fix` the button that fixes it, `close` how it closes
+// (null for one that goes only once fixed), `extra` what goes under its words. Red is something broken now, amber something to see to soon.
 const WARN_TONES = ["fail", "soon", "question"];
 
-function warnCard({ tone, mark, tip, title, more, actions, close, extra }) {
-  return h("article", { class: `card warn-card ${tone}`, title: tip },
+function warningList(state) {
+  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
+  const list = state.claude_sign_ins.map(claudeSignInWarning);
+  if (state.gcloud && !state.gcloud.ok) list.push(gcloudWarning(state.gcloud));
+  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
+  list.push(...state.wrong_models.map(wrongModelWarning));
+  list.push(...state.warnings.map((warning) => ({
+    key: `warning:${warning}`, tone: "soon", mark: "alert", tip: null, short: warning, title: warning, more: null,
+    fix: null, close: null, extra: null,
+  })));
+  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
+  list.push(...state.account_problems.map((problem) => ({
+    key: `account-problem:${problem.text}`, tone: "soon", mark: "alert", tip: null, short: problem.text, title: problem.text,
+    more: null, fix: null, close: null,
+    extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
+      problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
+  })));
+  // Red before amber; within a colour, the order above. Array sort is stable.
+  return list.sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+}
+
+// A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
+function warnCard({ key, tone, mark, tip, title, more, fix, close, extra }) {
+  return h("article", { class: `card warn-card ${tone}`, title: tip, "data-warning": key },
     icon(mark),
     h("div", { class: "warn-text" },
       h("p", { class: "warn-title", text: title }),
       more && h("p", { class: "warn-more", text: more })),
-    actions && h("div", { class: "warn-actions" }, actions),
-    close && h("div", { class: "warn-close" }, close),
+    fix && h("div", { class: "warn-actions" }, fixButton(fix)),
+    close && h("div", { class: "warn-close" }, h("button", {
+      class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning", title: close.title,
+      disabled: close.busy, onclick: close.onclick }, icon("x"))),
     extra && h("div", { class: "warn-extra" }, extra));
 }
 
+// The sidebar page shows a warning on Next up as a step: its words where a step has its ask and why, and its fix
+// where a step has its answers (SPEC UI-52).
+function warningCard(warning) {
+  return h("article", { class: "card next-card warn-step", "data-warning": warning.key, "data-glide": `warning ${warning.key}`, title: warning.tip },
+    h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
+    warning.more && h("p", { class: "why", text: warning.more }),
+    warning.extra && h("div", { class: "warn-extra" }, warning.extra),
+    (warning.fix || warning.close) && h("div", { class: "answers", role: "group", "aria-label": "Answers" },
+      warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
+        h("span", { class: "answer-words", text: warning.fix.words })),
+      warning.close && h("button", { class: "button answer", type: "button", disabled: warning.close.busy,
+        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: "Close this warning" }))));
+}
+
+// A warning's fix as a small key, on a classic page's card and in the small card under the red arrows.
+function fixButton(fix) {
+  return h("button", { class: `button small${fix.primary ? " primary" : ""}`, type: "button", disabled: fix.busy, onclick: fix.onclick }, fix.words);
+}
+
+// On the sidebar page the refresh failure stays a card at the top: it says the page itself is behind. The
+// question about the user's team is a plain card there too, as it is no warning.
 function renderBanner(state) {
   const cards = [];
   if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     cards.push(warnCard({
-      tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
+      key: "refresh", tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
       more: `Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.`,
-      actions: null, close: null, extra: null,
+      fix: null, close: null, extra: null,
     }));
   }
-  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
-  cards.push(...state.claude_sign_ins.map(claudeSignInBanner));
-  if (state.gcloud && !state.gcloud.ok) cards.push(gcloudBanner(state.gcloud));
-  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
-  cards.push(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
-  cards.push(...state.warnings.map((warning) => warnCard({
-    tone: "soon", mark: "alert", tip: null, title: warning, more: null, actions: null, close: null, extra: null,
-  })));
-  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
-  for (const problem of state.account_problems) {
-    const card = warnCard({
-      tone: "soon", mark: "alert", tip: null, title: problem.text, more: null, actions: null, close: null,
-      extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
-        problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
-    });
-    card.classList.add("account-problem");
-    cards.push(card);
+  if (!SIDEBAR) {
+    cards.push(...warningList(state).map((warning) => {
+      const card = warnCard(warning);
+      if (warning.key.startsWith("account-problem:")) card.classList.add("account-problem");
+      return card;
+    }));
   }
   if (state.team === null) cards.push(teamAsk());
-  // Red before amber before the question; within a colour, the order above. Array sort is stable.
-  const rank = (card) => WARN_TONES.findIndex((tone) => card.classList.contains(tone));
-  fill("banner", cards.sort((a, b) => rank(a) - rank(b)));
-  // A poll redraws the cards. Every glow keeps time with the page's clock from its start, so a new card glows on
-  // from where the card it replaced was, without a jump.
-  for (const glow of document.getElementById("banner").getAnimations({ subtree: true })) {
-    if (glow.animationName === "warn-glow") glow.startTime = 0;
+  fill("banner", cards);
+  keepPulses();
+}
+
+// A poll draws the warnings again. Every glow and pulse keeps time with the page's clock from its start, so a new
+// row or card pulses on from where the one it replaced was, without a jump, and all of them pulse together.
+const WARN_PULSES = new Set(["warn-glow", "warn-pulse"]);
+
+function keepPulses() {
+  for (const pulse of document.getAnimations()) {
+    if (WARN_PULSES.has(pulse.animationName)) pulse.startTime = 0;
   }
 }
 
@@ -6360,10 +6449,10 @@ function teamAsk() {
     save.disabled = !field.value.trim();
   });
   const card = warnCard({
-    tone: "question", mark: "log", tip: null,
+    key: "team", tone: "question", mark: "log", tip: null,
     title: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did.",
     more: "Name your team or the colleagues you follow; you can change them on the Briefing page.",
-    actions: null, close: null,
+    fix: null, close: null,
     extra: [field, h("span", { class: "team-ask-actions" },
       h("button", {
         class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
@@ -8439,17 +8528,11 @@ function openAddMore(item) {
   renderAddBox();
 }
 
-// The to-do the user added last, in the last half hour, open: the Add box offers it, so one sent too soon is
-// found again and finished (CONTROL-18). Null when there is none.
+// The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
+// still reach their item (CONTROL-18). A to-do just added shows in the list's Just added group instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
-function justAdded(state) {
-  const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
-  // Words for Add more that came back after a reload (a refusal) keep their to-do on offer, however old.
-  const unsent = state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim());
-  if (unsent) return unsent;
-  return state.items
-    .filter((item) => /^todo-\d+$/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+function unsentAddMore(state) {
+  return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
 }
 
 // Opens a to-do the user added in All work, or its step, once the Add box is out of the way. Until a state from
@@ -8538,7 +8621,7 @@ function renderAddBox() {
   // A redraw replaces the control that has focus; the one with the same name takes it back.
   const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
   const target = ui.addTo;
-  const recent = !target && ui.state ? justAdded(drawn(ui.state)) : null;
+  const unsent = !target && ui.state ? unsentAddMore(drawn(ui.state)) : null;
   const submit = target ? addMore : () => addItem(false);
   const area = target
     ? draftArea(addMoreKey(target.id), "The rest of what you meant to write", 3, "")
@@ -8560,20 +8643,20 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
-  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows only the
-  // to-do added last. Escape or a press beside the panel closes it; Leave feedback instead is in Add's arrow menu.
+  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows a line only
+  // for Add more words that came back unsent, not the to-do added last (to-do 416). Escape or a press beside the
+  // panel closes it; Leave feedback instead is in Add's arrow menu.
   box.setAttribute("aria-label", target ? `Add more to ${target.title}` : "Add to your work");
   const head = target
     ? [h("div", { class: "add-head" },
         h("h2", { text: target.title }),
         h("button", { class: "link-button", type: "button", onclick: () => { ui.addTo = null; renderAddBox(); } },
           "New item instead"))]
-    : [recent && h("div", { class: "add-recent" },
-        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
-            : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
-          h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(recent.id) }, "Open"),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(recent) }, "Add more"))];
+    : [unsent && h("div", { class: "add-recent" },
+        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: "Your unsent words for" }),
+          h("span", { class: "add-recent-title", title: unsent.summary, text: unsent.title })),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(unsent.id) }, "Open"),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(unsent) }, "Add more"))];
   // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
   const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
     onchange: () => stageImages(imageFiles(picker)) });
@@ -10126,6 +10209,7 @@ function render(keepFocused) {
     // animations on the blocked cards on every poll.
     markClippedCalls();
   }, keepFocused ? "poll" : "action");
+  keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
   renderStatus();
@@ -10774,6 +10858,8 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
+  // A warning takes no reply: it has only its fix and close buttons.
+  if (row.dataset.warning) return;
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
     phoneOpen(true);

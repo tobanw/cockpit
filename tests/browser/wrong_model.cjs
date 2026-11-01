@@ -1,8 +1,9 @@
 // The wrong-model banners on the main page (SPEC SESSION-20), at 1280 px in the light look and 390 px in the dark:
 // one red banner per session and model, naming the session, the model it ran on, the one it was started on, how many
 // calls and the last one's time; a session still on the other model says how to move it back, one back on the main
-// model says so; a long first prompt is cut; nothing is wider than the window. On the main page the banners head the
-// card's column, below the top of the rail, and a banner's close key drops it there and on later polls.
+// model says so; a long first prompt is cut; nothing is wider than the window. On the main page each is a row in Your
+// queue (SPEC UI-52), the rail still starts at the top, and the close on an opened one drops it there and on later
+// polls.
 //
 // Serves this checkout with serve_preview.py and adds two rows to each /api/state answer, so the check needs no
 // transcript on another model. Prints one line per check, saves each width's banners as wrong-model-<width>.png in
@@ -67,7 +68,8 @@ async function main() {
         if (!response) return;
         const state = await response.json();
         const rows = ROWS.filter((row) => !closed.some((one) => one.session_id === row.session_id && one.model === row.model));
-        await route.fulfill({ response, json: { ...state, wrong_models: rows } }).catch(() => {});
+        // The copy of the live database can hold a question about time away, whose dialog would cover the page.
+        await route.fulfill({ response, json: { ...state, wrong_models: rows, away: null } }).catch(() => {});
       });
       const page = await context.newPage();
       const errors = [];
@@ -91,20 +93,23 @@ async function main() {
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await page.locator("#banner").screenshot({ path: path.join(work, `wrong-model-${width}.png`) });
 
-      // The main page: the banners head the card's column, and the rail starts at the top of the page.
+      // The main page: a row per warning in Your queue, and the rail starts at the top of the page.
       await page.goto(`${info.origin}/`, { waitUntil: "load", timeout: 120e3 });
-      await page.waitForSelector(".primary > #banner .warn-card.fail .warn-text", { timeout: 60e3 });
-      check((await page.locator(".primary > #banner .warn-close .button").count()) === 2, `${at}: main page: the banners sit in the card's column, each with a close key`);
+      const ROW = "#sidebar li.warn-row[data-warning^='wrong-model:']";
+      await page.waitForFunction((row) => document.querySelectorAll(row).length === 2, ROW, { timeout: 60e3 });
+      check((await page.locator("#banner .warn-card.fail").count()) === 0, `${at}: main page: no banner above the step`);
       const railTop = await page.evaluate(() => document.querySelector(".rail").getBoundingClientRect().top);
       check(railTop === 0, `${at}: main page: the rail starts at the top (${railTop} px)`);
-      await page.locator(".primary > #banner .warn-close .button").first().click();
-      await page.waitForFunction(() => document.querySelectorAll("#banner .warn-close").length === 1, null, { timeout: 15e3 });
+      await page.evaluate((key) => openWarning(key), `wrong-model:${ROWS[0].session_id}:${ROWS[0].model}`);
+      await page.locator("#next > .warn-step .answers button", { hasText: "Close this warning" }).click();
+      await page.waitForFunction((row) => document.querySelectorAll(row).length === 1, ROW, { timeout: 15e3 });
       check(closed.length === 1 && closed[0].session_id === ROWS[0].session_id && closed[0].model === ROWS[0].model,
         `${at}: the close names the session and model ${JSON.stringify(closed)}`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
       await sleep(300);
-      const left = await page.locator("#banner .warn-text", { hasText: "instead of claude-opus-5-5" }).allTextContents();
-      check(left.length === 1 && left[0].includes("“Help me make"), `${at}: a poll after the close keeps the other banner only`);
+      const left = await page.evaluate((row) => [...document.querySelectorAll(row)].map((one) => one.dataset.warning), ROW);
+      check(left.length === 1 && left[0] === `wrong-model:${ROWS[1].session_id}:${ROWS[1].model}`,
+        `${at}: a poll after the close keeps the other warning only ${JSON.stringify(left)}`);
       await page.screenshot({ path: path.join(work, `wrong-model-main-${width}.png`) });
       // A state poll still on its way would throw once the context is gone.
       await context.unrouteAll({ behavior: "ignoreErrors" });

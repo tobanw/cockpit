@@ -70,8 +70,10 @@ function selectedItem() {
   return ui.selItem ?? null;
 }
 
+// Picking an item closes a warning the user opened.
 function keepSelected(itemId) {
   ui.selItem = itemId;
+  ui.warningOpen = null;
   try { sessionStorage.setItem(SIDEBAR_SELECTED_KEY, JSON.stringify(itemId)); } catch { /* blocked storage: this tab keeps it */ }
 }
 
@@ -208,6 +210,15 @@ function buildPhoneBar() {
 if (document.body.dataset.layout === "sidebar") document.addEventListener("DOMContentLoaded", buildPhoneBar);
 
 function selectItem(itemId) {
+  showOnCard(itemId, null);
+}
+
+// A warning's row, or the red change-order arrows, open the warning on the card (SPEC UI-52).
+function openWarning(key) {
+  showOnCard(null, key);
+}
+
+function showOnCard(itemId, warningKey) {
   // Showing another item leaves the step on the clock, however the user got there (a row, Search, the keyboard): it
   // pauses, as a click outside it does, since only the step's own card shows its timer (TRACK-8).
   const timer = ui.state && drawn(ui.state).timer;
@@ -216,6 +227,7 @@ function selectItem(itemId) {
   phoneOpen(false);
   closeSessionView(false);
   keepSelected(itemId);
+  ui.warningOpen = warningKey;
   // Opening a queued step holds its place, as opening it from search does (NEXT-16).
   const step = ui.state && ui.state.queue.find((one) => one.item_id === itemId);
   if (step) holdPlace(step.id);
@@ -255,20 +267,42 @@ function stepOfItem(itemId, lists) {
   return null;
 }
 
-// The card: the picked item's step, or its open row when it has no step for the user; with nothing picked, the
-// queue's first step, as Next up shows it without the sidebar.
+// The card: the warning the user opened; else the picked item's step, or its open row when it has no step for the
+// user; with nothing picked, the queue's first step, as Next up shows it without the sidebar. Warnings rank above
+// every step but the one the user is on (SPEC UI-52): with nothing picked, the first warning takes Next up unless
+// the user opened, pressed or took the queue's first step. `ui.warnAfter` is the queue step whose row the warnings'
+// rows follow in Your queue, null for the top.
 function renderSelected(state, lists) {
   let itemId = selectedItem();
   const items = new Map(state.items.map((item) => [item.id, item]));
   const found = itemId !== null ? stepOfItem(itemId, lists) : null;
   const closed = itemId !== null && !found && !items.has(itemId) ? closedEntry(state, itemId) : null;
   if (itemId !== null && !found && !items.has(itemId) && !closed) { keepSelected(null); itemId = null; }
+  const warnings = warningList(state);
+  // A warning that went, fixed or closed, leaves the card to the next warning, as warnings rank above every step.
+  const opened = ui.warningOpen === null ? null
+    : warnings.find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
+  ui.warningOpen = opened ? opened.key : null;
+  ui.shownWarning = null;
+  ui.warnAfter = null;
+  const first = lists.queue[0];
+  const onFirst = Boolean(first) && (first.left || ui.placed.has(first.id) || taken(first));
+  const warning = opened || (itemId === null && !onFirst ? warnings[0] : null);
+  if (warning) {
+    ui.shownItem = null;
+    ui.shownWarning = warning.key;
+    ui.next = null;
+    fill("next", warningCard(warning));
+    return;
+  }
   if (itemId === null) {
-    ui.shownItem = lists.queue[0] ? lists.queue[0].item_id : null;
-    renderNext(lists.queue[0], state);
+    ui.shownItem = first ? first.item_id : null;
+    ui.warnAfter = first && !first.left ? first.id : null;
+    renderNext(first, state);
     return;
   }
   ui.shownItem = itemId;
+  if (found && found.group === "next") ui.warnAfter = found.step.id;
   if (found && found.group !== "snoozed") { renderNext(found.step, state); return; }
   ui.next = null;
   if (found) {
@@ -379,10 +413,14 @@ function renderSidebar(state) {
       return row;
     });
   const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
+  // The warnings come right after the step the user is on, or first (renderSelected, SPEC UI-52).
+  const queueRows = stepRows(queue, "queue");
+  const after = queueRows.findIndex((row) => Number(row.dataset.step) === ui.warnAfter);
+  queueRows.splice(after + 1, 0, ...warningList(state).map(warningRow));
   // Every item shows once, in its first group: the queue, Ready next, the steps handed to agents (first in Busy),
   // Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
   const mine = [
-    ["queue", "Your queue", stepRows(queue, "queue"), true],
+    ["queue", "Your queue", queueRows, true],
     ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -550,6 +588,17 @@ async function closeEmergency(session) {
   } finally {
     refresh();
   }
+}
+
+// A warning's line in Your queue (SPEC UI-52): dark red with light text, pulsing, with the warning's few words; it
+// opens the warning on the card. It goes once the warning is fixed or closed.
+function warningRow(warning) {
+  const selected = ui.shownWarning === warning.key;
+  return h("li", { class: `side-item warn-row${selected ? " sel" : ""}`, "data-warning": warning.key, "data-glide": `warning ${warning.key}` },
+    h("button", { class: "side-row", type: "button", title: warning.title, "aria-current": selected && !sessionView.id ? "true" : null,
+      onclick: () => openWarning(warning.key) },
+    h("span", { class: "sidebar-lead" }, icon(warning.mark)),
+    h("span", { class: "sidebar-title", text: warning.short })));
 }
 
 // The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).

@@ -99,7 +99,27 @@ body[data-layout="sidebar"] .rail .page-tabs a {
   border: 0; border-radius: var(--radius-sm, 6px); background: none; color: var(--text-2); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
 }
 .sidebar-top:hover { background: var(--hover); color: var(--text); }
-.sidebar-top.sel { background: var(--selected); color: var(--text); }
+
+/* The picked row in the list (Next up or an item) is in reversed colours, dark with light text on the light page and
+   light with dark text on the dark one, so it is found at a glance (UI-58). Its age, pencil, red title and working dot
+   take the other scheme's shades, which read on the reversed ground. */
+:root {
+  --picked-bg: var(--text);
+  --picked-text: var(--bg);
+  --picked-text-2: oklch(0.79 0.01 80);
+  --picked-accent: oklch(0.8 0.11 65);
+  --picked-fail: oklch(0.75 0.15 25);
+  --picked-working: oklch(0.75 0.13 255);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --picked-text-2: oklch(0.44 0.012 65);
+    --picked-accent: oklch(0.5 0.125 50);
+    --picked-fail: oklch(0.52 0.19 27);
+    --picked-working: oklch(0.53 0.17 262);
+  }
+}
+.sidebar-top.sel, .sidebar-top.sel:hover { background: var(--picked-bg); color: var(--picked-text); }
 
 .sidebar-groups { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
@@ -145,8 +165,11 @@ body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .side
    sessions. */
 .sidebar .keyboard-current { outline: none !important; }
 .sidebar-list li.keyboard-current:not(.sel) > .side-row { background: var(--hover); box-shadow: inset 2px 0 0 0 var(--accent-line); }
-.sidebar-list li.sel > .side-row { background: var(--selected); }
-.sidebar-list li.sel > .side-row[aria-current="true"] { box-shadow: inset 2px 0 0 0 var(--accent); }
+.sidebar-list li.sel:not(.warn-row) > .side-row { background: var(--picked-bg); color: var(--picked-text); }
+.sidebar-list li.sel:not(.warn-row) .sidebar-age { color: var(--picked-text-2); }
+.sidebar-list li.sel:not(.warn-row) .sidebar-draft { color: var(--picked-accent); }
+.sidebar-list li.sel.urgent .sidebar-title { color: var(--picked-fail); }
+.sidebar-list li.sel .sidebar-working { background: var(--picked-working); }
 .sidebar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 20px; }
 /* The row's start holds the Cockpit tag on an item of Cockpit's own work: its key alone, as in the other compact
    lists (UI-43), and nothing on other work, so every title starts at the same place. */
@@ -158,7 +181,6 @@ body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .side
 .sidebar-draft[hidden] { display: none; }
 .sidebar-draft .icon { width: 13px; height: 13px; }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.sidebar-list li.sel .sidebar-age { color: var(--text-2); }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 .sidebar-list li.urgent .sidebar-title { color: var(--fail); }
 
@@ -397,14 +419,74 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 }
 
 /* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
-   holds it, then fades over four seconds. `--arrived-delay` picks the light up where the last
+   holds it, then fades over four seconds; the picked row keeps its reversed colours instead (UI-58). `--arrived-delay` picks the light up where the last
    drawing of the row left it. */
 .sidebar-group.added > summary { color: var(--accent-text); }
-.sidebar-list > li.arrived > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
+.sidebar-list > li.arrived:not(.sel) > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
 @keyframes arrived {
   0%, 60% { background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent), 0 0 0 1px var(--accent-line); }
   100% { background: transparent; box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-list > li.arrived > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+  .sidebar-list > li.arrived:not(.sel) > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+}
+
+/* Warnings (SPEC UI-52): each is a row in Your queue, right after the step the user is on, dark red with light text
+   so it stands out from every other row (the user, 1 Nov: "darkish red pulsing with light text to make it properly
+   stand out; similarly for the arrows"). The row, the change-order arrows on Next up and the mark on an opened
+   warning pulse between a deep and a brighter red on one clock (app.js keeps them in step across redraws). */
+:root {
+  --warn-deep: oklch(0.40 0.14 27);
+  --warn-bright: oklch(0.52 0.19 27);
+  --warn-on: oklch(0.97 0.012 27);
+}
+@keyframes warn-pulse { from { background-color: var(--warn-deep); } to { background-color: var(--warn-bright); } }
+.sidebar-list li.warn-row > .side-row {
+  background: var(--warn-deep); color: var(--warn-on);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+.sidebar-list li.warn-row .sidebar-title { font-weight: 600; }
+.sidebar-list li.warn-row .sidebar-lead > .icon { width: 13px; height: 13px; color: currentColor; }
+.sidebar-list li.warn-row > .side-row:hover, .sidebar-list li.warn-row.sel > .side-row { box-shadow: inset 3px 0 0 0 var(--warn-on); }
+.sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 1px; }
+
+/* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
+   with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move
+   onto its button without the card closing. */
+:root .resorted-pin > .reorder.warn-key {
+  width: 28px; height: 28px; padding: 0; justify-content: center; border: 0;
+  transform: translateY(-50%); border-radius: var(--radius-sm);
+  background: var(--warn-deep); color: var(--warn-on); box-shadow: var(--shadow-flat);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+:root .resorted-pin > .reorder.warn-key > .icon { width: 16px; height: 16px; color: currentColor; }
+:root .resorted-pin > .reorder.warn-key:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 2px; }
+.warn-pin > .warn-peek {
+  position: absolute; top: 14px; right: 12px; z-index: 8; display: none;
+  width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 10px 12px;
+  border-radius: var(--radius-lg); background: var(--surface-pop);
+  box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--fail-line);
+}
+.warn-pin:hover > .warn-peek, .warn-pin:focus-within > .warn-peek, .warn-pin.peek-open > .warn-peek { display: block; }
+.warn-peek-title { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
+.warn-peek-title > .icon { flex: none; width: 14px; height: 14px; color: var(--fail); }
+.warn-peek-actions { display: flex; gap: 6px; margin-top: 8px; }
+.warn-peek-more { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-meta); }
+@media (max-width: 640px) {
+  /* The card's left edge stays 16px inside the window: the pin sits at the card's right edge, 16px in. */
+  .warn-pin > .warn-peek { right: 56px; top: 12px; max-width: calc(100vw - 88px); }
+}
+
+/* An opened warning is a step card; its mark before the words pulses as its row does. */
+.warn-step .warn-step-mark {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 10px; vertical-align: 3px;
+  border-radius: var(--radius-sm); background: var(--warn-deep); color: var(--warn-on);
+  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+}
+.warn-step .warn-step-mark > .icon { width: 15px; height: 15px; }
+.warn-step > .warn-extra { margin-top: 12px; }
+.warn-step > .answers { margin-top: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-list li.warn-row > .side-row, :root .resorted-pin > .reorder.warn-key, .warn-step .warn-step-mark { animation: none; }
 }
