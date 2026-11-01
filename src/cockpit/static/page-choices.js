@@ -33,8 +33,8 @@
   // Saves go through the topmost Cockpit window, the main page when the Pages view is its layer (page-overlay.js),
   // so a save outlives a layer closed while it runs and one queue orders the saves of every view. For one page and
   // name they go one at a time, so the last choice is the one saved: a choice made while one saves waits, and a
-  // newer one replaces it while it waits. `settled` resolves once every save is done; a hand-off waits for it, so
-  // the answer carries the choices just made.
+  // newer one replaces it while it waits. `settled` resolves once every save is done, and fails while a choice's
+  // last save failed; a hand-off waits for it, so the answer carries the choices just made, or does not go.
   const queue = (() => {
     try {
       if (window.top !== window && window.top.CockpitChoices) return window.top.CockpitChoices;
@@ -43,6 +43,8 @@
     }
     const waiting = new Map();
     const running = new Set();
+    // Per page and name, why its last save failed; a later save that works clears it.
+    const failed = new Map();
     return {
       save(pageId, body, done) {
         const key = `${pageId} ${body.name}`;
@@ -53,7 +55,9 @@
           while (waiting.get(key)) {
             const next = waiting.get(key);
             waiting.set(key, null);
-            await save(pageId, next.body, next.done);
+            const error = await save(pageId, next.body, next.done);
+            if (error) failed.set(key, error);
+            else failed.delete(key);
           }
           waiting.delete(key);
         })();
@@ -62,6 +66,7 @@
       },
       async settled() {
         while (running.size) await Promise.all(running);
+        if (failed.size) throw new Error(`A choice on a page was not saved (${[...failed.values()][0]}); choose it again, then send`);
       },
     };
   })();
@@ -73,7 +78,7 @@
     queue.save(pageId, body, saved);
   }
 
-  // `done` tells the view the choice came from; that view may be gone by then.
+  // `done` tells the view the choice came from; that view may be gone by then. Returns why the save failed, or null.
   async function save(pageId, body, done) {
     const tell = (detail) => {
       try {
@@ -87,19 +92,21 @@
     try {
       await put(pageId, body);
       tell({ pageId, stepId: body.step_id, name: body.name, ok: true });
+      return null;
     } catch (error) {
       // The step went to its session or closed while the page was open: the choice stays on the page.
       if (error.status === 409 && body.step_id !== null) {
         try {
           await put(pageId, { ...body, step_id: null });
           tell({ pageId, stepId: null, name: body.name, ok: true });
-          return;
+          return null;
         } catch (again) {
           error = again;
         }
       }
       logError("saving a choice on a page", error);
       tell({ pageId, stepId: body.step_id, name: body.name, ok: false, error: error.message });
+      return error.message;
     }
   }
 

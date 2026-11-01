@@ -2621,7 +2621,10 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
       const message = await optimistic((state) => handedOff(state, step, handoff),
         // Choices still saving from a page go with this answer (SPEC NEXT-48).
         async () => {
-          await CockpitChoices.settled();
+          const choices = CockpitChoices.settled();
+          // Leaving asks first while they save, as the hand-off is not on its way yet.
+          holdLeave(choices.catch(() => {}));
+          await choices;
           return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
         },
         () => {
