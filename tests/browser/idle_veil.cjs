@@ -5,7 +5,7 @@
 // - Next up shows the step's whole content, and the first move of the mouse on the page starts its timer;
 // - after two and a half minutes without activity a veil covers the page, half faded in, and the timer runs;
 // - a move of the mouse clears the veil and the timer runs on;
-// - after three minutes without activity the timer stops and a box asks "No activity for …" with Return and Add,
+// - after three minutes without activity the timer stops and a box asks "Back after …" with Return and Add, and nothing else,
 //   as an ordinary dialog with the veil gone (item 413, the user on 2026-11-01: "it can be just a normal modal,
 //   doesn't need to hide what is below");
 // - Add runs the stopped timer on, so the time without activity counts;
@@ -147,7 +147,9 @@ async function main() {
       await page.clock.fastForward("03:10");
       await box(page).waitFor();
       const title = (await box(page).locator("h2").innerText()).trim();
-      check(`${width}: three minutes without activity ask "No activity for …"`, /^No activity for \S/.test(title), title);
+      check(`${width}: three minutes without activity ask "Back after …"`, /^Back after \S/.test(title), title);
+      const text = (await box(page).innerText()).trim().split(/\s*\n\s*/).filter(Boolean);
+      check(`${width}: the box says only the time away and its two buttons`, text.length === 3, JSON.stringify(text));
       const keys = await box(page).locator("button").allInnerTexts();
       check(`${width}: the box offers Return and Add`, keys.length === 2 && keys[0].trim() === "Return" && /^Add \+\S/.test(keys[1].trim()), JSON.stringify(keys));
       const stopped = await timerUntil((timer) => timer === null);

@@ -5355,12 +5355,12 @@ function showIdle(away) {
   // The question is an ordinary dialog over the dimmed page: the veil that warned of it goes. The user,
   // 2026-11-01 (item 413): "it can be just a normal modal, doesn't need to hide what is below".
   clearIdleVeil();
-  const { item_title: title, since, seconds } = away;
+  // Only the time away and the two answers. The user, 2026-11-01 (item 413): "it should just say "Back after
+  // <time>" and the buttons".
+  const { since } = away;
   const dialog = document.getElementById("idle");
   dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
-    h("h2", { id: "idle-title" }, "No activity for ", totalSince(since)),
-    h("p", { class: "time-item", text: title }),
-    h("p", { class: "time-note", text: `The timer stopped at ${clock(since)}, when your activity on Cockpit stopped. Time on this item: ${durationWords(seconds)}.` }),
+    h("h2", { id: "idle-title" }, "Back after ", totalSince(since)),
     h("div", { class: "time-actions" },
       h("button", { class: "button primary", type: "button", title: "Run the timer on from now, without the time away",
         onclick: () => answerIdle(false) }, icon("play"), "Return"),
