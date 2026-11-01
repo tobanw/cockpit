@@ -173,15 +173,15 @@ li.paused > .goal-place::before { content: ""; flex-shrink: 0; width: 12px; heig
   #blocked > .blocked-list::after { left: 7px; }
   /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
      to two lines; the kind mark leads the line under it, with who asked and how long ago. */
-  #blocked .blocked-card > .blocked-head { flex-wrap: wrap; row-gap: 4px; }
-  #blocked .blocked-card > .blocked-head > .what {
+  :is(#blocked, #next) .blocked-card > .blocked-head { flex-wrap: wrap; row-gap: 4px; }
+  :is(#blocked, #next) .blocked-card > .blocked-head > .what {
     order: -1; flex: 1 1 100%;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     white-space: normal; line-height: 20px;
   }
-  #blocked .blocked-card > .blocked-head > .kind { margin: 0; }
-  #blocked .blocked-card > .blocked-head > .who { max-width: none; }
-  #blocked .blocked-card > :is(.why, .explain, .explain-note, .cause) { margin-left: 0; }
+  :is(#blocked, #next) .blocked-card > .blocked-head > .kind { margin: 0; }
+  :is(#blocked, #next) .blocked-card > .blocked-head > .who { max-width: none; }
+  :is(#blocked, #next) .blocked-card > :is(.why, .explain, .explain-note, .cause) { margin-left: 0; }
 }
 
 /* The sweeper's reasons stay quiet, under the ask and on a queue row alike: a pale ground, no line round

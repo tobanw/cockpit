@@ -6351,6 +6351,7 @@ function warningList(state) {
   if (state.gcloud && !state.gcloud.ok) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
+  list.push(...blockedWarnings(state));
   list.push(...state.warnings.map((warning) => ({
     key: `warning:${warning}`, tone: "soon", mark: "alert", tip: null, short: warning, title: warning, more: null,
     fix: null, close: null, extra: null,
@@ -6381,8 +6382,15 @@ function warnCard({ key, tone, mark, tip, title, more, fix, close, extra }) {
 }
 
 // The sidebar page shows a warning on Next up as a step: its words where a step has its ask and why, and its fix
-// where a step has its answers (SPEC UI-52).
+// where a step has its answers (SPEC UI-52). A blocked call, dialog or Codex question brings its own card.
 function warningCard(warning) {
+  if (warning.card) {
+    const card = warning.card();
+    card.classList.add("warn-blocked");
+    card.dataset.warning = warning.key;
+    card.dataset.glide = `warning ${warning.key}`;
+    return card;
+  }
   return h("article", { class: "card next-card warn-step", "data-warning": warning.key, "data-glide": `warning ${warning.key}`, title: warning.tip },
     h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
     warning.more && h("p", { class: "why", text: warning.more }),
@@ -6869,7 +6877,7 @@ function answerRequest(request, action, body, undo, words) {
     } catch (error) {
       showRequestError(request, error.message);
       // With the card back in view its notice says it, and the toast that announced the answer goes.
-      const notice = document.querySelector(`#blocked [data-request="${request.id}"] .request-error`);
+      const notice = document.querySelector(`:is(#blocked, #next) [data-request="${request.id}"] .request-error`);
       const box = notice && notice.getBoundingClientRect();
       if (box && box.top >= 0 && box.bottom <= window.innerHeight) {
         logError("answering a call", error);
@@ -6919,7 +6927,7 @@ function allowWithRule(request) {
   const rule = (sent || "").trim();
   if (!rule) {
     showRequestError(request, `Write the ${RULE_LISTS[list].name} first.`);
-    const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+    const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
     return;
   }
@@ -7000,7 +7008,7 @@ function toggleNote(request) {
     ui.expanded.add(`note:${request.id}`);
   }
   render(false);
-  if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
+  if (!open) document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
 // PERM-13: the user asks for a blocked call in their own words, which auto mode counts as a request. The card's
@@ -7015,7 +7023,7 @@ function tellSession(request) {
   const text = sent.trim();
   if (!text) {
     showRequestError(request, "Write the message first.");
-    document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`)?.focus();
+    document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`)?.focus();
     return;
   }
   clearDraft(key, sent);
@@ -7070,7 +7078,7 @@ function startRuleEdit(request, list, rule) {
   ui.closedRules.delete(`rule:${request.id}`);
   ui.expanded.add(`rule:${request.id}`);
   render(false);
-  const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+  const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
   if (field) field.focus();
 }
 
@@ -7156,7 +7164,7 @@ function ruleEditor(request, sessions, close) {
       ui.replacing.delete(key);
       saveDrafts();
       render(false);
-      const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+      const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
@@ -7305,7 +7313,7 @@ function blockedCard(request, sessions, top) {
     ui.closedRules.delete(ruleKey);
     ui.expanded.add(ruleKey);
     render(false);
-    const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+    const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
   // A draft started from a rule's Edit changes that rule (PERM-11).
@@ -7592,7 +7600,64 @@ function inPlace(shown, settled) {
   return out;
 }
 
+// The rule editor's first list on a request's open card: a sentence when Claude suggests one, unless a sentence
+// already allows the call; a covered call opens on tool rules (PERM-11), unless Claude named a sentence for the
+// blocked action (PERM-13).
+function openOnSentence(request) {
+  if (request.suggested_sentences.length && (!request.covered_by.length || request.action_sentence) && !ui.choices.has(`perm:req:${request.id}`)) {
+    ui.choices.set(`perm:req:${request.id}`, "auto");
+  }
+}
+
+// On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
+// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row in Your queue after the step the user is on, which
+// opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
+// The classic page keeps the Blocked and waiting panel above Next up.
+function blockedWarnings(state) {
+  if (!SIDEBAR) return [];
+  const sessions = cardSessions(state);
+  const named = sessionMap(state);
+  const who = (session, id) => (session && session.name) || id.slice(0, 8);
+  const codex = (state.codex_requests || []).map((request) => {
+    const asks = request.method === "item/tool/requestUserInput";
+    const title = `${asks ? "Codex needs your answer" : "Codex requests permission"}: ${who(named.get(request.params.threadId), request.params.threadId)}`;
+    return {
+      key: `codex:${request.id}`, tone: "fail", mark: asks ? "chat" : "shield", tip: title, short: title, title,
+      more: null, fix: null, close: null, extra: null, row: { "data-codex": request.id },
+      card: () => h("article", { class: "card next-card codex-next" }, codexRequestCard(request)),
+    };
+  });
+  // The card on Next up, whether the user opened it or it came up first (ui.shownWarning, from the last drawing).
+  const open = ui.warningOpen || ui.shownWarning;
+  const settled = (state.settled_requests || []).filter((request) => open === `request:${request.id}`);
+  const requests = inPlace(state.permission_requests, settled).map((request) => {
+    const heading = request.explanation?.heading || request.description || request.summary;
+    const title = `${requestKind(request)}: ${heading}`;
+    return {
+      key: `request:${request.id}`, tone: "fail", mark: request.settled ? "check" : request.kind === "asked" ? "shield" : "ban",
+      tip: `${title}\n${who(sessions.get(request.session_id), request.session_id)}`, short: heading, title,
+      more: null, fix: null, close: null, extra: null, row: { "data-request": request.id },
+      card: () => {
+        if (request.settled) return settledCard(request, sessions);
+        openOnSentence(request);
+        return blockedCard(request, sessions, true);
+      },
+    };
+  });
+  const waiting = state.waiting_sessions.filter((session) => !dialogGone(session)).map((session) => {
+    const needs = session.needs || session.detail || "A dialog waits for an answer";
+    return {
+      key: `session:${session.session_id}`, tone: "fail", mark: "shield", tip: `${needs}\n${who(session, session.session_id)}`,
+      short: needs, title: needs, more: null, fix: null, close: null, extra: null, row: { "data-session": session.session_id },
+      card: () => waitingCard(session, state),
+    };
+  });
+  return [...codex, ...requests, ...waiting];
+}
+
 function renderBlocked(state) {
+  // The page with the rail shows these as warnings in Your queue (blockedWarnings).
+  if (SIDEBAR) { fill("blocked"); return; }
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
@@ -7605,10 +7670,7 @@ function renderBlocked(state) {
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = cardSessions(state);
   const top = requests[0];
-  // A covered call opens on tool rules (PERM-11), unless Claude named a sentence for the blocked action (PERM-13).
-  if (top && top.suggested_sentences.length && (!top.covered_by.length || top.action_sentence) && !ui.choices.has(`perm:req:${top.id}`)) {
-    ui.choices.set(`perm:req:${top.id}`, "auto");
-  }
+  if (top) openOnSentence(top);
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
   // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
@@ -9443,7 +9505,7 @@ function sessionOrigin(session, ended) {
   const by = !start ? "Started outside Cockpit"
     : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
       + (day === "today" ? " today" : ` on ${day}`);
-  if (session.waits_on_dialog) return `${by}. It waits on you: answer it under Blocked and waiting.`;
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Your queue" : "under Blocked and waiting"}.`;
   if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
   if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
   // Cockpit stops only a background session (one with a job file) once it is idle.
@@ -10228,7 +10290,7 @@ function render(keepFocused) {
 
 // A command clamped to its lines fades at the bottom; the class says it is cut.
 function markClippedCalls() {
-  for (const call of document.querySelectorAll("#blocked pre.call")) {
+  for (const call of document.querySelectorAll(":is(#blocked, #next) pre.call")) {
     call.classList.toggle("clipped", !call.classList.contains("expanded") && call.scrollHeight > call.clientHeight + 1);
   }
 }
@@ -10430,7 +10492,7 @@ for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    const card = !ui.refocusing && event.target.closest && event.target.closest("#blocked [data-request]");
+    const card = !ui.refocusing && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }

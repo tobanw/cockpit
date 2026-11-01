@@ -113,6 +113,8 @@ function setPhoneScreen(list, slide) {
     document.body.classList.toggle("phone-list", list);
     window.scrollTo({ top: 0 });
     if (list) pauseHiddenTimer();
+    // A command drawn on the card while the list hid it measured nothing; it is measured again now it shows.
+    else markClippedCalls();
     // The cards of the screen left go by the user's own move, which flashes.js does not report.
     document.dispatchEvent(new Event("cockpit:screen"));
   };
@@ -593,7 +595,7 @@ async function closeEmergency(session) {
 // opens the warning on the card. It goes once the warning is fixed or closed.
 function warningRow(warning) {
   const selected = ui.shownWarning === warning.key;
-  return h("li", { class: `side-item warn-row${selected ? " sel" : ""}`, "data-warning": warning.key, "data-glide": `warning ${warning.key}` },
+  return h("li", { class: `side-item warn-row${selected ? " sel" : ""}`, "data-warning": warning.key, "data-glide": `warning ${warning.key}`, ...(warning.row || {}) },
     h("button", { class: "side-row", type: "button", title: warning.title, "aria-current": selected && !sessionView.id ? "true" : null,
       onclick: () => openWarning(warning.key) },
     h("span", { class: "sidebar-lead" }, icon(warning.mark)),
