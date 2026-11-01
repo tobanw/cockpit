@@ -408,24 +408,34 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .sidebar-list > li.fresh:not(.sel) > .side-row { animation: none; background-color: var(--accent-bg); }
 }
 
-/* Warnings (SPEC UI-52): each is a row in Inbox, right after the step the user is on, dark red with light text
-   so it stands out from every other row (the user, 1 Nov: "darkish red pulsing with light text to make it properly
-   stand out; similarly for the arrows"). The row, the change-order arrows on Next up and the mark on an opened
-   warning pulse between a deep and a brighter red on one clock (app.js keeps them in step across redraws). */
+/* Warnings (SPEC UI-52): each is a row at the top of Inbox, drawn as the other rows are, in the page's own red:
+   a pale red ground that pulses, red words, and the mark in its lead slot in the page's text colour, dark on the
+   light page and light on the dark one, so it reads at a glance (the user, 1 Nov: "the logo should be be high
+   contrast color (dark in light mode and vice versa) whole row can be red but in the normal color"). Picked, it
+   takes the picked row's colours (UI-58), as an urgent row does. The change-order arrows on Next up and the mark on
+   an opened warning stay dark red and pulse between a deep and a brighter red on one clock (app.js keeps them in
+   step across redraws). */
 :root {
   --warn-deep: oklch(0.40 0.14 27);
   --warn-bright: oklch(0.52 0.19 27);
   --warn-on: oklch(0.97 0.012 27);
 }
 @keyframes warn-pulse { from { background-color: var(--warn-deep); } to { background-color: var(--warn-bright); } }
-.sidebar-list li.warn-row > .side-row {
-  background: var(--warn-deep); color: var(--warn-on);
-  animation: warn-pulse 1.4s ease-in-out infinite alternate;
+@keyframes warn-row-pulse {
+  from { background-color: var(--fail-bg); }
+  to { background-color: color-mix(in oklab, var(--fail-bg), var(--fail) 12%); }
 }
-.sidebar-list li.warn-row .sidebar-title { font-weight: 600; }
-.sidebar-list li.warn-row .sidebar-lead > .icon { width: 13px; height: 13px; color: currentColor; }
-.sidebar-list li.warn-row > .side-row:hover, .sidebar-list li.warn-row.sel > .side-row { box-shadow: inset 3px 0 0 0 var(--warn-on); }
-.sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 1px; }
+.sidebar-list li.warn-row > .side-row {
+  background: var(--fail-bg); color: var(--fail);
+  animation: warn-row-pulse 1.4s ease-in-out infinite alternate;
+}
+.sidebar-list li.warn-row .sidebar-title { font-weight: 600; color: var(--fail); }
+.sidebar-list li.warn-row .sidebar-lead > .icon { width: 13px; height: 13px; color: var(--text); }
+.sidebar-list li.warn-row > .side-row:hover { box-shadow: inset 3px 0 0 0 var(--fail); }
+.sidebar-list li.warn-row.sel > .side-row { background: var(--picked-bg); animation: none; }
+.sidebar-list li.warn-row.sel .sidebar-title { color: var(--picked-fail); }
+.sidebar-list li.warn-row.sel .sidebar-lead > .icon { color: var(--picked-text); }
+.sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--fail); outline-offset: 1px; }
 
 /* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
    with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move

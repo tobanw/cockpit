@@ -2,8 +2,9 @@
 // with reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
 // soon, gcloud signed out, a session on the wrong model, a warning the server sends, an account problem). Checks that
 // - no warning is a card above the step; only the question about the user's team stays there;
-// - each warning is a row in Inbox, red ones first, dark red with light text, pulsing (still with reduced
-//   motion), all on one clock that a redraw keeps;
+// - each warning is a row in Inbox, red ones first, in the page's own red: a pale red ground, red words and a mark
+//   in the text colour (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on
+//   one clock that a redraw keeps;
 // - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
 //   the rows head Inbox; Waiting next (the ready-next steps) starts folded;
 // - once the user is on a step, the rows stay above that step's row and the change-order arrows on Next up are dark red
@@ -71,9 +72,9 @@ function check(ok, words) {
   if (!ok) failures += 1;
 }
 
-// The lightness of a computed oklch() or rgb() colour, 0 to 1.
+// The lightness of a computed oklch(), oklab() or rgb() colour, 0 to 1.
 function lightness(color) {
-  const oklch = /oklch\(([\d.]+)/.exec(color);
+  const oklch = /okl(?:ch|ab)\(([\d.]+)/.exec(color);
   if (oklch) return Number(oklch[1]);
   const [r, g, b] = (color.match(/[\d.]+/g) || []).map(Number);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
@@ -115,22 +116,36 @@ async function main() {
       const rows = await page.evaluate(() => [...document.querySelectorAll("#sidebar .sidebar-group.queue li.warn-row")].map((row) => {
         const button = row.querySelector(".side-row");
         const style = getComputedStyle(button);
-        return { words: row.textContent, background: style.backgroundColor, color: style.color,
+        const root = getComputedStyle(document.documentElement);
+        return { words: row.textContent, background: style.backgroundColor,
+          color: getComputedStyle(row.querySelector(".sidebar-title")).color,
+          mark: getComputedStyle(row.querySelector(".sidebar-lead > .icon")).color,
+          fail: root.getPropertyValue("--fail").trim(), pickedBg: root.getPropertyValue("--picked-bg").trim(),
+          pickedFail: root.getPropertyValue("--picked-fail").trim(), picked: row.classList.contains("sel"),
           pulse: button.getAnimations().map((one) => one.animationName).join(",") };
       }));
       check(rows.length === ROWS.length && ROWS.every((words, index) => rows[index]?.words.startsWith(words)),
         `${at}: a row per warning in Inbox, red first ${JSON.stringify(rows.map((row) => row.words.slice(0, 32)))}`);
-      check(rows.every((row) => lightness(row.background) < 0.6 && lightness(row.color) > 0.9),
-        `${at}: dark red rows with light text ${JSON.stringify(rows.slice(0, 1).map((row) => [row.background, row.color]))}`);
+      const plain = rows.filter((row) => !row.picked);
+      const dark = scheme === "dark";
+      check(plain.length >= ROWS.length - 1 && plain.every((row) => (dark ? lightness(row.background) < 0.4 : lightness(row.background) > 0.85)
+        && Math.abs(lightness(row.color) - lightness(row.fail)) < 0.03),
+        `${at}: rows in the page's own red: a ${dark ? "dark" : "pale"} red ground and red words ${JSON.stringify(plain.slice(0, 1).map((row) => [row.background, row.color, row.fail]))}`);
+      check(rows.every((row) => row.picked || (dark ? lightness(row.mark) > 0.85 : lightness(row.mark) < 0.35)),
+        `${at}: each row's mark is ${dark ? "light on the dark page" : "dark on the light page"} ${JSON.stringify(rows.slice(0, 1).map((row) => row.mark))}`);
+      const pickedRows = rows.filter((row) => row.picked);
+      check(pickedRows.every((row) => row.pulse === "" && Math.abs(lightness(row.background) - lightness(row.pickedBg)) < 0.03
+        && Math.abs(lightness(row.color) - lightness(row.pickedFail)) < 0.03),
+        `${at}: a picked warning row holds still in the picked row's colours ${JSON.stringify(pickedRows.map((row) => [row.background, row.color, row.pulse]))}`);
       if (motion === "reduce") check(rows.every((row) => row.pulse === ""), `${at}: with reduced motion the rows hold still`);
       else {
-        check(rows.every((row) => row.pulse === "warn-pulse"), `${at}: the rows pulse`);
+        check(plain.every((row) => row.pulse === "warn-row-pulse"), `${at}: the rows pulse`);
         // A redraw draws new rows; their pulse carries on where the old ones were, all on the page's clock.
         const clock = await page.evaluate(async () => {
           const old = document.querySelector("#sidebar li.warn-row");
           ui.pendingRender = true;
           await refresh();
-          const pulses = document.getAnimations().filter((one) => one.animationName === "warn-pulse");
+          const pulses = document.getAnimations().filter((one) => ["warn-pulse", "warn-row-pulse"].includes(one.animationName));
           return { replaced: document.querySelector("#sidebar li.warn-row") !== old, starts: [...new Set(pulses.map((one) => one.startTime))] };
         });
         check(clock.starts.length === 1 && clock.starts[0] === 0, `${at}: every pulse keeps the page's clock across a redraw ${JSON.stringify(clock)}`);

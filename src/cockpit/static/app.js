@@ -6757,7 +6757,7 @@ function renderBanner(state) {
 
 // A poll draws the warnings and the list's rows again. Every glow and pulse keeps time with the page's clock from its start, so a new
 // row or card pulses on from where the one it replaced was, without a jump, and all of them pulse together.
-const PULSES = new Set(["warn-glow", "warn-pulse", "fresh-pulse"]);
+const PULSES = new Set(["warn-glow", "warn-pulse", "warn-row-pulse", "fresh-pulse"]);
 
 function keepPulses() {
   for (const pulse of document.getAnimations()) {

@@ -4,7 +4,7 @@
 // PERM-25 (to-do 419, "this should use the warning same is gcloud login etc instead of popping at the top"): on the
 // page with the rail, at 1280 px and 390 px,
 // - no Blocked and waiting panel shows above Next up;
-// - each dialog is a dark red, pulsing row in Your queue, named by its heading, as gcloud's warning is;
+// - each dialog is a red, pulsing row in Inbox (the picked one in the picked colours), named by its heading, as gcloud's warning is;
 // - with nothing picked, Next up shows the newest dialog's full card, with Run;
 // - on a step, the change-order arrows turn red and their small card names the next dialog; pressing them opens it;
 // - a row opens its dialog; Run answers it, its row goes, and Next up goes on to the next dialog;
@@ -78,11 +78,11 @@ let browser;
     assert.equal(await page.locator("#blocked > *").count(), 0, `${width}: the Blocked and waiting panel still shows`);
     if (phone) await page.evaluate(() => setPhoneScreen(true, false));
     const rows = await page.evaluate(() => [...document.querySelectorAll("#sidebar .sidebar-group.queue li.warn-row")].map((row) => ({
-      request: Number(row.dataset.request), words: row.textContent.trim(), pulse: row.querySelector(".side-row").getAnimations().map((one) => one.animationName).join(","),
+      request: Number(row.dataset.request), words: row.textContent.trim(), picked: row.classList.contains("sel"), pulse: row.querySelector(".side-row").getAnimations().map((one) => one.animationName).join(","),
     })));
     assert.deepEqual(rows.map((row) => row.request), [newer, older], `${width}: rows ${JSON.stringify(rows)}`);
     assert.deepEqual(rows.map((row) => row.words), ["Show the clone's status", "Remove the temporary env link"]);
-    assert.ok(rows.every((row) => row.pulse === "warn-pulse"), `${width}: the rows do not pulse ${JSON.stringify(rows)}`);
+    assert.ok(rows.every((row) => (row.picked ? row.pulse === "" : row.pulse === "warn-row-pulse")), `${width}: the rows do not pulse ${JSON.stringify(rows)}`);
     if (phone) {
       await page.screenshot({ path: path.join(work, `rows-${width}.png`) });
       await page.evaluate(() => setPhoneScreen(false, false));
