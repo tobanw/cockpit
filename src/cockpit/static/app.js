@@ -155,6 +155,8 @@ const ui = {
   catchUpFrom: null,
   // The parts that stay in view meanwhile because the user types in them.
   catchUpKept: [],
+  // Set when a catch-up ended on a failed state: the cards it showed again are old, so the banner says so at once.
+  catchUpFailed: false,
   // The server's clock less the browser's, in ms, as of the last state.
   clockOffset: 0,
   error: "",
@@ -790,6 +792,7 @@ async function refresh() {
     const recovered = ui.error !== "";
     ui.lastOk = new Date();
     ui.error = "";
+    ui.catchUpFailed = false;
     if (ui.version === null && state.version) ui.version = state.version;
     forgetSentMarks(state);
     settleUploads(state);
@@ -817,6 +820,7 @@ async function refresh() {
     ui.fingerprint = "";
     ui.lastOk = okBefore;
     // The banner says the cards are old; they show again under it.
+    if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
     endCatchUp();
     // A page older than the running Cockpit may not draw its newer state (page error 9): Reload fixes it.
     ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
@@ -6399,7 +6403,7 @@ function fixButton(fix) {
 // question about the user's team is a plain card there too, as it is no warning.
 function renderBanner(state) {
   const cards = [];
-  if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
+  if (ui.error && (!ui.lastOk || ui.catchUpFailed || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     cards.push(warnCard({
       key: "refresh", tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
       more: `Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.`,

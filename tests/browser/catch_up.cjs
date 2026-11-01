@@ -8,7 +8,7 @@
 //   cards out of sight, until the state it asked for comes; then a step that left meanwhile is gone, unseen and
 //   not noted as a flash (PERM-24);
 // - Next up's keys wait meanwhile, as they would act on a card the user cannot see;
-// - a state that fails to come shows the cards again;
+// - a state that fails to come shows the cards again, under the banner that says they are old;
 // - a box the user types in keeps its part in view while the other parts catch up;
 // - the page logs no error.
 "use strict";
@@ -163,6 +163,7 @@ function shown(id) {
     await page.evaluate(() => window.setShown(true));
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 });
     await comesBack(blockedShown, "the cards stayed out of sight after the state failed");
+    await page.locator("#banner", { hasText: "Cockpit could not refresh" }).waitFor({ timeout: 3000 });
     await page.unroute("**/api/state**");
     // The refused state's own error is the point of that check.
     errors.splice(0, errors.length, ...errors.filter((text) => !/refreshing the page|test refusal|500/.test(text)));
@@ -187,7 +188,7 @@ function shown(id) {
     await box.fill("");
 
     assert.deepEqual(errors, []);
-    console.log(`PASS ${address}: back after a poll's time away, "Updating…" stands in place of the cards until the state comes; not after a second away; Next up's keys wait; a box in use stays; a failed state shows the cards`);
+    console.log(`PASS ${address}: back after a poll's time away, "Updating…" stands in place of the cards until the state comes; not after a second away; Next up's keys wait; a box in use stays; a failed state shows the cards under the banner`);
     await context.close();
     await fetch(`${origin}/api/permissions/requests/${refusal}/withdraw`, { method: "POST", headers: AGENT, body: JSON.stringify({ session_id: SESSION_A }) });
   }
