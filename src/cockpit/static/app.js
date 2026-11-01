@@ -5648,6 +5648,9 @@ function startOpened(shown) {
   if (id === ui.pausedStepId || id === ui.autoStarted) return;
   const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === id);
   if (!step || step.left || step.handoff_message_id || heldForFeedback(step)) return;
+  // A Take back on its way draws the step on the card while Cockpit may still have it with the agent, which refuses
+  // a start: the start waits until the Take back went through and the state has the step back.
+  if (ui.inFlight.has(id) || ui.state.with_agents.some((other) => other.id === id)) return;
   ui.autoStarted = id;
   setTimer(id, true);
 }
