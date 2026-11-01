@@ -124,7 +124,7 @@ async function main() {
         };
       };
       // The ⋯ menu (VIEW-29) takes the tap on its key.
-      const taps = [...head.querySelectorAll(".context-marks > :not(.step-timer:not(.held), .step-menu), .context-marks .timer-button, .context-marks > .step-menu > summary")]
+      const taps = [...head.querySelectorAll(".context-marks > :not(.step-menu), .context-marks > .step-menu > summary")]
         .filter(shown).map(tapArea);
       const lineTaps = [...head.querySelectorAll(":scope > .prio, :scope > .context-tags > *")].filter(shown).map(tapArea);
       const lineParts = [...head.querySelectorAll(":scope > :not(.context-marks), :scope > .context-tags > *")].filter(shown)

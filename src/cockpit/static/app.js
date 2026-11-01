@@ -4473,7 +4473,7 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
@@ -4634,6 +4634,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
 
   const groups = [
     [...sessions, ...snooze],
+    timeEntries(step, full, group === "snoozed", close),
     [mark("good", "writing-good", "Good writing", null),
       mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
     [task, ...anchors],
@@ -4643,9 +4644,11 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
       entry("archive", closeOpen ? "Cancel closing the task" : "Close task…", null, () => toggle(`close:${step.id}`)),
       entry("key", secretOpen ? "Cancel the secret" : "Give a secret…", null, () => openSecret(secretKey))],
   ].map((members) => members.filter(Boolean)).filter((members) => members.length > 0);
+  const menuName = step.timer && step.timer.started_at ? "Timing this task; session, Snooze and more" : "Session, Snooze and more";
   el.append(
     // Back from a session opened here puts the focus on ⋯, as the menu has closed (`closeSessionView`).
-    h("summary", { class: "button icon-only step-menu-key", title: "Session, Snooze and more", "aria-label": "Session, Snooze and more",
+    // While the step's timer runs, ⋯ carries a dot and says so (VIEW-29): the menu holds the step's time.
+    h("summary", { class: "button icon-only step-menu-key", title: menuName, "aria-label": menuName,
       "data-sessions": ids.join(" ") || null }, icon("more")),
     h("div", { class: "menu-list", role: "menu", "aria-label": "Session, Snooze and more",
       onscroll: (event) => stepMenuScroll.set(key, event.currentTarget.scrollTop) },
@@ -5237,35 +5240,37 @@ function tickTimers() {
   }
 }
 
-// The timer on an open step's card: the item's running time while this step's timer runs, and the time so far
-// with play otherwise; the time opens its correction (TRACK-4). The running timer has no Pause (VIEW-29; the user,
-// 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off, closes or snoozes it, or
-// goes idle (TRACK-2, TRACK-5). On a
-// snoozed step the play wakes it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
-function stepTimer(step, item, snoozed) {
-  if (step.left || step.handoff_message_id) return null;
+// The step's time in its ⋯ menu (VIEW-29, TRACK-2; the user, 1 Nov: "In cockpit Time spend on a task can move in
+// the menu"): the item's time, ticking while this step's timer runs, opens its correction (TRACK-4); a step whose
+// timer stands has Start the timer. The card's orange stripe shows a running timer (TRACK-6). The running timer has
+// no Pause (the user, 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off,
+// closes or snoozes it, or goes idle (TRACK-2, TRACK-5). On a snoozed step Start wakes it first, as Unsnooze does,
+// since a snoozed step's timer does not run (feedback 248, 249). `close` closes the menu.
+function timeEntries(step, item, snoozed, close) {
+  if (step.left || step.handoff_message_id) return [];
   const timer = step.timer;
   const spent = (item && item.time_spent) || { seconds: 0, started_at: null };
+  const press = (onclick) => () => { close(); onclick(); };
+  const line = (iconEl, words, hint, props) => h("button", { type: "button", role: "menuitem", ...props },
+    h("span", { class: "menu-label" }, iconEl, words), hint && h("span", { class: "when menu-time" }, hint));
+  const correct = (words, hint, timing, title) => item && line(icon("clock"), words, hint, { "data-timer": timing, title,
+    onclick: press(() => openCorrect(item.id, item.title, spent)) });
   if (heldForFeedback(step)) {
-    return h("button", { class: "step-timer held", type: "button", onclick: () => backToStep(step.id),
-      title: "Waiting while you write feedback\nPress to run this step's timer again; your feedback keeps its own time until you send it." },
-    icon("pause"), h("span", { text: timerTotal(timerSeconds(spent)) }));
+    return [line(icon("play"), "Back to this step's timer", timerTotal(timerSeconds(spent)), { "data-timer": "held",
+      title: "Your feedback keeps its own time until you send it.", onclick: press(() => backToStep(step.id)) })];
   }
-  const correct = (clockEl, title) => item ? h("button", { class: "time-edit", type: "button", title,
-    onclick: () => openCorrect(item.id, item.title, spent) }, clockEl) : clockEl;
   if (timer && timer.started_at) {
-    return h("span", { class: "step-timer running" },
-      h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."));
+    return [correct("Timing this task", timerClockEl(spent), "running",
+      "It stops when you send the step to an agent, close it or snooze it.\nPress to set the time by hand.")];
   }
-  // A step that ran before shows its stopped clock, pulsing while it stands (TRACK-6).
-  return h("span", { class: "step-timer" },
-    spent.seconds > 0 && correct(timer
+  return [
+    line(icon("play"), snoozed ? "Unsnooze and start the timer" : "Start the timer", null, {
+      "data-timer": "start", onclick: press(() => snoozed ? wakeAndStart(step) : setTimer(step.id, true)),
+    }),
+    spent.seconds > 0 && correct("Time on this task", timer
       ? h("span", { class: "paused-time", title: "Paused", text: timerClock(timerSeconds(spent)) })
-      : h("span", { text: timerTotal(timerSeconds(spent)) }), "Edit tracked time"),
-    iconButton("play", snoozed ? "Unsnooze and start the timer" : "Start the timer", {
-      class: "timer-button", onclick: () => snoozed ? wakeAndStart(step) : setTimer(step.id, true),
-    }));
+      : timerTotal(timerSeconds(spent)), "stopped", "Set the time by hand"),
+  ].filter(Boolean);
 }
 
 // An item's time on its All work row, ticking while one of its steps' timers runs; it opens the time's

@@ -332,7 +332,7 @@ async function cornerOnce(page, holder) {
     window.scrollBy({ top: el.getBoundingClientRect().top - Math.max(innerHeight / 3, header + 8), behavior: "instant" });
     const frame = el.getBoundingClientRect();
     const own = mark.getBoundingClientRect();
-    const covers = [...el.querySelectorAll("a, button, summary, input, textarea, select, .step-timer, .cm-editor")]
+    const covers = [...el.querySelectorAll("a, button, summary, input, textarea, select, .cm-editor")]
       .map((node) => node.getBoundingClientRect())
       .filter((rect) => rect.width > 0 && own.left < rect.right && rect.left < own.right && own.top < rect.bottom && rect.top < own.bottom);
     // A row's closing body lingers while it shrinks (motion.js `.motion-collapse`); it is not the row's box.

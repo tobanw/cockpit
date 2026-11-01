@@ -152,7 +152,7 @@ async function main() {
       await user("POST", `/api/steps/${weak.id}/timer/start`);
       // The page takes the running timer from its next poll (every 5 s); a click to fetch it would pause the timer.
       await page.waitForFunction((id) => document.querySelector(`#next [data-step="${id}"]`) !== null
-        && document.querySelector(`#next [data-step="${id}"] .step-timer.running`) !== null, weak.id, { timeout: 15000 });
+        && document.querySelector(`#next [data-step="${id}"].on-clock`) !== null, weak.id, { timeout: 15000 });
       let found = false;
       for (let n = 0; n < 60 && !found; n += 1) {
         await page.keyboard.press("j");

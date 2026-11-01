@@ -102,12 +102,15 @@ async function main() {
     await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     await card(steps.one).waitFor();
-    // A step below Next up is a folded row: its title opens it, and its play is on the step's clock.
+    // The page starts Next up's timer itself on the user's first input; marked as started already, it leaves the
+    // starts to this test's presses, so the press that opens the menu does not start it before Start the timer.
+    await page.evaluate((id) => { ui.autoStarted = id; }, steps.one);
+    // A step below Next up is a folded row: its title opens it, and Start the timer is in the step's ⋯ menu (VIEW-29).
     const play = async (id) => {
-      const start = card(id).locator('.step-timer .timer-button[aria-label="Start the timer"]');
       const folded = card(id).locator('.row-title[aria-expanded="false"]');
       if (await folded.count()) await folded.click();
-      await start.click();
+      await card(id).locator(".step-menu > summary").click();
+      await card(id).locator('.step-menu [data-timer="start"]').click();
     };
     // The card has no Pause (VIEW-29): the page pauses a step itself, when the user goes idle or moves to another
     // step, through the same call; like a press, it returns once the page has made it, not when Cockpit answers.
@@ -119,7 +122,7 @@ async function main() {
       const end = Date.now() + ms;
       while (answered < count && Date.now() < end) await sleep(100);
     };
-    const runningOn = (id) => card(id).locator(".step-timer.running").count().then((n) => n > 0);
+    const runningOn = (id) => card(id).locator('.step-menu [data-timer="running"]').count().then((n) => n > 0);
     const toasts = () => page.evaluate(() => window.__toasts.slice());
     const failed = async () => (await toasts()).filter((text) => /Timer not/.test(text));
 
@@ -156,7 +159,8 @@ async function main() {
     await sleep(1500);
     check("step two still runs on the page", await runningOn(steps.two), "the page lost the running timer");
 
-    // 3. Offline: play, pause and play step one; once all three reached Cockpit, it runs.
+    // 3. Offline: play, pause and play step one; once all reached Cockpit, it runs. Opening step one's ⋯ menu for
+    // its first play is a press outside step two, which pauses step two first: four presses in all.
     await context.setOffline(true);
     await play(steps.one);
     await sleep(300);
@@ -166,11 +170,11 @@ async function main() {
     await sleep(300);
     before = answered;
     await context.setOffline(false);
-    await answersReach(before + 3, 15e3);
+    await answersReach(before + 4, 15e3);
     await sleep(1500);
     check("play, pause and play made offline leave step one running", await serverTimer() === steps.one && await runningOn(steps.one),
       `Cockpit's timer is on ${await serverTimer()}`);
-    check("each of the three reached Cockpit", answered === before + 3, `${answered - before} answers`);
+    check("each of the four reached Cockpit", answered === before + 4, `${answered - before} answers`);
 
     // 4. Offline: pause, then play and pause step one; once all three reached Cockpit, no timer runs.
     await context.setOffline(true);

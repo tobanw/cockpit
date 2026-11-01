@@ -595,7 +595,9 @@
     if (event.repeat && !["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     if (event.key === "Escape") {
       const menu = document.querySelector("details.menu[open]");
-      if (menu) { consume(event); menu.open = false; menu.querySelector("summary")?.focus(); }
+      // The browser fires the menu's toggle later; firing it now records the close before a redraw could open the
+      // menu again from what the page remembers as open.
+      if (menu) { consume(event); menu.open = false; menu.dispatchEvent(new Event("toggle")); menu.querySelector("summary")?.focus(); }
       // Clear the highlight and let Escape also close what else is open (the add box, a tooltip, an editor).
       else if (selected) clearSelection();
       return;

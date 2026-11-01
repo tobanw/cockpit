@@ -80,8 +80,10 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/classic`);
-      const clockButton = page.locator(".step-timer.running .time-edit");
-      await clockButton.waitFor();
+      const clockButton = page.locator('#next .step-menu [data-timer="running"]');
+      await clockButton.waitFor({ state: "attached" });
+      // The clock is in the card's ⋯ menu (VIEW-29), which opens first.
+      const openClock = async () => { await page.locator("#next .step-menu > summary").click(); await clockButton.click(); };
       const chips = await page.locator("#timer, .timer-chip").count();
       check(`${width}: the page has no timer chip`, chips === 0, `${chips} found`);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -93,7 +95,7 @@ async function main() {
       const submit = dialog.locator('button[type="submit"]');
       const hint = dialog.locator(".time-hint");
 
-      await clockButton.click();
+      await openClock();
       check(`${width}: the clock opens "Correct the time"`, (await dialog.locator("h2").textContent()) === "Correct the time", await dialog.locator("h2").textContent());
       await field.fill("+25h");
       check(`${width}: "+25h" reads "Adds at most 24 hours at once" and Set is off`,
@@ -110,10 +112,10 @@ async function main() {
       const state = await user("GET", "/api/state");
       check(`${width}: the timer runs on and asks nothing`, state.timer && state.timer.step_id === answer.step.id && !state.away && !(await page.locator("dialog#idle[open]").count()),
         JSON.stringify({ timer: state.timer, away: state.away }));
-      const clock = await page.locator(".step-timer.running .timer-clock").textContent();
+      const clock = await page.locator('#next .step-menu [data-timer="running"] .timer-clock').textContent();
       check(`${width}: the step's clock shows the added time`, clock.startsWith("20:"), clock);
 
-      await clockButton.click();
+      await openClock();
       await field.fill("1h");
       check(`${width}: a higher total reads "Adds 39m" or "Adds 40m" (the clock ran on)`, /^Adds (39|40)m$/.test(await hint.textContent()) && (await submit.textContent()) === "Set to 1h 0m", `${await hint.textContent()} / ${await submit.textContent()}`);
       await field.fill("5m");

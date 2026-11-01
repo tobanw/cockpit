@@ -603,48 +603,9 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .running > .timer-clock { color: var(--accent-text); }
 /* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
-.timer-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.timer-button .icon { width: 16px; height: 16px; }
-.timer-button:hover { background: var(--hover); color: var(--text); }
-/* The clock is a key that opens the time's correction (TRACK-4); it takes the timer's left end. */
-.timer-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  margin-left: -8px;
-  padding: 0 0 0 8px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.timer-edit:hover { background: var(--shield-hover); }
-.timer-edit > .icon { width: 16px; height: 16px; }
-/* The question about time counted after the user left waits unanswered: the timer lights amber, with
-   the caution mark before the clock. It stays still (UI-23). */
-/* On a step's card and an All work row: the item's time in quiet text, amber while it runs; a press on
-   it opens its correction. */
-.step-timer, .time-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; }
-/* Room for "59:59", so the clock reaching ten minutes does not shift the marks beside it. */
-.step-timer .timer-clock { min-width: 5ch; text-align: right; }
-.time-chip, .time-edit { border: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
-.time-chip { padding: 0 2px; }
-.time-edit { display: inline-flex; align-items: center; padding: 0 2px; color: inherit; font: inherit; }
-:is(.time-chip, .time-edit):hover { background: var(--hover); color: var(--text); }
+/* On an All work row: the item's time in quiet text, amber while it runs; a press on it opens its correction. */
+.time-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; cursor: pointer; }
+.time-chip:hover { background: var(--hover); color: var(--text); }
 .time-chip .icon { width: 12px; height: 12px; }
 /* The usage stands just left of the buttons, also when the header wraps: Claude's windows and gcloud's
    light are one group (look.css sets them 4 px apart). */
@@ -1461,7 +1422,7 @@ body.catching-up:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::before {
    keys. */
 @media (min-width: 641px) {
   .next-card > .step-context > .context-marks { gap: 4px; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .updated-mark) > .icon { width: 16px; height: 16px; padding: 0; }
+  .next-card > .step-context > .context-marks :is(.reorder, .updated-mark) > .icon { width: 16px; height: 16px; padding: 0; }
 }
 
 /* The sweeper's labelled paragraphs: each label's mark hangs in the margin, its words kept in the text
@@ -1797,6 +1758,9 @@ details.menu[open] > summary.button { background: var(--hover); }
 .menu-list button:disabled { color: var(--text-4); cursor: default; }
 .menu-list :is(button, a):focus-visible { outline: 0; background: var(--hover); }
 .menu-list .when { color: var(--text-3); font-size: var(--fs-meta); }
+/* The step's time in its ⋯ menu (VIEW-29): a readout, in the accent colour while it runs. */
+.menu-list .menu-time { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
+.menu-list [data-timer="running"] .menu-time { color: var(--accent-text); }
 /* A line of text at the top of a menu, such as when the step was checked; a rule sets it off from the actions. */
 .menu-list > .menu-note { max-width: 340px; margin: 0; padding: 4px 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .menu-list > .menu-note:has(+ button) { margin-bottom: 4px; padding-bottom: 8px; box-shadow: inset 0 -1px 0 var(--line); }
@@ -1840,6 +1804,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .step-menu > summary.step-menu-key { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-3); }
 .step-menu > summary.step-menu-key:hover, .step-menu[open] > summary.step-menu-key { color: var(--text); }
 .step-menu > summary.step-menu-key > .icon { width: 16px; height: 16px; }
+/* While the step's timer runs: a small accent dot on ⋯'s corner, as the time itself is in the menu (VIEW-29). */
+.on-clock .step-menu > summary.step-menu-key { position: relative; }
+.on-clock .step-menu > summary.step-menu-key::before { content: ""; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 /* The dialog for a snooze time in the user's words takes a sentence. */
 .time-panel .time-field.snooze-words { width: 100%; text-align: left; font: 400 17px/24px var(--sans); }
 /* On a phone the menu is a sheet across the screen's foot, each entry a 44 px row. */
@@ -2898,15 +2865,12 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
     background: var(--shield-well);
     box-shadow: var(--shield-well-in);
   }
-  .next-card > .step-context > .context-marks :is(.timer-button, .reorder) { height: 20px; min-height: 0; }
-  .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer) { color: var(--shield-label); }
-  .next-card > .step-context > .context-marks > .step-timer.held { border-color: var(--shield-well-lip); }
+  .next-card > .step-context > .context-marks .reorder { height: 20px; min-height: 0; color: var(--shield-label); }
   .next-card > .step-context > .context-marks { --focus: var(--shield-text); }
   .next-card > .step-context > .context-marks :focus-visible { outline-offset: -2px; }
   /* The step's marks are drawn at 16 px, like Reorder's beside them. Every one of them and every mark on
      the item's line answers a tap 44 px across (Reorder and Pause have theirs from the rule for small
      keys), the marks and the chips unchanged: an area round the mark. */
-  .next-card > .step-context > .context-marks .timer-button > .icon { width: 16px; height: 16px; padding: 0; }
   .next-card > .step-context > .context-marks > .reorder > .icon { color: currentColor; }
   .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip, .next-card > .step-context > .context-marks > .updated-mark { position: relative; }
   :is(.next-card > .step-context > .context-marks > .updated-mark, .next-card > .step-context > .prio, .next-card > .step-context > .context-tags > .chip)::after {
@@ -3177,8 +3141,8 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button) { position: relative; }
-  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .timer-button, .step-timer.held, .toast button)::after {
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .toast button) { position: relative; }
+  :where(.button.icon-only, .button.small, .seg button, .count, .link-button, .thumb-remove, .toast button)::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
   }
 }

@@ -84,7 +84,7 @@ async function main() {
     await page.goto(`${info.origin}/classic`);
 
     const card = page.locator(`#next [data-step="${id}"]`);
-    await card.locator(".step-timer.running").waitFor();
+    await card.locator('.step-menu [data-timer="running"]').waitFor({ state: "attached" });
     const toastShown = () => page.locator("#toast").evaluate((el, text) => !el.hidden && el.textContent.includes(text), PAUSED_TOAST);
 
     // Typing in the reply box.
@@ -94,7 +94,7 @@ async function main() {
     await sleep(800);
     check("the reply box holds what was typed", (await reply.inputValue()).includes("Only keep who clearly agrees"), await reply.inputValue());
     check("typing in the reply box keeps the timer running", await running(), "the server's timer stopped");
-    check("the card's clock still runs after typing", await card.locator(".step-timer.running").count() === 1, "no running clock on the card");
+    check("the card's clock still runs after typing", await card.locator('.step-menu [data-timer="running"]').count() === 1, "no running clock on the card");
     check("typing in the reply box toasts no pause", !(await toastShown()), "the pause toast showed");
     if (shots) await page.screenshot({ path: path.join(shots, "typing.png") });
 
@@ -142,7 +142,7 @@ async function main() {
     check("the Add box's field outside the step has the cursor", !(await page.evaluate((step) => Boolean(document.activeElement.closest(`[data-step="${step}"]`)), id)), await focusedKey());
     check("focus in a field outside the step pauses the timer", !(await running()), "the server's timer still runs");
     check("focus outside the step toasts the pause", await toastShown(), "no pause toast");
-    check("the paused step's clock no longer runs", await card.locator(".step-timer.running").count() === 0, "the card's clock still runs");
+    check("the paused step's clock no longer runs", await card.locator('.step-menu [data-timer="running"]').count() === 0, "the card's clock still runs");
     await page.keyboard.press("Escape");
     await page.locator("#toast button", { hasText: "Continue" }).click();
     await sleep(800);

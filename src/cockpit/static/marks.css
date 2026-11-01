@@ -225,14 +225,6 @@ a:is(.src-github, .src-linear)::before {
      stays away, so it does not cover the title under the menu. */
   .next-card > .step-context:has(.step-menu:is(:hover, [open])) ~ .chips { opacity: 0; pointer-events: none; }
 }
-/* Next up's running timer (TRACK-6): a steady amber light and the ticking clock, which opens the time's
-   correction. look.css sets it on a soft amber block. */
-.next-card .step-timer.running { gap: 0; height: 24px; padding-left: 8px; background: var(--shield-well); box-shadow: var(--shield-well-in); }
-.next-card .step-timer.running > .timer-dot { background: var(--lamp-amber); box-shadow: 0 0 6px var(--lamp-amber); }
-.next-card .step-timer.running > .time-edit { height: 24px; padding: 0 6px; border-radius: 0; color: var(--lamp-amber); }
-.next-card .step-timer.running > .time-edit:hover { background: var(--shield-hover); color: var(--lamp-amber); }
-/* The play mark of a stopped timer is 12 px. */
-.next-card > .step-context .timer-button > .icon { width: 12px; height: 12px; padding: 0; }
 
 /* Side headings: a hairline from the heading to the panel's right edge (look.css removes it); a key in
    the head follows it. */
@@ -248,29 +240,6 @@ a:is(.src-github, .src-linear)::before {
 .tip-head + .tip-line { margin-top: 3px; }
 .tip-time { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: .5px; }
 .tip-text + .tip-time, .tip-line + .tip-time { margin-top: 4px; }
-
-/* Writing feedback (TRACK-2): the step's timer waits. On the step's card the waiting time is a key behind
-   a dotted rim: the pause mark and the item's time in grey; a press runs the step's timer again. */
-.step-timer.held {
-  gap: 6px;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px dotted var(--line-strong);
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text-3);
-  font: var(--readout);
-  font-variant-numeric: tabular-nums;
-  font-synthesis: none;
-  opacity: 1;
-  cursor: pointer;
-}
-.step-timer.held > .icon { width: 12px; height: 12px; }
-.step-timer.held:hover { border-color: var(--text-3); background: var(--hover); color: var(--text-2); }
-/* On a phone Next up's marks stand in a 20 px row; the key fits inside it, and a tap still finds it. */
-@media (max-width: 640px) {
-  .next-card > .step-context > .context-marks > .step-timer.held { height: 16px; padding: 0 5px; }
-}
 
 /* Lists: the queue, each group's list and the log's list are cards (look.css rounds them). A group's
    heading stands above its list, alone while the group is closed; look.css sets it in the serif. */
@@ -388,7 +357,7 @@ a:is(.src-github, .src-linear)::before {
 }
 
 /* Readouts keep normal tracking in dark mode too: dark mode's extra tracking is for running text. */
-:where(.row-age, .rank, .stage, .step-timer, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
+:where(.row-age, .rank, .stage, .time-chip, .timer-clock, .light-count, .light-age, .section-head .group-count,
   .section-head .badge-count, .feedback-count, .log-count, .log-age, .late-mark, .chip.goal > b, .kind .badge) {
   letter-spacing: normal;
 }

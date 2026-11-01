@@ -77,10 +77,13 @@ async function main() {
       await group.locator("summary").first().click();
       const row = page.locator(`.step-row[data-step="${id}"]`).first();
       await row.locator(".row-head").click();
-      const playButton = row.locator(".step-timer .timer-button");
-      await playButton.waitFor();
-      check(`${width}: the snoozed row opens with its play named "Unsnooze and start the timer"`,
-        (await playButton.getAttribute("aria-label")) === "Unsnooze and start the timer", await playButton.getAttribute("aria-label"));
+      // The timer's start is in the step's ⋯ menu (VIEW-29).
+      const playButton = row.locator('.step-menu [data-timer="start"]');
+      await playButton.waitFor({ state: "attached" });
+      const playWords = (await playButton.textContent()).trim();
+      check(`${width}: the snoozed row's menu names its start "Unsnooze and start the timer"`,
+        playWords === "Unsnooze and start the timer", playWords);
+      await row.locator(".step-menu > summary").click();
       if (shots) await row.screenshot({ path: path.join(shots, `snoozed-${width}.png`) });
 
       await playButton.click();

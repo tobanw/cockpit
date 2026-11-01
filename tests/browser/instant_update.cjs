@@ -399,11 +399,12 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Timer: play on the card's clock. The clock has no Pause (VIEW-29); the page stops the timer itself afterwards.
+  // Timer: Start the timer in the card's ⋯ menu. The timer has no Pause (VIEW-29); the page stops it itself afterwards.
   await control("Timer: play (step card)", async () => {
     const el = await card(steps.timer);
-    await press("Timer: play (step card)", el.locator(".step-timer:not(.running) .timer-button"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length > 0`, {});
+    await el.locator(".step-menu > summary").first().click();
+    await press("Timer: play (step card)", el.locator('.step-menu [data-timer="start"]').first(),
+      `window.__live('[data-step="${steps.timer}"].on-clock').length > 0`, {});
   });
   await settle();
   await page.evaluate((id) => setTimer(id, false), steps.timer);

@@ -92,8 +92,8 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}${where}`);
 
-      const running = page.locator(`#next [data-step="${answer.step.id}"] .step-timer.running`);
-      await running.waitFor({ timeout: 15000 }).catch(async (error) => {
+      const running = page.locator(`#next [data-step="${answer.step.id}"] .step-menu [data-timer="running"]`);
+      await running.waitFor({ state: "attached", timeout: 15000 }).catch(async (error) => {
         if (shots) await page.screenshot({ path: path.join(shots, `missing-${tag}.png`) });
         throw new Error(`${error.message}; page errors: ${errors.join(" | ")}`);
       });
@@ -105,29 +105,49 @@ async function main() {
       check(`${name}: the page has no timer chip`, chips === 0, `${chips} found`);
       check(`${name}: the step's clock shows the time`, CLOCK.test(after) && after.startsWith("20:"), after);
       check(`${name}: the step's clock ticks`, after !== before, `${before} then ${after}`);
-      const keys = await running.locator(".timer-button").count();
-      check(`${name}: the running clock holds no Pause`, keys === 0, `${keys} keys`);
+      const keys = await page.locator(`#next [data-step="${answer.step.id}"] :is(.step-menu [data-timer="start"], [aria-label*="Pause"])`).count();
+      check(`${name}: the running timer has no Pause and no play`, keys === 0, `${keys} keys`);
+      const head = await page.evaluate((id) => [...document.querySelectorAll(`#next [data-step="${id}"] > .step-context .timer-clock`)]
+        .filter((clock) => !clock.closest(".step-menu")).length, answer.step.id);
+      check(`${name}: the card's head shows no clock; it is in the ⋯ menu`, head === 0, `${head} on the head`);
+      // The ⋯ key carries a dot while the timer runs, and none once it stops.
+      const dotOn = (id) => page.evaluate((stepId) => {
+        const key = document.querySelector(`#next [data-step="${stepId}"] .step-menu > summary`);
+        return getComputedStyle(key, "::before").content !== "none";
+      }, id);
+      check(`${name}: ⋯ carries a dot while the timer runs`, await dotOn(answer.step.id), "no dot");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${name}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
-      if (shots) await page.screenshot({ path: path.join(shots, `running-${tag}.png`) });
+      if (shots) {
+        await page.locator(`#next [data-step="${answer.step.id}"] .step-menu > summary`).click();
+        await sleep(600);
+        await page.screenshot({ path: path.join(shots, `running-${tag}.png`) });
+        await page.keyboard.press("Escape");
+      }
 
       // The page's own stop, which going idle, leaving the step or snoozing it uses.
       await page.evaluate((id) => setTimer(id, false), answer.step.id);
-      const stopped = page.locator(`#next [data-step="${answer.step.id}"] .step-timer:not(.running)`);
-      await stopped.waitFor();
+      const stopped = page.locator(`#next [data-step="${answer.step.id}"] .step-menu [data-timer="stopped"]`);
+      await stopped.waitFor({ state: "attached" });
       await sleep(500);
       const state = await user("GET", "/api/state");
       check(`${name}: the stop reaches Cockpit`, !state.timer, JSON.stringify(state.timer));
-      const clockText = (await stopped.textContent()).trim();
+      check(`${name}: ⋯ carries no dot once the timer stops`, !(await dotOn(answer.step.id)), "a dot");
+      const clockText = (await stopped.locator(".menu-time").textContent()).trim();
       check(`${name}: the stopped clock shows the time`, CLOCK.test(clockText), clockText);
-      const play = stopped.locator(".timer-button");
-      const playLabel = await play.getAttribute("aria-label");
-      check(`${name}: the stopped clock has play`, (await play.count()) === 1 && /start|resume|play/i.test(playLabel || ""), playLabel);
+      const menu = page.locator(`#next [data-step="${answer.step.id}"] .step-menu > summary`);
+      const play = page.locator(`#next [data-step="${answer.step.id}"] .step-menu [data-timer="start"]`);
+      const playLabel = (await play.textContent()).trim();
+      check(`${name}: the stopped timer has Start the timer`, (await play.count()) === 1 && /start/i.test(playLabel), playLabel);
+      await menu.click();
+      await sleep(600);
       if (shots) await page.screenshot({ path: path.join(shots, `paused-${tag}.png`) });
+      await page.keyboard.press("Escape");
 
       if (where === "/") {
+        await menu.click();
         await play.click();
-        await running.waitFor();
+        await running.waitFor({ state: "attached" });
         const other = `note:timer-clock-other-${Date.now()}`;
         await agent("PUT", "/api/items", { key: other, title: "Timer clock other", priority: "low" });
         const second = await agent("POST", "/api/steps", {
@@ -140,12 +160,12 @@ async function main() {
         await sleep(800);
         const away = await user("GET", "/api/state");
         check(`${name}: showing another item stops the timer on the step left`, !away.timer || away.timer.step_id === second.step.id, JSON.stringify(away.timer));
-        const shownClock = away.timer ? await page.locator(`#next [data-step="${second.step.id}"] .step-timer.running`).count() : 1;
+        const shownClock = away.timer ? await page.locator(`#next [data-step="${second.step.id}"].on-clock`).count() : 1;
         check(`${name}: a running timer shows on the card in sight`, shownClock === 1, JSON.stringify(away.timer));
         const toastText = await page.locator("#toast .toast-text").textContent();
         check(`${name}: the toast says the step was left`, toastText === "Paused: you left the step", toastText);
         await page.locator("#toast button", { hasText: "Continue" }).click();
-        await running.waitFor();
+        await running.waitFor({ state: "attached" });
         await sleep(800);
         const back = await user("GET", "/api/state");
         check(`${name}: Continue shows the timed item with its timer running`,
@@ -158,7 +178,7 @@ async function main() {
         check(`${name}: another item's conversation stops the timer`, !conversing.timer, JSON.stringify(conversing.timer));
         await page.evaluate((id) => { closeSessionView(true); selectItem(id); }, answer.step.item_id);
         await user("POST", `/api/steps/${answer.step.id}/timer/start`);
-        await running.waitFor({ timeout: 15000 });
+        await running.waitFor({ state: "attached", timeout: 15000 });
         if (width < 600) {
           // On a phone the browser's back gesture goes from the item screen to the list, which hides the card: that
           // pauses its timer as the bar's key does, with no press on the page (CODEX-171). The last toast's words are
@@ -172,7 +192,7 @@ async function main() {
           const listToast = await page.locator("#toast .toast-text").textContent();
           check(`${name}: back to the list says the step was left`, listToast === "Paused: you left the step", listToast);
           await page.locator("#toast button", { hasText: "Continue" }).click();
-          await running.waitFor();
+          await running.waitFor({ state: "attached" });
           await sleep(800);
           const resumed = await user("GET", "/api/state");
           check(`${name}: Continue from the list shows the item with its timer running`,
@@ -199,7 +219,7 @@ async function main() {
           await page.goForward();
           await page.waitForFunction(() => !document.body.classList.contains("phone-list"));
           await user("POST", `/api/steps/${answer.step.id}/timer/start`);
-          await running.waitFor({ timeout: 15000 });
+          await running.waitFor({ state: "attached", timeout: 15000 });
           // The question after a stretch without activity can wait while the back gesture shows the list behind it;
           // Return runs the timer on with its item screen in sight again.
           const counted = (await user("GET", "/api/state")).input.count;
@@ -219,7 +239,7 @@ async function main() {
           check(`${name}: Return from the list shows the item with its timer running`,
             itemAgain && returned.timer && returned.timer.step_id === answer.step.id, JSON.stringify({ itemAgain, timer: returned.timer }));
           if (!itemAgain) await page.goForward();
-          await running.waitFor({ timeout: 15000 });
+          await running.waitFor({ state: "attached", timeout: 15000 });
         } else {
           // A list screen kept from a phone-width moment shows nothing at this width, so the timer runs on; narrowing
           // the window then hides the card under the list, which pauses it (CODEX-171).
@@ -235,10 +255,10 @@ async function main() {
           await page.setViewportSize({ width, height: 900 });
           await page.evaluate(() => setPhoneScreen(false, false));
           await user("POST", `/api/steps/${answer.step.id}/timer/start`);
-          await running.waitFor({ timeout: 15000 });
+          await running.waitFor({ state: "attached", timeout: 15000 });
         }
         await user("POST", `/api/steps/${answer.step.id}/timer/pause`);
-        await stopped.waitFor({ timeout: 15000 });
+        await stopped.waitFor({ state: "attached", timeout: 15000 });
         await user("POST", `/api/steps/${second.step.id}/snooze`, { until: "2099-01-01T08:00:00Z" });
         if (width < 600) {
           // An opening that focuses at once (the keyboard's) shows the item screen at once, also while a press's
