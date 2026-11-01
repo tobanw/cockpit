@@ -117,7 +117,6 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
 // In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
-const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 const STARTS_KEY = "cockpit.draft-starts";
@@ -175,7 +174,8 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
-  warnAfter: null,
+  // A sign-in waiting for the code its page shows, on its warning (waitForCode).
+  signIn: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
@@ -188,11 +188,10 @@ const ui = {
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
-  // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
-  goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
-  // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
-  goalsPress: false,
+  // The words of a Priorities save the server refused, which the next edit starts from; null otherwise.
+  goalsUnsaved: null,
+  // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
+  goalsNext: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -202,8 +201,6 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
-  goalDrag: null,
   // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
@@ -313,8 +310,6 @@ const ui = {
   removedByUser: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
-  // Why the server refused the last goal the user added, shown under the goals box until the next one.
-  goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
@@ -325,6 +320,10 @@ const ui = {
   addImages: [],
   // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
   addPart: null,
+  // True while Feedback's pick runs before the Add box opens (openAddWithPart).
+  addPartFirst: false,
+  // Whether the Add box was opened with a click or tap (`pointerLast`), so closing it gives no key the focus.
+  addByPointer: false,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
   // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
@@ -333,9 +332,12 @@ const ui = {
   // known, at}, `added.id` the local id until the server answers, `known` the ids the page listed before the Add
   // (addedItemIn).
   addsSent: [],
-  // The to-do the user just added, which lights up in the list at the left (sidebar.js), or null:
-  // {sent, local, at, id, scrolled, timer}, `sent` its entry in addsSent, `local` its local id, `at` when its row was
-  // first drawn, `id` the id its row has in the last drawing, `timer` the timeout that takes the light off.
+  // Adds not sent yet, by the new to-do's local id, while their Undo is on offer (UNDO_ADD_MS): {at, send, undo}.
+  addsHeld: new Map(),
+  // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
+  undoTick: null,
+  // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
+  // {sent, id, scrolled}, `sent` its entry in addsSent, `id` its local id.
   arrived: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
@@ -2582,8 +2584,8 @@ function flightStart(step, pressed) {
 function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  // The user's page comments on the step go with the answer (NEXT-38), so they alone are an answer too.
-  if (!text && !stepPageComments(step, ui.state).length) return null;
+  // The user's page comments and choices on the step go with the answer (NEXT-38, NEXT-48), so they alone are an answer too.
+  if (!text && !stepPageComments(step, ui.state).length && !stepPageChoices(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
   const picks = ui.starts.get(key) || null;
@@ -2616,7 +2618,14 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        // Choices still saving from a page go with this answer (SPEC NEXT-48).
+        async () => {
+          const choices = CockpitChoices.settled();
+          // Leaving asks first while they save, as the hand-off is not on its way yet.
+          holdLeave(choices.catch(() => {}));
+          await choices;
+          return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
+        },
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -2952,7 +2961,7 @@ function markHover(el) {
 function startPicking(purpose) {
   ui.picking = purpose;
   document.body.classList.add("picking");
-  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
+  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback" || ui.addPartFirst);
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
   renderPickBar();
@@ -2964,7 +2973,7 @@ function startPicking(purpose) {
 function renderPickBar() {
   const purpose = ui.picking;
   const tap = TOUCH.matches ? "Tap" : "Click";
-  const words = purpose === "add" ? `${tap} the part to attach to your to-do`
+  const words = purpose === "add" ? (ui.addPartFirst ? `${tap} the part your to-do is about` : `${tap} the part to attach to your to-do`)
     : ui.pick ? `${tap} it again for another guess`
       : `${tap} the part your feedback is about`;
   document.getElementById("pick-bar").replaceChildren(
@@ -2984,7 +2993,12 @@ function stopPicking() {
   document.getElementById("feedback-mode").classList.remove("on");
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
-  if (purpose === "add") renderAddBox();
+  // Feedback's pick stopped before a part was picked: there is no to-do to write, so the Add box stays closed.
+  // From the keyboard, the focus goes back to Feedback.
+  if (purpose === "add" && ui.addPartFirst) {
+    closeAddBox();
+    if (!ui.addByPointer && !document.activeElement?.offsetParent) document.getElementById("feedback-mode").focus();
+  } else if (purpose === "add") renderAddBox();
   // Leaving feedback mode without a part ends the feedback's time.
   if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
@@ -3711,6 +3725,8 @@ function pageComments(body, step) {
   for (const frame of body.querySelectorAll(".figure iframe.figure-frame")) {
     const match = /^\/pages\/(\d+)\/figure/.exec(frame.dataset.src || frame.getAttribute("src") || "");
     if (!match) continue;
+    // Choices made in the figure go with the answer to this step (NEXT-48, page-choices.js).
+    frame.dataset.step = String(step.id);
     frame.closest(".figure").append(h("a", {
       class: "figure-comment", href: pageForStep(Number(match[1]), step, true), target: "_blank", rel: "noopener",
       title: "Opens the page with a comment column; your comments go with your answer to this step",
@@ -3721,6 +3737,11 @@ function pageComments(body, step) {
 // The user's page comments that go with their answer to a step (NEXT-38), from the state.
 function stepPageComments(step, state) {
   return (state.page_comments || []).filter((comment) => comment.step_id === step.id);
+}
+
+// The user's choices on pages that go with their answer to a step (NEXT-48), from the state.
+function stepPageChoices(step, state) {
+  return (state.page_choices || []).filter((choice) => choice.step_id === step.id);
 }
 
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
@@ -4061,7 +4082,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
-  const box = h("div", { class: `composer inline-send${area.value.trim() ? " filled drafted" : ""}` });
+  const box = h("div", { class: "composer inline-send" });
   const where = () => {
     const picked = select.value;
     if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
@@ -4072,7 +4093,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const comments = handOff ? stepPageComments(step, state) : [];
-  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
+  const choices = handOff ? stepPageChoices(step, state) : [];
+  const carried = comments.length + choices.length;
+  // Page comments and choices alone are an answer, so Send shows with them as with words.
+  box.classList.toggle("filled", Boolean(area.value.trim()) || carried > 0);
+  box.classList.toggle("drafted", Boolean(area.value.trim()));
+  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !carried, onclick: send });
   // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
@@ -4097,9 +4123,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ui.choices.set(key, select.value);
     saveDrafts();
     const filled = Boolean(area.value.trim());
-    box.classList.toggle("filled", filled);
+    box.classList.toggle("filled", filled || carried > 0);
     box.classList.toggle("drafted", filled);
-    sendButton.disabled = !filled && !comments.length;
+    sendButton.disabled = !filled && !carried;
     if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
     if (forkButton) forkButton.disabled = !filled;
@@ -4134,6 +4160,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
+    ...(choices.length > 0 ? [pendingChoices(step, choices)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
@@ -4151,6 +4178,19 @@ function pendingComments(step, comments) {
       h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
       h("span", { class: "page-comment-text", text: comment.text }),
       iconButton("x", "Delete comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
+}
+
+// Above a step's reply box: the user's choices on pages that go with the answer (NEXT-48), each with its page and
+// what was chosen; the page changes or clears a choice.
+function pendingChoices(step, choices) {
+  const count = choices.length;
+  const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen);
+  return h("details", { class: "page-comments-pending" },
+    h("summary", null, h("b", { text: `${count} choice${count === 1 ? "" : "s"}` }), " on pages go with this answer"),
+    h("ul", null, choices.map((choice) => h("li", null,
+      h("a", { href: pageForStep(choice.page_id, step, false), text: choice.page_title }),
+      h("span", { class: "page-comment-on", text: ` · ${choice.name}` }),
+      h("span", { class: "page-comment-text", text: shown(choice) })))));
 }
 
 function deletePageComment(comment) {
@@ -4815,11 +4855,16 @@ function parkFigures(ids) {
 
 function placeFigures() {
   const parked = new Map();
-  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  // A frame loaded ahead for a step about to show (`warmNext`) serves too, once its frames are parked and kept.
+  const kept = figurePark.moveBefore ? [...figurePark.children, ...figureWarm.querySelectorAll("iframe.figure-frame")] : [];
+  for (const frame of kept) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
   for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
       frame.parentNode.moveBefore(kept, frame);
+      // The kept frame now shows the page for the new frame's step, so the page's choices go to that step.
+      if (frame.dataset.step) kept.dataset.step = frame.dataset.step;
+      else delete kept.dataset.step;
       frame.remove();
     } else {
       Loading.frame(frame);
@@ -4828,6 +4873,50 @@ function placeFigures() {
     }
   }
   figurePark.replaceChildren();
+}
+
+// The steps that may take Next up's card next, the first few of the queue the card does not show, load ahead
+// (UI-16): their histories, figure images and figure pages. The card that takes over after a Send or a close then
+// draws at its full height at once, rather than growing as each part arrives and pushing the rest down. A figure
+// page loads in a frame out of sight, in a paragraph as wide as one on the card, so it reports the height it will
+// have there before its card shows, and that frame then moves onto the card (`placeFigures`).
+const WARM_STEPS = 3;
+const figureWarm = h("div", { class: "prose figure-warm", "aria-hidden": "true" });
+let warmImages = new Map();
+
+function warmNext(state) {
+  const onCard = new Set([...document.querySelectorAll("#next [data-step]")].map((el) => Number(el.dataset.step)));
+  const byId = new Map(state.queue.map((step) => [step.id, step]));
+  const steps = ui.order.filter((id) => byId.has(id) && !onCard.has(id)).slice(0, WARM_STEPS).map((id) => byId.get(id));
+  const images = new Map();
+  const frames = new Map();
+  for (const step of steps) {
+    warmHistory(step.item_id, state);
+    for (const id of figureImages(step)) {
+      const image = warmImages.get(id) || new Image();
+      if (!image.src) image.src = `/api/item-images/${id}`;
+      images.set(id, image);
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    for (const frame of holder.content.querySelectorAll("iframe.figure-frame")) frames.set(frame.getAttribute("src"), frame);
+  }
+  warmImages = images;
+  if (!figureWarm.isConnected) document.body.append(figureWarm);
+  const card = document.querySelector("#next .prose");
+  figureWarm.style.width = `${card ? card.clientWidth : document.getElementById("next").clientWidth}px`;
+  for (const holder of [...figureWarm.children]) {
+    const frame = holder.querySelector("iframe.figure-frame");
+    if (frame && frames.has(figureAddress(frame))) frames.delete(figureAddress(frame));
+    else holder.remove();
+  }
+  const shown = new Set([...document.querySelectorAll("iframe.figure-frame")].map(figureAddress));
+  for (const [address, frame] of frames) {
+    if (shown.has(address)) continue;
+    // Out of sight a lazy frame would wait to load until it shows.
+    frame.removeAttribute("loading");
+    figureWarm.append(h("p", {}, frame));
+  }
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -5659,9 +5748,9 @@ function reorderButton(step, state, isNext) {
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
   const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
-  const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const news = waiting ? `${name} waits in Waiting next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
-    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Waiting next.`
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
@@ -5758,7 +5847,7 @@ function holdPlace(stepId) {
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
     title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you have not worked on since it took its place waits in Ready next;"
+      + "With all four places taken, the last step you have not worked on since it took its place waits in Waiting next;"
       + " when you worked on all of them, the last one you are not on waits.",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
@@ -5770,6 +5859,7 @@ function takeButton(step) {
 function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
+  showQueueTop();
   act(step, "take");
   scrollToId("next");
 }
@@ -5784,6 +5874,7 @@ function takeBack(step) {
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  showQueueTop();
   if (timerRuns(step)) setTimer(step.id, false);
   else render(false);
   scrollToId("next");
@@ -5905,8 +5996,8 @@ function renderCounts(state) {
     count.textContent = feedback || "";
   }
   document.getElementById("feedback-mode").title = feedback > 0
-    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
-    : "Feedback on a part of the page";
+    ? `Feedback: pick a part of the page, then add a to-do about it\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback: pick a part of the page, then add a to-do about it";
 }
 
 // Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
@@ -6174,7 +6265,7 @@ function gcloudChip(status) {
 
 function gcloudTip(status, left, words) {
   const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `gcloud: signed out\nCannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  if (!status.ok) return `${signedOutFor(status.since)}\nIt cannot refresh its sign-in: ${status.error}\nPress to sign in again.`;
   const lines = [`gcloud: ${words}`];
   if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
   else {
@@ -6187,11 +6278,11 @@ function gcloudTip(status, left, words) {
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The sign-in dialog takes the code Google shows.
+// prints its link. The gcloud warning on the card then takes the code Google shows (signInForm).
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run("gcloud", async () => {
     let url;
     try {
@@ -6202,8 +6293,8 @@ function startGcloudSignIn() {
       throw refused("gcloud sign-in did not start", error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
+    waitForCode({
+      key: "gcloud", url, page: "Google's page",
       send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
         return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
@@ -6212,20 +6303,35 @@ function startGcloudSignIn() {
   });
 }
 
+// How long gcloud has been signed out, as a row's age says it ("32m", "3h"): the clock time read as a moment
+// the user had to place (to-do 434, 1 Nov: "instead of since time say since 32m or something like that").
+function signedOutFor(since) {
+  const how = age(since);
+  return !how ? "gcloud is signed out." : how === "now" ? "gcloud just signed out." : `gcloud has been signed out for ${how}.`;
+}
+
+// gcloud's warning: signed out, or a sign-in the user started from the gcloud light while it still works, which
+// waits on the card for its code.
 function gcloudWarning(status) {
+  if (status && !status.ok) {
+    return {
+      key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
+      short: "gcloud is signed out",
+      title: signedOutFor(status.since),
+      more: "gcloud calls in your sessions fail until you sign in again.",
+      fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
+      close: null, extra: null,
+    };
+  }
   return {
-    key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
-    short: "gcloud is signed out",
-    title: `gcloud is signed out since ${clock(status.since)}.`,
-    more: "gcloud calls in your sessions fail until you sign in again.",
-    fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
-    close: null, extra: null,
+    key: "gcloud", tone: "soon", mark: "cloud", tip: null, short: "Sign in to gcloud again", title: "Sign in to gcloud again",
+    more: null, fix: null, close: null, extra: null,
   };
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
+// page loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
 function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
   return {
@@ -6241,7 +6347,7 @@ function claudeSignInWarning(entry) {
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6252,8 +6358,8 @@ function startClaudeSignIn(account) {
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
+    waitForCode({
+      key: `claude:${account}`, url, page: "Claude's page",
       send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
         return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
@@ -6262,55 +6368,92 @@ function startClaudeSignIn(account) {
   });
 }
 
-// The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
-// never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
-// back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
-// closes as soon as the answer comes, and the next try starts over from the banner or the gcloud light. Only the
-// sign-in pressed last opens the dialog (`signInStarts`).
+// Signing in on the page (SPEC UI-17, UI-40, UI-53): once the sign-in page's link is known, the warning it belongs
+// to takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner),
+// with no dialog over the page (to-do 434, 1 Nov: "sign in to gcloud doesn't need a modal anymore one could do all
+// on the main content"). `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
+// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw
+// puts back and which never goes to the browser's storage, being a credential that works once. Only the sign-in
+// pressed last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes
+// back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
+// from the warning or the gcloud light.
 let signInStarts = 0;
 
-function signInDialog() {
-  return document.getElementById("sign-in-dialog");
+// A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
+function startSignIn() {
+  if (ui.signIn && !ui.signIn.sending) {
+    ui.signIn = null;
+    render(false);
+  }
+  return ++signInStarts;
 }
 
-// `send(code)`: sends the code and resolves to the words that say it signed in.
-function showSignIn({ key, title, url, page, send }) {
-  const dialog = signInDialog();
+function waitForCode({ key, url, page, send }) {
+  ui.signIn = { key, url, page, send, code: "", sending: false };
+  if (SIDEBAR) openWarning(key);
+  else render(false);
+  focusSignInCode();
+}
+
+function signInKey(key) {
+  return `sign-in:${key}`;
+}
+
+function focusSignInCode() {
+  const field = document.querySelector(".sign-in-code");
+  if (field && !field.readOnly) field.focus();
+}
+
+// The warning with its sign-in waiting: the form in place of its fix.
+function withSignIn(warning) {
+  const signIn = ui.signIn;
+  if (!signIn || signIn.key !== warning.key) return warning;
+  return { ...warning, fix: null, extra: signInForm(signIn) };
+}
+
+function signInForm(signIn) {
   const field = h("input", {
-    class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
-    "aria-label": `Code from ${page}`, autocomplete: "off", spellcheck: "false",
+    class: "field sign-in-code", type: "text", "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
+    "aria-label": `Code from ${signIn.page}`, autocomplete: "off", spellcheck: "false", readonly: signIn.sending,
   });
-  const signIn = h("button", { class: "button primary", type: "submit", disabled: true }, "Sign in");
-  field.addEventListener("input", () => { signIn.disabled = !field.value.trim(); });
-  const form = h("form", { class: "time-form", onsubmit: async (event) => {
-    event.preventDefault();
-    const code = field.value.trim();
-    if (!code || field.readOnly) return;
-    field.readOnly = true;
-    signIn.disabled = true;
-    signIn.textContent = "Signing in…";
-    let words = null, failure = null;
-    try {
-      words = await send(code);
-    } catch (error) {
-      logError(`sign-in ${key}`, error);
-      failure = error;
-    }
-    if (form.isConnected) dialog.close();
-    if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
-    else toast(words);
-    ui.actionRender = true;
-    refresh();
-  } },
-  h("h2", { id: "sign-in-title", text: title }),
-  h("p", { class: "time-note" },
-    h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
-  h("div", { class: "time-well" }, field),
-  h("div", { class: "time-actions" }, signIn,
-    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel")));
-  dialog.replaceChildren(h("div", { class: "time-panel sign-in-panel" }, form));
-  if (!dialog.open) dialog.showModal();
-  field.focus();
+  field.value = signIn.code;
+  const signInButton = h("button", { class: "button primary", type: "submit", disabled: signIn.sending || !signIn.code.trim() },
+    signIn.sending ? "Signing in…" : "Sign in");
+  field.addEventListener("input", () => {
+    signIn.code = field.value;
+    signInButton.disabled = !field.value.trim();
+  });
+  const cancel = () => {
+    if (ui.signIn === signIn && !signIn.sending) ui.signIn = null;
+    render(false);
+  };
+  const form = h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
+    h("a", { class: "sign-in-page", href: signIn.url, target: "_blank", rel: "noopener noreferrer", text: `Open ${signIn.page}` }),
+    h("div", { class: "sign-in-row" }, field, signInButton,
+      h("button", { class: "button ghost", type: "button", disabled: signIn.sending, onclick: cancel }, "Cancel")));
+  form.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } });
+  return form;
+}
+
+async function sendSignInCode(signIn) {
+  const code = signIn.code.trim();
+  if (!code || signIn.sending || ui.signIn !== signIn) return;
+  signIn.sending = true;
+  render(false);
+  let words = null, failure = null;
+  try {
+    words = await signIn.send(code);
+  } catch (error) {
+    logError(`sign-in ${signIn.key}`, error);
+    failure = error;
+  }
+  if (ui.signIn === signIn) ui.signIn = null;
+  if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
+  else toast(words);
+  // The form goes now: the state from the server may hold nothing new to draw.
+  render(false);
+  ui.actionRender = true;
+  refresh();
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -6472,7 +6615,7 @@ const WARN_TONES = ["fail", "soon", "question"];
 function warningList(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
-  if (state.gcloud && !state.gcloud.ok) list.push(gcloudWarning(state.gcloud));
+  if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
   list.push(...blockedWarnings(state));
@@ -6488,7 +6631,7 @@ function warningList(state) {
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return list.sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -6554,13 +6697,13 @@ function renderBanner(state) {
   keepPulses();
 }
 
-// A poll draws the warnings again. Every glow and pulse keeps time with the page's clock from its start, so a new
+// A poll draws the warnings and the list's rows again. Every glow and pulse keeps time with the page's clock from its start, so a new
 // row or card pulses on from where the one it replaced was, without a jump, and all of them pulse together.
-const WARN_PULSES = new Set(["warn-glow", "warn-pulse"]);
+const PULSES = new Set(["warn-glow", "warn-pulse", "fresh-pulse"]);
 
 function keepPulses() {
   for (const pulse of document.getAnimations()) {
-    if (WARN_PULSES.has(pulse.animationName)) pulse.startTime = 0;
+    if (PULSES.has(pulse.animationName)) pulse.startTime = 0;
   }
 }
 
@@ -6901,7 +7044,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const ready = readySteps.length
-    ? disclosure("ready-next", "group ready-next", groupSummary("Ready next", readySteps.length,
+    ? disclosure("ready-next", "group ready-next", groupSummary("Waiting next", readySteps.length,
         "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
@@ -6919,6 +7062,14 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
+// Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
+// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
+// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
+// card offers Run and Deny only.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
+  + " stops it asking. Run lets this one call go ahead and saves nothing.";
+
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
 }
@@ -6933,7 +7084,7 @@ function blockTag(request) {
 
 // What stopped the call, as the card's one line: the kind and auto mode's rule class.
 function requestLine(request) {
-  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.kind === "asked") return "Permission dialog · Claude Code asks, not auto mode";
   if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
   const tag = blockTag(request);
   if (tag) return `Auto mode · ${tag}`;
@@ -6944,7 +7095,7 @@ function requestLine(request) {
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
-  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.kind === "asked") return DIALOG_WHY;
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
@@ -6953,12 +7104,9 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
-// when there are any.
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
 function ruleListOf(request) {
-  const chosen = ui.choices.get(`perm:req:${request.id}`);
-  if (chosen) return chosen;
-  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
+  return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -7416,6 +7564,15 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
+// something only with it. The user's home folder shows as `~`.
+function callFolder(cwd) {
+  if (!cwd) return null;
+  const home = ui.state.home;
+  const folder = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  return h("p", { class: "call-folder", title: cwd }, "Runs in ", h("code", { text: folder }));
+}
+
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const tell = !asked && Boolean(request.ask_draft);
@@ -7427,7 +7584,8 @@ function blockedCard(request, sessions, top) {
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
+  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -7447,16 +7605,15 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Run this call and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? "Changes the rule below, in every session.\nThen the session is told to retry."
         : ruleOpen
-          ? (asked ? "Run this call and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Run this call and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? "Adds the rule below, kept for every session.\nThen the session is told to retry."
+          : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry.",
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Run and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Run and add rule" : "Add rule and retry") : (asked ? "Run and add rule…" : "Add rule…"),
+      : changing ? "Change rule and retry" : ruleOpen ? "Add rule and retry" : "Add rule…",
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7474,7 +7631,6 @@ function blockedCard(request, sessions, top) {
             : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("play"), h("span", { class: "label", text: "Run" })),
-        ruleButton,
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
           : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
@@ -7521,8 +7677,11 @@ function blockedCard(request, sessions, top) {
     callExplanation(request),
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
+    callFolder(request.cwd),
     callChanges(request),
-    coveredNote(request),
+    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
+    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
+      : coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
@@ -7550,6 +7709,7 @@ function settledCard(request, sessions) {
     request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
     clampedText(`call:${request.id}`, request.tool_name === "Bash"
       ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    callFolder(request.cwd),
     h("p", { class: "request-note settled-note" }, h("span", {
       text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
     })));
@@ -7684,6 +7844,9 @@ function codexRequestCard(request) {
     }).filter(([, value]) => value !== undefined && value !== null));
     // The whole request, clamped like a Claude call's, since Allow approves all of it (pattern 14).
     content.append(clampedText(`codex-call:${request.id}`, JSON.stringify(details, null, 2), null));
+    // The folder in plain sight too, as a long command can push it out of the clamped request (PERM-26).
+    const folder = callFolder(p.cwd);
+    if (folder) content.append(folder);
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
       type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),
@@ -7735,7 +7898,7 @@ function openOnSentence(request) {
 }
 
 // On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
-// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row in Your queue after the step the user is on, which
+// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user is on, which
 // opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
 // The classic page keeps the Blocked and waiting panel above Next up.
 function blockedWarnings(state) {
@@ -7781,7 +7944,7 @@ function blockedWarnings(state) {
 }
 
 function renderBlocked(state) {
-  // The page with the rail shows these as warnings in Your queue (blockedWarnings).
+  // The page with the rail shows these as warnings in Inbox (blockedWarnings).
   if (SIDEBAR) { fill("blocked"); return; }
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -7951,8 +8114,20 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, false);
+  // A fetch begun ahead (`warmHistory`) now has a card waiting for it, so it redraws when it lands.
+  if (known && known.loading) known.quiet = false;
   return known || null;
+}
+
+// The history of an item whose step is about to show on Next up (`warmNext`), fetched before it shows so its card
+// draws whole at once rather than with a ghost the history then pushes down. It redraws nothing when it lands,
+// unless a card asked for it in the meantime.
+function warmHistory(itemId, state) {
+  const version = historyVersion(itemId, state);
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, true);
 }
 
 // What a history says, without the times that run on with the clock: `now` and each gap's time split.
@@ -7961,17 +8136,19 @@ function historyPrint(data) {
 }
 
 // Fetches an item's history and redraws when what it says changed or it did not load.
-function loadHistory(itemId, known, version) {
-  ui.histories.set(itemId, { ...known, loading: true });
+function loadHistory(itemId, known, version, quiet) {
+  ui.histories.set(itemId, { ...known, loading: true, quiet });
   api("GET", `/api/items/${itemId}/history`).then(
     (data) => {
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
-      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+      if (wanted && (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data))) safeRender();
     },
     (error) => {
       console.error(`history of item ${itemId} did not load`, error);
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      safeRender();
+      if (wanted) safeRender();
     },
   );
 }
@@ -7982,7 +8159,7 @@ function refreshShownHistories() {
   for (const section of document.querySelectorAll("section.history[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
-    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
   }
 }
 
@@ -8706,8 +8883,15 @@ function closeLightbox() {
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
+// Whether the user's last press was a click or tap rather than a key: the Add box notes it as it opens, and closing
+// it gives the focus back to Add only for a box opened from the keyboard (feedback 372).
+let pointerLast = false;
+addEventListener("pointerdown", () => { pointerLast = true; }, true);
+addEventListener("keydown", () => { pointerLast = false; }, true);
+
 function openAddBox() {
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8716,12 +8900,15 @@ function openAddMore(item) {
   if (ui.picking === "add") stopPicking();
   ui.addTo = { id: item.id, title: item.title };
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
-// still reach their item (CONTROL-18). A to-do just added shows in the list's Just added group instead. Null when none.
+// still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
+// How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
+const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {
   return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
 }
@@ -8745,11 +8932,29 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  ui.addPartFirst = false;
   // A list left open in Add does not open again with the next Add.
   for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+  // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
+  // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  // The flag stays, so a box that comes back after a refused Add closes the same way.
+  if (inside && ui.addByPointer) document.activeElement.blur();
+  else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+}
+
+// Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
+// part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
+// before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
+function openAddWithPart() {
+  if (ui.picking) { stopPicking(); return; }
+  ui.addTo = null;
+  ui.adding = true;
+  ui.addByPointer = pointerLast;
+  ui.addPartFirst = true;
+  startPicking("add");
+  renderAddBox();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
@@ -8770,6 +8975,7 @@ function addAsFeedback() {
 // Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
+  ui.addPartFirst = false;
   stopPicking();
   renderAddBox();
 }
@@ -8954,11 +9160,13 @@ function addedItemIn(state, sent) {
   return null;
 }
 
-// The new to-do shows at once under All work, and on the page with the list at the left under Just added, lit up;
-// the server's item replaces it. If the server refuses,
-// the words, images and part go back into the box. Once the images are up, a new session starts on it
-// with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
-// item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
+// The new to-do shows at once under Busy: on the page with the list at the left, the Add box flies into its row,
+// which is an Undo button for UNDO_ADD_MS, its bar running down (to-do 425); on the classic page, and on a phone's
+// item screen, which hides the list, the notice offers Undo. Only then does the Add go to the server, so Undo leaves nothing behind: the words, images and part go back
+// into the box, as they do when the server refuses the Add. The server's item replaces the local one. Once the images
+// are up, a new session starts on it with the user's words (CONTROL-8), so its first message lists them; it starts
+// where a new session for an item without a project does. If the start is refused, a red toast says so, and the
+// sweeper starts it.
 function addItem(fireAndForget) {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
@@ -8974,7 +9182,7 @@ function addItem(fireAndForget) {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
+    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "agents", group: "busy", tip: "", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -8983,63 +9191,119 @@ function addItem(fireAndForget) {
   ui.addPart = null;
   ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
+  // Where the Add box was, for its flight into the new row.
+  const box = document.querySelector("#add-box .add-panel, #add-box textarea");
+  const from = box && box.getBoundingClientRect();
   closeAddBox();
-  // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
   const added = { id: local.id, title: local.title };
   const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
   // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
   // ids of the others keep it from taking theirs (addedItemIn).
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
-  ui.arrived = { sent: outgoing, local: local.id, at: null, id: local.id, scrolled: false };
-  const shown = toast(fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`, false,
-    { label: "Open", run: () => whenAdded(added, openAdded) });
-  offerAddMore(shown, added);
-  const adding = run(`add:${local.id}`, async () => {
-    let item;
-    try {
-      // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
-      // local one.
-      item = await optimistic((state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
-          { key: ADD_KEY, text: sent, picks: start }),
-        () => {
-          ui.uploading.delete(local.id);
-          ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
-          if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
-          // The picks first, so the draft's save keeps them.
-          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
-          restoreDraft(ADD_KEY, sent);
-          ui.addImages = [...staged, ...ui.addImages];
-          if (part && !ui.addPart) ui.addPart = part;
-          ui.addPinned = ui.addPinned || pinned;
-          ui.adding = true;
-          renderAddBox();
-        });
-    } catch (error) {
-      throw refused("Not added", error);
-    }
-    added.id = item.id;
-    ui.addsRunning.set(item.id, adding);
-    // The images go up now that the item exists.
+  // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
+  // local one.
+  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] });
+  // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
+  const putBack = () => {
     ui.uploading.delete(local.id);
-    if (staged.length) ui.uploading.set(item.id, staged);
-    await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
-    try {
-      await api("POST", "/api/messages", {
-        text: item.summary,
-        target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
-      });
-    } catch (error) {
-      throw refused("Added, but its session did not start; the sweeper starts it", error);
-    }
-  }, null);
+    ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
+    if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
+    // The picks first, so the draft's save keeps them.
+    if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
+    restoreDraft(ADD_KEY, sent);
+    ui.addImages = [...staged, ...ui.addImages];
+    if (part && !ui.addPart) ui.addPart = part;
+    ui.addPinned = ui.addPinned || pinned;
+    // The words go back to a new to-do, also when the box is open on another to-do's Add more meanwhile.
+    ui.addTo = null;
+    ui.adding = true;
+    renderAddBox();
+  };
+  const send = () => {
+    const adding = run(`add:${local.id}`, async () => {
+      let item;
+      try {
+        item = await optimistic(withLocal,
+          () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
+            { key: ADD_KEY, text: sent, picks: start }),
+          putBack);
+      } catch (error) {
+        throw refused("Not added", error);
+      }
+      added.id = item.id;
+      ui.addsRunning.set(item.id, adding);
+      // The images go up now that the item exists.
+      ui.uploading.delete(local.id);
+      if (staged.length) ui.uploading.set(item.id, staged);
+      await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
+      try {
+        await api("POST", "/api/messages", {
+          text: item.summary,
+          target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
+        });
+      } catch (error) {
+        throw refused("Added, but its session did not start; the sweeper starts it", error);
+      }
+    }, null);
+    // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+    if (staged.length) holdLeave(adding);
+    return adding;
+  };
+  // While the Undo is on offer the local row is a pending change of its own; sending swaps it for the Add's.
+  const holdKey = ++ui.pendingCount;
+  ui.pending.set(holdKey, { apply: withLocal, confirmed: null });
+  let settle;
+  // Settles with {adding}, the Add's run, once it is sent, or with null after Undo.
+  const settled = new Promise((resolve) => { settle = resolve; });
+  const release = () => {
+    if (ui.addsHeld.get(local.id) !== hold) return false;
+    clearTimeout(hold.timer);
+    ui.addsHeld.delete(local.id);
+    ui.pending.delete(holdKey);
+    return true;
+  };
+  // `row`: the Undo is the to-do's row in Busy, as the list at the left shows; else it is the notice's button.
+  const hold = {
+    at: Date.now(), timer: null, row: SIDEBAR && !(onPhone() && !phoneListShown()), notice: null,
+    send: () => {
+      if (!release()) return;
+      settle({ adding: send() });
+      // Sent while its notice still offers Undo (the page went to the background): the notice offers Open instead.
+      if (hold.notice !== null && (hold.notice === ui.toastShown || hold.notice === ui.toastWaiting?.id)) noticeSent();
+    },
+    undo: () => { if (!release()) return; settle(null); putBack(); render(false); },
+  };
+  ui.addsHeld.set(local.id, hold);
   // Open and Add more wait for the whole Add: the row then has its id, and Add more's words reach the session's
   // first message rather than a text that message no longer reads.
-  added.known = adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; });
-  // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
-  if (staged.length) holdLeave(adding);
+  added.known = settled.then((sent) => sent && sent.adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; }));
+  // Leaving the page while the Undo is on offer asks first, as the Add has not gone out yet.
+  holdLeave(settled.then((sent) => sent && sent.adding));
+  if (hold.row) {
+    ui.arrived = { sent: outgoing, id: local.id, scrolled: false };
+    hold.timer = setTimeout(hold.send, UNDO_ADD_MS);
+    render(false);
+    flyToRow(from, local.id, local.title);
+    return;
+  }
+  // The classic page draws no list, and a phone's item screen hides it: the notice offers Undo, and the Add goes out
+  // once the notice leaves without it.
+  const words = fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`;
+  // The notice offers Add more too, so one sent too soon is finished (CONTROL-18).
+  const noticeSent = () => offerAddMore(toast(words, false, { label: "Open", run: () => whenAdded(added, openAdded) }), added);
+  hold.notice = toast(words, false, { label: "Undo", run: hold.undo, gone: hold.send });
+  offerAddMore(hold.notice, added);
+  render(false);
 }
+
+// A page hidden while an Add waits for its Undo time sends it now: a phone may stop the page's timers in the
+// background, and the Add would wait until the page comes back.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !ui.addsHeld.size) return;
+  for (const hold of [...ui.addsHeld.values()]) hold.send();
+  render(false);
+});
 
 // Runs `then` with the new item's id once the server made it; a refused Add has none, and its words are back in
 // the Add box.
@@ -9048,6 +9312,12 @@ function whenAdded(added, then) {
 }
 
 function offerAddMore(shown, added) {
+  // A notice that waits behind an open follow-up box gets its button once it shows.
+  const waiting = ui.toastWaiting;
+  if (waiting && waiting.id === shown) {
+    waiting.setups.push(() => offerAddMore(shown, added));
+    return;
+  }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
   el.insertBefore(h("button", { type: "button", class: "toast-more",
@@ -9094,102 +9364,85 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
-// change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
-// The user resumes it.
+// The user's priorities (SPEC CONTROL-12, UI-65): one box at the top of the rail, above Search, holding the list as
+// plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
+// editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
-  const counts = new Map();
-  for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  const places = goalPlaces(state.goals);
-  const rows = state.goals.map((goal) => {
-    const key = `goal:${goal.id}`;
-    const pending = typeof goal.id === "string";
-    const place = places.get(goal.id);
-    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Priority ${place}` : "Paused priority", disabled: pending });
-    input.value = ui.drafts.get(key) ?? goal.text;
-    input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
-    input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
-    // The place's card: the goal as its header, then where it ranks and how many items carry it.
-    const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
-    const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
-    // The place is focusable (tabindex -1) so a phone's touch adjustment, which moves a finger's press onto the
-    // nearest element that takes presses, leaves a press on it there instead of on the goal's text.
-    return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", tabindex: "-1", title: `${goal.text}\n${rank}\n${items}${pending ? "" : "\nDrag to move it"}`, onpointerdown: (event) => dragGoal(event, goal) },
-        place ? String(place) : icon("pause")),
-      input,
-      h("span", { class: "goal-tools reveal" },
-        iconButton("up", "Move up", {
-          class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
-        }),
-        goal.paused_at
-          ? iconButton("play", "Resume: the priority counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
-          : iconButton("pause", "Pause: the priority keeps its place, but the sweeper leaves it aside and its items rank as if they served no priority, until you resume it", {
-            class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
-          }),
-        iconButton("down", "Move down", {
-          class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
-        }),
-        iconButton("x", "Drop: this priority no longer holds; the sweeper stops using it", {
-          class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
-        })));
-  });
-  // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
-  // heading row folds it.
-  const folded = ui.goalsFolded;
-  const head = sectionHead("Priorities",
-    folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
-    iconButton("chevron", folded ? "Show your priorities" : "Hide priorities", {
-      class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
-      onclick: () => foldGoals(!ui.goalsFolded),
-    }));
-  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
-  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
-    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
-  });
-  head.addEventListener("pointerdown", holdGoals);
-  document.getElementById("goals").classList.toggle("folded", folded);
-  if (folded) { fill("goals", head); return; }
+  const lines = state.goals.map((goal) => goal.text);
   fill("goals",
-    head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add priority", addGoal),
-    ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
-    rows.length > 0 && h("ul", { class: "goal-list" }, rows));
-  // A long goal shows four lines, faded at the foot, until the user clicks into it.
-  for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
+    h("h2", { class: "goals-label", text: "Priorities" }),
+    h("button", {
+      class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
+      "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
+      title: `What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "beside the menu" : "at the top right"} (F).`,
+      onclick: openGoalsEditor,
+    }, lines.length ? lines.join("\n") : "[empty]"));
+  const box = document.querySelector("#goals .goals-box");
+  box.classList.toggle("clipped", box.scrollHeight > box.clientHeight + 1);
 }
 
-// The press takes focus from a goal's box, and the save that starts redraws the goals: the heading would be
-// replaced under the pointer and the click lost. They wait from the press on, until the click or the release.
-function holdGoals(event) {
-  if (event.button !== 0) return;
-  ui.goalsPress = true;
-  // A release in another window or tab never reaches this page: leaving it ends the hold too.
-  const release = () => {
-    for (const type of ["pointerup", "pointercancel"]) document.removeEventListener(type, release, true);
-    window.removeEventListener("blur", release);
-    document.removeEventListener("visibilitychange", release);
-    // After the release's click, which ends the hold itself when it lands on the heading.
-    setTimeout(() => {
-      if (!ui.goalsPress) return;
-      ui.goalsPress = false;
-      if (ui.pendingRender) render(false);
-    });
+function goalsDialog() {
+  return document.getElementById("goals-dialog");
+}
+
+// The editor holds the list as it now stands, or the words of a save the server refused.
+function openGoalsEditor() {
+  const dialog = goalsDialog();
+  const field = h("textarea", {
+    class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
+    placeholder: "What matters in your work now? One priority per line, most important first.",
+  });
+  field.value = ui.goalsUnsaved ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  const close = () => dialog.close();
+  const save = () => {
+    close();
+    saveGoals(field.value);
   };
-  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
-  window.addEventListener("blur", release);
-  document.addEventListener("visibilitychange", release);
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); }
+  });
+  dialog.replaceChildren(h("form", { class: "time-panel goals-panel", tabindex: "-1", onsubmit: (event) => { event.preventDefault(); save(); } },
+    h("h2", { id: "goals-dialog-title", text: "Priorities" }),
+    h("p", { class: "time-note", text: "One per line, most important first. The sweeper ranks your work by them." }),
+    field,
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
+      h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
+  if (!dialog.open) {
+    dialog.showModal();
+    // A redraw while the editor was open replaced the box that opened it: the focus goes back to the box drawn now.
+    dialog.addEventListener("close", () => document.querySelector("#goals .goals-box")?.focus(), { once: true });
+  }
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
 }
 
-function foldGoals(folded) {
-  ui.goalsPress = false;
-  if (ui.goalsFolded === folded) { if (ui.pendingRender) render(false); return; }
-  ui.goalsFolded = folded;
-  writeStored(GOALS_FOLDED_KEY, folded);
-  render(false);
+// The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
+// every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
+// A save made while the last one is on its way goes once that one is done.
+function saveGoals(value) {
+  if (ui.busy.has("goals:set")) { ui.goalsNext = value; return null; }
+  const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
+  const before = drawn(ui.state).goals;
+  ui.goalsUnsaved = null;
+  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) return null;
+  const local = (goals) => texts.map((text, index) => {
+    const same = goals.find((goal) => goal.text === text);
+    return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };
+  });
+  return run("goals:set", async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+        () => api("PUT", "/api/goals", { texts }),
+        () => { ui.goalsUnsaved = value; });
+    } catch (error) {
+      throw new Error(`Priorities not saved: ${error.message}`, { cause: error });
+    }
+  }, null).then(() => {
+    const next = ui.goalsNext;
+    ui.goalsNext = null;
+    if (next !== null) saveGoals(next);
+  });
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
@@ -9197,225 +9450,6 @@ function goalPlaces(goals) {
   const places = new Map();
   for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
   return places;
-}
-
-// The goals with `goal` at `position` (1 is the top; past the end is the bottom), numbered again.
-function placeGoal(goals, goal, position) {
-  const others = goals.filter((other) => other.id !== goal.id);
-  others.splice(Math.min(position, others.length + 1) - 1, 0, goal);
-  return numberGoals(others);
-}
-
-function numberGoals(goals) {
-  return goals.map((goal, index) => ({ ...goal, position: index + 1 }));
-}
-
-const GOAL_KEY = "goal:new";
-
-// A new goal shows on top at once and wakes the sweeper; if the server refuses, the words go back
-// into the box with the reason under it.
-function addGoal() {
-  const sent = ui.drafts.get(GOAL_KEY) || "";
-  const text = sent.trim();
-  if (!text) return null;
-  takeDraft(GOAL_KEY);
-  const local = { id: `local-${++ui.sendCount}`, text, position: 1, created_at: new Date().toISOString(), paused_at: null };
-  ui.goalError = "";
-  return run(`goal:${local.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
-        () => apiWritten("POST", "/api/goals", { text }, { key: GOAL_KEY, text: sent }),
-        () => restoreDraft(GOAL_KEY, sent));
-    } catch (error) {
-      ui.goalError = `Priority not added: ${error.message}`;
-      throw new Error(ui.goalError, { cause: error });
-    }
-  }, () => { ui.pendingRender = true; });
-}
-
-// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo. Words saved
-// while the goal's earlier save is on its way stay in the box and go once that one is done. Words saved after
-// that save freed its key but before the waiting words went (the page refreshes in between) take their place.
-function rewordGoal(goal, value) {
-  const key = `goal:${goal.id}`;
-  const saving = `goal:edit:${goal.id}`;
-  if (ui.busy.has(saving) || ui.goalsAfter.has(goal.id)) {
-    ui.goalsAfter.set(goal.id, value);
-    return null;
-  }
-  const text = value.trim();
-  clearDraft(key, value);
-  if (!text) return dropGoal(goal);
-  if (text === goal.text) return null;
-  return run(saving, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
-        () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        // A failed save puts its words back in the box, unless a newer rewording waits to be saved or is being typed.
-        () => { if (!ui.goalsAfter.has(goal.id) && !ui.drafts.has(key)) { ui.drafts.set(key, value); saveDrafts(); } });
-    } catch (error) {
-      throw new Error(`Priority not saved: ${error.message}`, { cause: error });
-    }
-  }, null).then((saved) => {
-    if (!ui.goalsAfter.has(goal.id)) return;
-    const newer = ui.goalsAfter.get(goal.id);
-    ui.goalsAfter.delete(goal.id);
-    // The newer rewording is compared with the text this save left on the server, not with ui.state: a poll
-    // that was under way when the save ended has not read it yet.
-    rewordGoal({ ...goal, text: saved ? text : goal.text }, newer);
-  });
-}
-
-function moveGoal(goal, position) {
-  return run(`goal:move:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, position) }),
-        () => api("POST", `/api/goals/${goal.id}/move`, { position }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not moved: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// How far the pointer moves before a press on a goal's place becomes a drag.
-const DRAG_START_PX = 4;
-
-// Dragging a goal by its place puts it anywhere in the list in one move (CONTROL-11, feedback 319: "moving these
-// around is clunky would be better being able to drag"), with a mouse or a finger. The row follows the pointer,
-// the others step aside once its edge passes their middle, and letting go moves the goal there. A cancelled drag (the
-// browser took the pointer, or the row lost it) puts the list back as it was.
-function dragGoal(event, goal) {
-  // One drag at a time. While feedback picks a part, a press on the page picks; while a new goal is still being
-  // saved (it shows with a string id), the server's places are not yet the page's.
-  if (event.button !== 0 || ui.goalDrag !== null || ui.picking) return;
-  if (drawn(ui.state).goals.some((other) => typeof other.id === "string")) return;
-  const handle = event.currentTarget;
-  const row = handle.closest("li");
-  const list = row.parentElement;
-  // Places are read from the rows' layout (offsetTop), which neither the dragged row's shift nor a gliding
-  // row's animation moves.
-  const startTop = row.offsetTop;
-  const startY = event.clientY;
-  let moving = false;
-  // The goals wait to redraw from the press on: the press takes focus from a goal's box, and the save that
-  // starts would otherwise redraw the list under the pointer before it moves.
-  handle.setPointerCapture(event.pointerId);
-  ui.goalDrag = goal.id;
-  // The drag's own pointer only, heard on the document: when the handle leaves the page, its lost capture
-  // goes to the document.
-  const mine = (heard) => heard.pointerId === event.pointerId;
-  const move = (moved) => {
-    if (!mine(moved)) return;
-    if (!moving) {
-      if (Math.abs(moved.clientY - startY) < DRAG_START_PX) return;
-      moving = true;
-      row.classList.add("dragging");
-    }
-    const top = startTop + moved.clientY - startY;
-    for (;;) {
-      const before = row.previousElementSibling;
-      const after = row.nextElementSibling;
-      // The neighbour moves round the row: taking the row out of the list would end its pointer capture.
-      if (before && top < middle(before)) slide(before, () => list.insertBefore(before, row.nextElementSibling));
-      else if (after && top + row.offsetHeight > middle(after)) slide(after, () => list.insertBefore(after, row));
-      else break;
-    }
-    row.style.transform = `translateY(${top - row.offsetTop}px)`;
-  };
-  const end = (ended) => {
-    if (!mine(ended)) return;
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.removeEventListener(type, end);
-    document.removeEventListener("pointermove", move);
-    ui.goalDrag = null;
-    row.classList.remove("dragging");
-    row.style.transform = "";
-    const current = ui.state.goals.find((other) => other.id === goal.id);
-    const position = moving && ended.type === "pointerup" && !ui.picking && current ? dropPlace(row, goal.id) : null;
-    if (position !== null && position !== current.position) moveGoal(current, position);
-    else if (moving || ui.pendingRender) render(false);
-  };
-  document.addEventListener("pointermove", move);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(type, end);
-}
-
-// The place a dropped goal goes to: right after the goal now above it on the page, counted in the goals as the
-// server last sent them, so a goal a poll added or dropped during the drag does not shift it. Null when the goal
-// above is gone, and the drag then ends as a cancel.
-function dropPlace(row, id) {
-  const above = row.previousElementSibling;
-  if (!above) return 1;
-  const at = ui.state.goals.filter((goal) => goal.id !== id).findIndex((goal) => goal.id === Number(above.dataset.goal));
-  return at === -1 ? null : at + 2;
-}
-
-function middle(el) {
-  return el.offsetTop + el.offsetHeight / 2;
-}
-
-// Moves a goal row aside by `change` and glides it from where it was.
-function slide(el, change) {
-  const was = el.getBoundingClientRect().top;
-  change();
-  if (REDUCED.matches) return;
-  el.animate([{ transform: `translateY(${was - el.getBoundingClientRect().top}px)` }, { transform: "none" }], { duration: 120, easing: "ease-out" });
-}
-
-function pauseGoal(goal, pause) {
-  const pausedAt = pause ? new Date().toISOString() : null;
-  return run(`goal:pause:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, paused_at: pausedAt } : other) }),
-        // A 409: it was paused or resumed already.
-        () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// Drop: the goal leaves the list at once and the sweeper stops using it; Undo puts it back in its
-// place, with its id, items and time.
-function dropGoal(goal) {
-  const dropping = run(`goal:drop:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: numberGoals(state.goals.filter((other) => other.id !== goal.id)) }),
-        // A 409: it was dropped already.
-        () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not dropped: ${error.message}`, { cause: error });
-    }
-  }, null);
-  toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
-}
-
-function restoreGoal(goal) {
-  return run(`goal:restore:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, goal.position) }),
-        () => api("POST", `/api/goals/${goal.id}/restore`),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not restored: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// A one-line box whose send key shows once it has text: Ctrl+Enter sends too. `sendIcon` is the key's
-// mark: a plus where the text becomes a new entry (a goal), the send arrow where it goes to someone.
-function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
-  const area = draftArea(key, placeholder, 1, "");
-  area.setAttribute("aria-label", label);
-  const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
-  area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  box.append(area, h("div", { class: "composer-foot" },
-    iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-  return box;
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -9630,7 +9664,7 @@ function sessionOrigin(session, ended) {
   const by = !start ? "Started outside Cockpit"
     : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
       + (day === "today" ? " today" : ` on ${day}`);
-  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Your queue" : "under Blocked and waiting"}.`;
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Inbox" : "under Blocked and waiting"}.`;
   if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
   if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
   // Cockpit stops only a background session (one with a job file) once it is idle.
@@ -10391,7 +10425,6 @@ function render(keepFocused) {
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; held.push(...ids); redrawAskBlocks(ids, state); continue; }
-      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; held.push(...ids); continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -10403,6 +10436,7 @@ function render(keepFocused) {
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
+  warmNext(state);
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
@@ -10507,7 +10541,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "f") {
     event.preventDefault();
-    if (ui.picking) stopPicking(); else startPicking("feedback");
+    openAddWithPart();
     return;
   }
   if (ui.picking) return;
@@ -10755,6 +10789,63 @@ function startCatchUp() {
     && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
   document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
   document.body.classList.add("catching-up");
+  checkListed(ui.catchUpFrom, ui.state);
+}
+
+// The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
+// seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
+// at once; the state follows and draws what is new. Otherwise "Updating…" stays until the state came.
+async function checkListed(from, shown) {
+  let listed;
+  try {
+    listed = await api("GET", "/api/listed");
+  } catch {
+    return;
+  }
+  if (ui.catchUpFrom === from && stillListed(shown, listed)) endCatchUp();
+}
+
+// Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
+// `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
+// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
+// work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
+// answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
+// refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
+const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
+
+function stillListed(shown, listed) {
+  if (ui.pendingRender) return false;
+  const ids = (list) => (list || []).map((entry) => entry.id);
+  const groups = (lists) => new Map(Object.entries(lists).flatMap(([group, members]) => members.map((id) => [id, group])));
+  const stepWas = groups({ queue: ids(shown.queue), ready_next: ids(shown.ready_next), snoozed: ids(shown.snoozed), with_agents: ids(shown.with_agents) });
+  const stepIs = groups(listed.steps);
+  const requestWas = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, ids(shown[key])])));
+  const requestIs = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, listed[key]])));
+  const waiting = new Set(listed.waiting_sessions);
+  const codex = new Set(listed.codex_requests.map(String));
+  const items = new Set(listed.items);
+  const itemsWere = new Set(shown.items.map((item) => item.id));
+  const drawn = (selector) => [...document.querySelectorAll(`:is(#next, #blocked, #queue, #sidebar .sidebar-group.queue) ${selector}`)]
+    .filter((el) => !el.closest(".motion-ghost, .close-copy"));
+  const stepStands = (id) => ui.left.has(id) || (stepIs.has(id) && stepIs.get(id) === stepWas.get(id));
+  const requestStands = (id) => requestIs.has(id) && requestIs.get(id) === requestWas.get(id);
+  const warningStands = (key) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "request") return requestStands(Number(id));
+    if (kind === "session") return waiting.has(id);
+    if (kind === "codex") return codex.has(id);
+    return false;
+  };
+  return (shown.queue[0]?.id ?? null) === (listed.steps.queue[0] ?? null)
+    && drawn("[data-step]").every((el) => stepStands(Number(el.dataset.step)))
+    && drawn("[data-request]").every((el) => requestStands(Number(el.dataset.request)))
+    && drawn("[data-warning]").every((el) => warningStands(el.dataset.warning))
+    && drawn(".waiting-card[data-session]").every((el) => waiting.has(el.dataset.session))
+    && drawn("[data-codex]").every((el) => codex.has(el.dataset.codex))
+    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)) === itemsWere.has(Number(el.dataset.item)))
+    && drawn("[data-handed]").every((el) => stepIs.get(Number(el.dataset.handed)) === "with_agents")
+    && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
 }
 
 // Whether the section with this id stands "Updating…".
@@ -10926,21 +11017,17 @@ document.getElementById("update").addEventListener("click", (event) => {
   const arrow = event.currentTarget.querySelector(".icon");
   if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
 });
-document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
+document.getElementById("feedback-mode").addEventListener("click", openAddWithPart);
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {
   event.target.closest("details").open = false;
-  startPicking("feedback");
+  openAddWithPart();
 });
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
-signInDialog().addEventListener("close", () => signInDialog().replaceChildren());
-window.addEventListener("focus", () => {
-  const field = signInDialog().querySelector(".sign-in-code");
-  if (field && !field.readOnly) field.focus();
-});
+window.addEventListener("focus", focusSignInCode);
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
 // A click beside the panel closes the time dialog as Escape does.
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
@@ -11099,9 +11186,9 @@ window.CockpitKeys?.connect({
     const found = foundWork(ui.state, words);
     return { tasks: found.items.length, sessions: found.sessions };
   },
-  // G P shows Priorities folded out; G M sorts the work list by Your latest message.
+  // G P opens the Priorities editor; G M sorts the work list by Your latest message.
   showSection: (id) => {
-    if (id === "goals") foldGoals(false);
+    if (id === "goals") openGoalsEditor();
     else if (id === "messages") showMessages();
     else if (id === "failed") openFailures();
   },
@@ -11129,6 +11216,17 @@ window.CockpitKeys?.connect({
 
 followFind();
 window.addEventListener("hashchange", followFind);
+// A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
+window.addEventListener("cockpit:page-closed", () => refresh());
+// A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
+// open, redraws the page when it closes.
+let choiceRefresh = null;
+window.addEventListener("cockpit:choice-saved", () => {
+  clearTimeout(choiceRefresh);
+  choiceRefresh = setTimeout(() => {
+    if (!document.querySelector("dialog.page-overlay[open]")) refresh();
+  }, 1000);
+});
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

@@ -45,21 +45,19 @@ body[data-layout="sidebar"] #overview { display: none; }
 body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
 body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background: var(--on-accent); }
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.rail-actions > #feedback-mode.counted { width: auto; gap: 4px; padding: 0 6px 0 4px; }
+/* Feedback is the same square key as + (to-do 422): its count of notes for the sweep stays in its hover. */
+.rail-actions > #feedback-mode .feedback-count { display: none; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
-/* Priorities fold to their name and count (feedback on step 758); open, they show their list and box in the rail. */
+/* Priorities sit above Search as one box (UI-65); Pinned shows its list in the rail. */
 .rail > #goals, .rail > #pinned { flex: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.rail > #goals .goals-label { padding: 0 10px; }
 .rail > #pinned:empty { display: none; }
-.rail > :is(#goals, #pinned) > .section-head { display: flex; align-items: center; gap: 6px; min-height: 30px; margin: 0; padding: 0 2px 0 10px; border-radius: var(--radius-sm, 6px); }
-.rail > #goals.folded > .section-head { cursor: pointer; }
-.rail > #goals.folded > .section-head:hover { background: var(--hover); }
-:root .rail > :is(#goals, #pinned) > .section-head h2 { margin: 0; font: inherit; font-family: var(--sans); font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); letter-spacing: normal; text-transform: none; }
-.rail > :is(#goals, #pinned) > .section-head h2::before { display: none; }
-.rail > #goals > .section-head .group-count { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.rail > #goals > .section-head .goals-fold { margin-left: auto; }
-.rail > :is(#goals:not(.folded), #pinned) { max-height: 40vh; padding-bottom: 10px; overflow-y: auto; }
+.rail > #pinned > .section-head { display: flex; align-items: center; gap: 6px; min-height: 30px; margin: 0; padding: 0 2px 0 10px; border-radius: var(--radius-sm, 6px); }
+:root .rail > #pinned > .section-head h2 { margin: 0; font: inherit; font-family: var(--sans); font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); letter-spacing: normal; text-transform: none; }
+.rail > #pinned > .section-head h2::before { display: none; }
+.rail > #pinned { max-height: 40vh; padding-bottom: 10px; overflow-y: auto; }
 
 .sidebar {
   flex: 1 1 auto;
@@ -130,7 +128,7 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 /* The heading's icon says whose move it is (to-do 390): amber for the user's own, the handed-off arrow's blue for
    agents, green for finished, grey for work that waits on others. */
 .sidebar-group > summary > .icon { width: 13px; height: 13px; align-self: center; color: var(--text-3); }
-.sidebar-group:is(.queue, .ready, .added) > summary > .icon { color: var(--accent); }
+.sidebar-group:is(.queue, .ready) > summary > .icon { color: var(--accent); }
 .sidebar-group.busy > summary > .icon { color: var(--working); }
 .sidebar-group.done > summary > .icon { color: var(--ok); }
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }
@@ -342,9 +340,10 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   /* The top bar's phone rules order and stretch these; in the rail's foot they keep their places. */
   .rail-line > #usage, .rail-keys > * { order: 0; }
   .rail-line > #usage { flex: 1 1 140px; margin: 0; }
-  /* The top bar's phone rules hide Feedback and give it a header key's width; beside Add it shows as a small key. */
-  .rail-actions > #feedback-mode { display: inline-flex; width: 32px; }
-  .rail-actions > #feedback-mode.counted { width: auto; }
+  /* The top bar's phone rules hide Feedback and give icon keys a header key's width; at the rail's top Feedback
+     shows, and both keys keep the small key's size. */
+  .rail-actions > #feedback-mode { display: inline-flex; }
+  .rail-actions > :is(#feedback-mode, .button.icon-only) { width: 32px; }
   .session-log { padding: 16px; }
   .session-head { padding: 10px 12px; }
   .session-name { flex-wrap: wrap; row-gap: 0; }
@@ -395,17 +394,20 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
 }
 
-/* The to-do the user just added (Just added): its row lights up in the accent's tint with an accent edge,
-   holds it, then fades over four seconds; the picked row keeps its picked colours instead (UI-58). `--arrived-delay` picks the light up where the last
-   drawing of the row left it. */
-.sidebar-group.added > summary { color: var(--accent-text); }
-.sidebar-list > li.arrived:not(.sel) > .side-row { animation: arrived 4s ease-out var(--arrived-delay, 0ms) backwards; }
-@keyframes arrived {
-  0%, 60% { background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent), 0 0 0 1px var(--accent-line); }
-  100% { background: transparent; box-shadow: none; }
+/* A to-do the user added in the last half hour, at the top of Busy (to-do 425): its row breathes slowly between the
+   accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
+   the page's clock across redraws (app.js `keepPulses`). The picked row keeps its picked colours instead (UI-58);
+   with reduced motion the tint holds still. */
+.sidebar-list > li.fresh:not(.sel) > .side-row {
+  box-shadow: inset 2px 0 0 0 var(--accent);
+  animation: fresh-pulse 2.4s ease-in-out infinite alternate;
+}
+@keyframes fresh-pulse {
+  from { background-color: var(--accent-bg); }
+  to { background-color: color-mix(in oklab, var(--accent-bg), var(--accent) 22%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-list > li.arrived:not(.sel) > .side-row { animation: none; background: var(--accent-bg); box-shadow: inset 2px 0 0 0 var(--accent); }
+  .sidebar-list > li.fresh:not(.sel) > .side-row { animation: none; background-color: var(--accent-bg); }
 }
 
 /* Warnings (SPEC UI-52): each is a row in Inbox, right after the step the user is on, dark red with light text
@@ -467,3 +469,34 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-list li.warn-row > .side-row, :root .resorted-pin > .reorder.warn-key, .warn-step .warn-step-mark { animation: none; }
 }
+
+/* A to-do whose Add waits for its Undo time (to-do 425): the row in Busy is one Undo button in the accent's tint.
+   A deeper tint fills it and runs down from right to left over the time (`--undo-ms`); `--undo-delay` picks it up
+   where the last drawing of the row left it. The title stays readable, quieter, between Undo and the seconds left. */
+.sidebar-list .side-row.undo-add {
+  position: relative; isolation: isolate; overflow: hidden;
+  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text);
+}
+.sidebar-list .side-row.undo-add:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 10%); }
+.sidebar-list .side-row.undo-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.undo-add-fill {
+  position: absolute; inset: 0; z-index: -1; transform-origin: left center;
+  background: color-mix(in oklab, var(--accent-bg), var(--accent) 24%);
+  animation: undo-run-down var(--undo-ms, 6s) linear var(--undo-delay, 0ms) both;
+}
+@keyframes undo-run-down { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.undo-add .sidebar-lead .icon { color: var(--accent); }
+.undo-add-label { font-weight: 600; }
+.undo-add .sidebar-title { color: var(--text-2); }
+.undo-add-secs { font-variant-numeric: tabular-nums; font-size: 0.85em; color: var(--accent-text); }
+/* The row waits under the Add box's flight and shows once it lands. */
+.sidebar-list > li.landing > .side-row { visibility: hidden; }
+/* The Add box on its way into the new row: a panel in the row's colours that shrinks onto it, then fades. */
+.add-flight {
+  position: fixed; z-index: 70; pointer-events: none; overflow: hidden; box-sizing: border-box;
+  display: flex; align-items: center; padding: 4px 10px;
+  border-radius: var(--radius-sm, 6px); background: var(--accent-bg); color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-line), 0 8px 24px oklch(0 0 0 / .18);
+}
+.add-flight > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }

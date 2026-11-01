@@ -50,6 +50,11 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while Fela's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -89,7 +94,13 @@ async function main() {
       await area.fill(`Dialog test ${width}`);
       await area.press("Escape");
       check(`${width} px: Escape closes it`, await dialog.isHidden(), "still open");
-      check(`${width} px: focus goes back to Add`, await page.evaluate(() => document.activeElement.id === "add"), "elsewhere");
+      // Opened with a click, closing lets go of the focus, so Add shows no ring (feedback 372); opened with the A key,
+      // the focus goes back to Add.
+      check(`${width} px: opened with a click, Escape leaves no key focused`, await page.evaluate(() => document.activeElement === document.body), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+      await page.keyboard.press("a");
+      await area.waitFor();
+      await area.press("Escape");
+      check(`${width} px: opened with the A key, focus goes back to Add`, await page.evaluate(() => document.activeElement.id === "add"), "elsewhere");
       await page.locator("#add").click();
       check(`${width} px: the draft is there again`, (await area.inputValue()) === `Dialog test ${width}`, await area.inputValue());
       await page.mouse.click(4, 890);
@@ -144,7 +155,8 @@ async function main() {
       await area.fill(`Dialog add ${width}`);
       await area.press("Enter");
       check(`${width} px: Enter adds it and closes the dialog`, await dialog.isHidden(), "still open");
-      const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean);
+      // The Add goes out once its Undo is over, 6 s on (CONTROL-18).
+      const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean, 10000);
       check(`${width} px: the item exists`, made, "no item");
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
@@ -159,8 +171,8 @@ async function main() {
 }
 
 // The value `read` gives once `ok` holds it, or its last value after 3 s.
-async function waitFor(read, ok) {
-  const end = Date.now() + 3000;
+async function waitFor(read, ok, ms) {
+  const end = Date.now() + ms;
   let value = await read();
   while (!ok(value) && Date.now() < end) {
     await sleep(100);

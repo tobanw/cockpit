@@ -93,7 +93,7 @@ async function main() {
     // Picked for feedback, the masked value field shows neither its value nor a copy of it (CODEX-159): the
     // feedback box's words and copy are what the feedback stores.
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
-    await page.keyboard.press("f");
+    await page.evaluate(() => startPicking("feedback"));
     await box.locator(".secret-value").click();
     await page.waitForSelector("#pick-box:not([hidden]) textarea");
     const picked = await page.evaluate(() => {

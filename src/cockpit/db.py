@@ -1212,13 +1212,34 @@ MIGRATIONS: list[str] = [
     UPDATE step_versions SET closes = (SELECT closes FROM steps WHERE steps.id = step_versions.step_id)
         WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
     """,
+    # What the user chose on a shared page (SPEC NEXT-48, 2026-11-01, to-do 431): one row per page and named control,
+    # `chosen` its value as JSON (a string, or a list of strings for checkboxes and multiple selects) and the words its
+    # control shows. `step_id`: the step the page was open for when the user last chose; such a choice goes with
+    # the user's next answer to that step, which sets `message_id`, and choosing again clears it.
+    # `messages.page_answers`: the text a hand-off added after the user's words, its page comments and choices, so
+    # Take back and Add more find the user's words exactly, whatever the comments' and choices' rows became since.
+    """
+    CREATE TABLE page_choices (
+        page_id INTEGER NOT NULL REFERENCES item_pages(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        chosen TEXT NOT NULL,
+        label TEXT NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (page_id, name)
+    );
+    CREATE INDEX page_choices_step ON page_choices(step_id) WHERE message_id IS NULL;
+    CREATE INDEX page_choices_message ON page_choices(message_id);
+    ALTER TABLE messages ADD COLUMN page_answers TEXT;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills", "anchor", "new_options", "start_options", "closes",
+        "usage", "skills", "anchor", "new_options", "start_options", "closes", "chosen",
     }
 )
 

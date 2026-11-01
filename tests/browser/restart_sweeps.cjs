@@ -79,7 +79,7 @@ async function main() {
     check("on /classic it says Restart sweeps, with a play icon", place.icon, JSON.stringify(place));
 
     // Feedback mode: the warning banner's words, the button, and an element outside every pickable part.
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     const chosen = () => page.evaluate(() => {
       const el = document.querySelector(".pick-chosen");
@@ -89,7 +89,7 @@ async function main() {
     await page.locator(".warn-title", { hasText: "A warning the server sends" }).click({ position: { x: 24, y: 12 } });
     check("a click on a warning's words picks its line", await waitFor(chosen, (value) => value === "warn-title"), await chosen());
     await page.keyboard.press("Escape");
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     await button.click();
     check("a click on Restart sweeps picks it", await waitFor(chosen, (value) => value === "resume-sweeps"), await chosen());
@@ -111,7 +111,7 @@ async function main() {
       section.append(box);
       document.body.append(section);
     });
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     const spot = await page.locator(".loose-words").boundingBox();
     const steps = [];

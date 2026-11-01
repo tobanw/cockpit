@@ -8,7 +8,8 @@ Once a day, from BRIEFING_HOUR in the user's timezone, while a team is set, Cock
 named "Cockpit briefing", to write what the team did since the last briefing's window. The
 session reads GitHub, Linear, Slack and Cockpit, writes the briefing in plain words and
 stores it with `cockpit briefing put`. The page's Briefing tab shows it, marked until the
-user opens it. As with the sweeper, the launch goes to the session the last launch reached
+user opens it. Each stored briefing is also a step to read in the user's queue, on a high-priority item of its own
+(`ask_to_read`); reading it in either place counts for both (`mark_read`, `read_on_finish`). As with the sweeper, the launch goes to the session the last launch reached
 while that session exists, else to a new one. A launch whose message did not reach a
 session is tried again RETRY_MINUTES later, on the same day, unless that day's briefing was stored: a message whose
 delivery is uncertain may have reached the session, whose turn has written the briefing by then.
@@ -16,12 +17,15 @@ delivery is uncertain may have reached the session, whose turn has written the b
 
 from __future__ import annotations
 
+import logging
+import re
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from cockpit import db, render, store
+from cockpit import config, db, render, store
 from cockpit.config import Setup
 
 BRIEFING_HOUR = 7
@@ -33,6 +37,18 @@ BODY_LIMIT = 20000
 # The page lists this many earlier briefings.
 LISTED = 30
 TEAM_LIMIT = 2000
+# Each briefing's own item, and the step on it that asks the user to read it. The user, 2026-11-01 (to-do 420):
+# "reading briefing should be very high priority tasks that come in daily".
+ITEM_PREFIX = "note:briefing-"
+READ_NEED = "read:briefing"
+READ_ASK = "Read the morning briefing on your team"
+READ_WHY = "Your daily catch-up on what the team did since the last briefing. Task done marks it read."
+SUMMARY_TITLE = "executive summary"
+HEADING = re.compile(r"(?m)^##[ \t]+(.*)$")
+# A link's address or a bare web address (kept, group 1), or a commit hash or session id outside them.
+ADDRESS_OR_ID = re.compile(rf"(\]\([^)]*\)|{store.BARE_URL.pattern})|{store.HEX_ID.pattern}", re.IGNORECASE)
+
+log = logging.getLogger(__name__)
 
 SessionExists = Callable[[str], bool]
 
@@ -194,14 +210,125 @@ def put(conn: sqlite3.Connection, actor: str, day: str, body: str) -> dict[str, 
             (record["day"], record["since"], record["until"], text, actor, now, now),
         )
     found = conn.execute("SELECT id FROM briefings WHERE day = ?", (record["day"],)).fetchone()
-    return get(conn, found[0])
+    stored = get(conn, found[0])
+    try:
+        ask_to_read(conn, stored, config.setup().origin)
+    except store.Invalid:
+        # The briefing is stored and on its page; only its step failed, and the error log says so.
+        log.exception("the step to read briefing %s could not be put", stored["id"])
+    return stored
+
+
+def _sections(body: str) -> list[tuple[str, str]]:
+    """The briefing's `## ` sections as (title, text); text before the first heading has the title ""."""
+    marks = list(HEADING.finditer(body))
+    sections = [("", body[: marks[0].start()] if marks else body)]
+    for at, mark in enumerate(marks):
+        end = marks[at + 1].start() if at + 1 < len(marks) else len(body)
+        sections.append((mark.group(1).strip(), body[mark.end() : end]))
+    return [(title, text.strip()) for title, text in sections if text.strip()]
+
+
+def _visible(text: str) -> int:
+    """Characters as a step's limits count them (`store._check_step_text`)."""
+    return len(store._visible_text(store.QUOTED_LINE.sub("", text)))
+
+
+def _fit(text: str, limit: int, tail: str) -> str:
+    """`text` and then `tail`, cut to its first whole lines and an ellipsis so that the two fit `limit` visible
+    characters."""
+    lines = text.splitlines()
+    joined = lambda kept, cut: "\n".join([*kept, *(["…"] if cut else []), "", tail]).strip()
+    for count in range(len(lines), -1, -1):
+        fitted = joined(lines[:count], count < len(lines))
+        if _visible(fitted) <= limit:
+            return fitted
+    return tail
+
+
+def _without_ids(text: str) -> str:
+    """`text` with each commit hash or session id outside a link's address replaced by "…", as a step's body may
+    hold none (`store._check_step_text`, which also leaves addresses out)."""
+    cleaned = ADDRESS_OR_ID.sub(lambda match: match.group(1) or "…", text)
+    if store.HEX_ID.search(store._visible_text(cleaned)):
+        # An id split by marks, such as abc**1234**, shows whole once the marks are gone.
+        cleaned = ADDRESS_OR_ID.sub(lambda match: match.group(1) or "…", cleaned.replace("**", "").replace("`", ""))
+    if store.HEX_ID.search(store._visible_text(cleaned)):
+        # An address the check shows as text, such as "](/commit/3f9c2ab71)" without its label: every id goes.
+        cleaned = store.HEX_ID.sub("…", cleaned)
+    return cleaned
+
+
+def step_text(found: dict[str, Any], origin: str) -> dict[str, Any]:
+    """The read step for briefing `found`: its executive summary on the card, the rest of it in one collapsed
+    section, each with a link to the whole briefing on its page at `origin` (a step shows only full web addresses
+    as links). A step's body may hold no commit hash or session id, so these leave the summary; the whole briefing
+    keeps them."""
+    link = f"[Open the whole briefing]({origin}/briefing?id={found['id']})"
+    sections = _sections(found["body"])
+    first = next((at for at, (title, _) in enumerate(sections) if title.casefold() == SUMMARY_TITLE), 0)
+    summary = _without_ids(sections[first][1]) if sections else ""
+    rest = "\n\n".join(
+        f"**{title}**\n\n{text}" if title else text for at, (title, text) in enumerate(sections) if at != first
+    )
+    details = [{"title": "The rest of the briefing", "body": _fit(rest, store.DETAIL_CHARS, link)}] if rest else []
+    return {
+        "ask": READ_ASK, "why": READ_WHY, "body": _fit(summary, store.TEXT_LIMITS["body"], link), "details": details,
+        "size": "small", "progress": 0,
+    }
+
+
+def ask_to_read(conn: sqlite3.Connection, found: dict[str, Any], origin: str) -> None:
+    """Put briefing `found` in the user's queue as a step to read, on a high-priority item of its own, so it comes in
+    each day with the rest of the user's work (SPEC VIEW-8). The item has no session: Task done tells no one, and the
+    long-lived briefing session is never archived with it. A second put the same day rewrites the open step; once
+    the user read it, the step stays closed. A briefing the user already opened on its page gets no step."""
+    if found["id"] <= _read_id(conn):
+        return
+    day = datetime.fromisoformat(found["day"])
+    item = store.upsert_item(
+        conn,
+        {
+            "key": f"{ITEM_PREFIX}{found['day']}", "title": f"Briefing {day:%a %-d %b}",
+            "summary": f"Morning briefing for {day:%A %-d %B}", "priority": "high",
+            "links": [{"label": "Briefing page", "url": f"{origin}/briefing?id={found['id']}"}],
+        },
+        "cockpit",
+    )
+    if item["stage"] == "done" or item["archived"]:
+        return
+    store.upsert_step(conn, {"item_id": item["id"], "need": READ_NEED} | step_text(found, origin), "cockpit")
+
+
+def _read_items(conn: sqlite3.Connection, day: str) -> list[dict[str, Any]]:
+    """The open read step of the briefing for `day`, with its item. A step the user handed to a session stays with
+    it: the user asked something about that briefing."""
+    return db.rows(
+        conn.execute(
+            "SELECT s.id AS step_id, i.id AS item_id FROM steps s JOIN items i ON i.id = s.item_id"
+            f" WHERE s.need = ? AND i.key = ? AND {store.OPEN} AND s.handoff_message_id IS NULL"
+            " AND i.archived = 0 AND i.stage IS NOT 'done'",
+            (READ_NEED, f"{ITEM_PREFIX}{day}"),
+        ).fetchall()
+    )
+
+
+def read_on_finish(conn: sqlite3.Connection, item: dict[str, Any]) -> None:
+    """The user pressed Task done on a briefing's item: that briefing counts as read on its page too."""
+    if not item["key"].startswith(ITEM_PREFIX) or item["stage"] != "done":
+        return
+    found = conn.execute("SELECT id FROM briefings WHERE day = ?", (item["key"].removeprefix(ITEM_PREFIX),)).fetchone()
+    if found is not None:
+        mark_read(conn, found[0])
 
 
 def get(conn: sqlite3.Connection, briefing_id: int) -> dict[str, Any]:
+    """The briefing with its HTML, and `to_read`: whether its read step is open, so opening an older briefing on the
+    page completes that step too."""
     found = db.row(conn.execute("SELECT * FROM briefings WHERE id = ?", (briefing_id,)).fetchone())
     if found is None:
         raise store.NotFound(f"briefing {briefing_id} does not exist")
-    return found | {"body_html": render.markdown_html(found["body"])}
+    return found | {"body_html": render.markdown_html(found["body"]), "to_read": bool(_read_items(conn, found["day"]))}
 
 
 def _read_id(conn: sqlite3.Connection) -> int:
@@ -209,9 +336,19 @@ def _read_id(conn: sqlite3.Connection) -> int:
 
 
 def mark_read(conn: sqlite3.Connection, briefing_id: int) -> None:
-    """The user opened this briefing; it and every older one count as read."""
-    get(conn, briefing_id)
+    """The user opened this briefing; it and every older one count as read on the Briefing page, and its own read
+    step completes as the user's Task done would (`store.finish_item`), so the user can undo it there. Each briefing
+    covers its own day, so older briefings' steps stay open. All of it is one transaction: a step handed to a session
+    meanwhile changes its session and is left with it (`check_seen_target` refuses), and any other failure leaves the
+    briefing unread so the next open tries again. The finish tells no session, so it needs no checkouts folder."""
+    found = get(conn, briefing_id)
     with db.transaction(conn):
+        for left in _read_items(conn, found["day"]):
+            shown = store.target_session(conn, left["item_id"], left["step_id"])
+            try:
+                store.finish_item(conn, left["item_id"], left["step_id"], "complete", None, "", "", shown, None, Path())
+            except store.Conflict:
+                continue
         db.kv_set(conn, "briefing_read", max(_read_id(conn), briefing_id))
 
 

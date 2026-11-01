@@ -1411,6 +1411,9 @@ summary.button::-webkit-details-marker { display: none; }
 .prose .figure { display: block; margin: 8px 0 12px; }
 .prose .figure-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .prose .figure-image { display: block; max-width: 100%; max-height: 480px; cursor: zoom-in; box-shadow: 0 0 0 1px var(--line); }
+/* Figure pages of the steps about to show, loading out of sight (app.js warmNext). */
+.figure-warm { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
+.figure-warm > p { max-width: var(--measure); margin: 0; }
 .prose .figure-caption { display: block; margin-top: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
@@ -1914,13 +1917,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--draft-bg); box-shadow: inset 0 0 0 1px var(--draft-line); }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
-/* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
-.quick-box { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; }
-.quick-box textarea, .quick-box:not(.filled) textarea { flex: 1; min-height: 28px; margin: 0; }
-.quick-box .composer-foot { margin: 0; }
-.quick-box:not(.filled) > .composer-foot { display: none; }
-.quick-box .button.send { width: 28px; height: 28px; }
-.quick-box .button.send .icon { color: var(--accent-text); }
 
 /* A secret for the step's session (MSG-15): its name and its masked value side by side, stacked on a phone. */
 .secret-box { margin-top: 12px; }
@@ -2153,6 +2149,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .explain-note .icon { width: 12px; height: 12px; margin-top: 5px; flex: 0 0 auto; }
 /* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
 .blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+/* The folder the call runs in, under the call (PERM-26). */
+.blocked-card .call-folder { margin: -4px 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+.blocked-card .call-folder code { font: var(--fs-meta)/1.4 var(--mono); color: var(--text); }
 /* The user's own message to the session, which auto mode counts as their request (PERM-13). */
 .blocked-card .tell { display: grid; gap: 4px; }
 .tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
@@ -2285,7 +2284,7 @@ details.menu:not([open]) > .menu-list { display: none; }
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
+  .blocked-card > :is(.call, .call-folder, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
   .blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
@@ -2356,61 +2355,46 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's goals, most important first: the place and how many items serve the goal, the text, then move
-   up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
-   the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
-   corner. The places and the add box's plus stand in a gutter under the heading's mark, so the panel keeps
-   a narrow padding (UI-5). */
-.goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-#goals { --place: 17px; }
-.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; }
-#goals > .quick-box { position: relative; margin-left: calc(4px + var(--place)); }
-#goals > .quick-box::before { content: ""; position: absolute; top: 16px; left: -18px; width: 12px; height: 12px; background: var(--text-2); --glyph: var(--mark-plus); }
-.goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
-@media (hover: hover) and (pointer: fine) {
-  .goal-list li { grid-template-columns: var(--place) minmax(0, 1fr); }
-  .goal-tools { position: absolute; right: 8px; bottom: -10px; z-index: 1; grid-template-columns: repeat(4, auto); padding: 1px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: var(--shadow-card); }
-  .goal-tools .button.small { width: 24px; height: 24px; padding: 0; }
-  /* In one row the two moves sit together: up, down, then pause and drop. */
-  .goal-tools > :nth-child(2) { order: 1; }
-  .goal-tools > :nth-child(4) { order: 2; }
-  .side .goal-list .field:not(:focus-visible) { background: transparent; box-shadow: none; }
-  .side .goal-list li:is(:hover, :focus-within) .field:not(:focus-visible) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
+/* The user's priorities (UI-65): one box holding the list as plain text, one per line, or "[empty]"; a click opens
+   the editor over the page. At rest the box shows six lines, a fade over the rest. */
+.goals-label { margin: 0 0 4px; padding: 0 2px; color: var(--text-2); font: 600 var(--fs-meta)/20px var(--sans); }
+.goals-box {
+  display: block;
+  width: 100%;
+  max-height: 128px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--margin-line);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 20px;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-/* The place is the handle that drags a goal to its place (CONTROL-11). Its hold reaches 8 px out into the
-   panel's padding, so a finger finds it beside the narrow number. */
-.goal-place::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; width: calc(var(--place) + 12px); }
-.goal-list li.dragging { z-index: 2; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); }
-.goal-list li.dragging .goal-place { cursor: grabbing; color: var(--text); }
-.goal-place > .icon { width: 12px; height: 12px; margin-top: 4px; color: var(--text-3); }
-/* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
-   The user edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
-   scrolls, so it stays clear of a phone's keyboard. */
-.goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
-.goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
-.goal-list .field:focus { max-height: min(248px, 40vh); overflow-y: auto; }
-.goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
-/* A paused goal keeps its place, dimmed, until the user resumes it. */
-.goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
-/* Priorities fold away from their heading (UI-41): a click on the name or the chevron, which points down while
-   the list shows and right while it is folded. Folded, the heading keeps the count. */
-#goals .section-head h2 { cursor: pointer; }
-#goals .goals-fold .icon { transition: transform 120ms ease-out; }
-#goals.folded .goals-fold .icon { transform: rotate(-90deg); }
-#goals.folded .section-head { margin-bottom: 0; }
-/* On a wide screen with nothing pinned, the folded heading is all the side column holds, so the column
-   narrows to a rail with the heading set upright and the main column takes the room. The rail's chevron
-   points left, where the list opens. */
-@media (min-width: 1001px) {
-  :root:has(.side > #goals.folded):has(#pinned:empty) { --side-width: 44px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
+.goals-box.clipped { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
+.goals-box.empty { color: var(--text-3); }
+.goals-box:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
+.goals-dialog { width: min(560px, calc(100vw - 32px)); }
+.time-panel .goals-field {
+  width: 100%;
+  min-height: 180px;
+  max-height: 60vh;
+  margin-top: 12px;
+  padding: 10px 12px;
+  field-sizing: content;
+  resize: vertical;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-text);
+  caret-color: var(--shield-text);
+  font: 400 15px/22px var(--sans);
 }
-@media (prefers-reduced-motion: reduce) { #goals .goals-fold .icon { transition: none; } }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }
@@ -2444,14 +2428,11 @@ a.button { text-decoration: none; }
 .pin-sub { color: var(--text-3); font-size: var(--fs-meta); }
 /* In progress (VIEW-17): the sweep's line on what the work waits for is the point, so it wraps. */
 
-/* Priorities: one box to the sweeper, then the messages that hold, newest first. */
-.panel .quick-box { margin-top: 0; }
 /* In a side panel the composer box is the frame, so its text drops the panel's field frame. */
 .panel .composer textarea, .panel .composer textarea:focus-visible {
   min-height: 48px; padding: 4px 0; border-radius: 0; background: transparent; box-shadow: none; resize: none;
 }
 .panel .composer:not(.filled) textarea { min-height: 0; }
-.panel .quick-box textarea, .panel .quick-box textarea:focus-visible { min-height: 28px; }
 
 .msg { display: flex; flex-direction: column; gap: 2px; }
 .msg-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; white-space: nowrap; }
@@ -2927,8 +2908,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
   .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
   .side { padding: 18px 16px 20px; }
-  #goals { --place: 11px; }
-  #goals > .quick-box::before { left: -13px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
   /* Titles get the width: no rank column, and a step's priority tag leads line 2 (app.js puts it there
@@ -3165,19 +3144,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
-/* Signing in to gcloud or a Claude account (UI-53): the time dialog's panel, a little wider for the long code, which
-   the user pastes into the well. */
-.sign-in-dialog { width: min(480px, calc(100vw - 32px)); }
-.time-panel .sign-in-code {
-  width: 100%;
-  padding: 10px 14px 12px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--lamp-amber);
-  caret-color: var(--lamp-amber);
-  font: 400 16px/24px var(--mono);
-}
-.sign-in-panel .time-note a { color: var(--shield-lit); }
+/* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
+   code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+.sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
+.sign-in-page { justify-self: start; font-size: var(--fs-body); }
+.sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sign-in-row > .sign-in-code { flex: 1 1 260px; min-width: 0; padding: 8px 12px; font: 400 16px/22px var(--mono); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {
