@@ -4465,7 +4465,6 @@ function stepBody(step, state, group) {
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
     linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
-    lastRun(key, step),
   ].filter(Boolean);
   const doneKey = readAsksNext(step) ? null : completes
     ? h("button", {
@@ -4493,9 +4492,12 @@ function stepBody(step, state, group) {
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
-    content,
+    // Run and Allow, with what the command does and its last run, come right under the ask, above the
+    // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    lastRun(key, step),
+    content,
     !step.left && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
