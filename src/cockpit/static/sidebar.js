@@ -51,7 +51,7 @@ function buildRail() {
   add.setAttribute("aria-keyshortcuts", "C");
   add.title = "Add to your work: a tracked item a session starts on";
   add.append(Icons.icon("plus"));
-  add.addEventListener("click", (event) => (ui.adding ? closeAddBox() : openAddBox(event.detail > 0)));
+  add.addEventListener("click", () => (ui.adding ? closeAddBox() : openAddBox()));
   const feedback = byId("feedback-mode");
   feedback.classList.add("small", "ghost");
   const rail = document.createElement("aside");
@@ -204,7 +204,7 @@ function buildPhoneBar() {
   const reload = h("button", { class: "button small accent phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
     onclick: () => document.getElementById("reload").click() }, icon("retry"), h("span", { class: "label", text: "Reload" }));
   const add = h("button", { class: "button small ghost icon-only phone-add", type: "button", "aria-label": "Add to your work",
-    title: "Add to your work: a tracked item a session starts on", onclick: (event) => (ui.adding ? closeAddBox() : openAddBox(event.detail > 0)) }, icon("plus"));
+    title: "Add to your work: a tracked item a session starts on", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));
   const bar = h("div", { class: "phone-bar" }, back, reload, add);
   document.querySelector(".layout > .primary").prepend(bar);
   document.addEventListener("cockpit:redraw", () => {

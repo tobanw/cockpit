@@ -326,7 +326,7 @@ const ui = {
   addPart: null,
   // True while Feedback's pick runs before the Add box opens (openAddWithPart).
   addPartFirst: false,
-  // Whether the Add box was opened with a click or tap, so closing it gives no key the focus (closeAddBox).
+  // Whether the Add box was opened with a click or tap (`pointerLast`), so closing it gives no key the focus.
   addByPointer: false,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
@@ -2998,8 +2998,11 @@ function stopPicking() {
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
   // Feedback's pick stopped before a part was picked: there is no to-do to write, so the Add box stays closed.
-  if (purpose === "add" && ui.addPartFirst) closeAddBox();
-  else if (purpose === "add") renderAddBox();
+  // From the keyboard, the focus goes back to Feedback.
+  if (purpose === "add" && ui.addPartFirst) {
+    closeAddBox();
+    if (!ui.addByPointer && !document.activeElement?.offsetParent) document.getElementById("feedback-mode").focus();
+  } else if (purpose === "add") renderAddBox();
   // Leaving feedback mode without a part ends the feedback's time.
   if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
@@ -8587,10 +8590,15 @@ function closeLightbox() {
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
-// `byPointer`: opened with a click or tap rather than a key, so closing it leaves no key focused (feedback 372).
-function openAddBox(byPointer) {
+// Whether the user's last press was a click or tap rather than a key: the Add box notes it as it opens, and closing
+// it gives the focus back to Add only for a box opened from the keyboard (feedback 372).
+let pointerLast = false;
+addEventListener("pointerdown", () => { pointerLast = true; }, true);
+addEventListener("keydown", () => { pointerLast = false; }, true);
+
+function openAddBox() {
   ui.adding = true;
-  ui.addByPointer = byPointer;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8599,6 +8607,7 @@ function openAddMore(item) {
   if (ui.picking === "add") stopPicking();
   ui.addTo = { id: item.id, title: item.title };
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8635,19 +8644,19 @@ function closeAddBox() {
   renderAddBox();
   // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
   // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  // The flag stays, so a box that comes back after a refused Add closes the same way.
   if (inside && ui.addByPointer) document.activeElement.blur();
   else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
-  ui.addByPointer = false;
 }
 
 // Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
 // part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
 // before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
-function openAddWithPart(byPointer) {
+function openAddWithPart() {
   if (ui.picking) { stopPicking(); return; }
   ui.addTo = null;
   ui.adding = true;
-  ui.addByPointer = byPointer;
+  ui.addByPointer = pointerLast;
   ui.addPartFirst = true;
   startPicking("add");
   renderAddBox();
@@ -10404,12 +10413,12 @@ document.addEventListener("keydown", (event) => {
   if (ui.adding && !ui.picking) return;
   if (event.key === "a") {
     event.preventDefault();
-    openAddBox(false);
+    openAddBox();
     return;
   }
   if (event.key === "f") {
     event.preventDefault();
-    openAddWithPart(false);
+    openAddWithPart();
     return;
   }
   if (ui.picking) return;
@@ -10828,14 +10837,13 @@ document.getElementById("update").addEventListener("click", (event) => {
   const arrow = event.currentTarget.querySelector(".icon");
   if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
 });
-// A click a key makes (Enter or Space on the key) has no pointer, and its `detail` is 0.
-document.getElementById("feedback-mode").addEventListener("click", (event) => openAddWithPart(event.detail > 0));
+document.getElementById("feedback-mode").addEventListener("click", openAddWithPart);
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {
   event.target.closest("details").open = false;
-  openAddWithPart(event.detail > 0);
+  openAddWithPart();
 });
-document.getElementById("add").addEventListener("click", (event) => { if (ui.adding) closeAddBox(); else openAddBox(event.detail > 0); });
+document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
