@@ -9451,21 +9451,22 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's priorities (SPEC CONTROL-12, UI-65): one box at the top of the rail, above Search, holding the list as
-// plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
-// editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
+// The user's priorities (SPEC CONTROL-12, UI-65): one line at the top of the rail, above Search, reading
+// "Priorities" and then the list run together, most important first, cut off with an ellipsis where the line ends,
+// or "[empty]" while there is none. Its hover holds the whole list, one per line. A click opens the editor, one text
+// area with one priority per line; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
   const lines = state.goals.map((goal) => goal.text);
+  const where = SIDEBAR ? "beside the menu" : "at the top right";
   fill("goals",
-    h("h2", { class: "goals-label", text: "Priorities" }),
     h("button", {
       class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
       "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
-      title: `What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "beside the menu" : "at the top right"} (F).`,
+      title: `${lines.length ? `${lines.map((line, index) => `${index + 1}. ${line}`).join("\n")}\n\n` : ""}What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${where} (F).`,
       onclick: openGoalsEditor,
-    }, lines.length ? lines.join("\n") : "[empty]"));
-  const box = document.querySelector("#goals .goals-box");
-  box.classList.toggle("clipped", box.scrollHeight > box.clientHeight + 1);
+    },
+    h("span", { class: "goals-label", text: "Priorities" }),
+    h("span", { class: "goals-text", text: lines.length ? lines.join("; ") : "[empty]" })));
 }
 
 function goalsDialog() {

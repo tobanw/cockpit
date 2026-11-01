@@ -1,9 +1,10 @@
-// Priorities as one box above Search (SPEC UI-65; to-do 430: "move the priorities above the search bar, have a
-// "[empty]" if nothing is there and otherwise make it just a single text box, and editing it will just open a modal
-// for editing"). Checks, on a copy of the live database:
+// Priorities as one line above Search (SPEC UI-65; to-do 430: "move the priorities above the search bar, have a
+// "[empty]" if nothing is there [...] and editing it will just open a modal for editing"; to-do 441: "It should be one
+// line"). Checks, on a copy of the live database:
 // - in the rail, Priorities sit above Search;
-// - with no priorities the box reads "[empty]";
-// - a click opens the editor as a modal; Save writes one priority per line, in order, and the box shows them;
+// - with no priorities the line reads "Priorities [empty]";
+// - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in
+//   that order, one line tall, with the whole list in its hover;
 // - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back
 //   to the box;
 // - G P opens the editor;
@@ -59,7 +60,7 @@ async function main() {
     page.setDefaultTimeout(15000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const boxText = () => page.locator("#goals .goals-box").innerText();
+    const boxText = () => page.locator("#goals .goals-text").innerText();
     const dialogOpen = () => page.evaluate(() => document.getElementById("goals-dialog").open);
 
     await page.goto(`${info.origin}/`);
@@ -79,7 +80,8 @@ async function main() {
       return Boolean(goals && search && goals.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING);
     });
     check("in the rail, Priorities sit above Search", order, "Search comes first");
-    check("with no priorities the box reads [empty]", (await boxText()).trim() === "[empty]", await boxText());
+    const emptyLine = (await page.locator("#goals .goals-box").innerText()).replace(/\s+/g, " ").trim();
+    check("with no priorities the line reads Priorities [empty]", emptyLine === "Priorities [empty]", emptyLine);
 
     await page.click("#goals .goals-box");
     check("a click opens the editor as a modal", await dialogOpen(), "no dialog");
@@ -88,9 +90,21 @@ async function main() {
     await page.click("#goals-dialog button[type=submit]");
     const shown = await waitFor(boxText, (text) => text.includes("Reviews"));
     const saved = await waitFor(goals, (texts) => texts.length === 3);
-    check("Save writes one priority per line, in order, and the box shows them",
-      !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Groom first", "Ship A", "Reviews"]) && shown.split("\n").length === 3,
+    check("Save writes one priority per line, in order, and the line shows them",
+      !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Groom first", "Ship A", "Reviews"]) && shown === "Groom first; Ship A; Reviews",
       `saved ${JSON.stringify(saved)}, shown ${JSON.stringify(shown)}`);
+    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others"] });
+    await waitFor(boxText, (text) => text.includes("fourth"));
+    const line = await page.evaluate(() => {
+      const box = document.querySelector("#goals .goals-box");
+      const text = box.querySelector(".goals-text");
+      return { height: Math.round(box.getBoundingClientRect().height), cut: text.scrollWidth > text.clientWidth, title: box.dataset.tip || box.title };
+    });
+    check("a long list stays one line, cut off, with the whole list in its hover",
+      line.height <= 34 && line.cut && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
+      JSON.stringify(line));
+    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews"] });
+    await waitFor(boxText, (text) => !text.includes("fourth"));
     await page.screenshot({ path: path.join(work, "goals-box-1280.png") });
 
     const before = await call("GET", "/api/goals");
@@ -132,7 +146,7 @@ async function main() {
       width: Math.round(document.querySelector("#goals .goals-box").getBoundingClientRect().width),
     }));
     await page.screenshot({ path: path.join(work, "goals-box-390.png") });
-    check("at phone width the box shows without sideways scroll", !phone.sideways && phone.width > 200, JSON.stringify(phone));
+    check("at phone width the line shows without sideways scroll", !phone.sideways && phone.width > 200, JSON.stringify(phone));
 
     await call("PUT", "/api/goals", { texts: [] });
     check("no page errors", errors.length === 0, errors.join(" | "));

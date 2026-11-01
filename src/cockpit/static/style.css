@@ -2346,15 +2346,15 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's priorities (UI-65): one box holding the list as plain text, one per line, or "[empty]"; a click opens
-   the editor over the page. At rest the box shows six lines, a fade over the rest. */
-.goals-label { margin: 0 0 4px; padding: 0 2px; color: var(--text-2); font: 600 var(--fs-meta)/20px var(--sans); }
+/* The user's priorities (UI-65): one line, the word Priorities and then the list run together, cut off with an
+   ellipsis, or "[empty]"; a click opens the editor over the page. It has Search's height and frame. */
 .goals-box {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   width: 100%;
-  max-height: 128px;
+  height: 32px;
   padding: 6px 10px;
-  overflow: hidden;
   border: 0;
   border-radius: var(--radius-sm, 6px);
   background: var(--surface);
@@ -2364,12 +2364,12 @@ details.menu:not([open]) > .menu-list { display: none; }
   font-size: var(--fs-meta);
   line-height: 20px;
   text-align: left;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   cursor: pointer;
 }
-.goals-box.clipped { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
-.goals-box.empty { color: var(--text-3); }
+.goals-label { flex: none; color: var(--text-2); font-weight: 600; }
+.goals-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.goals-box.empty .goals-text { color: var(--text-3); }
 .goals-box:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
 .goals-dialog { width: min(560px, calc(100vw - 32px)); }
 .time-panel .goals-field {

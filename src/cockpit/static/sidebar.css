@@ -50,9 +50,8 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
 
-/* Priorities sit above Search as one box (UI-65); Pinned shows its list in the rail. */
+/* Priorities sit above Search as one line (UI-65); Pinned shows its list in the rail. */
 .rail > #goals, .rail > #pinned { flex: none; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
-.rail > #goals .goals-label { padding: 0 10px; }
 .rail > #pinned:empty { display: none; }
 .rail > #pinned > .section-head { display: flex; align-items: center; gap: 6px; min-height: 30px; margin: 0; padding: 0 2px 0 10px; border-radius: var(--radius-sm, 6px); }
 :root .rail > #pinned > .section-head h2 { margin: 0; font: inherit; font-family: var(--sans); font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); letter-spacing: normal; text-transform: none; }

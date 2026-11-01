@@ -593,20 +593,20 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Priorities are one box; Save in its editor writes the list.
+  // Priorities are one line; Save in its editor writes the list.
   const goal = `Instant test goal ${run}`;
   await control("Priorities: Save", async () => {
     await page.locator("#goals .goals-box").click();
     await page.locator("#goals-dialog textarea").fill(goal);
     await press("Priorities: Save", page.locator("#goals-dialog button[type=submit]"),
-      "window.__live('#goals .goals-box')[0]?.innerText.trim() === arg.goal", { goal });
+      "window.__live('#goals .goals-text')[0]?.innerText.trim() === arg.goal", { goal });
   });
   await settle();
   await control("Priorities: Save empty", async () => {
     await page.locator("#goals .goals-box").click();
     await page.locator("#goals-dialog textarea").fill("");
     await press("Priorities: Save empty", page.locator("#goals-dialog button[type=submit]"),
-      "window.__live('#goals .goals-box')[0]?.innerText.trim() === '[empty]'", {});
+      "window.__live('#goals .goals-text')[0]?.innerText.trim() === '[empty]'", {});
   });
   await settle();
 
