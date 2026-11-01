@@ -77,6 +77,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
+# The user leaves Keeper on 6 Nov 2026. Agent work resting until then or later would rest past the user's time,
+# so an agent's `until` from this moment on is refused and the session asks the user instead (SPEC SWEEP-22).
+USER_LEAVES_AT = "2026-11-06T00:00:00Z"
 # The spec and skills pages show read comments this long after the user wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
@@ -242,6 +245,11 @@ class Waiting(Body):
     def _until_on_an_agent(self) -> Waiting:
         if self.until is not None and self.kind != "agent":
             raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        if self.until is not None and self.until >= USER_LEAVES_AT:
+            raise ValueError(
+                f"{user_name()} leaves Keeper on 6 Nov 2026, so work cannot rest until {self.until}. Put a step asking "
+                f"{user_name()} how it finishes before then: another account, paid credits, a smaller run, or handing it "
+                "to its next owner")
         return self
 
 

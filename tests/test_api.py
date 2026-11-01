@@ -1721,6 +1721,11 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
         "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
     assert refused.status_code == 400 and "until goes on an agent" in refused.text
+    # Work cannot rest past the user's last day at Keeper (SPEC SWEEP-22).
+    refused = agent_client(world).put("/api/items", headers=world.agent(), json={
+        "key": "gh:Keeper-Dating/algo#1",
+        "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": "2026-11-07T03:30:00Z"}]})
+    assert refused.status_code == 400 and "leaves Keeper on 6 Nov 2026" in refused.text
     # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
     world.cache.sessions = []
     assert state_item(world, item["id"])["stalled_since"] is None
