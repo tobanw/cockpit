@@ -46,6 +46,10 @@ SAME_WEEK_SECONDS = 3600
 KINDS = ("fresh", "cached", "output", "reasoning")
 # Only the first line and the token counts are parsed; the lines between can run to megabytes.
 TOKEN_COUNT = b'"type":"token_count"'
+# When Cockpit starts, the latest weekly meter is read from the end of this many of the newest session files, so the
+# usage display shows each account's week at once, not only after the first full count (SPEC UI-57).
+LATEST_FILES = 5
+LATEST_TAIL_BYTES = 1 << 20
 
 
 def _tokens(total: dict[str, Any]) -> dict[str, int]:
@@ -85,6 +89,23 @@ def email(home: Path) -> str:
         return ""
 
 
+def _weekly(limits: dict[str, Any]) -> list[dict[str, Any]]:
+    """The windows of a token count's rate limits that are the `codex` limit's week."""
+    return [
+        window for window in (limits.get("primary"), limits.get("secondary"))
+        if limits.get("limit_id") == "codex" and window and window.get("window_minutes") == WEEK_MINUTES
+    ]
+
+
+def _week(window: dict[str, Any], limits: dict[str, Any], stamp: str) -> dict[str, Any]:
+    """One reading of the weekly meter as AccountIndex keeps it: {used, resets_at, plan, captured_at}."""
+    return {
+        "used": float(window["used_percent"]),
+        "resets_at": datetime.fromtimestamp(window["resets_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "plan": str(limits.get("plan_type") or ""), "captured_at": stamp,
+    }
+
+
 def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
     """Sessions sort by their share of the week, then by their tokens, most first."""
     return -row["week_percent"], -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"])
@@ -107,6 +128,42 @@ class AccountIndex:
         # Each call's share of the weekly limit, per session file in the order of its `added`, worked out again
         # whenever a line adds a call or a reading.
         self._shares: dict[Path, list[float]] | None = None
+        self._latest_week()
+
+    def _latest_week(self) -> None:
+        """The latest weekly meter, from the end of the newest session files. The first full count reads every
+        file and runs after Claude's (spend.refresh_forever): on 2026-11-01 it ended five minutes after a restart,
+        with 6,807 files and 4.4 GB in ~/.codex, and until then the display said "not reported yet"."""
+        found = []
+        for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
+            try:
+                found.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        for _, path in sorted(found, reverse=True)[:LATEST_FILES]:
+            try:
+                with path.open("rb") as handle:
+                    size = handle.seek(0, 2)
+                    handle.seek(max(0, size - LATEST_TAIL_BYTES))
+                    lines = handle.read().split(b"\n")
+            except OSError as exc:
+                log.error("reading the end of %s for Codex's weekly meter failed: %s", path, exc)
+                continue
+            # The last piece is a line still being written, or empty; the first may start mid-line.
+            for raw in reversed(lines[1 if size > LATEST_TAIL_BYTES else 0:-1]):
+                if TOKEN_COUNT not in raw[:200]:
+                    continue
+                try:
+                    entry = json.loads(raw)
+                    limits = entry["payload"].get("rate_limits") or {}
+                    weeks = [_week(window, limits, str(entry["timestamp"])) for window in _weekly(limits)]
+                except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                    log.warning("%s near its end is not one Codex entry, skipped: %r", path, exc)
+                    continue
+                if weeks:
+                    if self._week is None or weeks[-1]["captured_at"] > self._week["captured_at"]:
+                        self._week = weeks[-1]
+                    break
 
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every session file written within HORIZON_DAYS."""
@@ -156,10 +213,7 @@ class AccountIndex:
         if payload.get("type") != "token_count":
             return
         limits = payload.get("rate_limits") or {}
-        weekly = [
-            window for window in (limits.get("primary"), limits.get("secondary"))
-            if limits.get("limit_id") == "codex" and window and window.get("window_minutes") == WEEK_MINUTES
-        ]
+        weekly = _weekly(limits)
         # Parsed before anything changes, so a line that does not parse leaves `added` and `weeks` in step.
         readings = [(stamp, float(window["used_percent"]), int(window["resets_at"])) for window in weekly]
         info = payload.get("info")
@@ -178,11 +232,7 @@ class AccountIndex:
             self._readings.append(reading)
             self._shares = None
             if self._week is None or stamp >= self._week["captured_at"]:
-                self._week = {
-                    "used": float(window["used_percent"]),
-                    "resets_at": datetime.fromtimestamp(window["resets_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "plan": str(limits.get("plan_type") or ""), "captured_at": stamp,
-                }
+                self._week = _week(window, limits, stamp)
 
     def _week_shares(self) -> dict[Path, list[float]]:
         """Each call's share of the weekly limit, in percent: every rise of a week's meter shared out over that
