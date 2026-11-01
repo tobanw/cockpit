@@ -310,7 +310,7 @@ function boxLook(area) {
 // it sits in the holder's top right corner, how many of the holder's controls it covers, whether the holder's
 // reply box is out of the window, and the colour on screen 5 px in from the corner and 3 px down, from a
 // screenshot, so a triangle hidden by opacity, clipping or overflow reads as what is under it. The holder's top
-// is first scrolled to a third of the way down the window, clear of the page's sticky bars. The page can still
+// is first scrolled to a third of the way down the window, or just below the sticky header where that reaches further. The page can still
 // move after that (a focused box keeps its caret in view), so the corner is read again after a pause, and a
 // screenshot that misses is tried once more.
 async function cornerLook(page, holder) {
@@ -327,7 +327,9 @@ async function cornerOnce(page, holder) {
   const look = await waitFor(() => holder.evaluate((el) => {
     const mark = el.querySelector(":scope > .draft-corner");
     if (!mark || mark.hidden) return null;
-    window.scrollBy({ top: el.getBoundingClientRect().top - innerHeight / 3, behavior: "instant" });
+    // A third of the way down, or just below the sticky header when that reaches further (a phone's header, in a short window).
+    const header = document.querySelector("header.top").getBoundingClientRect().bottom;
+    window.scrollBy({ top: el.getBoundingClientRect().top - Math.max(innerHeight / 3, header + 8), behavior: "instant" });
     const frame = el.getBoundingClientRect();
     const own = mark.getBoundingClientRect();
     const covers = [...el.querySelectorAll("a, button, summary, input, textarea, select, .step-timer, .cm-editor")]

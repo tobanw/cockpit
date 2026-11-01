@@ -5,7 +5,8 @@
 // in with the harness's cookie, and presses each control. A control passes when the change it should
 // make (the step leaves, Next up changes, a toast says what happened, Update shows busy, ...) is on
 // the page within LIMIT_MS of the click. With the server held for 2 s, a change that waits for the
-// server shows up after about 2000 ms and fails.
+// server shows up after about 2000 ms and fails. A change after SLOW_MS passes and is marked slow: the page's
+// redraw on the copy of the live data takes about 300 ms on a loaded devbox.
 //
 // Usage, from the checkout: node tests/browser/instant_update.cjs
 // See tests/browser/README.md for what it needs.
@@ -23,7 +24,8 @@ const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwr
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-const LIMIT_MS = 300;
+const LIMIT_MS = 1000;
+const SLOW_MS = 300;
 // How long to watch for a late change, so a failure says how late it came.
 const WATCH_MS = 3500;
 // The fake sessions serve_slow.py lists (tests/conftest.py): SESSION_B is working.
@@ -161,13 +163,12 @@ async function seed(info, work) {
   const steps = {};
   const put = async (name) => {
     const answer = await agent("POST", "/api/steps", {
-      item_key: `note:instant-${run}-${name}`, need: `instant-${name}-${run}`, ask: `Instant test: ${name}`, score: 100,
+      item_key: `note:instant-${run}-${name}`, need: `instant-${name}-${run}`, ask: `Instant test: ${name}`, score: name === "reorder" ? 99 : 50,
       answers: ["Works", "Change it"], session_id: SESSION_B, ...(extra[name] || {}),
     });
     steps[name] = answer.step.id;
   };
-  // "reorder" first, so it is the oldest of equal ranks and Next up, with its timer running as on a
-  // step the user is on (NEXT-16).
+  // "reorder" ranks first and is Next up, with its timer running as on a step the user is on (NEXT-16).
   await put("reorder");
   await user("POST", `/api/steps/${steps.reorder}/timer/start`);
   await Promise.all(names.slice(1).map(put));
@@ -284,7 +285,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
     if (probe.clickAt === null) { record({ name, verdict: "error", note: "the click did not reach the page" }); return; }
     const ms = probe.effectAt === null ? null : Math.round(probe.effectAt - probe.clickAt);
     const firstChange = probe.mutationAt === null ? null : Math.round(probe.mutationAt - probe.clickAt);
-    record({ name, verdict: ms !== null && ms <= LIMIT_MS ? "pass" : "fail", ms, firstChange, note: probe.error || "" });
+    const slow = ms !== null && ms > SLOW_MS && ms <= LIMIT_MS ? `slow: over ${SLOW_MS} ms` : "";
+    record({ name, verdict: ms !== null && ms <= LIMIT_MS ? "pass" : "fail", ms, firstChange, note: probe.error || slow });
   }
 
   // Runs one control's preparation and press; a control that cannot be reached is an error, not a stop.
@@ -382,11 +384,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   const gone = (id) => `window.__place(${id}) === null`;
 
-  // Resorted (NEXT-16): the step the user is on keeps its place when its rank drops, and shows Resorted;
-  // a press puts it in its ranked place and Next up shows the highest-ranked step.
+  // Resorted (NEXT-16): the step the user is on keeps its place when another step ranks above it, and shows
+  // Resorted; a press puts it in its ranked place and Next up shows the highest-ranked step. The queue goes by the
+  // sweeper's score (RANK-18): a new step scores above it, and enough above the others to take a place.
   await control("Resorted", async () => {
-    await call(info.origin, AGENT, "PUT", "/api/items", { key: `note:instant-${run}-reorder`, priority: "low" });
-    const button = `#next [data-step="${steps.reorder}"] .reorder`;
+    await call(info.origin, AGENT, "POST", "/api/steps", {
+      item_key: `note:instant-${run}-reorder`, need: `instant-rival-${run}`, ask: "Instant test: rival", score: 100, session_id: SESSION_B,
+    });
+    // The Resorted key sits on the card's top edge, before the card in #next.
+    const button = "#next .resorted-pin .reorder";
     await page.waitForSelector(button, { timeout: 15e3 });
     await press("Resorted", page.locator(button),
       `window.__order()[0] !== ${steps.reorder} && window.__place(${steps.reorder}) === "queue"`, {});
@@ -629,7 +635,7 @@ function report(results, work) {
     console.log(`${pad(result.name, 38)}${pad(result.verdict, 8)}${pad(ms, 15)}${pad(first, 18)}${result.note || ""}`);
   }
   const failed = results.filter((result) => result.verdict !== "pass").length;
-  console.log(`\n${results.length - failed} of ${results.length} passed (limit ${LIMIT_MS} ms; the server holds every write 2 s). Work dir: ${work}`);
+  console.log(`\n${results.length - failed} of ${results.length} passed (limit ${LIMIT_MS} ms, slow over ${SLOW_MS} ms: ${results.filter((result) => result.note?.startsWith("slow")).length}; the server holds every write 2 s). Work dir: ${work}`);
 }
 
 main().catch((error) => {

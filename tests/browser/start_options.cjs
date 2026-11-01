@@ -192,7 +192,8 @@ async function main() {
     await addArea.fill("Start options browser check");
     await addArea.press("Enter");
     await page.locator("#add-box").waitFor({ state: "hidden" });
-    for (let waited = 0; waited < 50 && !posted.some((entry) => entry.path === "/api/items/add"); waited += 1) await sleep(100);
+    // The Add goes out once its Undo is no longer on offer, 6 s after Enter (UNDO_ADD_MS in app.js).
+    for (let waited = 0; waited < 120 && !posted.some((entry) => entry.path === "/api/items/add"); waited += 1) await sleep(100);
     const added = posted.find((entry) => entry.path === "/api/items/add");
     check("the item Add makes carries the picks",
       added && added.status === 200 && added.body.model === "claude-sonnet-5-5" && added.body.effort === "low" && added.body.account === account
@@ -206,7 +207,7 @@ async function main() {
     await choose(page, "#add-box", "add:new:effort", "low");
     await addArea.fill("Refused add");
     await addArea.press("Enter");
-    await page.waitForFunction(() => ui.drafts.get("add:new") === "Refused add");
+    await page.waitForFunction(() => ui.drafts.get("add:new") === "Refused add", null, { timeout: 15000 });
     await page.unroute("**/api/items/add");
     await page.reload();
     await page.waitForFunction(() => typeof ui !== "undefined" && ui.state);

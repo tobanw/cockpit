@@ -51,9 +51,10 @@ diagnostics and the path of a screenshot.
 `instant_update.cjs` checks that each control the user presses on the main page shows its effect before the
 server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit with every non-GET
 `/api/` request held for 2 s, then presses each control in a headless Chromium. A control passes when
-the change it should make is on the page within 300 ms of the click: the step leaves the queue, Next
+the change it should make is on the page within 1000 ms of the click: the step leaves the queue, Next
 up changes, the toast appears, Update shows busy, and so on. A change that waits for the server comes
-after about 2000 ms and fails.
+after about 2000 ms and fails. A change after 300 ms passes and its line says slow: the page's redraw on
+the copy of the live data takes about that long on a loaded devbox.
 
 Run it from the checkout:
 

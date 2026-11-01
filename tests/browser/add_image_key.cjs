@@ -57,7 +57,7 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       // The first drawing can take a while on a busy devbox.
       await page.locator(".layout > .primary").waitFor({ timeout: 30e3 });
-      await page.locator("#add").click();
+      await page.locator("#add").click({ timeout: 30e3 });
       const area = page.locator('#add-box textarea[data-key="add:new"]');
       await area.waitFor();
 

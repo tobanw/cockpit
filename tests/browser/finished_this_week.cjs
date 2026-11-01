@@ -117,10 +117,20 @@ async function main() {
         await group.waitFor({ state: "visible" });
         const box = await group.boundingBox();
         const shot = path.join(work, `finished-${width}-${scheme}.png`);
-        await page.screenshot({ path: shot, clip: { x: 0, y: box.y, width, height: Math.min(box.height, 900 - Math.max(box.y, 0), 560) } });
+        // A redraw after the scroll can leave the group's top a little above the window: the clip starts at the window's top.
+        const top = Math.max(box.y, 0);
+        await page.screenshot({ path: shot, clip: { x: 0, y: top, width, height: Math.min(box.y + box.height - top, page.viewportSize().height - top, 560) } });
         console.error(`  screenshot ${shot}`);
         const stepsShot = path.join(work, `closed-steps-${width}-${scheme}.png`);
-        await fold.screenshot({ path: stepsShot });
+        // A state update can redraw the fold while the shot is taken; the next try takes the new one.
+        for (let tries = 1; ; tries++) {
+          try {
+            await fold.screenshot({ path: stepsShot });
+            break;
+          } catch (error) {
+            if (tries === 3 || !/not attached/.test(error.message)) throw error;
+          }
+        }
         console.error(`  screenshot ${stepsShot}`);
 
         if (scheme === "dark" && width === 390) {

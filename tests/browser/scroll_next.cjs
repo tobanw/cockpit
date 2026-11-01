@@ -94,6 +94,7 @@ async function main() {
       await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
       await sleep(300);
       const before = await page.evaluate(() => window.scrollY);
+      const bottom = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
       let button;
       if (how === "send") {
         await card.locator(`textarea[data-key="msg:step:${r.step.id}"]`).fill("Scroll check reply");
@@ -123,7 +124,8 @@ async function main() {
       const at = (ms) => trace.filter((frame) => frame.t <= ms).at(-1);
       const shownTop = (frame) => frame && frame.step !== r.step.id && frame.top >= -8 && frame.top < 60;
       const label = `${variant}, ${how}`;
-      check(`${label}: the page was scrolled down before the press`, before > 600, `scrollY ${before}`);
+      // Down at the reply box, well past the next step's top, however tall the sidebar page draws the step.
+      check(`${label}: the page was scrolled down before the press`, before > 300 && before >= bottom - 2, `scrollY ${before} of ${bottom}`);
       check(`${label}: the next step came`, Boolean(swapped), JSON.stringify(trace.slice(0, 5)));
       if (!swapped) { await page.close(); await call("POST", `/api/steps/${r.next.id}/dismiss`, user, {}); return; }
       const end = trace.at(-1);

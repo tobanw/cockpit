@@ -84,7 +84,15 @@ async function main() {
         check(`${width} px, ${name}: the words say so`, seen.title.split("\n")[0] === words, seen.title);
         if (name === "corrected") {
           const shot = path.join(work, `progress-bar-${width}.png`);
-          await page.locator(`[data-step="${step.id}"]`).first().screenshot({ path: shot });
+          // A poll can redraw the card while the shot is taken; the next try takes the new one.
+          for (let tries = 1; ; tries++) {
+            try {
+              await page.locator(`[data-step="${step.id}"]`).first().screenshot({ path: shot });
+              break;
+            } catch (error) {
+              if (tries === 3 || !/not attached/.test(error.message)) throw error;
+            }
+          }
           console.error(`  screenshot ${shot}`);
           await bar.click();
           const note = await waitFor(() => page.evaluate(() => document.querySelector("#estimates .note")?.textContent || ""),
