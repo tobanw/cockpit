@@ -16,6 +16,8 @@ The page shows the account problems in <work>/account-problems.json when the che
 ([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
 Claude is the only agent offered, or the ones in <work>/providers.json when the check wrote it before the start
 (["claude", "codex"]; Claude stays the default).
+The spec is a copy of this checkout's docs/SPEC.md in a git repo of its own, <work>/spec-repo, so a spec edit commits
+there and never into the checkout.
 Nothing reaches a real session (FakeRunner); Ask's copy is a fake that answers after FAKE_COPY_SECONDS
 (fake_copy). The harness writes <work>/cookie.json with the signed-in
 cookie and the origin once it listens.
@@ -35,6 +37,7 @@ import json
 import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -99,6 +102,23 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
         accounts.append(config.Account(name=name, letter={"personal": "N", "work": "K", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
+
+
+def spec_repo(work: Path) -> Path:
+    """A git repo of its own in the work folder holding this checkout's spec, so a spec edit through the harness
+    commits there and never into the checkout."""
+    repo = work / "spec-repo"
+    (repo / "docs").mkdir(parents=True)
+    shutil.copy(ROOT / "docs" / "SPEC.md", repo / "docs" / "SPEC.md")
+    for command in (
+        ["init", "-q", "-b", "main"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.test"],
+        ["add", "docs/SPEC.md"],
+        ["commit", "-q", "-m", "spec"],
+    ):
+        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True)
+    return repo
 
 
 def remove_copy(work: Path) -> None:
@@ -181,8 +201,8 @@ def serve(work: Path) -> None:
         checkouts_dir=work / "checkouts",
         sweep_cwd=work,
         sweep_prompt="run a sweep",
-        spec_repo=ROOT,
-        # Commit only: this fixture's spec is the real checkout, which must not be pushed.
+        spec_repo=spec_repo(work),
+        # Commit only: the repo has no remote.
         spec_branch="",
         skills_repo=work / "skills-repo",
         skills_folder="user-skills/user",
