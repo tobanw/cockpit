@@ -18,8 +18,9 @@ const SESSION_LOG_IDLE_MS = 15000;
 const sidebar = { restored: false };
 
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
-// 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand menu,
-// which holds every page, with Add and Feedback beside it; Search, Priorities, Pinned, the list of items, and a foot
+// 29 Oct: "Use 2 as a basis"). From the top: the brand menu, which holds every page, with Add and Feedback beside
+// it; Priorities as one box (to-do 430, 1 Nov: "move the priorities above the search bar"), Search, Pinned, the list
+// of items, and a foot
 // with both accounts' use, gcloud and the light (to-do 417, 1 Nov: "all itmes here should move to the menu, + and
 // feedback instead move to the top + bar ... sweeper active and restart can be deleted"). The parts move here whole,
 // so every script that fills or reads them by id keeps working; keyboard.js has put Search into the top bar before
@@ -59,8 +60,9 @@ function buildRail() {
   rail.setAttribute("aria-label", "Menu, priorities and your items");
   rail.append(
     div("rail-top", brand, div("rail-actions", feedback, add)),
+    byId("goals"),
     div("rail-search", document.querySelector(".command-trigger")),
-    byId("goals"), byId("pinned"), byId("sidebar"),
+    byId("pinned"), byId("sidebar"),
     div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
   document.querySelector("main.layout").prepend(rail);
   // Warnings head the card's column, so the rail keeps the top of the page.

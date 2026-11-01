@@ -475,6 +475,10 @@ class GoalIn(Body):
     text: Text
 
 
+class GoalsIn(Body):
+    texts: list[Text]
+
+
 class GoalMove(Body):
     position: Annotated[int, Field(ge=1)]
 
@@ -1708,6 +1712,12 @@ def create_app(
     def add_goal(body: GoalIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
+
+    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-64).
+    @app.put("/api/goals", dependencies=[Depends(user_only)])
+    def set_goals(body: GoalsIn, conn: Conn) -> list[dict[str, Any]]:
+        sweeper.resume(conn, "changed their goals")
+        return store.set_goals(conn, body.texts)
 
     @app.put("/api/goals/{goal_id}", dependencies=[Depends(user_only)])
     def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:

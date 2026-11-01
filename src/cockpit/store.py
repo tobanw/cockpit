@@ -3102,6 +3102,57 @@ def add_goal(conn: sqlite3.Connection, text: str) -> dict[str, Any]:
         return get_goal(conn, goal_id)
 
 
+def set_goals(conn: sqlite3.Connection, texts: list[str]) -> list[dict[str, Any]]:
+    """The user writes the whole list at once, one goal per entry, most important first (UI-64).
+
+    Every goal in the list holds: the box shows no pause, so a paused goal the list keeps is resumed. A goal whose text
+    stays keeps its id and items, wherever it moves. A changed entry rewords the goal that
+    stood in that place, when that goal's text appears nowhere in the new list; an entry moved and changed at once is
+    a new goal, so items never follow a goal to words it did not have. The goals left over are dropped,
+    the entries left over are added. Each change is recorded as its own goal event, so the sweeper reads it.
+    """
+    wanted = [text.strip() for text in texts if text.strip()]
+    with db.transaction(conn):
+        current = goal_list(conn)
+        kept: list[dict[str, Any] | None] = [None] * len(wanted)
+        unused = list(current)
+        for index, text in enumerate(wanted):
+            same = next((goal for goal in unused if goal["text"] == text), None)
+            if same is not None:
+                kept[index] = same
+                unused.remove(same)
+        for index, text in enumerate(wanted):
+            in_place = next((goal for goal in unused if goal["position"] == index + 1), None)
+            if kept[index] is None and in_place is not None:
+                conn.execute("UPDATE goals SET text = ? WHERE id = ?", (text, in_place["id"]))
+                patterns.record(conn, "goal.edited", "user", None, None, None, {"goal_id": in_place["id"]})
+                kept[index] = in_place
+                unused.remove(in_place)
+        for goal in unused:
+            conn.execute("UPDATE goals SET dropped_at = ? WHERE id = ?", (db.now_iso(), goal["id"]))
+            patterns.record(conn, "goal.dropped", "user", None, None, None, {"goal_id": goal["id"]})
+        ids: list[int] = []
+        for index, text in enumerate(wanted):
+            goal = kept[index]
+            if goal is None:
+                cursor = conn.execute("INSERT INTO goals (text, position, created_at) VALUES (?, 0, ?)", (text, db.now_iso()))
+                added: int = cursor.lastrowid  # ty: ignore[invalid-assignment]
+                patterns.record(conn, "goal.added", "user", None, None, None, {"goal_id": added, "place": index + 1})
+                ids.append(added)
+            else:
+                if goal["position"] != index + 1:
+                    patterns.record(
+                        conn, "goal.moved", "user", None, None, None,
+                        {"goal_id": goal["id"], "from": goal["position"], "to": index + 1},
+                    )
+                if goal["paused_at"] is not None:
+                    conn.execute("UPDATE goals SET paused_at = NULL WHERE id = ?", (goal["id"],))
+                    patterns.record(conn, "goal.resumed", "user", None, None, None, {"goal_id": goal["id"]})
+                ids.append(goal["id"])
+        _number_goals(conn, ids)
+        return goal_list(conn)
+
+
 def reword_goal(conn: sqlite3.Connection, goal_id: int, text: str) -> dict[str, Any]:
     """The user rewords a goal; it keeps its place, its items and its pause."""
     if not text.strip():

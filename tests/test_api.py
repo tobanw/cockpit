@@ -2222,3 +2222,37 @@ def test_a_session_log_shows_its_words_as_html_to_the_user_only(world: World, mo
     assert log["total"] == 1
     assert log["parts"][0]["kind"] == "says" and "<strong>Done</strong>" in log["parts"][0]["html"]
     assert agent_client(world).get(f"/api/sessions/{SESSION_A}/log", headers=world.agent()).status_code == 403
+
+
+def test_the_whole_goal_list_is_written_at_once_and_unchanged_lines_keep_their_goal(world: World) -> None:
+    agent = agent_client(world)
+    assert agent.put("/api/goals", json={"texts": ["x"]}, headers=world.agent()).status_code == 403
+
+    def set_goals(texts: list[str]):
+        return world.client.put("/api/goals", json={"texts": texts}, headers=world.user())
+
+    first = set_goals(["Groom first", " ", "Ship A ", "Reviews"])
+    assert first.status_code == 200, first.text
+    ids = {goal["text"]: goal["id"] for goal in first.json()}
+    assert goal_order(world) == ["Groom first", "Ship A", "Reviews"]
+    put_item(world, goal_id=ids["Ship A"])
+    world.client.post(f"/api/goals/{ids['Reviews']}/pause", headers=world.user())
+
+    # Groom first, reworded in its place, keeps its id; Reviews and Ship A swap and keep theirs, with Ship A's item;
+    # Reviews, paused before, holds again, as the box shows no pause; the new line is added.
+    listed = set_goals(["Groom first, then FJ", "Reviews", "Ship A", "Slack replies"]).json()
+    assert [(goal["text"], goal["position"]) for goal in listed] == [
+        ("Groom first, then FJ", 1), ("Reviews", 2), ("Ship A", 3), ("Slack replies", 4),
+    ]
+    assert [goal["id"] for goal in listed[:3]] == [ids["Groom first"], ids["Reviews"], ids["Ship A"]]
+    assert listed[1]["paused_at"] is None
+    assert put_item(world)["goal_id"] == ids["Ship A"]
+
+    # A line both moved and reworded is a new goal: the old one is dropped rather than its items carried to other words.
+    moved = set_goals(["Reviews", "Ship A", "Groom first, then FJ, then AQ", "Slack replies"]).json()
+    assert moved[2]["id"] not in ids.values() and goal_order(world)[2] == "Groom first, then FJ, then AQ"
+
+    # A line taken out drops its goal; an empty list drops them all.
+    assert [goal["text"] for goal in set_goals(["Reviews", "Ship A"]).json()] == ["Reviews", "Ship A"]
+    assert world.client.get("/api/goals").json()[0]["id"] == ids["Reviews"]
+    assert set_goals([]).json() == []

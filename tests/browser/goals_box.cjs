@@ -1,0 +1,176 @@
+// Priorities as one box above Search (SPEC UI-64; to-do 430: "move the priorities above the search bar, have a
+// "[empty]" if nothing is there and otherwise make it just a single text box, and editing it will just open a modal
+// for editing"). Checks, on a copy of the live database:
+// - in the rail, Priorities sit above Search;
+// - with no priorities the box reads "[empty]";
+// - a click opens the editor as a modal; Save writes one priority per line, in order, and the box shows them;
+// - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back
+//   to the box;
+// - G P opens the editor;
+// - at phone width the box shows without sideways scroll;
+// - no page errors.
+// Saves a screenshot per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/goals_box.cjs
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { workFolder } = require("./work.cjs");
+
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const work = workFolder("cockpit-goals-box-");
+  const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
+    { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const headers = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const call = async (method, url, body) => {
+      const response = await fetch(`${info.origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
+      return response.json();
+    };
+    const goals = async () => (await call("GET", "/api/goals")).map((goal) => goal.text);
+    await call("PUT", "/api/goals", { texts: [] });
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.setExtraHTTPHeaders({ cookie: headers.cookie });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const boxText = () => page.locator("#goals .goals-box").innerText();
+    const dialogOpen = () => page.evaluate(() => document.getElementById("goals-dialog").open);
+
+    await page.goto(`${info.origin}/`);
+    await page.locator("#goals .goals-box").waitFor();
+    // The copy of the live database may hold the inactivity question, a modal that takes every click. The page asks
+    // it on a one-second timer, so the check waits past a few of its rounds; Return answers it.
+    await sleep(3000);
+    const idle = page.locator("dialog#idle[open]");
+    if (await idle.count()) {
+      await idle.locator("button", { hasText: "Return" }).click();
+      await page.waitForSelector("dialog#idle:not([open])", { state: "attached" });
+    }
+    const order = await page.evaluate(() => {
+      const rail = document.querySelector(".rail");
+      const goals = rail.querySelector("#goals");
+      const search = rail.querySelector(".rail-search");
+      return Boolean(goals && search && goals.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    check("in the rail, Priorities sit above Search", order, "Search comes first");
+    check("with no priorities the box reads [empty]", (await boxText()).trim() === "[empty]", await boxText());
+
+    await page.click("#goals .goals-box");
+    check("a click opens the editor as a modal", await dialogOpen(), "no dialog");
+    await page.locator("#goals-dialog textarea").fill("Groom first\n\n  Ship A  \nReviews");
+    await page.screenshot({ path: path.join(work, "goals-editor-1280.png") });
+    await page.click("#goals-dialog button[type=submit]");
+    const shown = await waitFor(boxText, (text) => text.includes("Reviews"));
+    const saved = await waitFor(goals, (texts) => texts.length === 3);
+    check("Save writes one priority per line, in order, and the box shows them",
+      !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Groom first", "Ship A", "Reviews"]) && shown.split("\n").length === 3,
+      `saved ${JSON.stringify(saved)}, shown ${JSON.stringify(shown)}`);
+    await page.screenshot({ path: path.join(work, "goals-box-1280.png") });
+
+    const before = await call("GET", "/api/goals");
+    await page.click("#goals .goals-box");
+    await page.locator("#goals-dialog textarea").fill("Reviews\nGroom first\nShip A");
+    await page.keyboard.press("Control+Enter");
+    const moved = await waitFor(() => call("GET", "/api/goals"), (list) => list[0]?.text === "Reviews");
+    const reviews = before.find((goal) => goal.text === "Reviews");
+    check("Ctrl+Enter saves, and a moved line keeps its priority", moved[0].id === reviews.id && !(await dialogOpen()), JSON.stringify(moved));
+
+    await page.click("#goals .goals-box");
+    await page.locator("#goals-dialog textarea").fill("Something else");
+    await page.click("#goals-dialog .button.ghost");
+    await page.click("#goals .goals-box");
+    const reopenedText = await page.locator("#goals-dialog textarea").inputValue();
+    await page.keyboard.press("Escape");
+    await sleep(300);
+    check("Cancel and Escape change nothing, and the editor reopens on the saved list",
+      JSON.stringify(await goals()) === JSON.stringify(["Reviews", "Groom first", "Ship A"]) && reopenedText === "Reviews\nGroom first\nShip A" && !(await dialogOpen()),
+      `${JSON.stringify(await goals())} ${JSON.stringify(reopenedText)}`);
+    const focused = await page.evaluate(() => document.activeElement?.matches("#goals .goals-box") ?? false);
+    check("closing the editor puts the focus back on the box", focused, "focus elsewhere");
+
+    await page.locator(".card, main").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await page.keyboard.press("g");
+    await page.keyboard.press("p");
+    const jumped = await waitFor(dialogOpen, (open) => open);
+    check("G P opens the editor", jumped, "no dialog");
+    await page.keyboard.press("Escape");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${info.origin}/`);
+    await page.locator("#goals .goals-box").waitFor({ state: "attached" });
+    // The list of items is the phone's other screen, where the rail shows.
+    await page.evaluate(() => document.body.classList.add("phone-list"));
+    await sleep(300);
+    const phone = await page.evaluate(() => ({
+      sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      width: Math.round(document.querySelector("#goals .goals-box").getBoundingClientRect().width),
+    }));
+    await page.screenshot({ path: path.join(work, "goals-box-390.png") });
+    check("at phone width the box shows without sideways scroll", !phone.sideways && phone.width > 200, JSON.stringify(phone));
+
+    await call("PUT", "/api/goals", { texts: [] });
+    check("no page errors", errors.length === 0, errors.join(" | "));
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  console.error(`goals_box: ${results.filter((result) => result.ok).length}/${results.length} passed; screenshots in ${work}`);
+  if (results.some((result) => !result.ok)) process.exitCode = 1;
+}
+
+async function waitFor(read, ok) {
+  const end = Date.now() + 15000;
+  let value = await read();
+  while (!ok(value) && Date.now() < end) {
+    await sleep(100);
+    value = await read();
+  }
+  return value;
+}
+
+// The harness's cookie file, once it is written and the server answers.
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -117,7 +117,6 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
 // In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
-const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 const STARTS_KEY = "cockpit.draft-starts";
@@ -187,11 +186,10 @@ const ui = {
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
-  // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
-  goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
-  // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
-  goalsPress: false,
+  // The words of a Priorities save the server refused, which the next edit starts from; null otherwise.
+  goalsUnsaved: null,
+  // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
+  goalsNext: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -201,8 +199,6 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
-  goalDrag: null,
   // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
@@ -312,8 +308,6 @@ const ui = {
   removedByUser: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
-  // Why the server refused the last goal the user added, shown under the goals box until the next one.
-  goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
@@ -9074,102 +9068,85 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
-// change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
-// The user resumes it.
+// The user's priorities (SPEC CONTROL-12, UI-64): one box at the top of the rail, above Search, holding the list as
+// plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
+// editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
-  const counts = new Map();
-  for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  const places = goalPlaces(state.goals);
-  const rows = state.goals.map((goal) => {
-    const key = `goal:${goal.id}`;
-    const pending = typeof goal.id === "string";
-    const place = places.get(goal.id);
-    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Priority ${place}` : "Paused priority", disabled: pending });
-    input.value = ui.drafts.get(key) ?? goal.text;
-    input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
-    input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
-    // The place's card: the goal as its header, then where it ranks and how many items carry it.
-    const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
-    const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
-    // The place is focusable (tabindex -1) so a phone's touch adjustment, which moves a finger's press onto the
-    // nearest element that takes presses, leaves a press on it there instead of on the goal's text.
-    return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", tabindex: "-1", title: `${goal.text}\n${rank}\n${items}${pending ? "" : "\nDrag to move it"}`, onpointerdown: (event) => dragGoal(event, goal) },
-        place ? String(place) : icon("pause")),
-      input,
-      h("span", { class: "goal-tools reveal" },
-        iconButton("up", "Move up", {
-          class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
-        }),
-        goal.paused_at
-          ? iconButton("play", "Resume: the priority counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
-          : iconButton("pause", "Pause: the priority keeps its place, but the sweeper leaves it aside and its items rank as if they served no priority, until you resume it", {
-            class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
-          }),
-        iconButton("down", "Move down", {
-          class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
-        }),
-        iconButton("x", "Drop: this priority no longer holds; the sweeper stops using it", {
-          class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
-        })));
-  });
-  // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
-  // heading row folds it.
-  const folded = ui.goalsFolded;
-  const head = sectionHead("Priorities",
-    folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
-    iconButton("chevron", folded ? "Show your priorities" : "Hide priorities", {
-      class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
-      onclick: () => foldGoals(!ui.goalsFolded),
-    }));
-  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
-  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
-    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
-  });
-  head.addEventListener("pointerdown", holdGoals);
-  document.getElementById("goals").classList.toggle("folded", folded);
-  if (folded) { fill("goals", head); return; }
+  const lines = state.goals.map((goal) => goal.text);
   fill("goals",
-    head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add priority", addGoal),
-    ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
-    rows.length > 0 && h("ul", { class: "goal-list" }, rows));
-  // A long goal shows four lines, faded at the foot, until the user clicks into it.
-  for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
+    h("h2", { class: "goals-label", text: "Priorities" }),
+    h("button", {
+      class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
+      "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
+      title: `What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "beside the menu" : "at the top right"} (F).`,
+      onclick: openGoalsEditor,
+    }, lines.length ? lines.join("\n") : "[empty]"));
+  const box = document.querySelector("#goals .goals-box");
+  box.classList.toggle("clipped", box.scrollHeight > box.clientHeight + 1);
 }
 
-// The press takes focus from a goal's box, and the save that starts redraws the goals: the heading would be
-// replaced under the pointer and the click lost. They wait from the press on, until the click or the release.
-function holdGoals(event) {
-  if (event.button !== 0) return;
-  ui.goalsPress = true;
-  // A release in another window or tab never reaches this page: leaving it ends the hold too.
-  const release = () => {
-    for (const type of ["pointerup", "pointercancel"]) document.removeEventListener(type, release, true);
-    window.removeEventListener("blur", release);
-    document.removeEventListener("visibilitychange", release);
-    // After the release's click, which ends the hold itself when it lands on the heading.
-    setTimeout(() => {
-      if (!ui.goalsPress) return;
-      ui.goalsPress = false;
-      if (ui.pendingRender) render(false);
-    });
+function goalsDialog() {
+  return document.getElementById("goals-dialog");
+}
+
+// The editor holds the list as it now stands, or the words of a save the server refused.
+function openGoalsEditor() {
+  const dialog = goalsDialog();
+  const field = h("textarea", {
+    class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
+    placeholder: "What matters in your work now? One priority per line, most important first.",
+  });
+  field.value = ui.goalsUnsaved ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  const close = () => dialog.close();
+  const save = () => {
+    close();
+    saveGoals(field.value);
   };
-  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
-  window.addEventListener("blur", release);
-  document.addEventListener("visibilitychange", release);
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); }
+  });
+  dialog.replaceChildren(h("form", { class: "time-panel goals-panel", tabindex: "-1", onsubmit: (event) => { event.preventDefault(); save(); } },
+    h("h2", { id: "goals-dialog-title", text: "Priorities" }),
+    h("p", { class: "time-note", text: "One per line, most important first. The sweeper ranks your work by them." }),
+    field,
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
+      h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
+  if (!dialog.open) {
+    dialog.showModal();
+    // A redraw while the editor was open replaced the box that opened it: the focus goes back to the box drawn now.
+    dialog.addEventListener("close", () => document.querySelector("#goals .goals-box")?.focus(), { once: true });
+  }
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
 }
 
-function foldGoals(folded) {
-  ui.goalsPress = false;
-  if (ui.goalsFolded === folded) { if (ui.pendingRender) render(false); return; }
-  ui.goalsFolded = folded;
-  writeStored(GOALS_FOLDED_KEY, folded);
-  render(false);
+// The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
+// every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
+// A save made while the last one is on its way goes once that one is done.
+function saveGoals(value) {
+  if (ui.busy.has("goals:set")) { ui.goalsNext = value; return null; }
+  const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
+  const before = drawn(ui.state).goals;
+  ui.goalsUnsaved = null;
+  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) return null;
+  const local = (goals) => texts.map((text, index) => {
+    const same = goals.find((goal) => goal.text === text);
+    return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };
+  });
+  return run("goals:set", async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+        () => api("PUT", "/api/goals", { texts }),
+        () => { ui.goalsUnsaved = value; });
+    } catch (error) {
+      throw new Error(`Priorities not saved: ${error.message}`, { cause: error });
+    }
+  }, null).then(() => {
+    const next = ui.goalsNext;
+    ui.goalsNext = null;
+    if (next !== null) saveGoals(next);
+  });
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
@@ -9177,225 +9154,6 @@ function goalPlaces(goals) {
   const places = new Map();
   for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
   return places;
-}
-
-// The goals with `goal` at `position` (1 is the top; past the end is the bottom), numbered again.
-function placeGoal(goals, goal, position) {
-  const others = goals.filter((other) => other.id !== goal.id);
-  others.splice(Math.min(position, others.length + 1) - 1, 0, goal);
-  return numberGoals(others);
-}
-
-function numberGoals(goals) {
-  return goals.map((goal, index) => ({ ...goal, position: index + 1 }));
-}
-
-const GOAL_KEY = "goal:new";
-
-// A new goal shows on top at once and wakes the sweeper; if the server refuses, the words go back
-// into the box with the reason under it.
-function addGoal() {
-  const sent = ui.drafts.get(GOAL_KEY) || "";
-  const text = sent.trim();
-  if (!text) return null;
-  takeDraft(GOAL_KEY);
-  const local = { id: `local-${++ui.sendCount}`, text, position: 1, created_at: new Date().toISOString(), paused_at: null };
-  ui.goalError = "";
-  return run(`goal:${local.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
-        () => apiWritten("POST", "/api/goals", { text }, { key: GOAL_KEY, text: sent }),
-        () => restoreDraft(GOAL_KEY, sent));
-    } catch (error) {
-      ui.goalError = `Priority not added: ${error.message}`;
-      throw new Error(ui.goalError, { cause: error });
-    }
-  }, () => { ui.pendingRender = true; });
-}
-
-// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo. Words saved
-// while the goal's earlier save is on its way stay in the box and go once that one is done. Words saved after
-// that save freed its key but before the waiting words went (the page refreshes in between) take their place.
-function rewordGoal(goal, value) {
-  const key = `goal:${goal.id}`;
-  const saving = `goal:edit:${goal.id}`;
-  if (ui.busy.has(saving) || ui.goalsAfter.has(goal.id)) {
-    ui.goalsAfter.set(goal.id, value);
-    return null;
-  }
-  const text = value.trim();
-  clearDraft(key, value);
-  if (!text) return dropGoal(goal);
-  if (text === goal.text) return null;
-  return run(saving, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
-        () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        // A failed save puts its words back in the box, unless a newer rewording waits to be saved or is being typed.
-        () => { if (!ui.goalsAfter.has(goal.id) && !ui.drafts.has(key)) { ui.drafts.set(key, value); saveDrafts(); } });
-    } catch (error) {
-      throw new Error(`Priority not saved: ${error.message}`, { cause: error });
-    }
-  }, null).then((saved) => {
-    if (!ui.goalsAfter.has(goal.id)) return;
-    const newer = ui.goalsAfter.get(goal.id);
-    ui.goalsAfter.delete(goal.id);
-    // The newer rewording is compared with the text this save left on the server, not with ui.state: a poll
-    // that was under way when the save ended has not read it yet.
-    rewordGoal({ ...goal, text: saved ? text : goal.text }, newer);
-  });
-}
-
-function moveGoal(goal, position) {
-  return run(`goal:move:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, position) }),
-        () => api("POST", `/api/goals/${goal.id}/move`, { position }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not moved: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// How far the pointer moves before a press on a goal's place becomes a drag.
-const DRAG_START_PX = 4;
-
-// Dragging a goal by its place puts it anywhere in the list in one move (CONTROL-11, feedback 319: "moving these
-// around is clunky would be better being able to drag"), with a mouse or a finger. The row follows the pointer,
-// the others step aside once its edge passes their middle, and letting go moves the goal there. A cancelled drag (the
-// browser took the pointer, or the row lost it) puts the list back as it was.
-function dragGoal(event, goal) {
-  // One drag at a time. While feedback picks a part, a press on the page picks; while a new goal is still being
-  // saved (it shows with a string id), the server's places are not yet the page's.
-  if (event.button !== 0 || ui.goalDrag !== null || ui.picking) return;
-  if (drawn(ui.state).goals.some((other) => typeof other.id === "string")) return;
-  const handle = event.currentTarget;
-  const row = handle.closest("li");
-  const list = row.parentElement;
-  // Places are read from the rows' layout (offsetTop), which neither the dragged row's shift nor a gliding
-  // row's animation moves.
-  const startTop = row.offsetTop;
-  const startY = event.clientY;
-  let moving = false;
-  // The goals wait to redraw from the press on: the press takes focus from a goal's box, and the save that
-  // starts would otherwise redraw the list under the pointer before it moves.
-  handle.setPointerCapture(event.pointerId);
-  ui.goalDrag = goal.id;
-  // The drag's own pointer only, heard on the document: when the handle leaves the page, its lost capture
-  // goes to the document.
-  const mine = (heard) => heard.pointerId === event.pointerId;
-  const move = (moved) => {
-    if (!mine(moved)) return;
-    if (!moving) {
-      if (Math.abs(moved.clientY - startY) < DRAG_START_PX) return;
-      moving = true;
-      row.classList.add("dragging");
-    }
-    const top = startTop + moved.clientY - startY;
-    for (;;) {
-      const before = row.previousElementSibling;
-      const after = row.nextElementSibling;
-      // The neighbour moves round the row: taking the row out of the list would end its pointer capture.
-      if (before && top < middle(before)) slide(before, () => list.insertBefore(before, row.nextElementSibling));
-      else if (after && top + row.offsetHeight > middle(after)) slide(after, () => list.insertBefore(after, row));
-      else break;
-    }
-    row.style.transform = `translateY(${top - row.offsetTop}px)`;
-  };
-  const end = (ended) => {
-    if (!mine(ended)) return;
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.removeEventListener(type, end);
-    document.removeEventListener("pointermove", move);
-    ui.goalDrag = null;
-    row.classList.remove("dragging");
-    row.style.transform = "";
-    const current = ui.state.goals.find((other) => other.id === goal.id);
-    const position = moving && ended.type === "pointerup" && !ui.picking && current ? dropPlace(row, goal.id) : null;
-    if (position !== null && position !== current.position) moveGoal(current, position);
-    else if (moving || ui.pendingRender) render(false);
-  };
-  document.addEventListener("pointermove", move);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(type, end);
-}
-
-// The place a dropped goal goes to: right after the goal now above it on the page, counted in the goals as the
-// server last sent them, so a goal a poll added or dropped during the drag does not shift it. Null when the goal
-// above is gone, and the drag then ends as a cancel.
-function dropPlace(row, id) {
-  const above = row.previousElementSibling;
-  if (!above) return 1;
-  const at = ui.state.goals.filter((goal) => goal.id !== id).findIndex((goal) => goal.id === Number(above.dataset.goal));
-  return at === -1 ? null : at + 2;
-}
-
-function middle(el) {
-  return el.offsetTop + el.offsetHeight / 2;
-}
-
-// Moves a goal row aside by `change` and glides it from where it was.
-function slide(el, change) {
-  const was = el.getBoundingClientRect().top;
-  change();
-  if (REDUCED.matches) return;
-  el.animate([{ transform: `translateY(${was - el.getBoundingClientRect().top}px)` }, { transform: "none" }], { duration: 120, easing: "ease-out" });
-}
-
-function pauseGoal(goal, pause) {
-  const pausedAt = pause ? new Date().toISOString() : null;
-  return run(`goal:pause:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, paused_at: pausedAt } : other) }),
-        // A 409: it was paused or resumed already.
-        () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// Drop: the goal leaves the list at once and the sweeper stops using it; Undo puts it back in its
-// place, with its id, items and time.
-function dropGoal(goal) {
-  const dropping = run(`goal:drop:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: numberGoals(state.goals.filter((other) => other.id !== goal.id)) }),
-        // A 409: it was dropped already.
-        () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not dropped: ${error.message}`, { cause: error });
-    }
-  }, null);
-  toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
-}
-
-function restoreGoal(goal) {
-  return run(`goal:restore:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, goal.position) }),
-        () => api("POST", `/api/goals/${goal.id}/restore`),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not restored: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// A one-line box whose send key shows once it has text: Ctrl+Enter sends too. `sendIcon` is the key's
-// mark: a plus where the text becomes a new entry (a goal), the send arrow where it goes to someone.
-function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
-  const area = draftArea(key, placeholder, 1, "");
-  area.setAttribute("aria-label", label);
-  const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
-  area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  box.append(area, h("div", { class: "composer-foot" },
-    iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-  return box;
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -10371,7 +10129,6 @@ function render(keepFocused) {
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; held.push(...ids); redrawAskBlocks(ids, state); continue; }
-      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; held.push(...ids); continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -11080,9 +10837,9 @@ window.CockpitKeys?.connect({
     const found = foundWork(ui.state, words);
     return { tasks: found.items.length, sessions: found.sessions };
   },
-  // G P shows Priorities folded out; G M sorts the work list by Your latest message.
+  // G P opens the Priorities editor; G M sorts the work list by Your latest message.
   showSection: (id) => {
-    if (id === "goals") foldGoals(false);
+    if (id === "goals") openGoalsEditor();
     else if (id === "messages") showMessages();
     else if (id === "failed") openFailures();
   },

@@ -593,31 +593,27 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await control("Feedback mode: Send", async () => {
     await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking") && !document.getElementById("pick-bar").hidden);
-    await press("Feedback mode: pick a part", page.locator("#goals h2").first(), "!document.getElementById('pick-box').hidden", {});
+    await press("Feedback mode: pick a part", page.locator("#goals .goals-label").first(), "!document.getElementById('pick-box').hidden", {});
     await page.locator('#pick-box textarea[data-key="fb:pick"]').fill(`Instant test pick feedback ${run}`);
     await press("Feedback mode: Send", page.locator("#pick-box .actions button", { hasText: "Send" }),
       "document.getElementById('pick-box').hidden && window.__toast()", {});
   });
   await settle();
 
-  // A new goal goes on top of the list.
+  // Priorities are one box; Save in its editor writes the list.
   const goal = `Instant test goal ${run}`;
-  const goalRows = "window.__live('#goals li[data-goal]')";
-  await control("Priorities: Add", async () => {
-    const box = page.locator("#goals .quick-box");
-    await box.locator("textarea").fill(goal);
-    await press("Priorities: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
+  await control("Priorities: Save", async () => {
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#goals-dialog textarea").fill(goal);
+    await press("Priorities: Save", page.locator("#goals-dialog button[type=submit]"),
+      "window.__live('#goals .goals-box')[0]?.innerText.trim() === arg.goal", { goal });
   });
   await settle();
-  await control("Priorities: Pause", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
-  });
-  await settle();
-  await control("Priorities: Drop", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Drop", row.locator('button[aria-label^="Drop"]'),
-      `!${goalRows}.some((li) => li.querySelector('textarea').value === arg.goal)`, { goal });
+  await control("Priorities: Save empty", async () => {
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#goals-dialog textarea").fill("");
+    await press("Priorities: Save empty", page.locator("#goals-dialog button[type=submit]"),
+      "window.__live('#goals .goals-box')[0]?.innerText.trim() === '[empty]'", {});
   });
   await settle();
 
