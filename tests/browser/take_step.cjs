@@ -177,8 +177,8 @@ async function main() {
       await context.close();
     }
 
-    // CODEX-51: a take over four places sends the weakest ordinary step to Ready next, on the page as on Cockpit,
-    // and leaves the finish step, which leads the steps the user did not take (CONTROL-15), in its place.
+    // CODEX-51: a take over four places sends the weakest step the user did not work on to Ready next, on the page
+    // as on Cockpit. The queue goes by the sweeper's score only (RANK-18), so a finish step scored 1 is that step.
     {
       const key = `note:take-finish-${Date.now()}`;
       await agent("PUT", "/api/items", { key, title: "Take finish test" });
@@ -203,11 +203,11 @@ async function main() {
       await group.locator(`.step-row[data-step="${weak.id}"] button.take`).click();
       await sleep(300);
       const shown = await group.locator(".step-row[data-step]").evaluateAll((list) => list.map((row) => Number(row.dataset.step)));
-      check("the page keeps the finish step in its place on a take", !shown.includes(finish.id) && shown.includes(strong[2].id), JSON.stringify(shown));
+      check("the page sends the weakest step, a finish step, to Ready next on a take", shown.includes(finish.id) && !shown.includes(strong[2].id), JSON.stringify(shown));
       release();
       await sleep(800);
       const [queue, ready] = await queueIds();
-      check("Cockpit keeps the finish step in its place on a take", queue.includes(finish.id) && ready.includes(strong[2].id), JSON.stringify([queue, ready]));
+      check("Cockpit sends the weakest step, a finish step, to Ready next on a take", ready.includes(finish.id) && queue.includes(strong[2].id), JSON.stringify([queue, ready]));
       await Promise.all([...queue, ...ready].map((id) => user("POST", `/api/steps/${id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
       await context.close();
     }

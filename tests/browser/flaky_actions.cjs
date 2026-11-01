@@ -110,6 +110,11 @@ async function main() {
 
     // 1. Offline: the press shows at once, waits, and goes once the connection is back.
     await card(steps.offline).waitFor();
+    // The user opened the step while online: the press on it holds its place (NEXT-16), so offline only the
+    // answer waits to send.
+    const holding = page.waitForResponse((response) => response.url().endsWith(`/api/steps/${steps.offline}/hold`));
+    await card(steps.offline).locator(".ask, .row-title").first().click();
+    await holding;
     await context.setOffline(true);
     await press(steps.offline, "Go ahead offline");
     await sleep(1500);

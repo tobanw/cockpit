@@ -80,7 +80,8 @@ async function main() {
     // The history counts the message once it went to the session.
     const sent = sql(work, "UPDATE messages SET state = 'sent', sent_at = :now, take_back_until = NULL WHERE id = :a", String(handed.id), "");
     check("the hand-off message is marked sent", sent.status === 0, sent.stderr);
-    await agent("POST", `/api/steps/${id}/return`, {});
+    // A handed step comes back with an answer on it (NEXT-37); the reply below comes from a later session turn.
+    await agent("POST", `/api/steps/${id}/return`, { note: "The goals list holds it." });
     await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });

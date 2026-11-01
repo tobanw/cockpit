@@ -79,7 +79,8 @@ async function main() {
     // The history counts the message once it went to the session; the harness's fake sessions never confirm one.
     const sent = spawnSync(PYTHON, ["-c", MARK_SENT, path.join(work, "cockpit.db"), String(handed.id)], { encoding: "utf8" });
     check("the hand-off message is marked sent", sent.status === 0, sent.stderr);
-    await agent("POST", `/api/steps/${id}/return`, {});
+    // A handed step comes back with an answer on it (NEXT-37).
+    await agent("POST", `/api/steps/${id}/return`, { note: "It was checked a moment ago." });
     // A step card shows its history once its timer ran.
     await user("POST", `/api/steps/${id}/timer/start`);
 

@@ -53,7 +53,8 @@ async function main() {
     const highStep = (await call(AGENT, "POST", "/api/steps", { item_key: highKey, need: "decide", ask: "Queue order: a high-priority ask", session_id: SESSION_B, score: 5 })).step;
     const doneKey = `note:queue-order-done-${stamp}`;
     await call(AGENT, "PUT", "/api/items", { key: doneKey, title: "Queue order: done", stage: "building", sessions: [SESSION_B] });
-    await call(AGENT, "PUT", "/api/items", { key: doneKey, stage: "done", note: "Shipped." });
+    // The agent's finish step, which an agent's close needs first (CONTROL-19).
+    await call(AGENT, "POST", "/api/steps", { item_key: doneKey, need: "complete", ask: "Shipped: close it?", session_id: SESSION_B });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });

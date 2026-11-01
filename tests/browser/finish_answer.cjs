@@ -67,8 +67,11 @@ async function main() {
       await must("PUT", "/api/items", agent, { key, title: `Hand tickets on ${width}`, stage: "review", sessions: [SESSION] });
       const owners = (await must("POST", "/api/steps", agent, { item_key: key, need: "decide:owners", ask: "Hand four tickets to Dawid, Jake and Nameer?" })).step;
       await must("POST", `/api/steps/${owners.id}/done`, agent, { note: "handed to Dawid, Jake and Nameer" });
-      const asked = await must("PUT", "/api/items", agent, { key, stage: "done", summary: "Tickets handed over", note: "Tickets handed over." });
-      const finish = asked.finish_step;
+      // The agent's finish step (CONTROL-19: an agent's close needs the finish step its session wrote).
+      const finish = (await must("POST", "/api/steps", agent, {
+        item_key: key, need: "complete", ask: "Is this task done?", body: "Tickets handed over.", session_id: SESSION,
+      })).step.id;
+      await must("PUT", "/api/items", agent, { key, summary: "Tickets handed over" });
       await must("POST", `/api/steps/${finish}/hand-off`, user, { text: "Don't hand them to Jake, he is not technical" });
       await must("PUT", "/api/items", agent, { key, summary: "Every ticket is with Dawid, Michał or Nameer" });
       const reply = "Nothing sits with Jake now. His two tickets went to Michał, each with a comment.";
