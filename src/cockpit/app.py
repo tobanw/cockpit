@@ -43,6 +43,7 @@ from cockpit import (
     flashes,
     gcloud,
     history,
+    ideas,
     logins,
     page_errors,
     patterns,
@@ -51,6 +52,7 @@ from cockpit import (
     render,
     secret_files,
     sidechat,
+    snooze_words,
     spec,
     spend,
     store,
@@ -77,6 +79,9 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
+# The user leaves Keeper on 6 Nov 2026. Agent work resting until then or later would rest past the user's time,
+# so an agent's `until` from this moment on is refused and the session asks the user instead (SPEC SWEEP-22).
+USER_LEAVES_AT = "2026-11-06T00:00:00Z"
 # The spec and skills pages show read comments this long after the user wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
@@ -118,15 +123,23 @@ FIGURE_SIZE_SCRIPT = (
 
 # Added to a figure's page: a link opens in a new tab, as a link in a step does. In a frame a plain link would load
 # its address inside the frame, which most sites refuse, and the page would be gone from the step or the Pages
-# view. A link within the page (`#below`) still moves within it, a download still downloads, and a page's own
+# view. A link within the page (`#below`) still moves within it, without a history entry, so the browser's Back
+# closes a page open over Cockpit (SPEC NEXT-47) in one press; a download still downloads, and a page's own
 # script that handles a click first keeps it. A link in an SVG chart (`href` or `xlink:href`) opens too.
 FIGURE_LINK_SCRIPT = (
     "<script>addEventListener('click', (event) => { const link = event.target.closest && event.target.closest('a[*|href]'); "
     "if (!link || event.defaultPrevented || link.hasAttribute('download')) return; "
     "const href = link.getAttribute('href') || link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || ''; "
-    "if (href.startsWith('#') || /^\\s*javascript:/i.test(href)) return; "
+    "if (/^\\s*javascript:/i.test(href)) return; "
+    "if (href.startsWith('#')) { event.preventDefault(); let id = href.slice(1); try { id = decodeURIComponent(id); } catch {} "
+    "const target = id && (document.getElementById(id) || document.getElementsByName(id)[0]); "
+    "if (target) target.scrollIntoView(); else if (!id || id === 'top') scrollTo(0, 0); return; } "
     "link.setAttribute('target', '_blank'); link.setAttribute('rel', 'noopener'); });</script>"
 )
+
+# Added to every page Cockpit frames (SPEC NEXT-48): it reports the user's choices in the page's named form controls
+# and sets the controls to the choices saved before. Inline for the same reason as the comment script below.
+PAGE_CHOICES_SCRIPT = f"<script>{(STATIC_DIR / 'page-choices-frame.js').read_text()}</script>"
 
 # Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
 # the marks. The page's policy allows no script from Cockpit's own address, so it goes inline.
@@ -242,6 +255,11 @@ class Waiting(Body):
     def _until_on_an_agent(self) -> Waiting:
         if self.until is not None and self.kind != "agent":
             raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        if self.until is not None and self.until >= USER_LEAVES_AT:
+            raise ValueError(
+                f"{user_name()} leaves Keeper on 6 Nov 2026, so work cannot rest until {self.until}. Put a step asking "
+                f"{user_name()} how it finishes before then: another account, paid credits, a smaller run, or handing it "
+                "to its next owner")
         return self
 
 
@@ -440,6 +458,12 @@ class AwayStop(Body):
 PRESS_ID = r"^[A-Za-z0-9-]{8,64}$"
 
 
+class SnoozeWords(Body):
+    # When the step should come back, in the user's own words (SPEC VIEW-29), and the page's IANA timezone.
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    tz: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+
+
 class TimerStart(Body):
     # The page's id for the press, kept on the span it starts (`store.pause_timer_at`).
     press: Annotated[str, Field(pattern=PRESS_ID)]
@@ -465,6 +489,10 @@ class AddedTime(Body):
 
 class GoalIn(Body):
     text: Text
+
+
+class GoalsIn(Body):
+    texts: list[Text]
 
 
 class GoalMove(Body):
@@ -519,6 +547,20 @@ class PageCommentAdd(Body):
     step_id: int | None
     anchor: Annotated[TextAnchor | PartAnchor, Field(discriminator="kind")]
     text: Annotated[str, StringConstraints(min_length=1, max_length=store.PAGE_COMMENT_CHARS)]
+
+
+class PageChoiceSet(Body):
+    nullable = frozenset({"step_id", "chosen"})
+
+    # The control's name on the page.
+    name: Annotated[str, StringConstraints(min_length=1, max_length=store.CHOICE_NAME_MAX)]
+    # Its value: one for a radio button, select or text box, a list for checkboxes or a multiple select, or null
+    # when the user cleared it.
+    chosen: str | list[str] | None
+    # The words the control shows for the value, such as its label.
+    label: Annotated[str, StringConstraints(max_length=store.CHOICE_VALUE_MAX * 2)]
+    # The step the page is open for, whose answer the choice goes with, or null on the Pages tab.
+    step_id: int | None
 
 
 class PageCommentsItem(Body):
@@ -741,6 +783,17 @@ class PageErrorIn(Body):
     loaded_at: Line
 
     _loaded = field_validator("loaded_at")(_utc_time)
+
+
+class IdeaIn(Body):
+    # What the user would start, in the words of a to-do; why now; the checkout its session starts in ("" for none).
+    text: Line
+    why: Line
+    project: Annotated[str, StringConstraints(max_length=100)]
+
+
+class IdeasPut(Body):
+    ideas: list[IdeaIn]
 
 
 class PageErrorsTake(Body):
@@ -1170,9 +1223,14 @@ def create_app(
     def usage_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
 
+    # The Pages view also opens in the layer over Cockpit's main page (SPEC NEXT-47, `&overlay=1`), so Cockpit's own
+    # pages may frame it.
     @app.get("/pages")
     def pages_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
+        policy = SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+        return FileResponse(
+            STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy}
+        )
 
     # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
     # while the rest of the page is broken.
@@ -1243,6 +1301,56 @@ def create_app(
 
     # API
 
+    def blocked_lists(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> dict[str, list[dict]]:
+        """The permission cards by where the page shows them. A refusal waits a while before the page shows it, and one
+        the session got past folds away under its own line (SPEC PERM-18). The session's own list (`cockpit permission
+        list`) shows all three. A dialog that closed in its session stays a minute, marked closed, out of the Blocked
+        count (PERM-23)."""
+        cards = permissions.open_requests(
+            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
+        )
+        return {
+            "permission_requests": [
+                card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
+            ],
+            "settled_requests": [card for card in cards if card["settled"]],
+            "moved_past": [card for card in cards if not card["held"] and card["moved_past"]],
+            "held_requests": [card for card in cards if card["held"]],
+        }
+
+    def dialog_waiters(
+        conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime], waiting: list[str],
+        permission_requests: list[dict],
+    ) -> list[str]:
+        """Of the sessions `waiting` at a dialog, those Blocked and waiting lists: a session at a dialog that came to
+        Cockpit shows once, as that request with its answers; once the user answered it, not at all while the answer
+        reaches the dialog."""
+        asking = {request["session_id"] for request in permission_requests if request["kind"] == "asked"}
+        asking |= permissions.just_answered(conn, now, dialogs)
+        return [session_id for session_id in waiting if session_id not in asking]
+
+    @app.get("/api/listed")
+    def listed(conn: Conn) -> dict[str, Any]:
+        """The ids of what the page lists in Next up, Blocked and waiting and the queue, in a fraction of the state's
+        time: a page back from the background shows its cards again once none of them has gone, rather than
+        "Updating…" until the whole state came (SPEC UI-60)."""
+        now = datetime.now(UTC)
+        sessions = session_cache.snapshot(wait=False).sessions
+        dialogs = store.open_dialogs(sessions)
+        blocked = blocked_lists(conn, now, dialogs)
+        waiting = [session.session_id for session in store.at_dialogs(sessions)]
+        return {
+            "steps": store.listed_steps(conn, now),
+            # The items the state lists: All work's (store.on_all_work).
+            "items": [
+                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, pinned_at FROM items WHERE archived = 0")
+                if store.on_all_work(row, now)
+            ],
+            **{key: [card["id"] for card in cards] for key, cards in blocked.items()},
+            "codex_requests": [request["id"] for request in deliverer.codex.requests()] if deliverer.codex is not None else [],
+            "waiting_sessions": dialog_waiters(conn, now, dialogs, waiting, blocked["permission_requests"]),
+        }
+
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
@@ -1252,24 +1360,15 @@ def create_app(
         sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
         result = store.page_state(conn, request.state.me, sessions, listing.warnings, settings.checkouts_dir)
-        cards = permissions.open_requests(
-            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
-        )
-        # A refusal waits a while before the page shows it, and one the session got past folds away under its own
-        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three. A dialog that closed
-        # in its session stays a minute, marked closed, out of the Blocked count (PERM-23).
-        result["permission_requests"] = [
-            card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
-        ]
-        result["settled_requests"] = [card for card in cards if card["settled"]]
-        result["moved_past"] = [card for card in cards if not card["held"] and card["moved_past"]]
-        result["held_requests"] = [card for card in cards if card["held"]]
+        result |= blocked_lists(conn, now, dialogs)
         result["account_problems"] = [
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
         result["attach"] = settings.attach
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
+        # The user's home folder, which a blocked call's folder shows as `~` (SPEC PERM-26).
+        result["home"] = str(Path.home())
         # What a new session may start with (SPEC SESSION-22): each enabled provider's models and efforts, its
         # defaults, and the Claude accounts to pick from.
         result["session_options"] = {
@@ -1287,17 +1386,15 @@ def create_app(
         # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
         # Codex approvals and questions show under Blocked from codex_requests.
         result["counts"]["blocked"] = len(result["permission_requests"])
-        # A session at a dialog that came to Cockpit shows once, as that request with its answers; once the user
-        # answered it, not at all while the answer reaches the dialog.
-        asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
-        asking |= permissions.just_answered(conn, now, dialogs)
-        result["waiting_sessions"] = [
-            session for session in result["waiting_sessions"]
-            if not (session["waits_on_dialog"] and session["session_id"] in asking)
-        ]
+        shown = set(dialog_waiters(
+            conn, now, dialogs, [session["session_id"] for session in result["waiting_sessions"]],
+            result["permission_requests"],
+        ))
+        result["waiting_sessions"] = [session for session in result["waiting_sessions"] if session["session_id"] in shown]
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
         result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
+        result["ideas"] = ideas.shown(conn)
         result["sweep_launch"] = sweeper.launch_status(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
         result["check_every_minutes"] = sweeper.CHECK_EVERY_MINUTES
@@ -1442,9 +1539,18 @@ def create_app(
     def show_item_figure(page_id: int, conn: Conn, comments: bool = False) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(
-            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
+            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + PAGE_CHOICES_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
             headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         )
+
+    # Choices on a page (SPEC NEXT-48): the page sets its controls to them, and a session reads them.
+    @app.get("/api/item-pages/{page_id}/choices")
+    def list_page_choices(page_id: int, conn: Conn) -> dict[str, Any]:
+        return {"choices": store.page_choices(conn, page_id)}
+
+    @app.put("/api/item-pages/{page_id}/choices", dependencies=[Depends(user_only)])
+    def set_page_choice(page_id: int, body: PageChoiceSet, conn: Conn) -> dict[str, Any]:
+        return {"choices": store.set_page_choice(conn, page_id, body.name, body.chosen, body.label, body.step_id)}
 
     @app.get("/api/item-pages/{page_id}/comments")
     def list_page_comments(page_id: int, conn: Conn) -> dict[str, Any]:
@@ -1554,6 +1660,20 @@ def create_app(
             return store.pause_timer(conn, step_id)
         pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
         return store.pause_timer_at(conn, step_id, pressed, body.start_press)
+
+    # A snooze time the user typed (SPEC VIEW-29): Claude reads the words as a time, which the page then snoozes the
+    # step until. Reading changes nothing.
+    @app.post("/api/snooze/read", dependencies=[Depends(user_only)])
+    def read_snooze_words(body: SnoozeWords) -> dict[str, str]:
+        try:
+            zone = ZoneInfo(body.tz)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise store.Invalid(f"unknown time zone {body.tz!r}; send an IANA name like Europe/Amsterdam") from error
+        try:
+            at = snooze_words.read(body.text, zone, datetime.now(UTC))
+        except snooze_words.Unread as exc:
+            raise store.Invalid(str(exc)) from exc
+        return {"until": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
     # The user opened, pressed or started answering a queued step: it keeps its place (SPEC NEXT-16).
     @app.post("/api/steps/{step_id}/hold", dependencies=[Depends(user_only)])
@@ -1677,6 +1797,7 @@ def create_app(
         )
         if finished["send"] is not None:
             background.add_task(deliverer.send, finished["send"]["id"])
+        briefing.read_on_finish(conn, finished["item"])
         return finished
 
     @app.post("/api/items/{item_id}/finish", dependencies=[Depends(user_only)])
@@ -1700,6 +1821,12 @@ def create_app(
     def add_goal(body: GoalIn, conn: Conn) -> dict[str, Any]:
         sweeper.resume(conn, "added a goal")
         return store.add_goal(conn, body.text)
+
+    # The whole list as the user wrote it in the Priorities box, one goal per line (UI-65).
+    @app.put("/api/goals", dependencies=[Depends(user_only)])
+    def set_goals(body: GoalsIn, conn: Conn) -> list[dict[str, Any]]:
+        sweeper.resume(conn, "changed their goals")
+        return store.set_goals(conn, body.texts)
 
     @app.put("/api/goals/{goal_id}", dependencies=[Depends(user_only)])
     def reword_goal(goal_id: int, body: GoalIn, conn: Conn) -> dict[str, Any]:
@@ -2273,6 +2400,38 @@ def create_app(
     @app.post("/api/page-errors/take")
     def take_page_errors(body: PageErrorsTake, conn: Conn) -> dict[str, int]:
         return {"taken": page_errors.take(conn, sorted(set(body.ids)), body.note)}
+
+    # Ideas for the user's next step (SPEC NEXT-45): the sweeper puts the list, the page shows it under the empty
+    # Inbox, and Start makes an idea a to-do whose session starts at once, as Add and its first message do.
+    @app.get("/api/ideas")
+    def get_ideas(conn: Conn) -> dict[str, Any]:
+        return ideas.listing(conn)
+
+    @app.put("/api/ideas")
+    def put_ideas(body: IdeasPut, request: Request, conn: Conn) -> dict[str, Any]:
+        if request.state.me == "user":
+            raise store.Forbidden("the sweeper puts the ideas; the user starts them or puts them aside")
+        return ideas.put(conn, [idea.model_dump() for idea in body.ideas], request.state.actor)
+
+    @app.post("/api/ideas/{idea_id}/start", dependencies=[Depends(user_only)])
+    def start_idea(idea_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "started an idea")
+        with db.transaction(conn):
+            idea = ideas.take(conn, idea_id, "started")
+            item = store.add_item(conn, idea["text"] + (f"\n\n{idea['why']}" if idea["why"] else ""), None, False,
+                                  dict.fromkeys(("provider", *store.START_OPTION_KEYS)), False)
+            folders = store.checkouts(settings.checkouts_dir)
+            cwd = next((folder for folder in folders[1:] if idea["project"] and Path(folder).name == idea["project"]), folders[0])
+            message = store.create_message(
+                conn, "user", item["summary"], {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": cwd},
+                settings.checkouts_dir,
+            )
+        background.add_task(deliverer.send, message["id"])
+        return {"item": item, "message": message}
+
+    @app.post("/api/ideas/{idea_id}/set-aside", dependencies=[Depends(user_only)])
+    def set_idea_aside(idea_id: int, conn: Conn) -> dict[str, Any]:
+        return ideas.take(conn, idea_id, "set aside")
 
     @app.get("/api/patterns")
     def get_patterns(conn: Conn, days: Annotated[int, Query(ge=1, le=90)]) -> dict[str, Any]:

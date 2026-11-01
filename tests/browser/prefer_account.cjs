@@ -64,7 +64,7 @@ async function main() {
       await page.getByRole("group", { name: "Prefer work for" }).getByRole("button", { name: "2 h" }).click();
       await page.waitForFunction(() => /your choice/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
       check(`${width} px: after 2 h for work, work is the choice until a time`,
-        /^New sessions start on work, your choice until \d\d:\d\d \(in (1 h 59 min|2 h)\)\. Press its length again to undo, or another to change it\.$/.test(await status()), await status());
+        /^New sessions start on work, your choice until \d\d:\d\d \(in (1 h 59 min|2 h)\)\.$/.test(await status()), await status());
       const pressed = await page.locator(".prefer .prefer-chosen[aria-pressed=true]").evaluateAll((buttons) => buttons.map((button) => button.closest(".prefer-account").textContent));
       check(`${width} px: work's 2 h shows pressed`, pressed.length === 1 && /^Prefer work for.*2 h/.test(pressed[0]), JSON.stringify(pressed));
       const bar = await page.evaluate(() => {

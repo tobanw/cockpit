@@ -306,7 +306,7 @@ function renderLimits(data) {
         })),
   ];
   fill("spend-limits",
-    head("limits-title", "Weekly limits", "Each account allows 100% a week"),
+    head("limits-title", "Weekly limits", null),
     error ? h("p", { class: "note", text: `The Claude meters did not load: ${error}` }) : null,
     !accounts.length && !error ? h("p", { class: "note", text: "Run a Claude session to report its limits" }) : null,
     h("div", { class: "meters" }, claudeCards),
@@ -327,7 +327,7 @@ function preferenceRow(accounts) {
   const chosen = folders.find((account) => account.preferred_until);
   const until = (account) => `${clock(account.preferred_until)} (in ${countdown(account.preferred_until)})`;
   const status = !starting ? "No new session can start: every Claude account is signed out. Sign one in again."
-    : starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}. Press its length again to undo, or another to change it.`
+    : starting === chosen ? `New sessions start on ${starting.folder}, your choice until ${until(chosen)}.`
     : chosen ? `New sessions start on ${starting.folder} while ${chosen.folder}, your choice until ${until(chosen)}, ${chosen.signed_out ? "is signed out" : "is at its usage limit"}.`
     : `New sessions start on ${starting.folder}, by the usual order.`;
   return h("div", { class: "prefer" },
@@ -664,7 +664,7 @@ function renderDaily(data) {
         }))));
   };
   fill("spend-daily",
-    head("daily-title", `The last ${days.length} days`, "Local time; today is shown so far"),
+    head("daily-title", `The last ${days.length} days`, "Local time"),
     h("div", { class: "daily" },
       chart("use", measure.words, useOf, (at) => (ui.measure === "week" ? `${axisFigure(at)} %` : `$${axisFigure(at)}`)),
       chart("codex", "Codex, as a share of its own weekly limit", (day) => day.codex, (at) => `${axisFigure(at)} %`),

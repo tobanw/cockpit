@@ -14,7 +14,9 @@
   const BRIEF_MS = 60e3;
   // A card gone this soon after a press went by that press.
   const PRESS_MS = 3e3;
-  const BLOCKED = "#blocked [data-request], #blocked .waiting-card[data-session], #blocked [data-codex]";
+  // On the page with the rail they are red rows in Inbox (BLOCKED_ROWS), and the one opened is the card on Next up.
+  const BLOCKED = ":is(#blocked, #next) :is([data-request], .waiting-card[data-session], [data-codex])";
+  const BLOCKED_ROWS = "#sidebar li.warn-row:is([data-request], [data-session], [data-codex])";
   // Cards in view, by key ("step:12"): which card it is, what it said, when it came into view (performance.now()),
   // and whether the user pressed in it since.
   let shown = new Map();
@@ -32,7 +34,8 @@
       if (found.has(key) || el.closest(".motion-ghost") || (el.checkVisibility && !el.checkVisibility())) return;
       found.set(key, { kind, ref, label: el.textContent.replace(/\s+/g, " ").trim().slice(0, 300) });
     };
-    for (const el of document.querySelectorAll(BLOCKED)) {
+    // The open card first, so a request noted says what its card said rather than its row's few words.
+    for (const el of [...document.querySelectorAll(BLOCKED), ...document.querySelectorAll(BLOCKED_ROWS)]) {
       const key = blockedKey(el);
       add(key, el, key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1));
     }
@@ -60,7 +63,8 @@
   }
 
   function look() {
-    if (document.visibilityState !== "visible") { shown = new Map(); return; }
+    // A hidden tab shows nothing, nor does a page that came back and stands "Updating…" in place of its cards (UI-60).
+    if (document.visibilityState !== "visible" || document.body.classList.contains("catching-up")) { shown = new Map(); return; }
     const now = performance.now();
     const present = drawn();
     for (const [key, card] of shown) {
@@ -78,13 +82,14 @@
 
   document.addEventListener("cockpit:redraw", look);
   document.addEventListener("visibilitychange", look);
+  document.addEventListener("cockpit:caught-up", look);
   // A group opening shows its cards; one folding hides them (`toggle` does not bubble).
   document.addEventListener("toggle", look, true);
   look();
 
   function press(event) {
     if (!event.target.closest) return;
-    const card = event.target.closest(BLOCKED);
+    const card = event.target.closest(`${BLOCKED}, ${BLOCKED_ROWS}`);
     const entry = card && shown.get(blockedKey(card));
     if (entry) entry.pressed = true;
     // Typing in a field takes no other card away.

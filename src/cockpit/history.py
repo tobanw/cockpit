@@ -46,8 +46,8 @@ from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
-VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command", "permission")
-VERSION_JSON = ("details", "answers", "command", "permission")
+VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes")
+VERSION_JSON = ("details", "answers", "command", "permission", "closes")
 # A text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
 # A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the

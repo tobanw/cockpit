@@ -17,9 +17,11 @@ PUSH = {"command": "git push origin user/x", "description": "Push the branch"}
 HOME = Path("/home/sam")
 
 
-def report(world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "") -> dict:
+def report(
+    world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "", cwd: str = "/home/sam/dev/algo"
+) -> dict:
     body = {
-        "kind": kind, "session_id": SESSION_A, "cwd": "/home/sam/dev/algo", "tool_name": tool_name,
+        "kind": kind, "session_id": SESSION_A, "cwd": cwd, "tool_name": tool_name,
         "tool_input": tool_input, "tool_use_id": "toolu_1", "reason": reason,
     }
     response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
@@ -33,6 +35,15 @@ def answer(world: World, request_id: int, action: str, body: dict | None = None)
 
 def state(world: World) -> dict:
     return world.client.get("/api/state", headers=world.user()).json()
+
+
+def test_the_same_denied_call_in_another_folder_is_its_own_card(world: World) -> None:
+    """A card names the folder its call runs in (SPEC PERM-26), so `rm .venv` refused in two checkouts is two calls."""
+    first = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/a")
+    other = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/b")
+    again = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/a")
+    assert other["id"] != first["id"] and other["cwd"] == "/home/sam/dev/b"
+    assert again["id"] == first["id"] and again["count"] == 2
 
 
 def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World) -> None:

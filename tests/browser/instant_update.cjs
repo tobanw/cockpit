@@ -47,7 +47,7 @@ function pageHelpers() {
       if (!group) return "queue";
       const name = group.querySelector(":scope > summary .group-name");
       const words = name && name.firstChild ? name.firstChild.textContent : "";
-      if (words === "Ready next") return "ready";
+      if (words === "Waiting next") return "ready";
       if (words === "Snoozed") return "snoozed";
     }
     return null;
@@ -319,7 +319,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
         throw new Error(`step ${id} is not on the page (${await whereIs(id)}; traffic: ${trafficTail()})`);
       }
       if (where === "agents") throw new Error(`step ${id} is under You handed these`);
-      if (where === "ready") await openGroup("Ready next");
+      if (where === "ready") await openGroup("Waiting next");
       if (where === "snoozed") await openGroup("Snoozed");
       const row = page.locator(`#queue .row[data-step="${id}"]`).first();
       if (!(await row.evaluate((el) => el.classList.contains("open")))) {
@@ -360,10 +360,10 @@ async function pressAll(browser, info, { run, steps, requests }) {
     }, id);
   }
 
-  async function menuEntry(cardEl, menu, words) {
-    await cardEl.locator(`.actions details.menu.${menu} > summary`).click();
-    const entries = cardEl.locator(`.actions details.menu.${menu} .menu-list button`);
-    return words ? entries.filter({ hasText: words }).first() : entries.first();
+  // An entry of the card's ⋯ menu (VIEW-29), which the press opens first.
+  async function menuEntry(cardEl, words) {
+    await cardEl.locator("details.step-menu > summary").first().click();
+    return cardEl.locator("details.step-menu .menu-list button").filter({ hasText: words }).first();
   }
 
   async function openRequest(id) {
@@ -393,26 +393,14 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Timer: play and pause on the card's clock, then pause from the header chip, which then turns into the
-  // paused chip (TRACK-6).
+  // Timer: play on the card's clock. The clock has no Pause (VIEW-29); the page stops the timer itself afterwards.
   await control("Timer: play (step card)", async () => {
     const el = await card(steps.timer);
     await press("Timer: play (step card)", el.locator(".step-timer:not(.running) .timer-button"),
       `window.__live('[data-step="${steps.timer}"] .step-timer.running').length > 0`, {});
   });
   await settle();
-  await control("Timer: pause (step card)", async () => {
-    const el = await card(steps.timer);
-    await press("Timer: pause (step card)", el.locator(".step-timer.running .timer-button"),
-      `window.__live('[data-step="${steps.timer}"] .step-timer.running').length === 0`, {});
-  });
-  await settle();
-  await control("Timer: pause (header chip)", async () => {
-    const el = await card(steps.timer);
-    await el.locator(".step-timer:not(.running) .timer-button").click();
-    await settle();
-    await press("Timer: pause (header chip)", page.locator("#timer .timer-button"), "!document.querySelector('#timer .timer-chip:not(.paused)')", {});
-  });
+  await page.evaluate((id) => setTimer(id, false), steps.timer);
   await settle();
 
   await control("Priority tag (raise)", async () => {
@@ -448,7 +436,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await control("Send (step composer)", async () => {
     const el = await card(steps.send);
     await el.locator(`textarea[data-key="msg:step:${steps.send}"]`).fill(`Instant test reply ${run}`);
-    await press("Send (step composer)", el.locator(".composer:not(.feedback-box) button.send").first(),
+    await press("Send (step composer)", el.locator(".composer button.send").first(),
       `window.__place(${steps.send}) === "agents" && window.__toast()`, {});
     // The user presses the toast's Take back while the hand-off is still on its way.
     await press("Take back (toast, right after Send)", page.locator("#toast button", { hasText: "Take back" }),
@@ -480,10 +468,10 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
   await serverHasBack("Undo reaches the server", steps.undo);
 
-  await control("Dismiss (More menu)", async () => {
+  await control("Dismiss (step menu)", async () => {
     const el = await card(steps.dismiss);
-    const entry = await menuEntry(el, "more", "Dismiss");
-    await press("Dismiss (More menu)", entry, `${gone(steps.dismiss)} && window.__toast()`, {});
+    const entry = await menuEntry(el, "Dismiss");
+    await press("Dismiss (step menu)", entry, `${gone(steps.dismiss)} && window.__toast()`, {});
   });
   await settle();
 
@@ -519,9 +507,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Close item (More menu)", async () => {
+  await control("Close task (step menu)", async () => {
     const el = await card(steps.close);
-    const entry = await menuEntry(el, "more", "Close item");
+    const entry = await menuEntry(el, "Close task");
     await press("Close item: open box", entry, `window.__live('[data-step="${steps.close}"] .close-box').length > 0`, {});
     const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
     await box.locator("textarea").fill("Instant test: not needed any more");
@@ -531,7 +519,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
 
   await control("Snooze (menu time)", async () => {
     const el = await card(steps.snooze);
-    const entry = await menuEntry(el, "snooze", null);
+    await (await menuEntry(el, "Snooze")).click();
+    const entry = el.locator("details.step-menu .menu-choices button").first();
     await press("Snooze (menu time)", entry, `${gone(steps.snooze)} && window.__toast()`, {});
   });
   await settle();
@@ -549,19 +538,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await control("Unsnooze", async () => {
     const el = await card(steps.snooze);
-    await press("Unsnooze", el.locator(".actions button", { hasText: "Unsnooze" }).first(),
+    await press("Unsnooze", await menuEntry(el, "Unsnooze"),
       `window.__place(${steps.snooze}) !== "snoozed"`, {});
-  });
-  await settle();
-
-  await control("Feedback on a step: Send", async () => {
-    const el = await card(steps.feedback);
-    const entry = await menuEntry(el, "more", "Feedback on steps like this");
-    await press("Feedback on a step: open box", entry, `window.__live('[data-step="${steps.feedback}"] .feedback-box').length > 0`, {});
-    const box = page.locator(`[data-step="${steps.feedback}"] .feedback-box`).first();
-    await box.locator(`textarea[data-key="fb:step:${steps.feedback}"]`).fill(`Instant test feedback ${run}`);
-    await press("Feedback on a step: Send", box.locator("button.send"),
-      `window.__live('[data-step="${steps.feedback}"] .feedback-box').length === 0 && window.__toast()`, {});
   });
   await settle();
 
@@ -578,9 +556,9 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  await control("Allow (permission card)", async () => {
+  await control("Run (permission card)", async () => {
     const el = await openRequest(requests.allow);
-    await press("Allow (permission card)", el.locator(".actions button.primary", { hasText: "Allow" }).first(),
+    await press("Run (permission card)", el.locator(".actions button.primary", { hasText: "Run" }).first(),
       `!window.__live('#blocked [data-request="${requests.allow}"]').length`, {});
   });
   await settle();
@@ -599,33 +577,29 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await settle();
 
   await control("Feedback mode: Send", async () => {
-    await press("Feedback mode: button", page.locator("#feedback-mode"),
-      "document.body.classList.contains('picking') && !document.getElementById('pick-bar').hidden", {});
-    await press("Feedback mode: pick a part", page.locator("#goals h2").first(), "!document.getElementById('pick-box').hidden", {});
+    await page.evaluate(() => startPicking("feedback"));
+    await page.waitForFunction(() => document.body.classList.contains("picking") && !document.getElementById("pick-bar").hidden);
+    await press("Feedback mode: pick a part", page.locator("#goals .goals-label").first(), "!document.getElementById('pick-box').hidden", {});
     await page.locator('#pick-box textarea[data-key="fb:pick"]').fill(`Instant test pick feedback ${run}`);
     await press("Feedback mode: Send", page.locator("#pick-box .actions button", { hasText: "Send" }),
       "document.getElementById('pick-box').hidden && window.__toast()", {});
   });
   await settle();
 
-  // A new goal goes on top of the list.
+  // Priorities are one box; Save in its editor writes the list.
   const goal = `Instant test goal ${run}`;
-  const goalRows = "window.__live('#goals li[data-goal]')";
-  await control("Priorities: Add", async () => {
-    const box = page.locator("#goals .quick-box");
-    await box.locator("textarea").fill(goal);
-    await press("Priorities: Add", box.locator("button.send"), `${goalRows}[0]?.querySelector('textarea').value === arg.goal`, { goal });
+  await control("Priorities: Save", async () => {
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#goals-dialog textarea").fill(goal);
+    await press("Priorities: Save", page.locator("#goals-dialog button[type=submit]"),
+      "window.__live('#goals .goals-box')[0]?.innerText.trim() === arg.goal", { goal });
   });
   await settle();
-  await control("Priorities: Pause", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Pause", row.locator('button[aria-label^="Pause"]'), `${goalRows}[0]?.classList.contains('paused')`, {});
-  });
-  await settle();
-  await control("Priorities: Drop", async () => {
-    const row = page.locator("#goals li[data-goal]").first();
-    await press("Priorities: Drop", row.locator('button[aria-label^="Drop"]'),
-      `!${goalRows}.some((li) => li.querySelector('textarea').value === arg.goal)`, { goal });
+  await control("Priorities: Save empty", async () => {
+    await page.locator("#goals .goals-box").click();
+    await page.locator("#goals-dialog textarea").fill("");
+    await press("Priorities: Save empty", page.locator("#goals-dialog button[type=submit]"),
+      "window.__live('#goals .goals-box')[0]?.innerText.trim() === '[empty]'", {});
   });
   await settle();
 

@@ -102,7 +102,8 @@ function shown(id) {
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(origin + address);
-    const card = (id) => page.locator(`#blocked [data-request="${id}"]`).first();
+    // The page with the rail shows each refusal as a red row in Your queue (PERM-25).
+    const card = (id) => page.locator(`:is(#blocked, #sidebar) [data-request="${id}"]`).first();
     await card(before).waitFor();
     const brief = await refuse(`ls brief ${address}`);
     await card(brief).waitFor();
@@ -136,9 +137,11 @@ function shown(id) {
     assert.deepEqual(mine.map((flash) => [flash.kind, Number(flash.ref), flash.page, flash.outcome]).sort(order),
       [["request", before, address, withdrawn], ["request", brief, address, withdrawn],
         ["step", step.id, address, "withdrawn; last change: step.withdraw by agent:flash-test"]]);
-    for (const flash of mine.filter((one) => one.kind === "request")) assert.match(flash.label, /The session wants to list a folder\./);
-    // Cards "Show fewer" folds away went by that press, though the press was outside them.
+    for (const flash of mine.filter((one) => one.kind === "request")) assert.match(flash.label, address === "/classic" ? /The session wants to list a folder\./ : /The session wants to list a folder\.|^ls (before-load|brief) \/$/);
+    // Cards "Show fewer" folds away went by that press, though the press was outside them. The page with the rail
+    // has no "+N more": every refusal has its row.
     const folded = [];
+    if (address === "/classic") {
     for (let n = 0; n < 4; n++) folded.push(await refuse(`ls folded ${n} ${address}`));
     const drawnIds = () => page.evaluate(() => [...document.querySelectorAll("#blocked [data-request]")].map((el) => el.dataset.request));
     await page.locator("#blocked .more-row", { hasText: /^\+\d+ more$/ }).waitFor();
@@ -151,6 +154,7 @@ function shown(id) {
     for (const id of extra) await card(id).waitFor({ state: "detached" });
     await delay(1500);
     assert.equal((await noted()).length, found.length, "a card \"Show fewer\" folded away was noted");
+    }
     if (address === "/") {
       // A side-list row is one item's: its switch to the item's other step is no card going.
       const key = "note:flash-two-steps";

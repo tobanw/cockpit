@@ -1,8 +1,9 @@
 // Add more (SPEC CONTROL-18; to-do 330, feedbacks 336 and 337). On 27 Oct the user sent an Add before they finished writing
 // and could not find the item again. Checks, on the main page at 1280 and 390 px:
-// - the notice after Add names the item and offers Open and Add more;
+// - the notice after Add names the item and offers Undo and Add more;
 // - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
-// - pressing Add later shows the to-do added last, with Open and Add more; Open shows its row, opened;
+// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came
+//   back unsent shows there, with Open and Add more; Open shows its row, opened;
 // - under Sessions on no item, a session whose task is done or closed goes by the task's title, marked so.
 // Saves screenshots in the work dir.
 //
@@ -44,6 +45,11 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(15000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -59,10 +65,10 @@ async function main() {
       await page.keyboard.press("Enter");
       const notice = page.locator("#toast");
       const words = await notice.innerText();
-      check(`${width} px: the notice names the new item and offers Open and Add more`,
-        words.includes(`Added: ${title}`) && (await notice.locator("button", { hasText: "Open" }).count()) === 1
+      check(`${width} px: the notice names the new item and offers Undo and Add more`,
+        words.includes(`Added: ${title}`) && (await notice.locator("button", { hasText: "Undo" }).count()) === 1
           && (await notice.locator("button.toast-more", { hasText: "Add more" }).count()) === 1, words);
-      // Add more from the notice: the box opens on the item, and the rest joins its text.
+      // Add more from the notice sends the Add at once: the box opens on the item, and the rest joins its text.
       await notice.locator("button.toast-more").click();
       const made = await waitFor(item, Boolean);
       check(`${width} px: the item exists`, made !== null, "no item");
@@ -83,16 +89,23 @@ async function main() {
       check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith summarized profiles and\n\na cheaper model than Luna`,
         joined && JSON.stringify(joined.summary));
 
-      // Later: the Add box shows the to-do added last, with Open and Add more.
+      // Later: the Add box opens bare; the to-do just added is not repeated above the text box (to-do 416).
+      await page.locator("#add").click();
+      await page.locator('#add-box textarea[data-key="add:new"]').waitFor();
+      check(`${width} px: the Add box does not repeat the to-do just added`, (await page.locator("#add-box .add-recent").count()) === 0, "line shown");
+      await page.keyboard.press("Escape");
+      // Add more words that came back unsent keep their to-do on offer, with Open and Add more.
+      await page.evaluate((id) => ui.drafts.set(addMoreKey(id), "words that did not go"), made.id);
       await page.locator("#add").click();
       const recent = page.locator("#add-box .add-recent");
       await recent.waitFor();
       const line = await recent.innerText();
-      check(`${width} px: the Add box shows the to-do just added`, line.includes(title) && line.includes("Open") && line.includes("Add more"), line);
+      check(`${width} px: the Add box offers the to-do with unsent words`,
+        line.includes("Your unsent words for") && line.includes(title) && line.includes("Open") && line.includes("Add more"), line);
       await page.screenshot({ path: path.join(work, `add-recent-${width}-${scheme}.png`) });
       await recent.locator("button", { hasText: "Add more" }).click();
       check(`${width} px: its Add more opens the box on it`, (await page.locator("#add-box h2").innerText()) === title, "other heading");
-      await page.locator("#add-box .add-kind .link-button").click();
+      await page.locator("#add-box .add-head .link-button").click();
       check(`${width} px: New item instead goes back to a new item`, await page.locator('#add-box textarea[data-key="add:new"]').isVisible(), "no new-item box");
       await page.locator("#add-box .add-recent button", { hasText: "Open" }).click();
       check(`${width} px: Open closes the box`, await dialog.isHidden(), "still open");

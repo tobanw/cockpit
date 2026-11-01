@@ -597,30 +597,12 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
   mask-image: var(--mark-cloud-alert);
   clip-path: none;
 }
-/* The running timer (TRACK-2, UI-26): a readout like a count, a still amber light and the amber clock,
-   then Pause at its end; the item is in its tooltip. The light stays still: the ticking clock says it
+/* A step's running clock (TRACK-2): the amber clock; the light stays still, as the ticking clock says it
    runs (UI-23). */
-#timer { display: inline-flex; flex-shrink: 0; }
-#timer:empty { display: none; }
-.timer-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 0 0 8px;
-  border-radius: 0;
-  background: var(--shield-well);
-  box-shadow: var(--shield-well-in);
-  color: var(--shield-label);
-  white-space: nowrap;
-  cursor: default;
-}
 .timer-clock { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
 .running > .timer-clock { color: var(--accent-text); }
 /* Room for "9:59:59", so the clock reaching ten minutes or an hour moves nothing beside it. */
 .timer-dot { width: 6px; height: 6px; flex-shrink: 0; background: var(--accent); }
-.timer-chip > .icon { width: 16px; height: 16px; }
-.timer-chip .timer-button { width: 28px; height: 28px; margin-left: 2px; border-radius: 0; box-shadow: inset 1px 0 0 0 var(--shield-well-rim); }
 .timer-button {
   display: inline-flex;
   align-items: center;
@@ -636,8 +618,6 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 }
 .timer-button .icon { width: 16px; height: 16px; }
 .timer-button:hover { background: var(--hover); color: var(--text); }
-.timer-chip .timer-button { color: var(--shield-label); }
-.timer-chip .timer-button:hover { background: var(--shield-hover); color: var(--shield-text); }
 /* The clock is a key that opens the time's correction (TRACK-4); it takes the timer's left end. */
 .timer-edit {
   display: inline-flex;
@@ -672,12 +652,11 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 #usage:empty { display: none; }
 #usage ~ .top-right { margin-left: 0; }
 /* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
-   with the timer and the usage at the line's end. The empty flex item breaks the line. */
+   with the usage at the line's end. The empty flex item breaks the line. */
 @media (max-width: 1000px) {
   .top-inner::after { content: ""; order: 1; flex-basis: 100%; }
   .top-inner > .counts { order: 2; flex: 1 1 0; margin-right: 0; padding-right: 0; }
   .top-inner > .counts:empty { display: none; }
-  #timer { order: 3; margin: 0; padding-bottom: 8px; }
   /* A margin, so the space stays outside the usage's box. */
   #usage { order: 3; margin: 0 0 8px; }
   #usage ~ .top-right { margin-left: auto; }
@@ -1441,6 +1420,9 @@ summary.button::-webkit-details-marker { display: none; }
 .prose .figure { display: block; margin: 8px 0 12px; }
 .prose .figure-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .prose .figure-image { display: block; max-width: 100%; max-height: 480px; cursor: zoom-in; box-shadow: 0 0 0 1px var(--line); }
+/* Figure pages of the steps about to show, loading out of sight (app.js warmNext). */
+.figure-warm { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
+.figure-warm > p { max-width: var(--measure); margin: 0; }
 .prose .figure-caption { display: block; margin-top: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 8px; font-size: var(--fs-meta); }
 .prose th, .prose td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; overflow-wrap: normal; }
@@ -1456,6 +1438,20 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
 #next { position: relative; }
+/* Back from the background, until the page is current (SPEC UI-60): the cards keep their room, out of sight, and
+   "Updating…" stands at the top of each part that has some. */
+body.catching-up:not([data-catch-up-kept~="next"]) #next,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue { position: relative; }
+body.catching-up:not([data-catch-up-kept~="next"]) #next > *,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked > *,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue > * { visibility: hidden; }
+body.catching-up:not([data-catch-up-kept~="next"]) #next:not(:empty)::before,
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked:not(:empty)::before,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::before {
+  content: "Updating…"; position: absolute; inset: 24px 0 auto; text-align: center;
+  font-size: var(--fs-read); color: var(--text-2);
+}
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */
 :is(.next-card, .step-full) :is(.prose > p, .prose > ul, .prose > ol, .prose > blockquote, .labelled, .label-part-block, .why),
@@ -1639,7 +1635,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 
 /* One-click answers (NEXT-21): the replies the user most likely sends, each a button, on a row of their own
    at the head of the step's actions; the step's keys (`.step-keys`: square, joined into one toolbar, their
-   words in the tooltips; the step's session the last of them) start the row under them, as they do on a step
+   words in the tooltips) start the row under them, as they do on a step
    with no answers. Each answer shows its whole words, over two lines at most (its hover card holds them too),
    and the answers wrap onto more rows when they need them, 4 px apart. Every key in the bar is one height:
    36 px, 40 px on a phone; an answer on two lines is taller, and the answers beside it grow to match. */
@@ -1649,39 +1645,25 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .answers { display: flex; gap: 4px; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; margin: 0; }
 .step-tail { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
 .step-keys { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
-/* Good writing and Hard to understand (FEEDBACK-8) are a second toolbar of two keys at the row's end. */
-.step-keys.writing-keys { margin-right: 0; }
-/* The verdict a step's text holds shows pressed in its colour: faintly while Cockpit has not yet kept the press, with
-   its colour's ring once it has (FEEDBACK-8, feedback 358). */
-.writing-keys > .writing-good { --verdict: var(--ok); }
-.writing-keys > .writing-bad { --verdict: var(--fail); }
-.writing-keys > .button.on, .writing-keys > .button.on:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 16%, transparent); box-shadow: inset 0 0 0 1px var(--verdict); }
-.writing-keys > .button.on.writing-pending, .writing-keys > .button.on.writing-pending:hover:not(:disabled) { background: color-mix(in oklab, var(--verdict) 8%, transparent); box-shadow: inset 0 0 0 1px var(--line); }
 .answers .button { min-width: 0; max-width: 100%; height: auto; min-height: var(--bar-key); padding: 8px 12px; white-space: normal; text-align: left; line-height: 20px; border-radius: var(--radius-sm); }
 .answer-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* Next up's keys stand out of the card like the header's, the answers and the tail's keys alike; a closing
    answer is solid plum (motion.css, CONTROL-17). */
-:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)) {
   background: var(--key);
   box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 -2px 0 0 var(--key-edge);
 }
-/* A key whose menu is open shows it is on. */
-.next-card > .actions .step-keys > details[open] > summary.button { background: var(--key); box-shadow: inset 0 0 0 1px var(--key-edge), inset 0 2px 0 0 var(--key-edge); }
-.step-keys > .button, .step-keys > details > summary.button { height: var(--bar-key); }
-.step-keys > .button.icon-only, .step-keys > details > summary.icon-only { width: var(--bar-key); height: var(--bar-key); }
+.step-keys > .button { height: var(--bar-key); }
+.step-keys > .button.icon-only { width: var(--bar-key); height: var(--bar-key); }
 /* The step's keys are one toolbar: neighbours share their 1 px frame, so the row reads as one strip
    split by hairlines, rounded at its two ends only. A lit key (the main one, a
    latched one) lies over its neighbours' frames, so its own frame shows whole. */
 .step-keys { gap: 0; }
 .step-keys > * + * { margin-left: -1px; }
-.step-keys > :is(.button, details > summary.button), .step-keys > details > summary.button { border-radius: 0; }
-.step-keys > :first-child:is(.button), .step-keys > details:first-child > summary.button { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
-.step-keys > :last-child:is(.button), .step-keys > details:last-child > summary.button { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
-.step-keys > :is(.button.primary, .button.on, details[open]) { position: relative; z-index: 1; }
-/* An open menu's list lies over the keys beside it, which a phone's upward menu crossed. */
-.step-keys > details.menu[open] { z-index: 3; }
-/* The session's key carries its dot, in its state's colour. */
-.session-key > .session-mark { margin: 0; }
+.step-keys > .button { border-radius: 0; }
+.step-keys > .button:first-child { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
+.step-keys > .button:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+.step-keys > :is(.button.primary, .button.on) { position: relative; z-index: 1; }
 /* Related links in a row that wraps: each link shows its words up to about 40 characters (280 px) and
    ends in an ellipsis past that, its full words in its tooltip; "+N" holds the links past the first four. */
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0; min-width: 0; }
@@ -1695,7 +1677,7 @@ p.step-run-text { font-family: inherit; font-size: inherit; }
 .links-more > .menu-list a > span { white-space: normal; }
 
 /* Time on a step runs or stands, and the page says which at a glance (TRACK-6). Running: the step's clock
-   is lit, everything else on the page steps back, and a press there pauses. Paused: the stopped clock
+   is lit and everything else on the page steps back. Paused: the stopped clock
    breathes slowly with the seconds (the page's pulse-dim class, toggled each second), on the card and in the
    header. */
 .paused-time { transition: opacity 900ms ease-in-out; }
@@ -1744,9 +1726,6 @@ body.pulse-dim .paused-time { opacity: .5; }
   .next-card.on-clock:focus-visible::after, .row.on-clock:focus-visible::before { border-left-width: 6px; }
 }
 
-/* The header while paused: a grey pause mark, "Paused", and play. */
-.timer-chip.paused { color: var(--lamp-grey); }
-.timer-word { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; letter-spacing: 1px; text-transform: uppercase; }
 
 .actions {
   display: flex;
@@ -1824,6 +1803,54 @@ details.menu[open] > summary.button { background: var(--hover); }
 /* A closed menu's list takes no room: the browser lays out a closed <details>'s content, and the sweep
    menu's list, anchored right in the header, reached past a phone's edge. */
 details.menu:not([open]) > .menu-list { display: none; }
+
+/* The step's one menu, the ⋯ at the right of its head (VIEW-29): it opens leftwards from the card's right edge, its
+   groups set apart by a hairline. Each entry's words start on one edge, after an icon or the session's dot. */
+.step-menu > .menu-list { left: auto; right: 0; width: max-content; min-width: 260px; max-width: min(340px, calc(100vw - 16px)); padding: 4px 0; overflow-y: auto; overscroll-behavior: contain; }
+.step-menu .menu-group { display: flex; flex-direction: column; padding: 0 4px; }
+.step-menu .menu-group + .menu-group { margin-top: 4px; padding-top: 4px; box-shadow: inset 0 1px 0 var(--line); }
+.step-menu .menu-group > :is(button, a) { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; }
+.step-menu .menu-group > a { padding: 6px 8px; border-radius: var(--radius-xs); color: var(--text); text-decoration: none; }
+.step-menu .menu-group > a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-menu .menu-group > a { justify-content: flex-start; gap: 8px; }
+.step-menu .menu-group > a > .icon { color: var(--text-3); flex: none; }
+.step-menu .menu-group > :is(button, a):hover { background: var(--hover); }
+.step-menu .menu-label { align-items: center; }
+.step-menu .menu-group > .menu-note { max-width: none; margin: 0; padding: 4px 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
+.step-menu .menu-group > .menu-note:last-of-type { margin-bottom: 4px; }
+/* A session: its dot, its name, and under them what it does and that the press opens it. */
+.step-menu .menu-group > .menu-session { justify-content: flex-start; gap: 10px; padding-block: 8px; color: var(--text); }
+.step-menu .menu-session > .session-mark { margin: 0 4px; }
+.menu-two { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
+.menu-two > .menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.menu-two > small { color: var(--text-3); font-size: var(--fs-meta); white-space: normal; }
+/* Snooze opens its choices in place: its chevron points down while they show, and they sit indented under it. */
+.menu-opens > .when > .icon { transition: transform 120ms ease; }
+.menu-opens[aria-expanded="true"] > .when > .icon { transform: rotate(90deg); }
+.menu-choices { display: flex; flex-direction: column; }
+.menu-choices[hidden] { display: none; }
+.step-menu .menu-choices > button { padding-left: 32px; }
+.menu-key { display: inline-block; min-width: 18px; margin-right: 8px; padding: 0 4px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line); font: inherit; text-align: center; }
+/* The writing mark the step holds shows its check; one on its way to Cockpit shows faintly. */
+.step-menu [role="menuitemcheckbox"][aria-checked="true"] .menu-label { font-weight: 550; }
+.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-good .menu-label > .icon { color: var(--ok); }
+.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-bad .menu-label > .icon { color: var(--fail); }
+.step-menu .writing-pending { opacity: 0.6; }
+/* The ⋯ itself: a quiet square key at the end of the head's line. */
+.step-menu > summary.step-menu-key { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-3); }
+.step-menu > summary.step-menu-key:hover, .step-menu[open] > summary.step-menu-key { color: var(--text); }
+.step-menu > summary.step-menu-key > .icon { width: 16px; height: 16px; }
+/* The dialog for a snooze time in the user's words takes a sentence. */
+.time-panel .time-field.snooze-words { width: 100%; text-align: left; font: 400 17px/24px var(--sans); }
+/* On a phone the menu is a sheet across the screen's foot, each entry a 44 px row. */
+@media (max-width: 640px) {
+  .step-menu > .menu-list {
+    position: fixed; z-index: 25; top: auto; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto; max-width: none; max-height: 78vh; overflow-y: auto; overscroll-behavior: contain;
+  }
+  .step-menu .menu-group > :is(button, a) { min-height: 44px; padding: 10px 12px; }
+  .step-menu .menu-choices > button { padding-left: 36px; }
+}
 .vim-setting .when { margin-left: auto; }
 /* Composer: one box with the target, the text and the send buttons. */
 
@@ -1899,15 +1926,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .draft-mark { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; cursor: help; color: var(--accent-text); background: var(--draft-bg); box-shadow: inset 0 0 0 1px var(--draft-line); }
 .draft-mark[hidden], .context-tags:not(:has(> :not([hidden]))) { display: none; }
 .draft-mark .icon { width: 12px; height: 12px; }
-/* A one-line box (Priorities, Feedback): Send beside the text, once there is text. */
-.quick-box { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; }
-.quick-box textarea, .quick-box:not(.filled) textarea { flex: 1; min-height: 28px; margin: 0; }
-.quick-box .composer-foot { margin: 0; }
-.quick-box:not(.filled) > .composer-foot { display: none; }
-.quick-box .button.send { width: 28px; height: 28px; }
-.quick-box .button.send .icon { color: var(--accent-text); }
 
-.feedback-box { margin-top: 12px; }
 /* A secret for the step's session (MSG-15): its name and its masked value side by side, stacked on a phone. */
 .secret-box { margin-top: 12px; }
 .secret-fields { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2036,6 +2055,21 @@ details.menu:not([open]) > .menu-list { display: none; }
 .empty-card strong { grid-column: 2; color: var(--text); font-weight: 600; }
 .empty-more { grid-column: 2; font-size: var(--fs-meta); color: var(--text-3); }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
+/* The sweeper's ideas for a next step under the empty Inbox (NEXT-45): a quiet list on the page's ground, one idea a
+   line with its why under it, Start and Not now at its end; on a phone the keys go under the words. */
+.ideas { margin-top: 20px; padding: 0 4px; }
+.ideas-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
+.ideas-head .icon { width: 14px; height: 14px; color: var(--text-3); }
+.ideas-list { list-style: none; margin: 0; padding: 0; }
+.idea { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.idea-words { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.idea-text { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.idea-why { font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; }
+.idea-keys { display: flex; gap: 6px; flex: none; }
+@media (max-width: 600px) {
+  .idea { flex-direction: column; align-items: stretch; gap: 8px; }
+  .idea-keys { justify-content: flex-start; }
+}
 
 .note { font-size: var(--fs-meta); color: var(--text-2); }
 .group-caption, .section-caption { margin: 2px 0 6px; }
@@ -2139,6 +2173,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .explain-note .icon { width: 12px; height: 12px; margin-top: 5px; flex: 0 0 auto; }
 /* Why auto mode stopped the call, in plain words, under the reason line (PERM-13). */
 .blocked-card .cause { margin: 0 0 0 24px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+/* The folder the call runs in, under the call (PERM-26). */
+.blocked-card .call-folder { margin: -4px 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; overflow-wrap: anywhere; }
+.blocked-card .call-folder code { font: var(--fs-meta)/1.4 var(--mono); color: var(--text); }
 /* The user's own message to the session, which auto mode counts as their request (PERM-13). */
 .blocked-card .tell { display: grid; gap: 4px; }
 .tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
@@ -2271,7 +2308,7 @@ details.menu:not([open]) > .menu-list { display: none; }
   /* Under the title, the card's parts start on its edge with the reason line (x=120 at 1440): the
      command, what it changes, the rule editor, the notes and the answers' own row. Its keys are 36 px,
      like Next up's. */
-  .blocked-card > :is(.call, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
+  .blocked-card > :is(.call, .call-folder, .change, .tell, .rule-draft, .allow-note, .request-note, .request-error),
   .blocked-card:is(.rule-open, .tell-open, .note-open, :has(> .actions > .rule-note)) > .actions { margin-left: 24px; }
   .blocked-card > .actions > .button { height: 36px; }
   .blocked-card > .actions > .button.icon-only { width: 36px; }
@@ -2342,61 +2379,46 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's goals, most important first: the place and how many items serve the goal, the text, then move
-   up and pause over move down and drop. With a pointer, the text takes the panel's width, frameless until
-   the pointer or focus comes onto it, and the four keys float in one row on a plate over its bottom-right
-   corner. The places and the add box's plus stand in a gutter under the heading's mark, so the panel keeps
-   a narrow padding (UI-5). */
-.goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-#goals { --place: 17px; }
-.goal-list li { position: relative; display: grid; grid-template-columns: var(--place) minmax(0, 1fr) auto; align-items: start; gap: 4px; }
-#goals > .quick-box { position: relative; margin-left: calc(4px + var(--place)); }
-#goals > .quick-box::before { content: ""; position: absolute; top: 16px; left: -18px; width: 12px; height: 12px; background: var(--text-2); --glyph: var(--mark-plus); }
-.goal-tools { display: grid; grid-template-columns: repeat(2, auto); }
-@media (hover: hover) and (pointer: fine) {
-  .goal-list li { grid-template-columns: var(--place) minmax(0, 1fr); }
-  .goal-tools { position: absolute; right: 8px; bottom: -10px; z-index: 1; grid-template-columns: repeat(4, auto); padding: 1px; border-radius: var(--radius-xs); background: var(--surface); box-shadow: var(--shadow-card); }
-  .goal-tools .button.small { width: 24px; height: 24px; padding: 0; }
-  /* In one row the two moves sit together: up, down, then pause and drop. */
-  .goal-tools > :nth-child(2) { order: 1; }
-  .goal-tools > :nth-child(4) { order: 2; }
-  .side .goal-list .field:not(:focus-visible) { background: transparent; box-shadow: none; }
-  .side .goal-list li:is(:hover, :focus-within) .field:not(:focus-visible) { background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
+/* The user's priorities (UI-65): one box holding the list as plain text, one per line, or "[empty]"; a click opens
+   the editor over the page. At rest the box shows six lines, a fade over the rest. */
+.goals-label { margin: 0 0 4px; padding: 0 2px; color: var(--text-2); font: 600 var(--fs-meta)/20px var(--sans); }
+.goals-box {
+  display: block;
+  width: 100%;
+  max-height: 128px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--margin-line);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 20px;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.goal-place { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text-2); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-/* The place is the handle that drags a goal to its place (CONTROL-11). Its hold reaches 8 px out into the
-   panel's padding, so a finger finds it beside the narrow number. */
-.goal-place::before { content: ""; position: absolute; top: 0; bottom: 0; left: -8px; width: calc(var(--place) + 12px); }
-.goal-list li.dragging { z-index: 2; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-card); }
-.goal-list li.dragging .goal-place { cursor: grabbing; color: var(--text); }
-.goal-place > .icon { width: 12px; height: 12px; margin-top: 4px; color: var(--text-3); }
-/* A goal's text wraps; the box grows with it. At rest it shows four lines, a fade over the rest; while
-   The user edits it the box grows to the whole text, up to twelve lines (or 40 % of the screen) and then
-   scrolls, so it stays clear of a phone's keyboard. */
-.goal-list .field { padding: 4px 12px; min-height: 30px; height: auto; field-sizing: content; resize: none; line-height: 20px; }
-.goal-list .field:not(:focus) { max-height: 88px; overflow: hidden; }
-.goal-list .field:focus { max-height: min(248px, 40vh); overflow-y: auto; }
-.goal-list .field.clipped:not(:focus) { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
-/* A paused goal keeps its place, dimmed, until the user resumes it. */
-.goal-list li.paused .field, .chip.goal.paused { color: var(--text-3); }
-/* Priorities fold away from their heading (UI-41): a click on the name or the chevron, which points down while
-   the list shows and right while it is folded. Folded, the heading keeps the count. */
-#goals .section-head h2 { cursor: pointer; }
-#goals .goals-fold .icon { transition: transform 120ms ease-out; }
-#goals.folded .goals-fold .icon { transform: rotate(-90deg); }
-#goals.folded .section-head { margin-bottom: 0; }
-/* On a wide screen with nothing pinned, the folded heading is all the side column holds, so the column
-   narrows to a rail with the heading set upright and the main column takes the room. The rail's chevron
-   points left, where the list opens. */
-@media (min-width: 1001px) {
-  :root:has(.side > #goals.folded):has(#pinned:empty) { --side-width: 44px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) .side { align-items: center; padding: 10px 0 16px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head { flex-direction: column; align-items: center; gap: 10px; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head > .goals-fold { order: -1; margin: 0; }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .goals-fold .icon { transform: rotate(90deg); }
-  :root:has(.side > #goals.folded):has(#pinned:empty) #goals .section-head h2 { writing-mode: vertical-rl; }
+.goals-box.clipped { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
+.goals-box.empty { color: var(--text-3); }
+.goals-box:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
+.goals-dialog { width: min(560px, calc(100vw - 32px)); }
+.time-panel .goals-field {
+  width: 100%;
+  min-height: 180px;
+  max-height: 60vh;
+  margin-top: 12px;
+  padding: 10px 12px;
+  field-sizing: content;
+  resize: vertical;
+  background: var(--shield-well);
+  box-shadow: var(--shield-well-in);
+  color: var(--shield-text);
+  caret-color: var(--shield-text);
+  font: 400 15px/22px var(--sans);
 }
-@media (prefers-reduced-motion: reduce) { #goals .goals-fold .icon { transition: none; } }
 
 .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .side-list > li { padding: 8px 0; }
@@ -2430,14 +2452,11 @@ a.button { text-decoration: none; }
 .pin-sub { color: var(--text-3); font-size: var(--fs-meta); }
 /* In progress (VIEW-17): the sweep's line on what the work waits for is the point, so it wraps. */
 
-/* Priorities: one box to the sweeper, then the messages that hold, newest first. */
-.panel .quick-box { margin-top: 0; }
 /* In a side panel the composer box is the frame, so its text drops the panel's field frame. */
 .panel .composer textarea, .panel .composer textarea:focus-visible {
   min-height: 48px; padding: 4px 0; border-radius: 0; background: transparent; box-shadow: none; resize: none;
 }
 .panel .composer:not(.filled) textarea { min-height: 0; }
-.panel .quick-box textarea, .panel .quick-box textarea:focus-visible { min-height: 28px; }
 
 .msg { display: flex; flex-direction: column; gap: 2px; }
 .msg-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-3); min-width: 0; white-space: nowrap; }
@@ -2788,7 +2807,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .thumb:hover > .thumb-remove, .thumb-remove:focus-visible { opacity: 1; }
   .sweep-summary:hover { color: var(--text); background: var(--hover); }
   .button:hover:not(:disabled) { background: var(--hover); }
-  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details > summary.button):hover:not(:disabled) { background: var(--key-hover); }
+  :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)):hover:not(:disabled) { background: var(--key-hover); }
   .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .button.ghost:hover:not(:disabled) { color: var(--text); }
   :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--shield-key-hi); color: var(--shield-text); }
@@ -2913,8 +2932,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .prose.body p.labelled:not(.label-part) { padding-left: 22px; }
   .prose.body p.labelled:not(.label-part) > .label-mark { left: 0; }
   .side { padding: 18px 16px 20px; }
-  #goals { --place: 11px; }
-  #goals > .quick-box::before { left: -13px; }
 
   .row-head { align-items: flex-start; gap: 12px; padding: 12px; }
   /* Titles get the width: no rank column, and a step's priority tag leads line 2 (app.js puts it there
@@ -2942,7 +2959,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
 
   /* Menus in a row of actions open as a sheet across that row. */
   .actions { position: relative; }
-  .actions details.menu, .actions .step-keys > details[open] { position: static; }
+  .actions details.menu { position: static; }
   .actions .menu-list { left: 0; right: 0; }
   .next-card > .actions, .next-card .step-tail { gap: 8px 4px; }
   .next-card > .actions .menu-list { left: 12px; right: 12px; }
@@ -2992,8 +3009,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.actions, .step-keys):has(> :nth-child(3)) > .button:not(.icon-only) { padding: 0 12px; }
 }
 
-/* Add (CONTROL-8): a panel over the dimmed page, near the top so a phone's keyboard leaves it clear. Its chip
-   says it makes a tracked item, as the feedback box's chip says it leaves a note for the next sweep. Enter adds,
+/* Add (CONTROL-8): a panel over the dimmed page, near the top so a phone's keyboard leaves it clear. Enter adds,
    Shift+Enter starts a new line, Escape or a press beside it closes; images pasted or dropped wait beside the text. */
 .add-box {
   position: fixed; inset: 0; z-index: 22; display: flex; align-items: flex-start; justify-content: center;
@@ -3007,13 +3023,16 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   width: min(620px, 100%); padding: 16px; border-radius: var(--radius);
   background: var(--surface-pop); box-shadow: var(--shadow-pop);
 }
-.add-head { display: flex; align-items: center; gap: 12px; }
-.add-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-h-side); line-height: 24px; }
-.add-head .button { margin: -4px -4px -4px 0; }
-.add-kind { margin: 8px 0 12px; color: var(--text-2); font-size: var(--fs-meta); line-height: 16px; }
+/* Add more names its to-do above the box, with New item instead beside it. */
+.add-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 12px; }
+.add-head h2 {
+  flex: 1; min-width: 0; margin: 0; font-size: var(--fs-h-side); line-height: 24px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.add-head .link-button { flex: none; font-size: var(--fs-meta); }
 /* The to-do added last, in the last half hour (CONTROL-18): one line above the box, to open it or write the rest. */
 .add-recent {
-  display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; padding: 6px 8px 6px 12px;
+  display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 6px 8px 6px 12px;
   border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px var(--field-line);
 }
 .add-recent-words { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -3049,7 +3068,6 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .kind-chip .icon { width: 12px; height: 12px; }
 .kind-chip.tracked { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .kind-chip.note { background: var(--chip); color: var(--text-2); }
-.pick-kind { margin: -4px 0 8px; color: var(--text-3); font-size: var(--fs-meta); line-height: 16px; }
 /* A to-do row or the add box under a dragged image: it takes the drop. */
 .drop-over, #add-box.drop-over .add-inner { outline: 2px dashed var(--accent); outline-offset: -2px; }
 
@@ -3093,7 +3111,8 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-dialog::backdrop { background: oklch(0.14 0.012 258 / .6); }
 /* A stretch without activity while a timer runs (TRACK-5): a veil over the whole page, blurring it and taking its
    colour away, fades in slowly over a minute, gentle at first, so a move of the mouse clears it while it barely
-   shows; whole, it holds the question in the time dialog's panel. The question's own backdrop adds nothing. */
+   shows. Once the timer stops, the veil goes and the question opens as an ordinary time dialog over the page,
+   dimmed by the dialog's own backdrop (item 413). */
 .idle-veil {
   position: fixed;
   inset: 0;
@@ -3108,7 +3127,6 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   from { opacity: 0; backdrop-filter: blur(0) grayscale(0); }
   to { opacity: 1; backdrop-filter: blur(10px) grayscale(1); }
 }
-.idle-dialog::backdrop { background: transparent; }
 .idle-dialog .time-actions .button { min-width: 112px; justify-content: center; }
 .time-panel {
   --focus: var(--shield-text);
@@ -3150,19 +3168,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
-/* Signing in to gcloud or a Claude account (UI-53): the time dialog's panel, a little wider for the long code, which
-   the user pastes into the well. */
-.sign-in-dialog { width: min(480px, calc(100vw - 32px)); }
-.time-panel .sign-in-code {
-  width: 100%;
-  padding: 10px 14px 12px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--lamp-amber);
-  caret-color: var(--lamp-amber);
-  font: 400 16px/24px var(--mono);
-}
-.sign-in-panel .time-note a { color: var(--shield-lit); }
+/* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
+   code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+.sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
+.sign-in-page { justify-self: start; font-size: var(--fs-body); }
+.sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sign-in-row > .sign-in-code { flex: 1 1 260px; min-width: 0; padding: 8px 12px; font: 400 16px/22px var(--mono); }
 
 /* Phones and touch screens: every small control answers a tap 44 px across, its look unchanged. */
 @media (pointer: coarse), (max-width: 640px) {

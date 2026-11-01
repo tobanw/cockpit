@@ -26,7 +26,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function pick(page, selector) {
   await page.keyboard.press("Escape");
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
-  await page.keyboard.press("f");
+  await page.evaluate(() => startPicking("feedback"));
   await page.locator(selector).first().click();
   await page.waitForSelector("#pick-box:not([hidden]) textarea");
 }

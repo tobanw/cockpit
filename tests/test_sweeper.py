@@ -685,3 +685,26 @@ def test_with_an_empty_queue_sweeps_stop_without_a_check_and_restart_or_update_s
     assert world.client.get("/api/state").json()["sweeps_paused"] is not None
     assert world.client.post("/api/update", headers=world.user()).status_code == 200
     assert world.client.get("/api/state").json()["sweeps_paused"] is None
+
+
+def test_writing_the_goal_list_wakes_the_sweeper_with_each_change(world: World) -> None:
+    def put(texts: list[str]) -> list[dict]:
+        return world.client.put("/api/goals", json={"texts": texts}, headers=world.user()).json()
+
+    ids = {goal["text"]: goal["id"] for goal in put(["Groom first", "Reviews", "Old", "Extra"])}
+    put(["Groom first, then FJ", "Extra", "Reviews", "Slack replies"])
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    lines = [line.split(" ", 2)[2] for line in message["text"].splitlines() if re.match(r"- \d\d:\d\d Sam ", line)]
+    assert lines[:2] == [
+        f"Sam added goal {ids['Groom first']} at place 1 of their goals: Groom first, then FJ",
+        f"Sam added goal {ids['Reviews']} at place 2 of their goals: Reviews",
+    ]
+    assert lines[4:] == [
+        f"Sam reworded goal {ids['Groom first']}: Groom first, then FJ",
+        f'Sam dropped goal {ids["Old"]} ("Old")',
+        f'Sam moved goal {ids["Extra"]} ("Extra") from place 4 to place 2 of their goals',
+        f'Sam moved goal {ids["Reviews"]} ("Reviews") from place 2 to place 3 of their goals',
+        f"Sam added goal {ids['Extra'] + 1} at place 4 of their goals: Slack replies",
+    ]

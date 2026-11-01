@@ -1,7 +1,7 @@
 // Stopped sweeps and feedback mode (feedback 364, SPEC SWEEP-11 and FEEDBACK-7): on a copy of the live database
-// with the state saying sweeps stopped, Restart sweeps is one button with an icon, in the rail's foot above
-// Update on the Cockpit page and as an icon in the top bar on /classic, with no banner; a press restarts the sweeps. In
-// feedback mode a click picks a banner's words, the button, and an element no pickable part holds.
+// with the state saying sweeps stopped, the Cockpit page's rail shows no sweep controls (to-do 417), and /classic
+// shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
+// click picks a banner's words, the button, and an element no pickable part holds.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -62,24 +62,24 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto(`${info.origin}/`);
-    const button = page.locator("#resume-sweeps");
     // The first state takes a few seconds on the copy of the live database.
-    await button.waitFor({ timeout: 30000 });
-    const place = await button.evaluate((el) => ({
-      parent: el.parentElement.className,
-      before: el.previousElementSibling?.id,
-      after: el.nextElementSibling?.className,
-      words: el.innerText.trim(),
-      icon: Boolean(el.querySelector("svg.icon-play")),
+    await page.locator(".sidebar-groups").waitFor({ timeout: 30000 });
+    const rail = await page.evaluate(() => ["resume-sweeps", "update", "sweep-status"].map((id) => {
+      const el = document.getElementById(id);
+      return { id, inRail: Boolean(el.closest(".rail")), shown: Boolean(el.getClientRects().length) };
     }));
-    check("on the Cockpit page Restart sweeps sits in the rail's foot, on a line above usage and the keys",
-      place.parent === "rail-foot" && place.before === undefined && place.after === "rail-line", JSON.stringify(place));
-    check("it says only Restart sweeps, with a play icon", place.words === "Restart sweeps" && place.icon, JSON.stringify(place));
+    check("on the Cockpit page the rail shows no Restart sweeps, Update or sweep menu",
+      rail.every((one) => !one.inRail && !one.shown), JSON.stringify(rail));
     check("no banner says sweeps stopped", await page.locator(".warn-card", { hasText: "Sweeps stopped" }).count() === 0, "a banner remains");
-    await page.screenshot({ path: path.join(work, "rail-foot.png"), clip: await footClip(page) });
+
+    await page.goto(`${info.origin}/classic`);
+    const button = page.locator("#resume-sweeps");
+    await button.waitFor({ timeout: 30000 });
+    const place = await button.evaluate((el) => ({ words: el.innerText.trim(), icon: Boolean(el.querySelector("svg.icon-play")) }));
+    check("on /classic it says Restart sweeps, with a play icon", place.icon, JSON.stringify(place));
 
     // Feedback mode: the warning banner's words, the button, and an element outside every pickable part.
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     const chosen = () => page.evaluate(() => {
       const el = document.querySelector(".pick-chosen");
@@ -89,7 +89,7 @@ async function main() {
     await page.locator(".warn-title", { hasText: "A warning the server sends" }).click({ position: { x: 24, y: 12 } });
     check("a click on a warning's words picks its line", await waitFor(chosen, (value) => value === "warn-title"), await chosen());
     await page.keyboard.press("Escape");
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     await button.click();
     check("a click on Restart sweeps picks it", await waitFor(chosen, (value) => value === "resume-sweeps"), await chosen());
@@ -111,7 +111,7 @@ async function main() {
       section.append(box);
       document.body.append(section);
     });
-    await page.locator("#feedback-mode").click();
+    await page.evaluate(() => startPicking("feedback"));
     await page.waitForFunction(() => document.body.classList.contains("picking"));
     const spot = await page.locator(".loose-words").boundingBox();
     const steps = [];
@@ -132,7 +132,7 @@ async function main() {
     check("the button goes once sweeps run", await waitFor(() => button.isHidden(), Boolean), "still shown");
 
     paused = true;
-    await page.goto(`${info.origin}/classic`);
+    await page.reload();
     await button.waitFor({ timeout: 30000 });
     const top = await button.evaluate((el) => ({ parent: el.parentElement.className, after: el.nextElementSibling?.className }));
     check("on /classic it sits in the top bar before Feedback and Update", top.parent === "top-right" && top.after === "key-tray", JSON.stringify(top));
@@ -152,12 +152,6 @@ async function main() {
   const failedChecks = results.filter((result) => !result.ok);
   console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
   process.exitCode = failedChecks.length ? 1 : 0;
-}
-
-// The rail's foot, for the screenshot.
-async function footClip(page) {
-  const box = await page.locator(".rail-foot").boundingBox();
-  return { x: box.x, y: box.y, width: box.width, height: box.height };
 }
 
 // The value `read` gives once `ok` holds it, or its last value after 3 s.

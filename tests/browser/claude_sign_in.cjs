@@ -1,14 +1,15 @@
 // Signing a signed-out Claude account in again from the page (SPEC UI-37, UI-40), at 1280 px in the light look and
 // 390 px in the dark: the banner at the top says the work account is signed out and what that does to its sessions;
-// "Sign in to work" opens Claude's page in a new tab and a sign-in dialog over the page (SPEC UI-53) whose code field
-// has the focus, and has it again when the user comes back to the tab; a wrong code is refused with what Claude said
-// and the dialog closes; the right one signs the account in, says so, and the banner goes. At 1280 px the gcloud
-// light opens the same dialog for gcloud's code. Nothing is wider than the window.
+// "Sign in to work" opens Claude's page in a new tab, and the banner itself takes the code (SPEC UI-53), with no
+// dialog over the page: its code field has the focus, has it again when the user comes back to the tab, and keeps it
+// through the page's refreshes; a wrong code is refused with what Claude said and the form goes; the right one signs
+// the account in, says so, and the banner goes. Nothing is wider than the window. gcloud_sign_in.cjs checks gcloud's
+// sign-in on the main page.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs),
 // whose `claude` is tests/fake_claude.py, empties the work account's sign-in the way Claude Code does, and drives a
 // headless Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the
-// work folder, the dialog as claude-code-<width>.png and gcloud-code-1280.png, and exits 1 when one failed.
+// work folder, the banner with its code field as claude-code-<width>.png, and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/claude_sign_in.cjs
 
@@ -27,8 +28,8 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // tests/fake_claude.py's code that signs in.
 const GOOD_CODE = "good-code#state";
-// tests/fake_gcloud.py's code that signs in.
-const GCLOUD_CODE = "4/0good-code";
+// The code field on the work account's banner.
+const FIELD = "sign-in:claude:work";
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,47 +66,55 @@ async function main() {
       const at = `${width} px ${scheme}`;
       const banner = page.locator("#banner .warn-card").first();
       await page.waitForSelector("#banner .warn-card.fail", { timeout: 90e3 });
+      // The copy of the live database may hold the inactivity question, which opens over the page: Return answers it.
+      // The page asks it on a one-second timer, so the check waits past a few of its rounds.
+      const idle = page.locator("dialog#idle[open]");
+      await page.waitForTimeout(3000);
+      if (await idle.count()) {
+        await idle.locator("button", { hasText: "Return" }).click();
+        await page.waitForSelector("dialog#idle:not([open])", { state: "attached" });
+      }
       const words = await banner.textContent();
       check(words.startsWith("The work Claude account is signed out: its sessions answer \"Login expired\""), `${at}: the top banner says the work account is signed out (${words})`);
       check(words.includes("new sessions go to the other account"), `${at}: it says where new sessions go`);
       await page.locator("#banner").screenshot({ path: path.join(work, `claude-sign-in-${width}.png`) });
       const [tab] = await Promise.all([context.waitForEvent("page"), banner.locator("button", { hasText: "Sign in to work" }).click()]);
-      await page.waitForSelector('[data-key="claude-code"]', { timeout: 90e3 });
+      await page.waitForSelector(`[data-key="${FIELD}"]`, { timeout: 90e3 });
       await tab.waitForLoadState();
       check(tab.url().startsWith("https://claude.com/cai/oauth/authorize"), `${at}: the new tab opens Claude's page (${tab.url()})`);
-      check(await page.evaluate(() => document.querySelector("#sign-in-dialog").matches(":modal")), `${at}: the code is asked in a modal dialog`);
-      check(await codeFocused(page, "claude-code"), `${at}: the code field has the focus`);
+      check(await page.evaluate((field) => Boolean(document.querySelector(`#banner .warn-card [data-key="${field}"]`)) && !document.querySelector("dialog[open]"), FIELD),
+        `${at}: the banner asks for the code, with no dialog over the page`);
+      check(await codeFocused(page, FIELD), `${at}: the code field has the focus`);
       await page.evaluate(() => { document.activeElement.blur(); window.dispatchEvent(new Event("focus")); });
-      check(await codeFocused(page, "claude-code"), `${at}: back on Cockpit's tab, the code field has the focus again`);
+      check(await codeFocused(page, FIELD), `${at}: back on Cockpit's tab, the code field has the focus again`);
       await page.waitForTimeout(6000);
-      check(await codeFocused(page, "claude-code"), `${at}: the page's refreshes leave the focus in the code field`);
+      check(await codeFocused(page, FIELD), `${at}: the page's refreshes leave the focus in the code field`);
       await page.screenshot({ path: path.join(work, `claude-code-${width}.png`) });
-      let wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      check(wide <= 0, `${at}: with the code box, nothing wider than the window (${wide} px over)`);
-      await page.fill('[data-key="claude-code"]', "wrong-code");
+      let wide = await overflow(page);
+      check(wide.px <= 0, `${at}: with the code box, nothing wider than the window (${wide.px} px over${wide.by})`);
+      await page.fill(`[data-key="${FIELD}"]`, "wrong-code");
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.includes("did not sign")), null, { timeout: 90e3 }).catch(() => {});
       const refusal = await page.evaluate(() => [...document.querySelectorAll(".toast")].map((el) => el.textContent).find((words) => words.includes("did not sign")) || "no refusal shown");
       check(refusal.includes("Request failed with status code 400"), `${at}: a wrong code says what Claude said (${refusal})`);
-      await page.waitForFunction(() => !document.querySelector('[data-key="claude-code"]')).then(
+      await page.waitForFunction((field) => !document.querySelector(`[data-key="${field}"]`), FIELD).then(
         () => check(true, `${at}: after a refusal the next try starts over`),
         () => check(false, `${at}: after a refusal the next try starts over`),
       );
       await tab.close();
       const [again] = await Promise.all([context.waitForEvent("page"), page.locator("#banner button", { hasText: "Sign in to work" }).click()]);
-      await page.waitForSelector('[data-key="claude-code"]', { timeout: 90e3 });
+      await page.waitForSelector(`[data-key="${FIELD}"]`, { timeout: 90e3 });
       await again.close();
-      await page.fill('[data-key="claude-code"]', GOOD_CODE);
-      await page.locator("#sign-in-dialog button", { hasText: /^Sign in$/ }).click();
+      await page.fill(`[data-key="${FIELD}"]`, GOOD_CODE);
+      await page.locator("#banner .sign-in-form button", { hasText: /^Sign in$/ }).click();
       await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.startsWith("Signed in to the work account")), null, { timeout: 90e3 });
       check(true, `${at}: the right code signs the account in and says so`);
       await page.waitForFunction(() => !document.querySelector("#banner").textContent.includes("Claude account is signed out"), null, { timeout: 90e3 }).then(
         () => check(true, `${at}: the banner goes once the account is signed in`),
         () => check(false, `${at}: the banner goes once the account is signed in`),
       );
-      wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
-      if (width === 1280) await gcloudSignIn(page, context, at, work);
+      wide = await overflow(page);
+      check(wide.px <= 0, `${at}: nothing wider than the window (${wide.px} px over${wide.by})`);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
       await context.close();
     }
@@ -121,31 +130,19 @@ async function codeFocused(page, key) {
   return page.evaluate((key) => document.activeElement && document.activeElement.dataset.key === key, key);
 }
 
-// The gcloud light opens Google's page and the same dialog; Escape closes it, and the right code signs in.
-async function gcloudSignIn(page, context, at, work) {
-  await context.route("https://accounts.google.com/**", (route) => route.fulfill({ body: "Google's page" }));
-  const open = () => Promise.all([context.waitForEvent("page"), page.locator(".gcloud-chip").click()]);
-  let [tab] = await open();
-  await page.waitForSelector('[data-key="gcloud-code"]', { timeout: 90e3 });
-  await tab.close();
-  check(await page.evaluate(() => document.querySelector("#sign-in-dialog").matches(":modal")), `${at}: the gcloud light asks for the code in the same dialog`);
-  check(await codeFocused(page, "gcloud-code"), `${at}: gcloud's code field has the focus`);
-  await page.screenshot({ path: path.join(work, "gcloud-code-1280.png") });
-  await page.keyboard.press("Escape");
-  // The dialog empties on its close event, which comes a moment after Escape.
-  await page.waitForFunction(() => !document.querySelector("#sign-in-dialog").open && !document.querySelector('[data-key="gcloud-code"]'), null, { timeout: 5e3 }).then(
-    () => check(true, `${at}: Escape closes the dialog`),
-    () => check(false, `${at}: Escape closes the dialog`),
-  );
-  [tab] = await open();
-  await page.waitForSelector('[data-key="gcloud-code"]', { timeout: 90e3 });
-  await tab.close();
-  await page.keyboard.type(GCLOUD_CODE);
-  await page.keyboard.press("Enter");
-  await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((el) => el.textContent.startsWith("Signed in to gcloud")), null, { timeout: 90e3 }).then(
-    () => check(true, `${at}: typing gcloud's code straight away and pressing Enter signs in`),
-    () => check(false, `${at}: typing gcloud's code straight away and pressing Enter signs in`),
-  );
+// How far the page reaches past the window's right edge, and the innermost element that reaches furthest.
+async function overflow(page) {
+  return page.evaluate(() => {
+    const px = document.documentElement.scrollWidth - window.innerWidth;
+    if (px <= 0) return { px, by: "" };
+    let worst = null;
+    for (const el of document.body.querySelectorAll("*")) {
+      const right = el.getBoundingClientRect().right;
+      if (right > window.innerWidth && (!worst || right >= worst.right)) worst = { el, right };
+    }
+    const el = worst && worst.el;
+    return { px, by: el ? `, by ${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}.${[...el.classList].join(".")}` : "" };
+  });
 }
 
 // The harness's cookie file, once it is written and the server answers.

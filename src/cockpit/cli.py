@@ -535,6 +535,20 @@ def control_uses_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def ideas_text(listing: dict[str, Any]) -> str:
+    """The ideas in order with why and checkout, then the ones put aside or started."""
+    if listing["ideas"]:
+        lines = [f"Ideas, put {listing['put_at']} by {listing['put_by']}:"]
+        lines += [f"  {idea['id']}. {idea['text']} [{idea['project'] or 'checkouts folder'}]\n     {idea['why']}"
+                  for idea in listing["ideas"]]
+    else:
+        lines = ["No ideas listed."]
+    if listing["set_aside"]:
+        lines.append("Put aside or started (offer none of these again):")
+        lines += [f"  {entry['at']} {entry['how']}: {entry['text']}" for entry in listing["set_aside"]]
+    return "\n".join(lines)
+
+
 def page_errors_text(listing: dict[str, Any]) -> str:
     """Each error with its count and where it happened, then its stack; the listing holds the most recent few."""
     if not listing["total"]:
@@ -731,6 +745,8 @@ def page_command(args: argparse.Namespace) -> str:
         content, _ = fetch("GET", f"/pages/{args.page_id}", None, None)
         args.out.write_bytes(content)
         return f"wrote page {args.page_id} ({len(content)} bytes) to {args.out}"
+    if args.action == "choices":
+        return json.dumps(call("GET", f"/api/item-pages/{args.page_id}/choices", None, None)["choices"], indent=2)
     if args.action == "remove":
         page = call("DELETE", f"/api/item-pages/{args.page_id}", None, args.agent)
         return f"removed page {page['id']} from item {page['item_id']}"
@@ -1083,6 +1099,12 @@ def main(argv: list[str] | None = None) -> int:
         "remove", parents=[agent], help=f"remove a page you added ({user_name()} can remove any)"
     )
     page_remove.add_argument("page_id", type=int, metavar="ID")
+    page_choices = page_commands.add_parser(
+        "choices",
+        help=f"print what {user_name()} chose on a page (its named form controls or `cockpit.choose`) as JSON: each"
+        " choice's name, value, the words the page shows for it, and whether it went with an answer yet",
+    )
+    page_choices.add_argument("page_id", type=int, metavar="ID")
 
     message = commands.add_parser(
         "message", help="a failed or waiting message (ids in `cockpit get`): dismiss it, or retry one of your own"
@@ -1197,6 +1219,17 @@ def main(argv: list[str] | None = None) -> int:
         "flashes", help=f"cards that left {user_name()}'s page within a minute of showing, and what took them away"
     )
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
+
+    ideas = commands.add_parser(
+        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, shown under the empty Inbox"
+    )
+    ideas_commands = ideas.add_subparsers(dest="action", required=True)
+    ideas_list = ideas_commands.add_parser("list", help="the ideas, and the ones put aside or started, newest first")
+    ideas_list.add_argument("--json", action="store_true")
+    ideas_commands.add_parser(
+        "put", parents=[agent],
+        help='replace the list from stdin: [{"text": ..., "why": ..., "project": ...}], at most 5',
+    )
 
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
@@ -1423,6 +1456,14 @@ def run(args: argparse.Namespace) -> Any:
         return report if args.json else control_uses_text(report)
     if args.command == "flashes":
         return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
+    if args.command == "ideas":
+        if args.action == "put":
+            given = _stdin_json()
+            listing = call("PUT", "/api/ideas", {"ideas": given["ideas"] if isinstance(given, dict) else given}, args.agent)
+            left_out = "".join(f"\nleft out, {user_name()} started or put it aside: {text}" for text in listing["left_out"])
+            return f"put {len(listing['ideas'])} ideas{left_out}"
+        listing = call("GET", "/api/ideas", None, None)
+        return listing if args.json else ideas_text(listing)
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)

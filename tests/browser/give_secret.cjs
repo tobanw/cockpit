@@ -1,4 +1,4 @@
-// A secret for a step's session (SPEC MSG-15): More → Give a secret… on a step opens a box with a name and a masked
+// A secret for a step's session (SPEC MSG-15): ⋯ → Give a secret… on a step opens a box with a name and a masked
 // value; Give secret writes the value to <work>/secrets/<name> (0600 in a 0700 folder), the step leaves the queue at
 // once, and the notice names the secret. The value never reaches the page's storage, nor the message the session gets.
 // A bad name is refused on the page before anything is sent; a refusal brings the box back with its fields.
@@ -67,9 +67,9 @@ async function main() {
     // The first load reads the whole copied database; on a busy devbox that takes a while.
     await card.waitFor({ timeout: 90000 });
 
-    // More → Give a secret… opens the box with the cursor in its name.
-    await card.locator("details.menu.more > summary").first().click();
-    await card.locator("details.menu.more .menu-list button", { hasText: "Give a secret" }).click();
+    // ⋯ → Give a secret… opens the box with the cursor in its name.
+    await card.locator("details.step-menu > summary").first().click();
+    await card.locator("details.step-menu .menu-list button", { hasText: "Give a secret" }).click();
     const box = card.locator(".secret-box");
     await box.waitFor();
     check("the box opens with the cursor in the name", await page.evaluate(() => document.activeElement?.classList.contains("secret-name")), "focus elsewhere");
@@ -93,7 +93,7 @@ async function main() {
     // Picked for feedback, the masked value field shows neither its value nor a copy of it (CODEX-159): the
     // feedback box's words and copy are what the feedback stores.
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
-    await page.keyboard.press("f");
+    await page.evaluate(() => startPicking("feedback"));
     await box.locator(".secret-value").click();
     await page.waitForSelector("#pick-box:not([hidden]) textarea");
     const picked = await page.evaluate(() => {
@@ -111,6 +111,27 @@ async function main() {
     await sleep(1000);
     await box.waitFor();
     check("the box keeps its value after the pick", (await box.locator(".secret-value").inputValue()) === VALUE, "the value is gone");
+
+    // A GPU close of the card (close-gpu.js) paints the value field as the page shows it, masked, never its value
+    // (CODEX-170): the close copies the card, the copy's field holds the value, and the painter draws its words.
+    const gpu = await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).then(() => true, () => false);
+    if (gpu) {
+      const painted = await card.evaluate(async (el, value) => {
+        const words = [];
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { words.push(String(text)); return fillText.call(this, text, ...rest); };
+        const random = Math.random;
+        lastClose = null;
+        Math.random = () => (Object.keys(CLOSES).indexOf("burn") + 0.5) / Object.keys(CLOSES).length;
+        try { closeAnimation(el, null, false); } finally { Math.random = random; }
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        CanvasRenderingContext2D.prototype.fillText = fillText;
+        return { leaked: words.some((word) => word.includes(value)), masked: words.some((word) => /^•+$/.test(word)), count: words.length };
+      }, VALUE);
+      check("a GPU close paints the value field masked", !painted.leaked && painted.masked, JSON.stringify(painted));
+    } else {
+      console.error("  skip a GPU close paints the value field masked: no WebGL2 in this Chromium");
+    }
 
     // Phone width, dark.
     await page.setViewportSize({ width: 390, height: 844 });

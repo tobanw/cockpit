@@ -77,17 +77,6 @@
   :root #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
 }
 
-/* The header's timer has a slot of one width, as wide as its widest chip (Paused with Play; on a phone, away with its alert). Running, paused
-   or held, the chip fills the slot with its key at the end, so starting or pausing a timer moves nothing
-   beside it. On a one-line header the slot is kept while no timer runs too; on two lines it shows only
-   with a timer. Its readouts take tabular figures. */
-:root #timer { --timer-slot: 124px; position: relative; width: var(--timer-slot); }
-@media (min-width: 1001px) { :root #timer { display: inline-flex; } :root #timer + #usage { margin-left: 0; } }
-:root #timer > .timer-chip { flex: 1 1 auto; min-width: 0; font-variant-numeric: tabular-nums; }
-:root #timer > .timer-chip > .timer-button { margin-left: auto; }
-@media (max-width: 640px) { :root #timer { --timer-slot: 96px; } }
-/* The time added while away drops just below the timer, so its pop moves nothing in the header. */
-
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }
 :root .log-list { top: calc(100% + 8px); border-radius: var(--radius); }
@@ -95,15 +84,8 @@
 :root .log-heading { height: auto; padding: 0; color: var(--text); font: 600 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
 :root .log-entries { margin-top: 0; }
 
-/* The step timer: a soft amber block led by an amber dot, the time from its left edge (its slot keeps
-   the room for "9:59:59", so nothing moves). Paused or held, the block is grey. No outline. */
-:root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
-:root .timer-chip:is(.paused, .held) { background: var(--chip); }
-:root .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
-:root .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
+/* The step timer's dot is round. */
 :root .timer-dot { border-radius: 50%; }
-:root .timer-chip .timer-button { border-radius: var(--radius); box-shadow: none; }
-:root .timer-chip.held > .icon { color: var(--text-3); }
 :root .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
 /* Taking back time (TRACK-4): a raised panel of the page; the readout's well is a soft amber pill. */
 :root .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
@@ -141,11 +123,10 @@
 }
 :root .button.on { box-shadow: none; }
 /* A closing answer keeps its solid plum (motion.css, CONTROL-17). */
-:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
 }
-:root .next-card > .actions .step-keys > details[open] > summary.button { background: var(--hover); box-shadow: var(--shadow-button); }
 :root .answers .button { border-radius: var(--radius); }
 :root .button:active:not(:disabled) { transform: none; }
 :root .side { box-shadow: none; }

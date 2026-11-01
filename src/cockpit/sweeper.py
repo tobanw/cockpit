@@ -66,6 +66,9 @@ CHECK_MINUTES = 10
 # While the user has the page open and nothing waits for them, a quick sweep looks for work for them this often,
 # with no change on the board (SPEC SWEEP-7, SWEEP-16).
 FILL_EVERY_MINUTES = 15
+# A queue with fewer steps than this gets a quick sweep for work: one step left is a queue about to run dry
+# (SPEC SWEEP-7, to-do 433).
+FILL_BELOW = 2
 # The user away: from this long without input or a write from the user, wake-ups wait the slow gap after a sweep;
 SLOW_AFTER_MINUTES = 60
 SLOW_GAP_MINUTES = 30
@@ -423,7 +426,9 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         goal = store.get_goal(conn, data["goal_id"])
         quoted = f'goal {goal["id"]} ("{_clipped(goal["text"], DROPPED_QUOTE_CHARS)}")'
         if kind == "goal.added":
-            return f"{at} {user} added goal {goal['id']} at the top of their goals: {goal['text']}"
+            # Goals added before the whole list was written at once (UI-65) carry no place: they went on top.
+            where = f"at place {data['place']}" if "place" in data else "at the top"
+            return f"{at} {user} added goal {goal['id']} {where} of their goals: {goal['text']}"
         if kind == "goal.edited":
             return f"{at} {user} reworded goal {goal['id']}: {goal['text']}"
         if kind == "goal.moved":
@@ -610,17 +615,18 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 
 
 def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
-    """Whether to send a quick sweep for work: the user is looking at an empty queue, and no sweep started and
-    nothing was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). An empty queue means nothing waits as ready next
-    either, since a ready-next step takes a free place at once. Early looks count as empty places: they show only
-    while the user has room no other step wants (SPEC NEXT-42)."""
+    """Whether to send a quick sweep for work: the user is looking at a queue with fewer than FILL_BELOW steps, and
+    no sweep started or was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). Checks do not count, as for a full sweep
+    (`sweep_launched_since`): a check that gives no verdict is retried every few minutes. Such a queue means nothing
+    waits as ready next either, since a ready-next step takes a free place at once. Early looks count as empty
+    places: they show only while the user has room no other step wants (SPEC NEXT-42)."""
     if not user_present(conn, now):
         return False
     if paused(conn) is not None or busy(conn, now) is not None:
         return False
-    if any(not step["early"] for step in store.queue_top(conn, now, store.QUEUE_LIMIT)):
+    if sum(not step["early"] for step in store.queue_top(conn, now, store.QUEUE_LIMIT)) >= FILL_BELOW:
         return False
-    return not launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
+    return not sweep_launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
 
 
 def fill_text(full_due: bool) -> str:
@@ -630,15 +636,16 @@ def fill_text(full_due: bool) -> str:
     else:
         kind = 'a quick sweep (section "Fill")'
     return (
-        f"Cockpit fill: nothing waits for {name}: their queue is empty, or holds only early looks, and {name} has"
-        f" Cockpit open. Read"
+        f"Cockpit fill: {name}'s queue is about to run dry: it holds at most one step besides early looks, and"
+        f" {name} has Cockpit open. Read"
         f" {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
-        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready."
+        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready, and put"
+        f" fresh ideas for a next step with `cockpit ideas put`."
     )
 
 
 def fill_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
-    """Queue a quick sweep for work when the user looks at an empty queue; returns the message to deliver."""
+    """Queue a quick sweep for work when the user looks at a queue about to run dry; returns the message to deliver."""
     now = datetime.now(UTC)
     if not fill_due(conn, now):
         return None

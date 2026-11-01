@@ -51,6 +51,11 @@ async function main() {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));

@@ -1297,11 +1297,12 @@ def report(
         return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
     with db.transaction(conn):
         existing = None
+        # The same call in another folder is another call: its card names the folder it runs in (PERM-26).
         if kind == "denied":
             existing = conn.execute(
                 "SELECT id FROM permission_requests WHERE kind = 'denied' AND state = 'open'"
-                " AND session_id = ? AND tool_name = ? AND tool_input = ?",
-                (session_id, tool_name, text),
+                " AND session_id = ? AND cwd = ? AND tool_name = ? AND tool_input = ?",
+                (session_id, cwd, tool_name, text),
             ).fetchone()
         if existing is not None:
             conn.execute(
@@ -1901,8 +1902,9 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
 
 
 def ask_for_call(request: dict[str, Any]) -> str:
-    """The message in the user's own words that asks a blocked call's session to make the call (SPEC PERM-13)."""
-    summary = call_summary(request["tool_name"], request["tool_input"])
+    """The message in the user's own words that asks a blocked call's session to make the call (SPEC PERM-13). The call
+    is an agent's text the user's message quotes, so a sender line in it is marked (`store.defused`)."""
+    summary = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     return f"I want this done: go ahead with this call, which auto mode blocked at {request['last_at'][11:16]} UTC:\n\n```\n{summary}\n```"
 
 
@@ -1972,7 +1974,7 @@ def block_cause(
         return None
     meaning = LABEL_MEANINGS.get(label)
     stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
-    summary = call_summary(request["tool_name"], request["tool_input"])
+    summary = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     blocked_at = request["last_at"][11:16]
     call_draft = ask_for_call(request)
     retried = _allowed_once_before(conn, request)
@@ -2595,7 +2597,7 @@ def allow_once(
     """
     request = _answerable(conn, request_id, False)
     if request["kind"] != "denied":
-        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Allow")
+        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Run")
     # Its exact rules would let any session read those credentials until they expire (CODEX-86).
     refused = once_refusal(request["tool_name"], request["tool_input"])
     if refused is not None:

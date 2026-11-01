@@ -125,12 +125,12 @@
     id: "feedback-mode", class: "button icon-only", type: "button", "data-key": "F",
     title: "Feedback", "aria-label": "Feedback",
     onclick: () => (ui.picking ? stopPicking() : startPicking()),
-  }, icon("feedback"), h("span", { class: "feedback-count", hidden: true }));
+  }, icon("pick"), h("span", { class: "feedback-count", hidden: true }));
   // On a phone the header has no room for the key; the brand menu holds it instead (UI-20).
   const entry = h("button", {
     id: "feedback-menu", class: "phone-only", type: "button",
     onclick: (event) => { event.target.closest("details").open = false; startPicking(); },
-  }, h("span", { class: "menu-label" }, icon("feedback"), "Feedback on a part of the page",
+  }, h("span", { class: "menu-label" }, icon("pick"), "Feedback on a part of the page",
     h("span", { class: "feedback-count", hidden: true })));
   const bar = h("div", { id: "pick-bar", class: "pick-bar", hidden: true });
   const box = h("div", { id: "pick-box", class: "pick-box", hidden: true });
@@ -368,7 +368,6 @@
     box.replaceChildren(...[
       h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
         h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-      h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
       preview(pick),
       area,
       h("div", { class: "actions" },

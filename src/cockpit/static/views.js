@@ -383,8 +383,8 @@
     const shifts = lists.map((list) => {
       const bounds = list.closest(".lights").getBoundingClientRect();
       const left = list.parentElement.getBoundingClientRect().left;
-      const over = left + list.offsetWidth - bounds.right;
-      return over > 0 ? Math.round(Math.min(over, left - bounds.left)) : 0;
+      const over = left + list.getBoundingClientRect().width - bounds.right;
+      return over > 0 ? Math.min(Math.ceil(over), Math.floor(left - bounds.left)) : 0;
     });
     lists.forEach((list, at) => {
       if (shifts[at]) list.style.left = `${-shifts[at]}px`;

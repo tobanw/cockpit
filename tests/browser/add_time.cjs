@@ -1,7 +1,7 @@
 // The user adds time to a running timer by hand (TRACK-7, feedback 240: "it should be allowed to increase
-// timer manually too"), from the step's clock's "Correct the time"; the header chip has no + of its own (feedback
-// 246: "there is a + here that is unnecessary") and no time (TRACK-8). Checks, at laptop and phone width:
-// - the header chip of a running timer shows only Pause, and the header fits the page;
+// timer manually too"), from the step's clock's "Correct the time"; the page has no timer chip (TRACK-8). Checks,
+// at laptop and phone width:
+// - the page has no timer chip and no sideways scroll;
 // - in "Correct the time", "+20m" offers "Add 20m", and pressing it adds 20 minutes on Cockpit while the
 //   timer runs on, with no question about time counted while away;
 // - "Correct the time" takes a higher total ("Adds …", "Set to …") as well as a lower one.
@@ -82,13 +82,11 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       const clockButton = page.locator(".step-timer.running .time-edit");
       await clockButton.waitFor();
-      const buttons = await page.locator("#timer .timer-chip > button.icon-only").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")).join(","));
-      check(`${width}: the running chip has Pause and no +`, buttons === "Pause timer", buttons);
+      const chips = await page.locator("#timer, .timer-chip").count();
+      check(`${width}: the page has no timer chip`, chips === 0, `${chips} found`);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
-      const box = await page.locator("#timer .timer-chip").boundingBox();
-      check(`${width}: the chip fits the page`, box && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
-      if (shots) await page.locator("header").first().screenshot({ path: path.join(shots, `chip-${width}.png`) });
+      if (shots) await page.locator("header").first().screenshot({ path: path.join(shots, `header-${width}.png`) });
 
       const dialog = page.locator("#time-dialog");
       const field = dialog.locator("input.time-field");

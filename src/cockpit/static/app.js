@@ -117,7 +117,6 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
 // In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
-const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 const STARTS_KEY = "cockpit.draft-starts";
@@ -151,6 +150,12 @@ const ui = {
   lastOk: null,
   // When the page asked for the state it holds (ms; 0 before the first), which may be well before it came.
   stateAskedAt: 0,
+  // While the page catches up after the tab comes back (SPEC UI-60): when it started (ms), else null.
+  catchUpFrom: null,
+  // The parts that stay in view meanwhile because the user types in them.
+  catchUpKept: [],
+  // Set when a catch-up ended on a failed state: the cards it showed again are old, so the banner says so at once.
+  catchUpFailed: false,
   // The server's clock less the browser's, in ms, as of the last state.
   clockOffset: 0,
   error: "",
@@ -165,10 +170,17 @@ const ui = {
   // when the step leaves the queue or comes back with a new place time (placeSteps).
   holdAsks: new Map(),
   next: null,
+  // On the sidebar page (SPEC UI-52): the warning the user opened on the card, the one the card shows, and the
+  // queue step whose row the warnings' rows follow (renderSelected).
+  warningOpen: null,
+  shownWarning: null,
+  // A sign-in waiting for the code its page shows, on its warning (waitForCode).
+  signIn: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
-  drafts: new Map(readStored(DRAFTS_KEY, [])),
+  // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
+  drafts: new Map(readStored(DRAFTS_KEY, []).filter(([key]) => !String(key).startsWith("fb:step:"))),
   choices: new Map(readStored(TARGETS_KEY, [])),
   // Per box: what a new session from it starts with (startPicks), kept with the box's draft. A send takes the
   // picks with it, and a refused send puts them back with its words.
@@ -176,11 +188,10 @@ const ui = {
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
-  // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
-  goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
-  // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
-  goalsPress: false,
+  // The words of a Priorities save the server refused, which the next edit starts from; null otherwise.
+  goalsUnsaved: null,
+  // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
+  goalsNext: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -190,8 +201,6 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
-  goalDrag: null,
   // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
@@ -227,7 +236,7 @@ const ui = {
   // True while a redraw puts keyboard focus back on the control it replaced: that focus is not the user
   // working on a step or a card.
   refocusing: false,
-  // The step the user last paused on this page, which the header shows as paused (TRACK-6).
+  // The step the user last paused on this page, which the page then does not start again on its own (TRACK-6).
   pausedStepId: null,
   // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
@@ -301,8 +310,6 @@ const ui = {
   removedByUser: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
-  // Why the server refused the last goal the user added, shown under the goals box until the next one.
-  goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
@@ -313,6 +320,10 @@ const ui = {
   addImages: [],
   // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
   addPart: null,
+  // True while Feedback's pick runs before the Add box opens (openAddWithPart).
+  addPartFirst: false,
+  // Whether the Add box was opened with a click or tap (`pointerLast`), so closing it gives no key the focus.
+  addByPointer: false,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
   // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
@@ -321,9 +332,12 @@ const ui = {
   // known, at}, `added.id` the local id until the server answers, `known` the ids the page listed before the Add
   // (addedItemIn).
   addsSent: [],
-  // The to-do the user just added, which lights up in the list at the left (sidebar.js), or null:
-  // {sent, local, at, id, scrolled, timer}, `sent` its entry in addsSent, `local` its local id, `at` when its row was
-  // first drawn, `id` the id its row has in the last drawing, `timer` the timeout that takes the light off.
+  // Adds not sent yet, by the new to-do's local id, while their Undo is on offer (UNDO_ADD_MS): {at, send, undo}.
+  addsHeld: new Map(),
+  // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
+  undoTick: null,
+  // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
+  // {sent, id, scrolled}, `sent` its entry in addsSent, `id` its local id.
   arrived: null,
   // Images on their way up, per item id: [{id: "local-<n>", url, savedId}], shown from the local
   // blob until the state lists the saved image (`savedId`, set once the server took it).
@@ -638,20 +652,16 @@ function isoUtc(date) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// The snooze choices in a step's menu (VIEW-29, the user's words of 1 Nov: "the snooze options should be 5m 2h 12h
+// 3d"); "Other time…" takes the user's own words (`openSnoozeWords`). Z snoozes Next up for SNOOZE_KEY_HOURS.
+const SNOOZE_KEY_HOURS = 2;
 function snoozeTimes() {
-  const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  tomorrow.setHours(8, 0, 0, 0);
-  // On a Sunday tomorrow is Monday, so "Next Monday" is the one after.
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + (now.getDay() === 0 ? 8 : (8 - now.getDay()) % 7 || 7));
-  monday.setHours(8, 0, 0, 0);
+  const now = Date.now();
   return [
-    ["1 hour", new Date(now.getTime() + 3600e3)],
-    ["4 hours", new Date(now.getTime() + 4 * 3600e3)],
-    ["Tomorrow", tomorrow],
-    ["Monday", monday],
+    ["5 minutes", new Date(now + 5 * 60e3)],
+    ["2 hours", new Date(now + SNOOZE_KEY_HOURS * 3600e3)],
+    ["12 hours", new Date(now + 12 * 3600e3)],
+    ["3 days", new Date(now + 3 * 86400e3)],
   ];
 }
 
@@ -781,6 +791,7 @@ async function refresh() {
     const recovered = ui.error !== "";
     ui.lastOk = new Date();
     ui.error = "";
+    ui.catchUpFailed = false;
     if (ui.version === null && state.version) ui.version = state.version;
     forgetSentMarks(state);
     settleUploads(state);
@@ -796,6 +807,9 @@ async function refresh() {
       || (dropped && drawnPrint(drawn(state)) !== ui.drawnPrint)) safeRender();
     else renderStatus();
     if (usageChanged) { renderUsage(state); fitHeader(); }
+    // A state with nothing new to draw shows the page is current; one held back for the user's press or selection
+    // is not drawn yet.
+    if (!ui.pendingRender) caughtUp(askedAt);
     // The banner sits above the board: it comes and goes inside a redraw, so what the user reads holds still.
     if (recovered) Motion.redraw(() => renderBanner(state), "poll");
   } catch (error) {
@@ -804,6 +818,9 @@ async function refresh() {
     // failure reaches the banner.
     ui.fingerprint = "";
     ui.lastOk = okBefore;
+    // The banner says the cards are old; they show again under it.
+    if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
+    endCatchUp();
     // A page older than the running Cockpit may not draw its newer state (page error 9): Reload fixes it.
     ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
     renderStatus();
@@ -1117,7 +1134,7 @@ function afterSentence(step) {
 
 // Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
 // Task done completes it in one press (feedback 265), with what the reply box holds as the user's last message
-// (item 393); a closing answer completes it with that reply; Close item, in the step's More menu, asks
+// (item 393); a closing answer completes it with that reply; Close task…, in the step's ⋯ menu, asks
 // why and archives the item. Every open step of the item
 // closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
 // leaves the status lights. Undo puts all of it back.
@@ -1216,7 +1233,7 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   const now = drawn(ui.state);
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
-  closeAnimation(document.querySelector(`[data-step="${step.id}"]`), pressed, how === "complete");
+  closeAnimation(stepCard(step.id, pressed), pressed, how === "complete");
   for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
   ui.finishing.add(step.item_id);
   const said = answer || note;
@@ -1608,10 +1625,14 @@ function closeAnimation(torn, pressed, sparks) {
   close.kx = close.x - from.left;
   close.ky = close.y - from.top;
   if (name === "fade") {
+    if (torn.closest("#next")) Motion.coverNext();
     const sheet = closePiece(close, from, copy);
     sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
     return;
   }
+  // On Next up the step after this one is drawn under the copy at once, so the card burns, tears or flies off
+  // the page with the next step already there (to-do 406).
+  if (torn.closest("#next")) Motion.coverNext();
   CLOSES[name](close);
   if (key) pressKey(copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"), key, corners, down, close.pressIn, sparks);
 }
@@ -2541,10 +2562,20 @@ function handedOff(state, step, handoff) {
   return recount(shown);
 }
 
+// Where the user acts on a step: the card or row that holds the key they pressed; else Next up's card, then the
+// step's row in the queue, and the list on the left only when the step shows nowhere else (to-do 406: the close
+// played on the left list's row while Next up's card only changed).
+function stepCard(stepId, pressed) {
+  const own = pressed && pressed.closest(`[data-step="${stepId}"]`);
+  if (own) return own;
+  const shown = [...document.querySelectorAll(`[data-step="${stepId}"]`)].filter((el) => !el.closest(".motion-ghost, .close-copy, #toast"));
+  return shown.find((el) => el.closest("#next")) || shown.find((el) => el.closest("#queue")) || shown.find((el) => !el.closest("#sidebar")) || shown[0] || null;
+}
+
 // Where the copy of a step's ask starts its flight: the step, or what the user pressed or wrote in
 // when the step's top is off screen.
 function flightStart(step, pressed) {
-  const card = document.querySelector(`[data-step="${step.id}"]`);
+  const card = stepCard(step.id, null);
   const stepRect = card ? card.getBoundingClientRect() : null;
   return stepRect && stepRect.top < 0 && pressed ? pressed.getBoundingClientRect() : stepRect;
 }
@@ -2553,8 +2584,8 @@ function flightStart(step, pressed) {
 function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  // The user's page comments on the step go with the answer (NEXT-38), so they alone are an answer too.
-  if (!text && !stepPageComments(step, ui.state).length) return null;
+  // The user's page comments and choices on the step go with the answer (NEXT-38, NEXT-48), so they alone are an answer too.
+  if (!text && !stepPageComments(step, ui.state).length && !stepPageChoices(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
   const picks = ui.starts.get(key) || null;
@@ -2568,6 +2599,8 @@ function handOffDraft(key, step, where, label) {
 // (`putBack`).
 function handOffStep(step, text, where, label, fromRect, words, undo) {
   followQueue(step);
+  // Before the redraw takes Next up's card away: a copy of it leaves for Busy while the next step shows under it.
+  const away = sendAway(step);
   const handoff = {
     session_id: where.session_id || null, new_cwd: where.new_cwd || null, text, author: "user",
     state: "queued", detail: "", created_at: new Date().toISOString(),
@@ -2585,7 +2618,14 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        // Choices still saving from a page go with this answer (SPEC NEXT-48).
+        async () => {
+          const choices = CockpitChoices.settled();
+          // Leaving asks first while they save, as the hand-off is not on its way yet.
+          holdLeave(choices.catch(() => {}));
+          await choices;
+          return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
+        },
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -2605,7 +2645,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
   offerFollowUp(shown, handing, mark, label, step.id);
-  flyToAgents(step, fromRect);
+  if (away) away(); else flyToAgents(step, fromRect);
   return handing;
 }
 
@@ -2760,6 +2800,47 @@ function outputTail(run) {
 
 // A copy of the step's ask flies from where the step was to its row under Busy in All work, or to that group's
 // heading when the group is closed; the count there bumps.
+// Send on Next up (to-do 406, the user on 31 Oct: "similarly when clicking send, a simpler animation should
+// happen"): the card lifts off the page and flies into Busy in the list on the left, shrinking as it goes, while the
+// step after it already stands where it was. Simpler than a close: one glide of transform and opacity. Called before
+// the redraw, it copies the card and asks motion.js to draw the next card in place (Motion.coverNext); the function
+// it returns starts the flight once the redraw drew Busy with the step in it. Null when the step is not on Next up.
+function sendAway(step) {
+  const card = document.querySelector(`#next > [data-step="${step.id}"]:not(.motion-ghost)`);
+  const from = card && card.getBoundingClientRect();
+  if (!from || !from.width || from.bottom <= 0 || from.top >= innerHeight) return null;
+  const sheet = h("div", { class: "close-fx send-away", "aria-hidden": "true" }, closeCopy(card, from, Pick.ground(card)));
+  sheet.inert = true;
+  Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.body.append(sheet);
+  Motion.coverNext();
+  return () => {
+    const group = document.querySelector("#sidebar .sidebar-group.busy");
+    const row = group && group.querySelector(`li[data-step="${step.id}"]`);
+    const target = row && row.getBoundingClientRect().height ? row : group && group.querySelector(":scope > summary");
+    const to = target && target.getBoundingClientRect();
+    const count = group && group.querySelector(".group-count");
+    const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT }); };
+    const done = () => { sheet.remove(); bump(); };
+    if (REDUCED.matches) {
+      sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "both" }).finished.catch(() => {}).then(done);
+      return;
+    }
+    // The card's top, the part the user reads, heads for Busy; without the list on the left it lifts up and away.
+    const toBusy = Boolean(to && to.width);
+    const scale = toBusy ? Math.max(0.12, Math.min(0.5, to.width / from.width)) : 0.9;
+    const dx = toBusy ? to.left + to.width / 2 - (from.left + (from.width * scale) / 2) : (from.width * (1 - scale)) / 2;
+    const dy = toBusy ? to.top + to.height / 2 - (from.top + (Math.min(from.height, 120) * scale) / 2) : -48;
+    sheet.style.transformOrigin = "0 0";
+    sheet.animate([
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: "translate(0, -10px) scale(0.98)", opacity: 1, offset: 0.22, easing: CLOSE_IN },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0 },
+    ], { duration: SEND_AWAY_MS, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(done);
+  };
+}
+const SEND_AWAY_MS = 420;
+
 function flyToAgents(step, from) {
   const group = document.querySelector("#work .group.busy");
   if (!group || !from || !from.width) return;
@@ -2795,7 +2876,7 @@ function holdForFeedback() {
   if (ui.feedbackHold) return;
   const ran = ui.state && drawn(ui.state).timer;
   const stepId = ran ? ran.step_id : null;
-  ui.feedbackHold = { since: Date.now(), stepId };
+  ui.feedbackHold = { since: Date.now(), stepId, itemId: ran ? ran.item_id : null };
   if (stepId !== null) sendTimer(stepId, false);
   render(false);
 }
@@ -2818,14 +2899,15 @@ function backToStep(stepId) {
   render(false);
 }
 
-function heldForFeedback(step) {
-  return Boolean(ui.feedbackHold && ui.feedbackHold.stepId === step.id);
+// The page leaves the step that waits for the feedback: it shows another item (`itemId`), or the phone's list hides
+// every card (null). The step then stays paused when the feedback ends, as a step left while its timer ran does
+// (TRACK-8).
+function leaveFeedbackHoldStep(itemId) {
+  if (ui.feedbackHold && ui.feedbackHold.itemId !== itemId) ui.feedbackHold.stepId = null;
 }
 
-// A feedback box holds the step's timer from its first word; emptied, it lets go.
-function holdWhileWriting(area) {
-  area.addEventListener("input", () => { if (area.value.trim()) holdForFeedback(); else releaseFeedbackHold(); });
-  return area;
+function heldForFeedback(step) {
+  return Boolean(ui.feedbackHold && ui.feedbackHold.stepId === step.id);
 }
 
 // Feedback leaves its box at once; if the server refuses, the words go back and
@@ -2879,7 +2961,7 @@ function markHover(el) {
 function startPicking(purpose) {
   ui.picking = purpose;
   document.body.classList.add("picking");
-  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
+  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback" || ui.addPartFirst);
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
   renderPickBar();
@@ -2891,7 +2973,7 @@ function startPicking(purpose) {
 function renderPickBar() {
   const purpose = ui.picking;
   const tap = TOUCH.matches ? "Tap" : "Click";
-  const words = purpose === "add" ? `${tap} the part to attach to your to-do`
+  const words = purpose === "add" ? (ui.addPartFirst ? `${tap} the part your to-do is about` : `${tap} the part to attach to your to-do`)
     : ui.pick ? `${tap} it again for another guess`
       : `${tap} the part your feedback is about`;
   document.getElementById("pick-bar").replaceChildren(
@@ -2911,7 +2993,12 @@ function stopPicking() {
   document.getElementById("feedback-mode").classList.remove("on");
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
-  if (purpose === "add") renderAddBox();
+  // Feedback's pick stopped before a part was picked: there is no to-do to write, so the Add box stays closed.
+  // From the keyboard, the focus goes back to Feedback.
+  if (purpose === "add" && ui.addPartFirst) {
+    closeAddBox();
+    if (!ui.addByPointer && !document.activeElement?.offsetParent) document.getElementById("feedback-mode").focus();
+  } else if (purpose === "add") renderAddBox();
   // Leaving feedback mode without a part ends the feedback's time.
   if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
@@ -3178,7 +3265,6 @@ function renderPick() {
   box.replaceChildren(...[
     h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
       h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-    h("p", { class: "pick-kind", text: "A note for the next sweep, not a tracked item." }),
     pickPreview(pick),
     area,
     h("div", { class: "actions" },
@@ -3457,24 +3543,6 @@ function sessionMark(session) {
   return h("span", { class: `dot session-mark ${state}`, "aria-hidden": "true" });
 }
 
-// The step's session (SESSION-6) as the last of the step's keys: its dot in its state's colour (UI-25).
-// Its hover card names it, says what it is doing and that it prepared the step and gets your reply
-// (UI-27); a press opens it in iTerm2. A touch screen has no iTerm2, so there a tap shows the card. A
-// session no longer on this machine has neither, so the bar leaves the key out.
-function stepSession(step, state) {
-  // The page with the list of items shows the conversation in the page, which needs only the session's id.
-  if (!step.target || !(step.target.id || (SIDEBAR && step.target.session_id))) return null;
-  const session = sessionMap(state).get(step.target.session_id) || step.target;
-  const label = sessionLabel(session, "");
-  const doing = session.state ? AGENT_DOING[sessionState(session)] : null;
-  const doingWords = capitalize(doing || (session.alive ? "live" : "stopped"));
-  const mark = sessionMark(session);
-  const opens = itermLink(session, { class: "button icon-only session-key", "aria-label": `Session: ${label}. Open it in iTerm2` }, mark);
-  if (!opens) return h("span", { class: "button icon-only session-key", role: "img", "aria-label": `Session: ${label}`, title: `${label} · ${doingWords}` }, mark);
-  opens.title = `${label} · ${doingWords}`;
-  return opens;
-}
-
 // A link that opens a session in iTerm2 on the user's Mac (SESSION-6). iTerm2 3.5 or later runs the command
 // in an `iterm2:/command?c=` link after a dialog that shows it, where the user picks a new window or tab. The
 // command is the setup file's `attach` with the session's id in place of {session} (SCOPE-5); `cockpit attach`
@@ -3657,6 +3725,8 @@ function pageComments(body, step) {
   for (const frame of body.querySelectorAll(".figure iframe.figure-frame")) {
     const match = /^\/pages\/(\d+)\/figure/.exec(frame.dataset.src || frame.getAttribute("src") || "");
     if (!match) continue;
+    // Choices made in the figure go with the answer to this step (NEXT-48, page-choices.js).
+    frame.dataset.step = String(step.id);
     frame.closest(".figure").append(h("a", {
       class: "figure-comment", href: pageForStep(Number(match[1]), step, true), target: "_blank", rel: "noopener",
       title: "Opens the page with a comment column; your comments go with your answer to this step",
@@ -3669,15 +3739,29 @@ function stepPageComments(step, state) {
   return (state.page_comments || []).filter((comment) => comment.step_id === step.id);
 }
 
+// The user's choices on pages that go with their answer to a step (NEXT-48), from the state.
+function stepPageChoices(step, state) {
+  return (state.page_choices || []).filter((choice) => choice.step_id === step.id);
+}
+
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
 // already holds is left out, except the item's pages, which are always listed (API-3, feedback 220).
 // `html`: the rendered text the links go with, or "".
-function linkList(key, links, html) {
+// The links worth listing beside a text: a page always, any other link only when the text does not already hold it.
+function shownLinks(links, html) {
   const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
-  const shown = links.filter((link) => link.page || !inText(link));
-  if (!shown.length) return null;
-  const anchor = (link) => h("a", { href: link.url, target: "_blank", rel: "noopener noreferrer" },
+  return links.filter((link) => link.page || !inText(link));
+}
+
+function linkAnchor(link, props) {
+  return h("a", { ...props, href: link.url, target: "_blank", rel: "noopener noreferrer" },
     icon(linkIcon(link.url)), h("span", { text: link.label.replace(/^(Slack|GitHub|Linear|PR|Doc|Docs):\s*/i, "") }));
+}
+
+function linkList(key, links, html) {
+  const shown = shownLinks(links, html);
+  if (!shown.length) return null;
+  const anchor = (link) => linkAnchor(link, {});
   const rest = shown.slice(LINKS_TOP);
   const more = rest.length > 0 && h("details", { class: "menu links-more" },
     h("summary", { class: "button small ghost", title: `${rest.length} more link${rest.length === 1 ? "" : "s"}` }, `+${rest.length}`),
@@ -3998,7 +4082,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
-  const box = h("div", { class: `composer inline-send${area.value.trim() ? " filled drafted" : ""}` });
+  const box = h("div", { class: "composer inline-send" });
   const where = () => {
     const picked = select.value;
     if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
@@ -4009,7 +4093,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const comments = handOff ? stepPageComments(step, state) : [];
-  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
+  const choices = handOff ? stepPageChoices(step, state) : [];
+  const carried = comments.length + choices.length;
+  // Page comments and choices alone are an answer, so Send shows with them as with words.
+  box.classList.toggle("filled", Boolean(area.value.trim()) || carried > 0);
+  box.classList.toggle("drafted", Boolean(area.value.trim()));
+  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !carried, onclick: send });
   // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
@@ -4034,9 +4123,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ui.choices.set(key, select.value);
     saveDrafts();
     const filled = Boolean(area.value.trim());
-    box.classList.toggle("filled", filled);
+    box.classList.toggle("filled", filled || carried > 0);
     box.classList.toggle("drafted", filled);
-    sendButton.disabled = !filled && !comments.length;
+    sendButton.disabled = !filled && !carried;
     if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
     if (forkButton) forkButton.disabled = !filled;
@@ -4071,6 +4160,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
+    ...(choices.length > 0 ? [pendingChoices(step, choices)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
@@ -4088,6 +4178,19 @@ function pendingComments(step, comments) {
       h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
       h("span", { class: "page-comment-text", text: comment.text }),
       iconButton("x", "Delete comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
+}
+
+// Above a step's reply box: the user's choices on pages that go with the answer (NEXT-48), each with its page and
+// what was chosen; the page changes or clears a choice.
+function pendingChoices(step, choices) {
+  const count = choices.length;
+  const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen);
+  return h("details", { class: "page-comments-pending" },
+    h("summary", null, h("b", { text: `${count} choice${count === 1 ? "" : "s"}` }), " on pages go with this answer"),
+    h("ul", null, choices.map((choice) => h("li", null,
+      h("a", { href: pageForStep(choice.page_id, step, false), text: choice.page_title }),
+      h("span", { class: "page-comment-on", text: ` · ${choice.name}` }),
+      h("span", { class: "page-comment-text", text: shown(choice) })))));
 }
 
 function deletePageComment(comment) {
@@ -4228,19 +4331,6 @@ function quoteIntoReply({ text, key }) {
   else area.setSelectionRange(area.value.length, area.value.length);
 }
 
-function feedbackBox(key, body, placeholder) {
-  const area = holdWhileWriting(draftArea(key, placeholder, 2, ""));
-  const send = () => sendFeedback(key, body, () => ui.expanded.add(key));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  return h("div", { class: "feedback-box composer filled" },
-    area,
-    h("div", { class: "composer-foot" },
-      iconButton("x", "Cancel", { class: "button ghost", onclick: () => { releaseFeedbackHold(); toggle(key); } }),
-      iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-}
-
 // Step card, used for Next up and for an expanded queue row.
 
 // A draft longer than this folds to its first lines, with "Show whole draft".
@@ -4254,7 +4344,7 @@ function stepItem(step, state) {
   return state.items.find((other) => other.id === step.item_id) || null;
 }
 
-// What the More menu says about the step, a line each: when it was checked, what is ready, where the step's work
+// What the step's ⋯ menu says about the step, a line each: when it was checked, what is ready, where the step's work
 // sits, who prepared it, why it ranks where it does. `checked`: when the step was last checked against live state,
 // for a top step in Next up, or null. `ready`: what the agent made ready, or "".
 function aboutStep(step, group, checked, ready) {
@@ -4309,7 +4399,6 @@ function stepBody(step, state, group) {
   const isNext = group === "next";
   const item = step.item;
   const key = `step:${step.id}`;
-  const feedbackKey = `fb:step:${step.id}`;
   const replyKey = `msg:step:${step.id}`;
   const body = step.body_html ? labelledBody(`${key}:body`, step.body_html) : null;
   if (body) pageComments(body, step);
@@ -4337,45 +4426,10 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
-  const feedbackOpen = ui.expanded.has(feedbackKey);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
   const secretOpen = ui.expanded.has(secretKey);
-  // Dismiss closes only this step; Close item closes the whole item and asks why (CONTROL-15).
-  const more = menu(`menu:more:${step.id}`, icon("more"), [
-    ...about.map((line) => [line, null, null]),
-    [[icon("x"), "Dismiss this step: not needed"], isNext ? "X" : null, () => act(step, "dismiss")],
-    [[icon("archive"), closeOpen ? "Cancel closing the item" : "Close item…"], null, () => toggle(closeKey)],
-    [[icon("feedback"), feedbackOpen ? "Close feedback" : "Feedback on steps like this"], null, () => toggle(feedbackKey)],
-    [[icon("key"), secretOpen ? "Cancel the secret" : "Give a secret…"], null, () => openSecret(secretKey)],
-  ], "more");
-  // Good writing and Hard to understand sit on the card as two icons, one press each (FEEDBACK-8): a toolbar of their
-  // own after the step's keys, which wraps to the next row where the two do not fit beside them. The verdict the
-  // step's text holds shows pressed; the other replaces it (feedback 358), and pressing it again clears it (feedback 366).
-  const writingKey = (verdict, name, words) => {
-    const on = step.writing_verdict === verdict;
-    return iconButton(name, on ? `${words.split("\n")[0]}\nPress again to clear the mark` : words, {
-      class: `button writing-${verdict}${on ? " on" : ""}${on && step.writing_pending ? " writing-pending" : ""}`,
-      "aria-pressed": String(on),
-      onclick: () => (on ? clearStepWriting(step) : markStepWriting(step, verdict)),
-    });
-  };
-  const writingMarks = [
-    writingKey("good", "writing-good", "Good writing"),
-    writingKey("bad", "writing-bad", "Hard to understand\nKeep this step as an example of writing to avoid"),
-  ];
-  labelSummary(more, "More", true);
-  let snooze;
-  if (group === "snoozed") {
-    snooze = h("button", { class: "button", type: "button", onclick: () => act(step, "snooze", { until: null }) },
-      icon("clock"), h("span", { class: "label", text: "Unsnooze" }));
-  } else {
-    snooze = menu(`menu:snooze:${step.id}`, icon("clock"),
-      snoozeTimes().map(([label, date]) => [label, clock(date.toISOString()), () => act(step, "snooze", { until: isoUtc(date) })]), "snooze");
-    labelSummary(snooze, isNext ? "Snooze\nZ: 1 hour" : "Snooze", true);
-    if (isNext) snooze.querySelector("summary").dataset.key = "Z";
-  }
   const linkHtml = [step.ask_html, step.why_html, step.body_html, step.draft_html].filter(Boolean).join("");
   const full = stepItem(step, state);
   const target = step.target ? sessionLabel(sessionMap(state).get(step.target.session_id) || step.target, "") : "";
@@ -4386,7 +4440,7 @@ function stepBody(step, state, group) {
   const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
   // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
   // feedback 265), in place of Done and Archive; what the user typed in the reply box goes with it as their last
-  // message (`taskDone`). Close item, for work not needed, sits in the More menu.
+  // message (`taskDone`). Close task, for work not needed, sits in the step menu (`stepMenu`).
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
@@ -4396,9 +4450,8 @@ function stepBody(step, state, group) {
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
-    linkList(key, full ? itemLinks(full, step) : item.links, linkHtml),
-    lastRun(key, step),
   ].filter(Boolean);
+  const links = shownLinks(full ? itemLinks(full, step) : item.links, linkHtml);
   const doneKey = readAsksNext(step) ? null : completes
     ? h("button", {
       class: "button task-done", type: "button",
@@ -4420,31 +4473,29 @@ function stepBody(step, state, group) {
       h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
-      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"))),
+      h("span", { class: "context-marks" }, isNext && updatedMark(step, true), stepTimer(step, full, group === "snoozed"),
+        !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
     step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
-    content,
+    // Run and Allow, with what the command does and its last run, come right under the ask, above the
+    // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
     !step.left && step.command && commandBlock(step, target),
     !step.left && step.permission && permissionBlock(step, target),
+    lastRun(key, step),
+    content,
     !step.left && step.closes && closesBlock(step, state),
     // A step that left the lists keeps its texts and reply box; there is nothing left to act on. The
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
-    // screen's bottom carries them and never covers them. The step's keys (square, their words in the
-    // tooltips), its session's key last, make the row under them.
-    !step.left && h("div", { class: "actions" },
+    // screen's bottom carries them and never covers them. The done key makes the row under them; every other
+    // control sits in the ⋯ menu at the head's right (VIEW-29).
+    !step.left && (step.answers.length > 0 || doneKey) && h("div", { class: "actions" },
       step.answers.length > 0 && answerButtons(step, target),
-      h("div", { class: "step-tail" },
-        h("span", { class: "step-keys" },
-          doneKey,
-          snooze,
-          more,
-          stepSession(step, state)),
-        h("span", { class: "step-keys writing-keys" }, writingMarks))),
+      doneKey && h("div", { class: "step-tail" }, h("span", { class: "step-keys" }, doneKey))),
     !step.left && closeOpen && closeBox(step),
-    !step.left && feedbackOpen && feedbackBox(feedbackKey, { step_id: step.id, target: "", quote: "" }, "What should change for steps like this?"),
-    !step.left && full && taskFold(full, step, state),
+    // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
+    !step.left && full && ui.open.has(`task:${step.id}`) && taskFold(full, step, state),
     askBlock(item.id, step.id, state),
     !step.left && secretOpen && secretBox(step, replyKey),
     composer(replyKey, {
@@ -4456,6 +4507,201 @@ function stepBody(step, state, group) {
       toSession: true,
     }),
   ];
+}
+
+// The step's one menu, the ⋯ at the right of its head (VIEW-29, design A of page 135; the user, 1 Nov: "A is fine").
+// The head keeps the item's title, its tags and the time; the menu holds the rest in four groups: the step's sessions,
+// each opening its conversation, and Snooze; the two writing marks (FEEDBACK-8); the task's details and links; what
+// the step was checked against, then Dismiss, Close task and Give a secret. Snooze opens its choices inside the menu
+// and turns its chevron, so pressing it only shows more choices (the user: "it should be clear that clicking it just
+// opens more options"); every other entry acts and closes the menu. `about`: the lines from `aboutStep`; `links`:
+// the links the step's text does not already hold; `full`: the step's item as `stepItem` finds it, or null.
+// Where each open step menu's list was scrolled, so a redraw keeps a phone's sheet where the user left it.
+const stepMenuScroll = new Map();
+
+function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }) {
+  const key = `menu:step:${step.id}`;
+  const snoozeKey = `${key}:snooze`;
+  const isNext = group === "next";
+  const el = h("details", { class: "menu step-menu" });
+  el.open = ui.open.has(key);
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); };
+  rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
+  const close = () => {
+    forget();
+    el.open = false;
+    el.querySelector(":scope > summary")?.focus({ preventScroll: true });
+  };
+  // A list taller than the room below the ⋯ scrolls inside, so its last entries stay in reach; a phone's sheet has a
+  // height of its own (style.css). Set through the style object, as the page's CSP refuses style attributes.
+  el.addEventListener("toggle", () => {
+    const list = el.querySelector(".menu-list");
+    list.style.maxHeight = "";
+    // A menu closed without a redraw opens again with Snooze's choices folded, as `forget` dropped their key.
+    if (!el.open) {
+      el.querySelector(".menu-choices")?.setAttribute("hidden", "");
+      el.querySelector(".menu-opens")?.setAttribute("aria-expanded", "false");
+      stepMenuScroll.delete(key);
+    }
+    if (!el.open || !list.offsetParent || getComputedStyle(list).position === "fixed") return;
+    list.style.maxHeight = `${Math.max(window.innerHeight - list.getBoundingClientRect().top - 12, 200)}px`;
+  });
+  // A redraw opens the new list where the old one was scrolled; set on the toggle a menu drawn open fires.
+  el.addEventListener("toggle", () => { if (el.open) el.querySelector(".menu-list").scrollTop = stepMenuScroll.get(key) || 0; });
+  // Up and Down move through the entries the menu shows, Home and End go to its ends (WAI-ARIA menu pattern);
+  // Escape, which closes it, is the page's (keyboard.js).
+  el.addEventListener("keydown", (event) => {
+    if (!el.open || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const entries = [...el.querySelectorAll(".menu-list [role^=menuitem]")].filter((entry) => entry.getClientRects().length);
+    if (entries.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = entries.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+      : event.key === "ArrowDown" ? (at + 1) % entries.length : (at <= 0 ? entries.length : at) - 1;
+    entries[next].focus();
+  });
+  const entry = (iconName, words, hint, onclick) => h("button", { type: "button", role: "menuitem", onclick: () => { close(); onclick(); } },
+    h("span", { class: "menu-label" }, icon(iconName), words), hint && h("span", { class: "when", text: hint }));
+
+  // The step's own session first, then the task's others; a session the page cannot open is a line of text.
+  const own = step.target && step.target.session_id;
+  // A task closed as not needed lists no sessions.
+  const listed = full && full.step_sessions ? itemSessions(full) : [];
+  const ids = [...new Set([own, ...listed].filter(Boolean))];
+  const known = sessionMap(state);
+  const sessions = ids.map((id) => {
+    const session = known.get(id) || (id === own ? step.target : { session_id: id });
+    const doing = capitalize((session.state && AGENT_DOING[sessionState(session)]) || (session.alive ? "live" : "stopped"));
+    const small = h("small", { text: doing });
+    const words = [sessionMark(session), h("span", { class: "menu-two" }, h("span", { class: "menu-name", text: sessionLabel(session, "") }), small)];
+    const opens = itermLink(session, { class: "menu-session", role: "menuitem" }, words);
+    if (!opens) return h("p", { class: "menu-note menu-session" }, words);
+    small.textContent = `${doing} · ${opens.tagName === "A" ? "open it in iTerm2" : "open the conversation"}`;
+    opens.addEventListener("click", close);
+    return opens;
+  });
+
+  let snooze;
+  if (group === "snoozed") {
+    snooze = [entry("clock", "Unsnooze", null, () => act(step, "snooze", { until: null }))];
+  } else {
+    const shown = ui.open.has(snoozeKey);
+    const choices = h("div", { class: "menu-choices", role: "group", "aria-label": "Snooze for", hidden: !shown },
+      snoozeTimes().map(([words, date], index) => h("button", {
+        type: "button", role: "menuitem", title: `Until ${when(date)}`,
+        // Counted from the press, not from when the menu was drawn.
+        onclick: () => { close(); act(step, "snooze", { until: isoUtc(snoozeTimes()[index][1]) }); },
+      }, h("span", { class: "menu-label", text: words }),
+      h("span", { class: "when" }, isNext && words === "2 hours" && h("kbd", { class: "menu-key", text: "Z" }), when(date)))),
+      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step); } },
+        h("span", { class: "menu-label", text: "Other time…" })));
+    const opener = h("button", {
+      type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
+      onclick: () => {
+        const open = choices.hidden;
+        choices.hidden = !open;
+        opener.setAttribute("aria-expanded", String(open));
+        if (open) ui.open.add(snoozeKey); else ui.open.delete(snoozeKey);
+      },
+    }, h("span", { class: "menu-label" }, icon("clock"), "Snooze"), h("span", { class: "when" }, icon("chevron-right")));
+    snooze = [opener, choices];
+  }
+
+  // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
+  // clears it (feedback 366).
+  const mark = (verdict, iconName, words, tip) => {
+    const on = step.writing_verdict === verdict;
+    return h("button", {
+      type: "button", role: "menuitemcheckbox", "aria-checked": String(on),
+      class: `writing-${verdict}${on && step.writing_pending ? " writing-pending" : ""}`,
+      title: on ? "Choose again to clear the mark" : tip,
+      onclick: () => { close(); if (on) clearStepWriting(step); else markStepWriting(step, verdict); },
+    }, h("span", { class: "menu-label" }, icon(iconName), words), on && h("span", { class: "when" }, icon("check")));
+  };
+
+  const taskKey = `task:${step.id}`;
+  const task = full && entry("info", ui.open.has(taskKey) ? "Hide task details" : "Task details", null, () => {
+    if (ui.open.has(taskKey)) ui.open.delete(taskKey); else ui.open.add(taskKey);
+    render(false);
+    if (ui.open.has(taskKey)) document.querySelector(`[data-step="${step.id}"] .task-details`)?.scrollIntoView({ block: "nearest" });
+  });
+  const anchors = links.map((link) => {
+    const anchor = linkAnchor(link, { role: "menuitem" });
+    anchor.addEventListener("click", close);
+    return anchor;
+  });
+
+  const groups = [
+    [...sessions, ...snooze],
+    [mark("good", "writing-good", "Good writing", null),
+      mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
+    [task, ...anchors],
+    [...about.map((line) => h("p", { class: "menu-note", text: line })),
+      // Dismiss closes only this step; Close task closes the whole task and asks why (CONTROL-15).
+      entry("x", "Dismiss this step: not needed", isNext ? "X" : null, () => act(step, "dismiss")),
+      entry("archive", closeOpen ? "Cancel closing the task" : "Close task…", null, () => toggle(`close:${step.id}`)),
+      entry("key", secretOpen ? "Cancel the secret" : "Give a secret…", null, () => openSecret(secretKey))],
+  ].map((members) => members.filter(Boolean)).filter((members) => members.length > 0);
+  el.append(
+    // Back from a session opened here puts the focus on ⋯, as the menu has closed (`closeSessionView`).
+    h("summary", { class: "button icon-only step-menu-key", title: "Session, Snooze and more", "aria-label": "Session, Snooze and more",
+      "data-sessions": ids.join(" ") || null }, icon("more")),
+    h("div", { class: "menu-list", role: "menu", "aria-label": "Session, Snooze and more",
+      onscroll: (event) => stepMenuScroll.set(key, event.currentTarget.scrollTop) },
+      groups.map((members) => h("div", { class: "menu-group", role: "none" }, members))));
+  return el;
+}
+
+// "Other time…" under Snooze (VIEW-29; the user, 1 Nov: "manual box (asks in a modal and the agent will parse it..)"):
+// the user types when the step should come back in their own words, "friday morning" or "after lunch tomorrow".
+// Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
+// snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
+// time keep the dialog open with the reason.
+function openSnoozeWords(step) {
+  const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
+    maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
+    placeholder: "friday morning, in 40 minutes" });
+  const hint = h("p", { class: "time-hint", id: "time-hint", "aria-live": "polite", text: "Type a day, a time or both, in your own words" });
+  const set = h("button", { class: "button primary", type: "submit", text: "Snooze" });
+  let reading = false;
+  const show = (words, refused) => { hint.textContent = words; hint.classList.toggle("refused", refused); };
+  const form = h("form", { class: "time-form", onsubmit: async (event) => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (reading) return;
+    if (!text) { show("Type when it should come back first", true); field.focus(); return; }
+    reading = true;
+    field.readOnly = true;
+    set.disabled = true;
+    set.textContent = "Reading…";
+    show("Claude is reading the time", false);
+    try {
+      const response = await fetch("/api/snooze/read", jsonRequest("POST", { text, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }));
+      const { until } = answer({ response, data: await answerJson(response) });
+      // Cancelled while Claude read the words: nothing snoozes.
+      if (!field.isConnected || !timeDialog().open) return;
+      timeDialog().close();
+      act(step, "snooze", { until });
+    } catch (error) {
+      if (!field.isConnected) return;
+      show(`Not snoozed: ${error.message}`, true);
+      field.readOnly = false;
+      field.focus();
+    } finally {
+      reading = false;
+      field.readOnly = false;
+      set.disabled = false;
+      set.textContent = "Snooze";
+    }
+  } },
+  h("h2", { id: "time-dialog-title", text: "Snooze until" }),
+  h("p", { class: "time-item", text: step.item.title }),
+  h("div", { class: "time-well" }, field),
+  hint,
+  h("div", { class: "time-actions" }, set,
+    h("button", { class: "button ghost", type: "button", onclick: () => timeDialog().close() }, "Cancel")));
+  showTimeDialog("snooze", form, field);
 }
 
 // Task done on an item's last open step (CONTROL-15, item 393): one press completes the task, and what the user
@@ -4609,11 +4855,16 @@ function parkFigures(ids) {
 
 function placeFigures() {
   const parked = new Map();
-  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  // A frame loaded ahead for a step about to show (`warmNext`) serves too, once its frames are parked and kept.
+  const kept = figurePark.moveBefore ? [...figurePark.children, ...figureWarm.querySelectorAll("iframe.figure-frame")] : [];
+  for (const frame of kept) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
   for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
       frame.parentNode.moveBefore(kept, frame);
+      // The kept frame now shows the page for the new frame's step, so the page's choices go to that step.
+      if (frame.dataset.step) kept.dataset.step = frame.dataset.step;
+      else delete kept.dataset.step;
       frame.remove();
     } else {
       Loading.frame(frame);
@@ -4622,6 +4873,50 @@ function placeFigures() {
     }
   }
   figurePark.replaceChildren();
+}
+
+// The steps that may take Next up's card next, the first few of the queue the card does not show, load ahead
+// (UI-16): their histories, figure images and figure pages. The card that takes over after a Send or a close then
+// draws at its full height at once, rather than growing as each part arrives and pushing the rest down. A figure
+// page loads in a frame out of sight, in a paragraph as wide as one on the card, so it reports the height it will
+// have there before its card shows, and that frame then moves onto the card (`placeFigures`).
+const WARM_STEPS = 3;
+const figureWarm = h("div", { class: "prose figure-warm", "aria-hidden": "true" });
+let warmImages = new Map();
+
+function warmNext(state) {
+  const onCard = new Set([...document.querySelectorAll("#next [data-step]")].map((el) => Number(el.dataset.step)));
+  const byId = new Map(state.queue.map((step) => [step.id, step]));
+  const steps = ui.order.filter((id) => byId.has(id) && !onCard.has(id)).slice(0, WARM_STEPS).map((id) => byId.get(id));
+  const images = new Map();
+  const frames = new Map();
+  for (const step of steps) {
+    warmHistory(step.item_id, state);
+    for (const id of figureImages(step)) {
+      const image = warmImages.get(id) || new Image();
+      if (!image.src) image.src = `/api/item-images/${id}`;
+      images.set(id, image);
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    for (const frame of holder.content.querySelectorAll("iframe.figure-frame")) frames.set(frame.getAttribute("src"), frame);
+  }
+  warmImages = images;
+  if (!figureWarm.isConnected) document.body.append(figureWarm);
+  const card = document.querySelector("#next .prose");
+  figureWarm.style.width = `${card ? card.clientWidth : document.getElementById("next").clientWidth}px`;
+  for (const holder of [...figureWarm.children]) {
+    const frame = holder.querySelector("iframe.figure-frame");
+    if (frame && frames.has(figureAddress(frame))) frames.delete(figureAddress(frame));
+    else holder.remove();
+  }
+  const shown = new Set([...document.querySelectorAll("iframe.figure-frame")].map(figureAddress));
+  for (const [address, frame] of frames) {
+    if (shown.has(address)) continue;
+    // Out of sight a lazy frame would wait to load until it shows.
+    frame.removeAttribute("loading");
+    figureWarm.append(h("p", {}, frame));
+  }
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -4773,7 +5068,7 @@ function markRequestActive(requestId) {
 }
 
 function hasDraft(stepId) {
-  return [`msg:step:${stepId}`, `fb:step:${stepId}`].some((key) => (ui.drafts.get(key) || "").trim());
+  return (ui.drafts.get(`msg:step:${stepId}`) || "").trim() !== "";
 }
 
 // A step that holds words the user wrote and did not send (feedback 345): a plain mark on its card and its row.
@@ -4845,15 +5140,6 @@ function setTimer(stepId, running) {
 // once Cockpit has it awake, since Cockpit starts no timer on a snoozed step.
 function wakeAndStart(step) {
   return act(step, "snooze", { until: null }).then((woken) => woken && setTimer(step.id, true));
-}
-
-// The step whose timer stands paused, for the header (TRACK-6): the one the user last paused on this page,
-// else Next up once it ran; null when that step left the user's lists or went to an agent.
-function pausedStep(state) {
-  const steps = [...state.queue, ...state.ready_next];
-  const next = shownOrder(state.queue)[0];
-  const paused = steps.find((step) => step.id === ui.pausedStepId) || steps.find((step) => step.id === next);
-  return paused && paused.timer && !paused.timer.started_at && !paused.handoff_message_id ? paused : null;
 }
 
 // A step card's class for its timer (TRACK-6): " on-clock" while it runs, " paused-clock" once it ran and
@@ -4945,51 +5231,11 @@ function tickTimers() {
   }
 }
 
-// The header's chip says whether a timer runs and holds Pause or play; it shows no time, which the step's own
-// clock shows (TRACK-8), and names the item in its tooltip (UI-26). While the user writes feedback: Back to the
-// step while one waits. With the sidebar, the chip sits above the card and shows only while the card shows another
-// step (sidebar.js placeTimer): it names the timed item, which opens it with focus on its card, and a paused step
-// shows nothing, as its own card plays (UI-50).
-function renderTimer(state) {
-  const hold = ui.feedbackHold;
-  const named = (itemId, title) => SIDEBAR && title && h("button", { class: "timer-item", type: "button", text: title,
-    title: `Open ${title}`, onclick: () => {
-      selectItem(itemId);
-      const card = document.querySelector("#next .next-card");
-      if (card) { card.tabIndex = -1; card.focus({ preventScroll: true }); }
-    } });
-  if (hold && (hold.stepId !== null || !state.timer)) {
-    document.body.classList.remove("timing");
-    const held = hold.stepId !== null ? [...state.queue, ...state.ready_next].find((step) => step.id === hold.stepId) : null;
-    const heldItem = held && stepItem(held, state);
-    fill("timer", h("span", { class: "timer-chip held", "data-timed-step": hold.stepId, title: "Writing feedback\nThis time counts as feedback on Cockpit. A step's timer waits until you send or close the feedback." },
-      icon("feedback"),
-      heldItem && named(heldItem.id, heldItem.title),
-      hold.stepId !== null && iconButton("play", "Resume step",
-        { class: "timer-button", onclick: () => backToStep(hold.stepId) })));
-    return;
-  }
-  const timer = state.timer;
-  document.body.classList.toggle("timing", Boolean(timer));
-  if (!timer && SIDEBAR) { fill("timer"); return; }
-  if (!timer) {
-    const paused = pausedStep(state);
-    const item = paused && stepItem(paused, state);
-    fill("timer", item && h("span", { class: "timer-chip paused", title: `Paused: ${item.title}` },
-      icon("pause"),
-      h("span", { class: "timer-word", text: "Paused" }),
-      iconButton("play", "Resume step", { class: "timer-button", onclick: () => setTimer(paused.id, true) })));
-    return;
-  }
-  fill("timer", h("span", { class: "timer-chip", "data-timed-step": timer.step_id,
-    title: `Timing ${timer.item_title}\nIt stops when you send the step to an agent, close it or snooze it. The step's clock shows the time; press it to correct it.` },
-    named(timer.item_id, timer.item_title),
-    iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(timer.step_id, false) })));
-}
-
-// The timer on an open step's card: the item's time with Pause while this step's timer runs, and the
-// time so far with play otherwise; the time opens its correction (TRACK-4). On a snoozed step the play wakes
-// it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
+// The timer on an open step's card: the item's running time while this step's timer runs, and the time so far
+// with play otherwise; the time opens its correction (TRACK-4). The running timer has no Pause (VIEW-29; the user,
+// 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off, closes or snoozes it, or
+// goes idle (TRACK-2, TRACK-5). On a
+// snoozed step the play wakes it first, as Unsnooze does, since a snoozed step's timer does not run (feedback 248, 249).
 function stepTimer(step, item, snoozed) {
   if (step.left || step.handoff_message_id) return null;
   const timer = step.timer;
@@ -5004,8 +5250,7 @@ function stepTimer(step, item, snoozed) {
   if (timer && timer.started_at) {
     return h("span", { class: "step-timer running" },
       h("span", { class: "timer-dot" }),
-      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."),
-      iconButton("pause", "Pause timer", { class: "timer-button", onclick: () => setTimer(step.id, false) }));
+      correct(timerClockEl(spent), "Timing your work on this item. It stops when you send the step to an agent, close it or snooze it.\nPress to correct it."));
   }
   // A step that ran before shows its stopped clock, pulsing while it stands (TRACK-6).
   return h("span", { class: "step-timer" },
@@ -5180,8 +5425,8 @@ function timeCorrected(state, itemId, seconds, at) {
 // in another window or app counts as none. A step opens with its timer running (`startOpened`). While a timer runs
 // and FADE_AFTER_MS pass without activity, a veil fades in slowly over the whole page through FADE_MS, and any
 // activity clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page
-// asks (the state's `away`, which Cockpit keeps until the user answers): Return runs the timer on from now, and Add
-// also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
+// asks in an ordinary dialog, the veil gone (the state's `away`, which Cockpit keeps until the user answers): Return
+// runs the timer on from now, and Add also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
 // hide the whole site with an overlay asking two options one to return and one to add the time"; "start slowly so
 // one can just move the mouse to undo as it's slowly becoming blurred".
 const FADE_AFTER_MS = 2 * 60 * 1000;
@@ -5333,15 +5578,15 @@ function showIdle(away) {
   const shownAway = ui.idle;
   ui.idle = away;
   if (shownAway && shownAway.step_id === away.step_id && shownAway.since === away.since) return;
-  const veil = document.getElementById("idle-veil");
-  veil.style.animationDelay = `-${FADE_MS}ms`;
-  veil.hidden = false;
-  const { item_title: title, since, seconds } = away;
+  // The question is an ordinary dialog over the dimmed page: the veil that warned of it goes. The user,
+  // 2026-11-01 (item 413): "it can be just a normal modal, doesn't need to hide what is below".
+  clearIdleVeil();
+  // Only the time away and the two answers. The user, 2026-11-01 (item 413): "it should just say "Back after
+  // <time>" and the buttons".
+  const { since } = away;
   const dialog = document.getElementById("idle");
   dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
-    h("h2", { id: "idle-title" }, "No activity for ", totalSince(since)),
-    h("p", { class: "time-item", text: title }),
-    h("p", { class: "time-note", text: `The timer stopped at ${clock(since)}, when your activity on Cockpit stopped. Time on this item: ${durationWords(seconds)}.` }),
+    h("h2", { id: "idle-title" }, "Back after ", totalSince(since)),
     h("div", { class: "time-actions" },
       h("button", { class: "button primary", type: "button", title: "Run the timer on from now, without the time away",
         onclick: () => answerIdle(false) }, icon("play"), "Return"),
@@ -5372,6 +5617,9 @@ async function answerIdle(add) {
   const stopped = await ui.idleStop;
   const question = away.id || stopped;
   if (!question) return;
+  // The timer runs on with its step in sight, as Continue brings it back: the phone's back gesture may have shown
+  // the list behind the question (TRACK-8).
+  if (SIDEBAR) selectItem(away.item_id);
   const answered = await run(`away:${away.step_id}`, async () => {
     try {
       await optimistic((state) => state.away && state.away.step_id === away.step_id
@@ -5391,7 +5639,8 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // so a start Cockpit refused is not sent again each second.
 function startOpened(shown) {
-  if (shown.timer || ui.picking || document.hidden || !document.hasFocus()) return;
+  // While Next up stands "Updating…" (UI-60), its card may be a step that already went.
+  if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
   const card = document.querySelector("#next .next-card[data-step]");
   if (!card || !card.checkVisibility()) return;
@@ -5422,7 +5671,7 @@ addEventListener("cockpit:input", (event) => {
     event.preventDefault();
     askIdle();
   } else if (ui.stopping) event.preventDefault();
-  else if (!ui.idle) clearIdleVeil();
+  else clearIdleVeil();
 });
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 
@@ -5465,7 +5714,7 @@ function withLeft(steps, list) {
 function dropLeft(stepId) {
   ui.left.delete(stepId);
   ui.held.delete(stepId);
-  for (const key of [`step:${stepId}`, `msg:step:${stepId}`, `fb:step:${stepId}`]) {
+  for (const key of [`step:${stepId}`, `msg:step:${stepId}`]) {
     ui.expanded.delete(key);
     ui.drafts.delete(key);
     ui.choices.delete(key);
@@ -5488,14 +5737,20 @@ function leftNote(step) {
 // or a step in Ready next scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
 // step's timer if it runs); with a step waiting, the press takes that step to the top instead (Take it).
 function reorderButton(step, state, isNext) {
-  if (step.left || !ui.placed.has(step.id)) return null;
+  if (step.left) return null;
+  // On the sidebar page a waiting warning comes next, so the arrows on Next up turn red for it (SPEC UI-52).
+  if (SIDEBAR && isNext) {
+    const warnings = warningList(state);
+    if (warnings.length) return warningKey(warnings);
+  }
+  if (!ui.placed.has(step.id)) return null;
   const waiting = keptOut(state);
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
   const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
-  const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const news = waiting ? `${name} waits in Waiting next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
-    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Waiting next.`
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
@@ -5504,6 +5759,44 @@ function reorderButton(step, state, isNext) {
   // while any of the card shows.
   return isNext ? h("div", { class: "resorted-pin" }, key) : key;
 }
+
+// The change-order arrows while a warning waits after the step on Next up (SPEC UI-52): dark red and pulsing, in
+// the Resorted key's place. Hovering or focusing them shows a small card with the next warning's few words and its
+// fix; pressing them opens the warning on Next up.
+function warningKey(warnings) {
+  const [next] = warnings;
+  const key = h("button", {
+    class: "button small reorder warn-key", type: "button", "aria-label": `Next: ${next.short}. Press to open it`,
+    onclick: (event) => { event.stopPropagation(); openWarning(next.key); },
+  }, icon("sort"));
+  const peek = h("div", { class: "warn-peek", "data-warning": next.key },
+    h("p", { class: "warn-peek-title" }, icon(next.mark), h("span", { text: next.short })),
+    next.fix && h("div", { class: "warn-peek-actions" }, fixButton(next.fix)),
+    warnings.length > 1 && h("p", { class: "warn-peek-more", text: `+${warnings.length - 1} more` }));
+  // A redraw draws a new pin whose card starts hidden, so a pointer resting on the card's button would find the
+  // step card under it and the card would stay shut. A pin drawn while the old one was open starts open; once the
+  // redraw has put it in place and restored focus, it stays open only while the pointer is over it or focus is in
+  // it, and shuts when either leaves.
+  const open = Boolean(document.querySelector("#next .warn-pin:is(:hover, :focus-within)"));
+  const shut = (pin) => pin.classList.remove("peek-open");
+  const pin = h("div", {
+    class: `resorted-pin warn-pin${open ? " peek-open" : ""}`,
+    onmouseleave: (event) => shut(event.currentTarget),
+    onfocusout: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) shut(event.currentTarget); },
+  }, key, peek);
+  if (open) requestAnimationFrame(() => {
+    const under = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y);
+    if (!pin.contains(document.activeElement) && !(under && pin.contains(under))) shut(pin);
+  });
+  return pin;
+}
+
+// Where a mouse or pen last was, in window coordinates: a pin redrawn under it finds whether it still rests there.
+// A finger rests nowhere once lifted, so touch leaves no position.
+let pointerAt = null;
+document.addEventListener("pointermove", (event) => {
+  pointerAt = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY };
+}, { passive: true });
 
 // How far a ready-next step's score must pass a queued step's to take its place (store.PLACE_MARGIN).
 const PLACE_MARGIN = 10;
@@ -5554,7 +5847,7 @@ function holdPlace(stepId) {
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
     title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you have not worked on since it took its place waits in Ready next;"
+      + "With all four places taken, the last step you have not worked on since it took its place waits in Waiting next;"
       + " when you worked on all of them, the last one you are not on waits.",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
@@ -5566,6 +5859,7 @@ function takeButton(step) {
 function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
+  showQueueTop();
   act(step, "take");
   scrollToId("next");
 }
@@ -5580,6 +5874,7 @@ function takeBack(step) {
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  showQueueTop();
   if (timerRuns(step)) setTimer(step.id, false);
   else render(false);
   scrollToId("next");
@@ -5591,7 +5886,7 @@ function timerRuns(step) {
 
 // The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
-  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission]);
+  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes]);
 }
 
 // The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the
@@ -5701,8 +5996,8 @@ function renderCounts(state) {
     count.textContent = feedback || "";
   }
   document.getElementById("feedback-mode").title = feedback > 0
-    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
-    : "Feedback on a part of the page";
+    ? `Feedback: pick a part of the page, then add a to-do about it\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback: pick a part of the page, then add a to-do about it";
 }
 
 // Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
@@ -6014,7 +6309,7 @@ function gcloudChip(status) {
 
 function gcloudTip(status, left, words) {
   const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `gcloud: signed out\nCannot refresh its sign-in since ${clock(status.since)}: ${status.error}\nPress to sign in again.`;
+  if (!status.ok) return `${signedOutFor(status.since)}\nIt cannot refresh its sign-in: ${status.error}\nPress to sign in again.`;
   const lines = [`gcloud: ${words}`];
   if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
   else {
@@ -6027,11 +6322,11 @@ function gcloudTip(status, left, words) {
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The sign-in dialog takes the code Google shows.
+// prints its link. The gcloud warning on the card then takes the code Google shows (signInForm).
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run("gcloud", async () => {
     let url;
     try {
@@ -6042,9 +6337,8 @@ function startGcloudSignIn() {
       throw refused("gcloud sign-in did not start", error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "gcloud-code", title: "Sign in to gcloud", url, page: "Google's page",
-      text: "Choose your account on Google's page, then paste the code it shows.",
+    waitForCode({
+      key: "gcloud", url, page: "Google's page",
       send: async (code) => {
         const { account } = await apiCredential("/api/gcloud/code", { code });
         return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
@@ -6053,36 +6347,51 @@ function startGcloudSignIn() {
   });
 }
 
-function gcloudBanner(status) {
-  return warnCard({
-    tone: "fail", mark: "alert", tip: status.error,
-    title: `gcloud is signed out since ${clock(status.since)}.`,
-    more: "gcloud calls in your sessions fail until you sign in again.",
-    actions: h("button", { class: "button small primary", type: "button", disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn }, "Sign in to gcloud"),
-    close: null, extra: null,
-  });
+// How long gcloud has been signed out, as a row's age says it ("32m", "3h"): the clock time read as a moment
+// the user had to place (to-do 434, 1 Nov: "instead of since time say since 32m or something like that").
+function signedOutFor(since) {
+  const how = age(since);
+  return !how ? "gcloud is signed out." : how === "now" ? "gcloud just signed out." : `gcloud has been signed out for ${how}.`;
+}
+
+// gcloud's warning: signed out, or a sign-in the user started from the gcloud light while it still works, which
+// waits on the card for its code.
+function gcloudWarning(status) {
+  if (status && !status.ok) {
+    return {
+      key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
+      short: "gcloud is signed out",
+      title: signedOutFor(status.since),
+      more: "gcloud calls in your sessions fail until you sign in again.",
+      fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
+      close: null, extra: null,
+    };
+  }
+  return {
+    key: "gcloud", tone: "soon", mark: "cloud", tip: null, short: "Sign in to gcloud again", title: "Sign in to gcloud again",
+    more: null, fix: null, close: null, extra: null,
+  };
 }
 
 // A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
 // that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the sign-in dialog then takes the code Claude's page shows.
-function claudeSignInBanner(entry) {
+// page loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
+function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
-  return warnCard({
-    tone: entry.signed_out ? "fail" : "soon", mark: entry.signed_out ? "alert" : "clock", tip: null,
+  return {
+    key, tone: entry.signed_out ? "fail" : "soon", mark: entry.signed_out ? "alert" : "clock", tip: null,
+    short: entry.signed_out ? `Claude ${entry.account} is signed out` : `Claude ${entry.account}'s sign-in ends soon`,
     title: entry.text, more: null,
-    actions: h("button", {
-      class: `button small${entry.signed_out ? " primary" : ""}`, type: "button", disabled: ui.busy.has(key),
-      onclick: () => startClaudeSignIn(entry.account),
-    }, ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`),
+    fix: { words: ui.busy.has(key) ? "Starting…" : `Sign in to ${entry.account}`, primary: entry.signed_out, busy: ui.busy.has(key),
+      onclick: () => startClaudeSignIn(entry.account) },
     close: null, extra: null,
-  });
+  };
 }
 
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = ++signInStarts;
+  const started = startSignIn();
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6093,9 +6402,8 @@ function startClaudeSignIn(account) {
       throw refused(`The ${account} account's sign-in did not start`, error);
     }
     if (started !== signInStarts) return;
-    showSignIn({
-      key: "claude-code", title: `Sign in to the ${account} Claude account`, url, page: "Claude's page",
-      text: "Approve the sign-in on Claude's page, then paste the code it shows.",
+    waitForCode({
+      key: `claude:${account}`, url, page: "Claude's page",
       send: async (code) => {
         await apiCredential(`/api/claude/${encodeURIComponent(account)}/code`, { attempt, code });
         return `Signed in to the ${account} account. Sessions that answered "Login expired" continue within a minute.`;
@@ -6104,55 +6412,92 @@ function startClaudeSignIn(account) {
   });
 }
 
-// The sign-in dialog (SPEC UI-17, UI-40, UI-53): over the page and outside its redrawn sections, so a refresh
-// never takes the code field away. The field has the focus when the dialog opens, and again when the user comes
-// back to Cockpit's tab from the sign-in page. The sign-in takes one code: signed in or refused, the dialog
-// closes as soon as the answer comes, and the next try starts over from the banner or the gcloud light. Only the
-// sign-in pressed last opens the dialog (`signInStarts`).
+// Signing in on the page (SPEC UI-17, UI-40, UI-53): once the sign-in page's link is known, the warning it belongs
+// to takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner),
+// with no dialog over the page (to-do 434, 1 Nov: "sign in to gcloud doesn't need a modal anymore one could do all
+// on the main content"). `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
+// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw
+// puts back and which never goes to the browser's storage, being a credential that works once. Only the sign-in
+// pressed last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes
+// back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
+// from the warning or the gcloud light.
 let signInStarts = 0;
 
-function signInDialog() {
-  return document.getElementById("sign-in-dialog");
+// A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
+function startSignIn() {
+  if (ui.signIn && !ui.signIn.sending) {
+    ui.signIn = null;
+    render(false);
+  }
+  return ++signInStarts;
 }
 
-// `send(code)`: sends the code and resolves to the words that say it signed in.
-function showSignIn({ key, title, text, url, page, send }) {
-  const dialog = signInDialog();
+function waitForCode({ key, url, page, send }) {
+  ui.signIn = { key, url, page, send, code: "", sending: false };
+  if (SIDEBAR) openWarning(key);
+  else render(false);
+  focusSignInCode();
+}
+
+function signInKey(key) {
+  return `sign-in:${key}`;
+}
+
+function focusSignInCode() {
+  const field = document.querySelector(".sign-in-code");
+  if (field && !field.readOnly) field.focus();
+}
+
+// The warning with its sign-in waiting: the form in place of its fix.
+function withSignIn(warning) {
+  const signIn = ui.signIn;
+  if (!signIn || signIn.key !== warning.key) return warning;
+  return { ...warning, fix: null, extra: signInForm(signIn) };
+}
+
+function signInForm(signIn) {
   const field = h("input", {
-    class: "field sign-in-code", type: "text", "data-key": key, placeholder: `Code from ${page}`,
-    "aria-label": `Code from ${page}`, autocomplete: "off", spellcheck: "false",
+    class: "field sign-in-code", type: "text", "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
+    "aria-label": `Code from ${signIn.page}`, autocomplete: "off", spellcheck: "false", readonly: signIn.sending,
   });
-  const signIn = h("button", { class: "button primary", type: "submit", disabled: true }, "Sign in");
-  field.addEventListener("input", () => { signIn.disabled = !field.value.trim(); });
-  const form = h("form", { class: "time-form", onsubmit: async (event) => {
-    event.preventDefault();
-    const code = field.value.trim();
-    if (!code || field.readOnly) return;
-    field.readOnly = true;
-    signIn.disabled = true;
-    signIn.textContent = "Signing in…";
-    let words = null, failure = null;
-    try {
-      words = await send(code);
-    } catch (error) {
-      logError(`sign-in ${key}`, error);
-      failure = error;
-    }
-    if (form.isConnected) dialog.close();
-    if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
-    else toast(words);
-    ui.actionRender = true;
-    refresh();
-  } },
-  h("h2", { id: "sign-in-title", text: title }),
-  h("p", { class: "time-note" }, text, " ",
-    h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: `Open ${page}` })),
-  h("div", { class: "time-well" }, field),
-  h("div", { class: "time-actions" }, signIn,
-    h("button", { class: "button ghost", type: "button", onclick: () => dialog.close() }, "Cancel")));
-  dialog.replaceChildren(h("div", { class: "time-panel sign-in-panel" }, form));
-  if (!dialog.open) dialog.showModal();
-  field.focus();
+  field.value = signIn.code;
+  const signInButton = h("button", { class: "button primary", type: "submit", disabled: signIn.sending || !signIn.code.trim() },
+    signIn.sending ? "Signing in…" : "Sign in");
+  field.addEventListener("input", () => {
+    signIn.code = field.value;
+    signInButton.disabled = !field.value.trim();
+  });
+  const cancel = () => {
+    if (ui.signIn === signIn && !signIn.sending) ui.signIn = null;
+    render(false);
+  };
+  const form = h("form", { class: "sign-in-form", onsubmit: (event) => { event.preventDefault(); sendSignInCode(signIn); } },
+    h("a", { class: "sign-in-page", href: signIn.url, target: "_blank", rel: "noopener noreferrer", text: `Open ${signIn.page}` }),
+    h("div", { class: "sign-in-row" }, field, signInButton,
+      h("button", { class: "button ghost", type: "button", disabled: signIn.sending, onclick: cancel }, "Cancel")));
+  form.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); } });
+  return form;
+}
+
+async function sendSignInCode(signIn) {
+  const code = signIn.code.trim();
+  if (!code || signIn.sending || ui.signIn !== signIn) return;
+  signIn.sending = true;
+  render(false);
+  let words = null, failure = null;
+  try {
+    words = await signIn.send(code);
+  } catch (error) {
+    logError(`sign-in ${signIn.key}`, error);
+    failure = error;
+  }
+  if (ui.signIn === signIn) ui.signIn = null;
+  if (failure) toast(failure.message, true, failure.retry || null, failure.tip);
+  else toast(words);
+  // The form goes now: the state from the server may hold nothing new to draw.
+  render(false);
+  ui.actionRender = true;
+  refresh();
 }
 
 // The last sweep, full or light (its summary starts "Full:" or "Light:"): `hint` beside "Full sweep
@@ -6216,7 +6561,7 @@ function checkedMark(step, state, ready) {
     kind === "fresh" ? icon("check") : kind === "stale" ? icon("clock") : null);
 }
 
-// When a top step was last checked, in words for the More menu: "Checking now", "Check overdue: …" or "Checked …".
+// When a top step was last checked, in words for the step's ⋯ menu: "Checking now", "Check overdue: …" or "Checked …".
 function checkWords(step, state) {
   if (state.checking && state.checking.step_ids.includes(step.id)) return "Checking now";
   if (!step.checked_at) return checkedTitle(step);
@@ -6277,22 +6622,21 @@ function renderSweep(state) {
 // so one dropped request does not flash red across the page.
 const BANNER_AFTER_MS = 60e3;
 
-function wrongModelBanner(wrong) {
+function wrongModelWarning(wrong) {
   const intended = wrong.intended;
   const name = wrong.name.length > 60 ? `${wrong.name.slice(0, 59)}…` : wrong.name;
   const calls = wrong.calls === 1 ? "1 call" : `${wrong.calls} calls`;
-  return warnCard({
-    tone: "fail", mark: "alert", tip: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}`,
+  const key = `wrong-model:${wrong.session_id}:${wrong.model}`;
+  return {
+    key, tone: "fail", mark: "alert", tip: `Session ${wrong.session_id}, from ${when(new Date(wrong.first))}`,
+    short: `“${name}” ran on ${wrong.model}`,
     title: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.`,
     more: wrong.back ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.`,
-    actions: null,
-    close: h("button", {
-      class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning",
-      title: "Close: it comes back only if the session answers on this model again",
-      disabled: ui.busy.has(`wrong-model:${wrong.session_id}:${wrong.model}`), onclick: () => dismissWrongModel(wrong),
-    }, icon("x")),
+    fix: null,
+    close: { title: "Close: it comes back only if the session answers on this model again", busy: ui.busy.has(key),
+      onclick: () => dismissWrongModel(wrong) },
     extra: null,
-  });
+  };
 }
 
 // The close on a wrong-model banner: Cockpit keeps it, so every tab and device drops the banner until the session
@@ -6301,62 +6645,109 @@ function dismissWrongModel(wrong) {
   return run(`wrong-model:${wrong.session_id}:${wrong.model}`, async () => {
     await api("POST", "/api/wrong-models/dismiss", { session_id: wrong.session_id, model: wrong.model, calls: wrong.calls });
     ui.state.wrong_models = ui.state.wrong_models.filter((row) => row !== wrong);
-    renderBanner(ui.state);
+    render(false);
   });
 }
 
-// Each warning at the top of the main column is a card like a step's, and the warnings come before every step
-// (SPEC UI-52). Red is something broken now, amber something to see to soon; both glow (style.css). The question
-// about the user's team is a plain card after them. `tip` is the card's hover text, `close` its × at the right,
-// `extra` what goes under the words across the card.
+// What is broken now or needs seeing to soon, red before amber (SPEC UI-52), each as one description that the page
+// draws in its places: on the sidebar page a row in Your queue, the card on Next up and the small card under the
+// current step's change-order arrows; on the classic page a card at the top. `key` names it while it lasts, `short`
+// is the few words a row and the small card show, `tip` its hover text, `fix` the button that fixes it, `close` how it closes
+// (null for one that goes only once fixed), `extra` what goes under its words. Red is something broken now, amber something to see to soon.
 const WARN_TONES = ["fail", "soon", "question"];
 
-function warnCard({ tone, mark, tip, title, more, actions, close, extra }) {
-  return h("article", { class: `card warn-card ${tone}`, title: tip },
+function warningList(state) {
+  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
+  const list = state.claude_sign_ins.map(claudeSignInWarning);
+  if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
+  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
+  list.push(...state.wrong_models.map(wrongModelWarning));
+  list.push(...blockedWarnings(state));
+  list.push(...state.warnings.map((warning) => ({
+    key: `warning:${warning}`, tone: "soon", mark: "alert", tip: null, short: warning, title: warning, more: null,
+    fix: null, close: null, extra: null,
+  })));
+  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
+  list.push(...state.account_problems.map((problem) => ({
+    key: `account-problem:${problem.text}`, tone: "soon", mark: "alert", tip: null, short: problem.text, title: problem.text,
+    more: null, fix: null, close: null,
+    extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
+      problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
+  })));
+  // Red before amber; within a colour, the order above. Array sort is stable.
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+}
+
+// A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
+function warnCard({ key, tone, mark, tip, title, more, fix, close, extra }) {
+  return h("article", { class: `card warn-card ${tone}`, title: tip, "data-warning": key },
     icon(mark),
     h("div", { class: "warn-text" },
       h("p", { class: "warn-title", text: title }),
       more && h("p", { class: "warn-more", text: more })),
-    actions && h("div", { class: "warn-actions" }, actions),
-    close && h("div", { class: "warn-close" }, close),
+    fix && h("div", { class: "warn-actions" }, fixButton(fix)),
+    close && h("div", { class: "warn-close" }, h("button", {
+      class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning", title: close.title,
+      disabled: close.busy, onclick: close.onclick }, icon("x"))),
     extra && h("div", { class: "warn-extra" }, extra));
 }
 
+// The sidebar page shows a warning on Next up as a step: its words where a step has its ask and why, and its fix
+// where a step has its answers (SPEC UI-52). A blocked call, dialog or Codex question brings its own card.
+function warningCard(warning) {
+  if (warning.card) {
+    const card = warning.card();
+    card.classList.add("warn-blocked");
+    card.dataset.warning = warning.key;
+    card.dataset.glide = `warning ${warning.key}`;
+    return card;
+  }
+  return h("article", { class: "card next-card warn-step", "data-warning": warning.key, "data-glide": `warning ${warning.key}`, title: warning.tip },
+    h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
+    warning.more && h("p", { class: "why", text: warning.more }),
+    warning.extra && h("div", { class: "warn-extra" }, warning.extra),
+    (warning.fix || warning.close) && h("div", { class: "answers", role: "group", "aria-label": "Answers" },
+      warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
+        h("span", { class: "answer-words", text: warning.fix.words })),
+      warning.close && h("button", { class: "button answer", type: "button", disabled: warning.close.busy,
+        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: "Close this warning" }))));
+}
+
+// A warning's fix as a small key, on a classic page's card and in the small card under the red arrows.
+function fixButton(fix) {
+  return h("button", { class: `button small${fix.primary ? " primary" : ""}`, type: "button", disabled: fix.busy, onclick: fix.onclick }, fix.words);
+}
+
+// On the sidebar page the refresh failure stays a card at the top: it says the page itself is behind. The
+// question about the user's team is a plain card there too, as it is no warning.
 function renderBanner(state) {
   const cards = [];
-  if (ui.error && (!ui.lastOk || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
+  if (ui.error && (!ui.lastOk || ui.catchUpFailed || Date.now() - ui.lastOk.getTime() > BANNER_AFTER_MS)) {
     cards.push(warnCard({
-      tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
+      key: "refresh", tone: "fail", mark: "alert", tip: null, title: `Cockpit could not refresh: ${ui.error}.`,
       more: `Showing what it had at ${ui.lastOk ? clock(ui.lastOk.toISOString()) : "load"}.`,
-      actions: null, close: null, extra: null,
+      fix: null, close: null, extra: null,
     }));
   }
-  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
-  cards.push(...state.claude_sign_ins.map(claudeSignInBanner));
-  if (state.gcloud && !state.gcloud.ok) cards.push(gcloudBanner(state.gcloud));
-  // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
-  cards.push(...state.wrong_models.map((wrong) => wrongModelBanner(wrong)));
-  cards.push(...state.warnings.map((warning) => warnCard({
-    tone: "soon", mark: "alert", tip: null, title: warning, more: null, actions: null, close: null, extra: null,
-  })));
-  // What an account shares, in plain words, with the paths collapsed (SPEC SESSION-19).
-  for (const problem of state.account_problems) {
-    const card = warnCard({
-      tone: "soon", mark: "alert", tip: null, title: problem.text, more: null, actions: null, close: null,
-      extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
-        problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
-    });
-    card.classList.add("account-problem");
-    cards.push(card);
+  if (!SIDEBAR) {
+    cards.push(...warningList(state).map((warning) => {
+      const card = warnCard(warning);
+      if (warning.key.startsWith("account-problem:")) card.classList.add("account-problem");
+      return card;
+    }));
   }
   if (state.team === null) cards.push(teamAsk());
-  // Red before amber before the question; within a colour, the order above. Array sort is stable.
-  const rank = (card) => WARN_TONES.findIndex((tone) => card.classList.contains(tone));
-  fill("banner", cards.sort((a, b) => rank(a) - rank(b)));
-  // A poll redraws the cards. Every glow keeps time with the page's clock from its start, so a new card glows on
-  // from where the card it replaced was, without a jump.
-  for (const glow of document.getElementById("banner").getAnimations({ subtree: true })) {
-    if (glow.animationName === "warn-glow") glow.startTime = 0;
+  fill("banner", cards);
+  keepPulses();
+}
+
+// A poll draws the warnings and the list's rows again. Every glow and pulse keeps time with the page's clock from its start, so a new
+// row or card pulses on from where the one it replaced was, without a jump, and all of them pulse together.
+const PULSES = new Set(["warn-glow", "warn-pulse", "fresh-pulse"]);
+
+function keepPulses() {
+  for (const pulse of document.getAnimations()) {
+    if (PULSES.has(pulse.animationName)) pulse.startTime = 0;
   }
 }
 
@@ -6381,10 +6772,10 @@ function teamAsk() {
     save.disabled = !field.value.trim();
   });
   const card = warnCard({
-    tone: "question", mark: "log", tip: null,
+    key: "team", tone: "question", mark: "log", tip: null,
     title: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did.",
     more: "Name your team or the colleagues you follow; you can change them on the Briefing page.",
-    actions: null, close: null,
+    fix: null, close: null,
     extra: [field, h("span", { class: "team-ask-actions" },
       h("button", {
         class: "button small ghost", type: "button", disabled: ui.busy.has("team"),
@@ -6439,10 +6830,39 @@ function emptyNotice(state) {
     older && iconButton("retry", "Update", { class: "button small ghost", onclick: update }));
 }
 
+// The sweeper's ideas for a next step under the empty Inbox (SPEC NEXT-45, to-do 433, 1 Nov: "have it prepare ideas
+// somewhere for what might be a next step in case not busy"). Each says why; Start makes it a to-do whose session
+// starts at once, and Not now takes it off the list for good. Null with no ideas.
+function ideasList(state) {
+  if (!state.ideas.length) return null;
+  return h("section", { class: "ideas", "aria-label": "Ideas for a next step" },
+    h("h3", { class: "ideas-head" }, icon("stack"), h("span", { text: "Ideas for a next step" })),
+    h("ul", { class: "ideas-list" }, state.ideas.map((idea) => h("li", { class: "idea", "data-idea": idea.id },
+      h("div", { class: "idea-words" }, h("strong", { class: "idea-text", text: idea.text }), idea.why && h("span", { class: "idea-why", text: idea.why })),
+      h("div", { class: "idea-keys" },
+        h("button", { class: "button small primary", type: "button", title: "Make this a to-do; a session starts on it now",
+          onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "label", text: "Start" })),
+        h("button", { class: "button small ghost", type: "button", title: "Take it off the list; the sweeper does not offer it again",
+          onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
+}
+
+// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does.
+function takeIdea(idea, how) {
+  return run(`idea:${idea.id}`, async () => {
+    try {
+      await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
+        () => api("POST", `/api/ideas/${idea.id}/${how}`, {}));
+    } catch (error) {
+      throw refused(how === "start" ? "Not started" : "Not put aside", error);
+    }
+    if (how === "start") toast(`Started: ${clip(idea.text, 60)}. A session starts on it.`);
+  }, null);
+}
+
 function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
-  if (!step) { fill("next", emptyNotice(state)); return; }
+  if (!step) { fill("next", emptyNotice(state), ideasList(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
@@ -6697,7 +7117,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const ready = readySteps.length
-    ? disclosure("ready-next", "group ready-next", groupSummary("Ready next", readySteps.length,
+    ? disclosure("ready-next", "group ready-next", groupSummary("Waiting next", readySteps.length,
         "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
@@ -6709,11 +7129,19 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 }
 
 // Tool calls the user's permission hooks reported (PERM-1): a session's dialog
-// waiting for an answer, or a call auto mode blocked. A waiting dialog can be
-// allowed once; a blocked call runs again under a rule (Cockpit adds it to the
+// waiting for an answer, or a call auto mode blocked. A waiting dialog's Run lets
+// that one call go ahead (PERM-27); a blocked call runs again under a rule (Cockpit adds it to the
 // settings file and tells the session to retry), or once (PERM-7: a sentence
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
+
+// Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
+// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
+// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
+// card offers Run and Deny only.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
+  + " stops it asking. Run lets this one call go ahead and saves nothing.";
 
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
@@ -6729,7 +7157,7 @@ function blockTag(request) {
 
 // What stopped the call, as the card's one line: the kind and auto mode's rule class.
 function requestLine(request) {
-  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.kind === "asked") return "Permission dialog · Claude Code asks, not auto mode";
   if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
   const tag = blockTag(request);
   if (tag) return `Auto mode · ${tag}`;
@@ -6740,7 +7168,7 @@ function requestLine(request) {
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
-  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.kind === "asked") return DIALOG_WHY;
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
@@ -6749,12 +7177,9 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
-// when there are any.
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
 function ruleListOf(request) {
-  const chosen = ui.choices.get(`perm:req:${request.id}`);
-  if (chosen) return chosen;
-  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
+  return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -6797,7 +7222,7 @@ function answerRequest(request, action, body, undo, words) {
     } catch (error) {
       showRequestError(request, error.message);
       // With the card back in view its notice says it, and the toast that announced the answer goes.
-      const notice = document.querySelector(`#blocked [data-request="${request.id}"] .request-error`);
+      const notice = document.querySelector(`:is(#blocked, #next) [data-request="${request.id}"] .request-error`);
       const box = notice && notice.getBoundingClientRect();
       if (box && box.top >= 0 && box.bottom <= window.innerHeight) {
         logError("answering a call", error);
@@ -6820,7 +7245,7 @@ function withdrawnLine(answered) {
 // only a restart of the session answers it now.
 function dialogEndedText(request) {
   return `Cockpit stopped waiting on this dialog at ${clock(request.hook_ended_at)}, and the session still waits at it in its`
-    + " terminal. Your answer restarts the session: Allow has it make the call again, which Cockpit then allows at once;"
+    + " terminal. Your answer restarts the session: Run has it make the call again, which Cockpit then allows at once;"
     + " Deny tells it you refused the call.";
 }
 
@@ -6847,7 +7272,7 @@ function allowWithRule(request) {
   const rule = (sent || "").trim();
   if (!rule) {
     showRequestError(request, `Write the ${RULE_LISTS[list].name} first.`);
-    const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+    const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
     return;
   }
@@ -6928,7 +7353,7 @@ function toggleNote(request) {
     ui.expanded.add(`note:${request.id}`);
   }
   render(false);
-  if (!open) document.querySelector(`#blocked [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
+  if (!open) document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(noteKey(request))}"]`)?.focus();
 }
 
 // PERM-13: the user asks for a blocked call in their own words, which auto mode counts as a request. The card's
@@ -6943,7 +7368,7 @@ function tellSession(request) {
   const text = sent.trim();
   if (!text) {
     showRequestError(request, "Write the message first.");
-    document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`)?.focus();
+    document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`)?.focus();
     return;
   }
   clearDraft(key, sent);
@@ -6998,7 +7423,7 @@ function startRuleEdit(request, list, rule) {
   ui.closedRules.delete(`rule:${request.id}`);
   ui.expanded.add(`rule:${request.id}`);
   render(false);
-  const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+  const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
   if (field) field.focus();
 }
 
@@ -7084,7 +7509,7 @@ function ruleEditor(request, sessions, close) {
       ui.replacing.delete(key);
       saveDrafts();
       render(false);
-      const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+      const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
@@ -7212,6 +7637,15 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
+// something only with it. The user's home folder shows as `~`.
+function callFolder(cwd) {
+  if (!cwd) return null;
+  const home = ui.state.home;
+  const folder = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  return h("p", { class: "call-folder", title: cwd }, "Runs in ", h("code", { text: folder }));
+}
+
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const tell = !asked && Boolean(request.ask_draft);
@@ -7223,7 +7657,8 @@ function blockedCard(request, sessions, top) {
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
+  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -7233,7 +7668,7 @@ function blockedCard(request, sessions, top) {
     ui.closedRules.delete(ruleKey);
     ui.expanded.add(ruleKey);
     render(false);
-    const field = document.querySelector(`#blocked [data-key="${CSS.escape(key)}"]`);
+    const field = document.querySelector(`:is(#blocked, #next) [data-key="${CSS.escape(key)}"]`);
     if (field) field.focus();
   };
   // A draft started from a rule's Edit changes that rule (PERM-11).
@@ -7243,16 +7678,15 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Let this call run and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? "Changes the rule below, in every session.\nThen the session is told to retry."
         : ruleOpen
-          ? (asked ? "Let this call run and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Let this call run and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? "Adds the rule below, kept for every session.\nThen the session is told to retry."
+          : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry.",
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Allow and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Allow and add rule" : "Add rule and retry") : (asked ? "Allow and add rule…" : "Add rule…"),
+      : changing ? "Change rule and retry" : ruleOpen ? "Add rule and retry" : "Add rule…",
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7266,11 +7700,10 @@ function blockedCard(request, sessions, top) {
     ? [
         h("button", { class: "button primary", type: "button",
           title: ended
-            ? "Allow: only this call runs; nothing is saved.\nCockpit restarts the session, which makes the call again."
-            : "Allow: only this call runs; nothing is saved.\nThe session's own dialog stays open; the first answer counts.",
+            ? "Run: only this call goes ahead; no rule is saved.\nCockpit restarts the session, which makes the call again."
+            : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
-          icon("check"), h("span", { class: "label", text: "Allow" })),
-        ruleButton,
+          icon("play"), h("span", { class: "label", text: "Run" })),
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
           : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
@@ -7317,8 +7750,11 @@ function blockedCard(request, sessions, top) {
     callExplanation(request),
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
+    callFolder(request.cwd),
     callChanges(request),
-    coveredNote(request),
+    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
+    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
+      : coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
@@ -7346,6 +7782,7 @@ function settledCard(request, sessions) {
     request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
     clampedText(`call:${request.id}`, request.tool_name === "Bash"
       ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    callFolder(request.cwd),
     h("p", { class: "request-note settled-note" }, h("span", {
       text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
     })));
@@ -7480,10 +7917,14 @@ function codexRequestCard(request) {
     }).filter(([, value]) => value !== undefined && value !== null));
     // The whole request, clamped like a Claude call's, since Allow approves all of it (pattern 14).
     content.append(clampedText(`codex-call:${request.id}`, JSON.stringify(details, null, 2), null));
+    // The folder in plain sight too, as a long command can push it out of the clamped request (PERM-26).
+    const folder = callFolder(p.cwd);
+    if (folder) content.append(folder);
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
       type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),
-    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn" : "Allow once"));
+    }, request.method === "item/permissions/requestApproval" ? "Allow for this turn"
+      : request.method === "item/commandExecution/requestApproval" ? "Run" : "Allow once"));
     const denial = !offered || offered.includes("decline") ? "decline" : "cancel";
     content.append(h("button", { type: "button", class: "button ghost", onclick: () => send({ decision: denial }, false) }, "Deny"));
   }
@@ -7520,7 +7961,64 @@ function inPlace(shown, settled) {
   return out;
 }
 
+// The rule editor's first list on a request's open card: a sentence when Claude suggests one, unless a sentence
+// already allows the call; a covered call opens on tool rules (PERM-11), unless Claude named a sentence for the
+// blocked action (PERM-13).
+function openOnSentence(request) {
+  if (request.suggested_sentences.length && (!request.covered_by.length || request.action_sentence) && !ui.choices.has(`perm:req:${request.id}`)) {
+    ui.choices.set(`perm:req:${request.id}`, "auto");
+  }
+}
+
+// On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
+// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user is on, which
+// opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
+// The classic page keeps the Blocked and waiting panel above Next up.
+function blockedWarnings(state) {
+  if (!SIDEBAR) return [];
+  const sessions = cardSessions(state);
+  const named = sessionMap(state);
+  const who = (session, id) => (session && session.name) || id.slice(0, 8);
+  const codex = (state.codex_requests || []).map((request) => {
+    const asks = request.method === "item/tool/requestUserInput";
+    const title = `${asks ? "Codex needs your answer" : "Codex requests permission"}: ${who(named.get(request.params.threadId), request.params.threadId)}`;
+    return {
+      key: `codex:${request.id}`, tone: "fail", mark: asks ? "chat" : "shield", tip: title, short: title, title,
+      more: null, fix: null, close: null, extra: null, row: { "data-codex": request.id },
+      card: () => h("article", { class: "card next-card codex-next" }, codexRequestCard(request)),
+    };
+  });
+  // The card on Next up, whether the user opened it or it came up first (ui.shownWarning, from the last drawing).
+  const open = ui.warningOpen || ui.shownWarning;
+  const settled = (state.settled_requests || []).filter((request) => open === `request:${request.id}`);
+  const requests = inPlace(state.permission_requests, settled).map((request) => {
+    const heading = request.explanation?.heading || request.description || request.summary;
+    const title = `${requestKind(request)}: ${heading}`;
+    return {
+      key: `request:${request.id}`, tone: "fail", mark: request.settled ? "check" : request.kind === "asked" ? "shield" : "ban",
+      tip: `${title}\n${who(sessions.get(request.session_id), request.session_id)}`, short: heading, title,
+      more: null, fix: null, close: null, extra: null, row: { "data-request": request.id },
+      card: () => {
+        if (request.settled) return settledCard(request, sessions);
+        openOnSentence(request);
+        return blockedCard(request, sessions, true);
+      },
+    };
+  });
+  const waiting = state.waiting_sessions.filter((session) => !dialogGone(session)).map((session) => {
+    const needs = session.needs || session.detail || "A dialog waits for an answer";
+    return {
+      key: `session:${session.session_id}`, tone: "fail", mark: "shield", tip: `${needs}\n${who(session, session.session_id)}`,
+      short: needs, title: needs, more: null, fix: null, close: null, extra: null, row: { "data-session": session.session_id },
+      card: () => waitingCard(session, state),
+    };
+  });
+  return [...codex, ...requests, ...waiting];
+}
+
 function renderBlocked(state) {
+  // The page with the rail shows these as warnings in Inbox (blockedWarnings).
+  if (SIDEBAR) { fill("blocked"); return; }
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
@@ -7533,10 +8031,7 @@ function renderBlocked(state) {
   if ((requests.length || past.length) && ui.permissions === null && !ui.permissionsError) loadPermissions();
   const sessions = cardSessions(state);
   const top = requests[0];
-  // A covered call opens on tool rules (PERM-11), unless Claude named a sentence for the blocked action (PERM-13).
-  if (top && top.suggested_sentences.length && (!top.covered_by.length || top.action_sentence) && !ui.choices.has(`perm:req:${top.id}`)) {
-    ui.choices.set(`perm:req:${top.id}`, "auto");
-  }
+  if (top) openOnSentence(top);
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
   // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
@@ -7622,7 +8117,9 @@ function sessionList(linked, item, step, state) {
     const talks = Boolean(home) && home.item.id === item.id && (home.step?.id ?? null) === (step?.id ?? null) && !ui.heldKeys.has(key);
     const name = sessionName(session, sessionId, "", "name");
     if (talks) { opens(name, key); name.addEventListener("click", () => toggle(key)); }
-    else if (session) {
+    // The page with the list of items opens any session's conversation by its id, also one no longer listed in
+    // the state's sessions, as the list at the left did before its sessions moved to the card (feedback 369).
+    else if (session || SIDEBAR) {
       name.setAttribute("role", "button");
       name.tabIndex = 0;
       name.addEventListener("click", () => openKeyboardSession(sessionId));
@@ -7690,8 +8187,20 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, false);
+  // A fetch begun ahead (`warmHistory`) now has a card waiting for it, so it redraws when it lands.
+  if (known && known.loading) known.quiet = false;
   return known || null;
+}
+
+// The history of an item whose step is about to show on Next up (`warmNext`), fetched before it shows so its card
+// draws whole at once rather than with a ghost the history then pushes down. It redraws nothing when it lands,
+// unless a card asked for it in the meantime.
+function warmHistory(itemId, state) {
+  const version = historyVersion(itemId, state);
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, true);
 }
 
 // What a history says, without the times that run on with the clock: `now` and each gap's time split.
@@ -7700,17 +8209,19 @@ function historyPrint(data) {
 }
 
 // Fetches an item's history and redraws when what it says changed or it did not load.
-function loadHistory(itemId, known, version) {
-  ui.histories.set(itemId, { ...known, loading: true });
+function loadHistory(itemId, known, version, quiet) {
+  ui.histories.set(itemId, { ...known, loading: true, quiet });
   api("GET", `/api/items/${itemId}/history`).then(
     (data) => {
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
-      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+      if (wanted && (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data))) safeRender();
     },
     (error) => {
       console.error(`history of item ${itemId} did not load`, error);
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      safeRender();
+      if (wanted) safeRender();
     },
   );
 }
@@ -7721,7 +8232,7 @@ function refreshShownHistories() {
   for (const section of document.querySelectorAll("section.history[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
-    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
   }
 }
 
@@ -8059,7 +8570,7 @@ function renderWork(state) {
   // and the new session's composer. The steps closed in the last day stay on the classic page (feedback on step 758).
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
-    fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" }, h("h2", { class: "new-session-title", text: "New session" }),
+    fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" },
       composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state));
     return;
   }
@@ -8445,8 +8956,15 @@ function closeLightbox() {
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
+// Whether the user's last press was a click or tap rather than a key: the Add box notes it as it opens, and closing
+// it gives the focus back to Add only for a box opened from the keyboard (feedback 372).
+let pointerLast = false;
+addEventListener("pointerdown", () => { pointerLast = true; }, true);
+addEventListener("keydown", () => { pointerLast = false; }, true);
+
 function openAddBox() {
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8455,20 +8973,17 @@ function openAddMore(item) {
   if (ui.picking === "add") stopPicking();
   ui.addTo = { id: item.id, title: item.title };
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
-// The to-do the user added last, in the last half hour, open: the Add box offers it, so one sent too soon is
-// found again and finished (CONTROL-18). Null when there is none.
+// The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
+// still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
-function justAdded(state) {
-  const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
-  // Words for Add more that came back after a reload (a refusal) keep their to-do on offer, however old.
-  const unsent = state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim());
-  if (unsent) return unsent;
-  return state.items
-    .filter((item) => /^todo-\d+$/.test(item.key) && item.created_at >= since && !item.archived && item.ball !== "done")
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] || null;
+// How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
+const UNDO_ADD_MS = 6000;
+function unsentAddMore(state) {
+  return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
 }
 
 // Opens a to-do the user added in All work, or its step, once the Add box is out of the way. Until a state from
@@ -8490,11 +9005,29 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  ui.addPartFirst = false;
   // A list left open in Add does not open again with the next Add.
   for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+  // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
+  // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  // The flag stays, so a box that comes back after a refused Add closes the same way.
+  if (inside && ui.addByPointer) document.activeElement.blur();
+  else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+}
+
+// Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
+// part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
+// before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
+function openAddWithPart() {
+  if (ui.picking) { stopPicking(); return; }
+  ui.addTo = null;
+  ui.adding = true;
+  ui.addByPointer = pointerLast;
+  ui.addPartFirst = true;
+  startPicking("add");
+  renderAddBox();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
@@ -8515,6 +9048,7 @@ function addAsFeedback() {
 // Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
+  ui.addPartFirst = false;
   stopPicking();
   renderAddBox();
 }
@@ -8557,7 +9091,7 @@ function renderAddBox() {
   // A redraw replaces the control that has focus; the one with the same name takes it back.
   const focused = box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
   const target = ui.addTo;
-  const recent = !target && ui.state ? justAdded(drawn(ui.state)) : null;
+  const unsent = !target && ui.state ? unsentAddMore(drawn(ui.state)) : null;
   const submit = target ? addMore : () => addItem(false);
   const area = target
     ? draftArea(addMoreKey(target.id), "The rest of what you meant to write", 3, "")
@@ -8579,27 +9113,20 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
+  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows a line only
+  // for Add more words that came back unsent, not the to-do added last (to-do 416). Escape or a press beside the
+  // panel closes it; Leave feedback instead is in Add's arrow menu.
+  box.setAttribute("aria-label", target ? `Add more to ${target.title}` : "Add to your work");
   const head = target
     ? [h("div", { class: "add-head" },
-        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Add more" })),
-        h("h2", { id: "add-title", text: target.title }),
-        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
-      h("p", { class: "add-kind" }, "Your words join the end of this to-do and go to its session. ",
+        h("h2", { text: target.title }),
         h("button", { class: "link-button", type: "button", onclick: () => { ui.addTo = null; renderAddBox(); } },
           "New item instead"))]
-    : [h("div", { class: "add-head" },
-        h("span", { class: "kind-chip tracked" }, icon("doc"), h("span", { text: "Tracked item" })),
-        h("h2", { id: "add-title", text: "Add to your work" }),
-        iconButton("x", "Close", { class: "button ghost", onclick: closeAddBox })),
-      h("p", { class: "add-kind" }, "A session starts on it now. ",
-        h("button", { class: "link-button", type: "button", onclick: addAsFeedback },
-          "Leave feedback instead")),
-      recent && h("div", { class: "add-recent" },
-        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: (ui.drafts.get(addMoreKey(recent.id)) || "").trim() ? "Your unsent words for"
-            : age(recent.created_at) === "now" ? "You just added" : `You added ${age(recent.created_at)} ago` }),
-          h("span", { class: "add-recent-title", title: recent.summary, text: recent.title })),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(recent.id) }, "Open"),
-        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(recent) }, "Add more"))];
+    : [unsent && h("div", { class: "add-recent" },
+        h("span", { class: "add-recent-words" }, h("span", { class: "add-recent-when", text: "Your unsent words for" }),
+          h("span", { class: "add-recent-title", title: unsent.summary, text: unsent.title })),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(unsent.id) }, "Open"),
+        h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(unsent) }, "Add more"))];
   // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
   const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
     onchange: () => stageImages(imageFiles(picker)) });
@@ -8664,7 +9191,11 @@ function addSplit(submit) {
         + " question or an unforeseen issue that needs you, and closes the item itself when done; you see one line on it"
         + " above your next step.",
       onclick: () => { ui.open.delete(menuKey); ways.open = false; addItem(true); },
-    }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" }))));
+    }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" })),
+    h("button", {
+      class: "feedback-way", type: "button",
+      onclick: () => { ui.open.delete(menuKey); ways.open = false; addAsFeedback(); },
+    }, h("span", { class: "menu-label" }, icon("feedback"), "Leave feedback instead"), h("span", { class: "when", text: "a note for the sweep" }))));
   return h("div", { class: "send-split add-split" },
     h("button", { class: "button primary send", type: "button", "data-key": "Enter", onclick: submit },
       icon("plus"), h("span", { class: "label", text: "Add" })),
@@ -8702,11 +9233,13 @@ function addedItemIn(state, sent) {
   return null;
 }
 
-// The new to-do shows at once under All work, and on the page with the list at the left under Just added, lit up;
-// the server's item replaces it. If the server refuses,
-// the words, images and part go back into the box. Once the images are up, a new session starts on it
-// with the user's words (CONTROL-8), so its first message lists them; it starts where a new session for an
-// item without a project does. If the start is refused, a red toast says so, and the sweeper starts it.
+// The new to-do shows at once under Busy: on the page with the list at the left, the Add box flies into its row,
+// which is an Undo button for UNDO_ADD_MS, its bar running down (to-do 425); on the classic page, and on a phone's
+// item screen, which hides the list, the notice offers Undo. Only then does the Add go to the server, so Undo leaves nothing behind: the words, images and part go back
+// into the box, as they do when the server refuses the Add. The server's item replaces the local one. Once the images
+// are up, a new session starts on it with the user's words (CONTROL-8), so its first message lists them; it starts
+// where a new session for an item without a project does. If the start is refused, a red toast says so, and the
+// sweeper starts it.
 function addItem(fireAndForget) {
   const sent = ui.drafts.get(ADD_KEY) || "";
   const text = sent.trim();
@@ -8722,7 +9255,7 @@ function addItem(fireAndForget) {
     project: "", stage: null, waiting_on: [], priority: "normal", goal_id: null, blocks: "", sessions: [], step_sessions: [], links: [],
     pinged_at: null, touched_at: null, created_at: now, updated_at: now, updated_by: "user", archived: 0, user_fields: ["summary"], agent_summary: "",
     pinned_at: pinned ? now : null,
-    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "nobody", group: "waiting", tip: "no next move", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
+    fire_and_forget: fireAndForget ? 1 : 0, open_steps: 0, ball: "agents", group: "busy", tip: "", tip_at: null, doing: "", last_agent_message_at: null, untriaged: true, images: [],
   };
   ui.drafts.delete(ADD_KEY);
   ui.starts.delete(ADD_KEY);
@@ -8731,63 +9264,119 @@ function addItem(fireAndForget) {
   ui.addPart = null;
   ui.addPinned = false;
   if (staged.length) ui.uploading.set(local.id, staged);
+  // Where the Add box was, for its flight into the new row.
+  const box = document.querySelector("#add-box .add-panel, #add-box textarea");
+  const from = box && box.getBoundingClientRect();
   closeAddBox();
-  // The notice offers the new item, Open and Add more, so one sent too soon is found and finished (CONTROL-18).
   const added = { id: local.id, title: local.title };
   const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
   // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
   // ids of the others keep it from taking theirs (addedItemIn).
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
-  ui.arrived = { sent: outgoing, local: local.id, at: null, id: local.id, scrolled: false };
-  const shown = toast(fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`, false,
-    { label: "Open", run: () => whenAdded(added, openAdded) });
-  offerAddMore(shown, added);
-  const adding = run(`add:${local.id}`, async () => {
-    let item;
-    try {
-      // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
-      // local one.
-      item = await optimistic((state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] }),
-        () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
-          { key: ADD_KEY, text: sent, picks: start }),
-        () => {
-          ui.uploading.delete(local.id);
-          ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
-          if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
-          // The picks first, so the draft's save keeps them.
-          if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
-          restoreDraft(ADD_KEY, sent);
-          ui.addImages = [...staged, ...ui.addImages];
-          if (part && !ui.addPart) ui.addPart = part;
-          ui.addPinned = ui.addPinned || pinned;
-          ui.adding = true;
-          renderAddBox();
-        });
-    } catch (error) {
-      throw refused("Not added", error);
-    }
-    added.id = item.id;
-    ui.addsRunning.set(item.id, adding);
-    // The images go up now that the item exists.
+  // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
+  // local one.
+  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] });
+  // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
+  const putBack = () => {
     ui.uploading.delete(local.id);
-    if (staged.length) ui.uploading.set(item.id, staged);
-    await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
-    try {
-      await api("POST", "/api/messages", {
-        text: item.summary,
-        target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
-      });
-    } catch (error) {
-      throw refused("Added, but its session did not start; the sweeper starts it", error);
-    }
-  }, null);
+    ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
+    if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
+    // The picks first, so the draft's save keeps them.
+    if (!ui.starts.has(ADD_KEY)) ui.starts.set(ADD_KEY, start);
+    restoreDraft(ADD_KEY, sent);
+    ui.addImages = [...staged, ...ui.addImages];
+    if (part && !ui.addPart) ui.addPart = part;
+    ui.addPinned = ui.addPinned || pinned;
+    // The words go back to a new to-do, also when the box is open on another to-do's Add more meanwhile.
+    ui.addTo = null;
+    ui.adding = true;
+    renderAddBox();
+  };
+  const send = () => {
+    const adding = run(`add:${local.id}`, async () => {
+      let item;
+      try {
+        item = await optimistic(withLocal,
+          () => apiWritten("POST", "/api/items/add", { text, part: part && { target: part.target, quote: part.quote }, pinned, fire_and_forget: fireAndForget, ...start },
+            { key: ADD_KEY, text: sent, picks: start }),
+          putBack);
+      } catch (error) {
+        throw refused("Not added", error);
+      }
+      added.id = item.id;
+      ui.addsRunning.set(item.id, adding);
+      // The images go up now that the item exists.
+      ui.uploading.delete(local.id);
+      if (staged.length) ui.uploading.set(item.id, staged);
+      await Promise.all(staged.map((entry) => sendImage(item.id, entry)));
+      try {
+        await api("POST", "/api/messages", {
+          text: item.summary,
+          target: { item_id: item.id, step_id: null, session_id: null, new_cwd: defaultCheckout(null, ui.state.checkouts) },
+        });
+      } catch (error) {
+        throw refused("Added, but its session did not start; the sweeper starts it", error);
+      }
+    }, null);
+    // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
+    if (staged.length) holdLeave(adding);
+    return adding;
+  };
+  // While the Undo is on offer the local row is a pending change of its own; sending swaps it for the Add's.
+  const holdKey = ++ui.pendingCount;
+  ui.pending.set(holdKey, { apply: withLocal, confirmed: null });
+  let settle;
+  // Settles with {adding}, the Add's run, once it is sent, or with null after Undo.
+  const settled = new Promise((resolve) => { settle = resolve; });
+  const release = () => {
+    if (ui.addsHeld.get(local.id) !== hold) return false;
+    clearTimeout(hold.timer);
+    ui.addsHeld.delete(local.id);
+    ui.pending.delete(holdKey);
+    return true;
+  };
+  // `row`: the Undo is the to-do's row in Busy, as the list at the left shows; else it is the notice's button.
+  const hold = {
+    at: Date.now(), timer: null, row: SIDEBAR && !(onPhone() && !phoneListShown()), notice: null,
+    send: () => {
+      if (!release()) return;
+      settle({ adding: send() });
+      // Sent while its notice still offers Undo (the page went to the background): the notice offers Open instead.
+      if (hold.notice !== null && (hold.notice === ui.toastShown || hold.notice === ui.toastWaiting?.id)) noticeSent();
+    },
+    undo: () => { if (!release()) return; settle(null); putBack(); render(false); },
+  };
+  ui.addsHeld.set(local.id, hold);
   // Open and Add more wait for the whole Add: the row then has its id, and Add more's words reach the session's
   // first message rather than a text that message no longer reads.
-  added.known = adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; });
-  // Images go up only once the item exists and the browser keeps none of them, so leaving asks first until then.
-  if (staged.length) holdLeave(adding);
+  added.known = settled.then((sent) => sent && sent.adding.then(() => { ui.addsRunning.delete(added.id); return typeof added.id === "number"; }));
+  // Leaving the page while the Undo is on offer asks first, as the Add has not gone out yet.
+  holdLeave(settled.then((sent) => sent && sent.adding));
+  if (hold.row) {
+    ui.arrived = { sent: outgoing, id: local.id, scrolled: false };
+    hold.timer = setTimeout(hold.send, UNDO_ADD_MS);
+    render(false);
+    flyToRow(from, local.id, local.title);
+    return;
+  }
+  // The classic page draws no list, and a phone's item screen hides it: the notice offers Undo, and the Add goes out
+  // once the notice leaves without it.
+  const words = fireAndForget ? `Fire and forget: ${clip(local.title, 60)}. Back only if it needs you.` : `Added: ${clip(local.title, 60)}. A session starts on it.`;
+  // The notice offers Add more too, so one sent too soon is finished (CONTROL-18).
+  const noticeSent = () => offerAddMore(toast(words, false, { label: "Open", run: () => whenAdded(added, openAdded) }), added);
+  hold.notice = toast(words, false, { label: "Undo", run: hold.undo, gone: hold.send });
+  offerAddMore(hold.notice, added);
+  render(false);
 }
+
+// A page hidden while an Add waits for its Undo time sends it now: a phone may stop the page's timers in the
+// background, and the Add would wait until the page comes back.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !ui.addsHeld.size) return;
+  for (const hold of [...ui.addsHeld.values()]) hold.send();
+  render(false);
+});
 
 // Runs `then` with the new item's id once the server made it; a refused Add has none, and its words are back in
 // the Add box.
@@ -8796,6 +9385,12 @@ function whenAdded(added, then) {
 }
 
 function offerAddMore(shown, added) {
+  // A notice that waits behind an open follow-up box gets its button once it shows.
+  const waiting = ui.toastWaiting;
+  if (waiting && waiting.id === shown) {
+    waiting.setups.push(() => offerAddMore(shown, added));
+    return;
+  }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
   el.insertBefore(h("button", { type: "button", class: "toast-more",
@@ -8842,102 +9437,85 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
-// change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
-// The user resumes it.
+// The user's priorities (SPEC CONTROL-12, UI-65): one box at the top of the rail, above Search, holding the list as
+// plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
+// editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
-  const counts = new Map();
-  for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  const places = goalPlaces(state.goals);
-  const rows = state.goals.map((goal) => {
-    const key = `goal:${goal.id}`;
-    const pending = typeof goal.id === "string";
-    const place = places.get(goal.id);
-    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Priority ${place}` : "Paused priority", disabled: pending });
-    input.value = ui.drafts.get(key) ?? goal.text;
-    input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
-    input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
-    // The place's card: the goal as its header, then where it ranks and how many items carry it.
-    const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
-    const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
-    // The place is focusable (tabindex -1) so a phone's touch adjustment, which moves a finger's press onto the
-    // nearest element that takes presses, leaves a press on it there instead of on the goal's text.
-    return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", tabindex: "-1", title: `${goal.text}\n${rank}\n${items}${pending ? "" : "\nDrag to move it"}`, onpointerdown: (event) => dragGoal(event, goal) },
-        place ? String(place) : icon("pause")),
-      input,
-      h("span", { class: "goal-tools reveal" },
-        iconButton("up", "Move up", {
-          class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
-        }),
-        goal.paused_at
-          ? iconButton("play", "Resume: the priority counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
-          : iconButton("pause", "Pause: the priority keeps its place, but the sweeper leaves it aside and its items rank as if they served no priority, until you resume it", {
-            class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
-          }),
-        iconButton("down", "Move down", {
-          class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
-        }),
-        iconButton("x", "Drop: this priority no longer holds; the sweeper stops using it", {
-          class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
-        })));
-  });
-  // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
-  // heading row folds it.
-  const folded = ui.goalsFolded;
-  const head = sectionHead("Priorities",
-    folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
-    iconButton("chevron", folded ? "Show your priorities" : "Hide priorities", {
-      class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
-      onclick: () => foldGoals(!ui.goalsFolded),
-    }));
-  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
-  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
-    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
-  });
-  head.addEventListener("pointerdown", holdGoals);
-  document.getElementById("goals").classList.toggle("folded", folded);
-  if (folded) { fill("goals", head); return; }
+  const lines = state.goals.map((goal) => goal.text);
   fill("goals",
-    head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add priority", addGoal),
-    ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
-    rows.length > 0 && h("ul", { class: "goal-list" }, rows));
-  // A long goal shows four lines, faded at the foot, until the user clicks into it.
-  for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
+    h("h2", { class: "goals-label", text: "Priorities" }),
+    h("button", {
+      class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
+      "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
+      title: `What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "beside the menu" : "at the top right"} (F).`,
+      onclick: openGoalsEditor,
+    }, lines.length ? lines.join("\n") : "[empty]"));
+  const box = document.querySelector("#goals .goals-box");
+  box.classList.toggle("clipped", box.scrollHeight > box.clientHeight + 1);
 }
 
-// The press takes focus from a goal's box, and the save that starts redraws the goals: the heading would be
-// replaced under the pointer and the click lost. They wait from the press on, until the click or the release.
-function holdGoals(event) {
-  if (event.button !== 0) return;
-  ui.goalsPress = true;
-  // A release in another window or tab never reaches this page: leaving it ends the hold too.
-  const release = () => {
-    for (const type of ["pointerup", "pointercancel"]) document.removeEventListener(type, release, true);
-    window.removeEventListener("blur", release);
-    document.removeEventListener("visibilitychange", release);
-    // After the release's click, which ends the hold itself when it lands on the heading.
-    setTimeout(() => {
-      if (!ui.goalsPress) return;
-      ui.goalsPress = false;
-      if (ui.pendingRender) render(false);
-    });
+function goalsDialog() {
+  return document.getElementById("goals-dialog");
+}
+
+// The editor holds the list as it now stands, or the words of a save the server refused.
+function openGoalsEditor() {
+  const dialog = goalsDialog();
+  const field = h("textarea", {
+    class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
+    placeholder: "What matters in your work now? One priority per line, most important first.",
+  });
+  field.value = ui.goalsUnsaved ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  const close = () => dialog.close();
+  const save = () => {
+    close();
+    saveGoals(field.value);
   };
-  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
-  window.addEventListener("blur", release);
-  document.addEventListener("visibilitychange", release);
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); }
+  });
+  dialog.replaceChildren(h("form", { class: "time-panel goals-panel", tabindex: "-1", onsubmit: (event) => { event.preventDefault(); save(); } },
+    h("h2", { id: "goals-dialog-title", text: "Priorities" }),
+    h("p", { class: "time-note", text: "One per line, most important first. The sweeper ranks your work by them." }),
+    field,
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
+      h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
+  if (!dialog.open) {
+    dialog.showModal();
+    // A redraw while the editor was open replaced the box that opened it: the focus goes back to the box drawn now.
+    dialog.addEventListener("close", () => document.querySelector("#goals .goals-box")?.focus(), { once: true });
+  }
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
 }
 
-function foldGoals(folded) {
-  ui.goalsPress = false;
-  if (ui.goalsFolded === folded) { if (ui.pendingRender) render(false); return; }
-  ui.goalsFolded = folded;
-  writeStored(GOALS_FOLDED_KEY, folded);
-  render(false);
+// The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
+// every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
+// A save made while the last one is on its way goes once that one is done.
+function saveGoals(value) {
+  if (ui.busy.has("goals:set")) { ui.goalsNext = value; return null; }
+  const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
+  const before = drawn(ui.state).goals;
+  ui.goalsUnsaved = null;
+  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) return null;
+  const local = (goals) => texts.map((text, index) => {
+    const same = goals.find((goal) => goal.text === text);
+    return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };
+  });
+  return run("goals:set", async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+        () => api("PUT", "/api/goals", { texts }),
+        () => { ui.goalsUnsaved = value; });
+    } catch (error) {
+      throw new Error(`Priorities not saved: ${error.message}`, { cause: error });
+    }
+  }, null).then(() => {
+    const next = ui.goalsNext;
+    ui.goalsNext = null;
+    if (next !== null) saveGoals(next);
+  });
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
@@ -8945,225 +9523,6 @@ function goalPlaces(goals) {
   const places = new Map();
   for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
   return places;
-}
-
-// The goals with `goal` at `position` (1 is the top; past the end is the bottom), numbered again.
-function placeGoal(goals, goal, position) {
-  const others = goals.filter((other) => other.id !== goal.id);
-  others.splice(Math.min(position, others.length + 1) - 1, 0, goal);
-  return numberGoals(others);
-}
-
-function numberGoals(goals) {
-  return goals.map((goal, index) => ({ ...goal, position: index + 1 }));
-}
-
-const GOAL_KEY = "goal:new";
-
-// A new goal shows on top at once and wakes the sweeper; if the server refuses, the words go back
-// into the box with the reason under it.
-function addGoal() {
-  const sent = ui.drafts.get(GOAL_KEY) || "";
-  const text = sent.trim();
-  if (!text) return null;
-  takeDraft(GOAL_KEY);
-  const local = { id: `local-${++ui.sendCount}`, text, position: 1, created_at: new Date().toISOString(), paused_at: null };
-  ui.goalError = "";
-  return run(`goal:${local.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
-        () => apiWritten("POST", "/api/goals", { text }, { key: GOAL_KEY, text: sent }),
-        () => restoreDraft(GOAL_KEY, sent));
-    } catch (error) {
-      ui.goalError = `Priority not added: ${error.message}`;
-      throw new Error(ui.goalError, { cause: error });
-    }
-  }, () => { ui.pendingRender = true; });
-}
-
-// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo. Words saved
-// while the goal's earlier save is on its way stay in the box and go once that one is done. Words saved after
-// that save freed its key but before the waiting words went (the page refreshes in between) take their place.
-function rewordGoal(goal, value) {
-  const key = `goal:${goal.id}`;
-  const saving = `goal:edit:${goal.id}`;
-  if (ui.busy.has(saving) || ui.goalsAfter.has(goal.id)) {
-    ui.goalsAfter.set(goal.id, value);
-    return null;
-  }
-  const text = value.trim();
-  clearDraft(key, value);
-  if (!text) return dropGoal(goal);
-  if (text === goal.text) return null;
-  return run(saving, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
-        () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        // A failed save puts its words back in the box, unless a newer rewording waits to be saved or is being typed.
-        () => { if (!ui.goalsAfter.has(goal.id) && !ui.drafts.has(key)) { ui.drafts.set(key, value); saveDrafts(); } });
-    } catch (error) {
-      throw new Error(`Priority not saved: ${error.message}`, { cause: error });
-    }
-  }, null).then((saved) => {
-    if (!ui.goalsAfter.has(goal.id)) return;
-    const newer = ui.goalsAfter.get(goal.id);
-    ui.goalsAfter.delete(goal.id);
-    // The newer rewording is compared with the text this save left on the server, not with ui.state: a poll
-    // that was under way when the save ended has not read it yet.
-    rewordGoal({ ...goal, text: saved ? text : goal.text }, newer);
-  });
-}
-
-function moveGoal(goal, position) {
-  return run(`goal:move:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, position) }),
-        () => api("POST", `/api/goals/${goal.id}/move`, { position }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not moved: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// How far the pointer moves before a press on a goal's place becomes a drag.
-const DRAG_START_PX = 4;
-
-// Dragging a goal by its place puts it anywhere in the list in one move (CONTROL-11, feedback 319: "moving these
-// around is clunky would be better being able to drag"), with a mouse or a finger. The row follows the pointer,
-// the others step aside once its edge passes their middle, and letting go moves the goal there. A cancelled drag (the
-// browser took the pointer, or the row lost it) puts the list back as it was.
-function dragGoal(event, goal) {
-  // One drag at a time. While feedback picks a part, a press on the page picks; while a new goal is still being
-  // saved (it shows with a string id), the server's places are not yet the page's.
-  if (event.button !== 0 || ui.goalDrag !== null || ui.picking) return;
-  if (drawn(ui.state).goals.some((other) => typeof other.id === "string")) return;
-  const handle = event.currentTarget;
-  const row = handle.closest("li");
-  const list = row.parentElement;
-  // Places are read from the rows' layout (offsetTop), which neither the dragged row's shift nor a gliding
-  // row's animation moves.
-  const startTop = row.offsetTop;
-  const startY = event.clientY;
-  let moving = false;
-  // The goals wait to redraw from the press on: the press takes focus from a goal's box, and the save that
-  // starts would otherwise redraw the list under the pointer before it moves.
-  handle.setPointerCapture(event.pointerId);
-  ui.goalDrag = goal.id;
-  // The drag's own pointer only, heard on the document: when the handle leaves the page, its lost capture
-  // goes to the document.
-  const mine = (heard) => heard.pointerId === event.pointerId;
-  const move = (moved) => {
-    if (!mine(moved)) return;
-    if (!moving) {
-      if (Math.abs(moved.clientY - startY) < DRAG_START_PX) return;
-      moving = true;
-      row.classList.add("dragging");
-    }
-    const top = startTop + moved.clientY - startY;
-    for (;;) {
-      const before = row.previousElementSibling;
-      const after = row.nextElementSibling;
-      // The neighbour moves round the row: taking the row out of the list would end its pointer capture.
-      if (before && top < middle(before)) slide(before, () => list.insertBefore(before, row.nextElementSibling));
-      else if (after && top + row.offsetHeight > middle(after)) slide(after, () => list.insertBefore(after, row));
-      else break;
-    }
-    row.style.transform = `translateY(${top - row.offsetTop}px)`;
-  };
-  const end = (ended) => {
-    if (!mine(ended)) return;
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.removeEventListener(type, end);
-    document.removeEventListener("pointermove", move);
-    ui.goalDrag = null;
-    row.classList.remove("dragging");
-    row.style.transform = "";
-    const current = ui.state.goals.find((other) => other.id === goal.id);
-    const position = moving && ended.type === "pointerup" && !ui.picking && current ? dropPlace(row, goal.id) : null;
-    if (position !== null && position !== current.position) moveGoal(current, position);
-    else if (moving || ui.pendingRender) render(false);
-  };
-  document.addEventListener("pointermove", move);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(type, end);
-}
-
-// The place a dropped goal goes to: right after the goal now above it on the page, counted in the goals as the
-// server last sent them, so a goal a poll added or dropped during the drag does not shift it. Null when the goal
-// above is gone, and the drag then ends as a cancel.
-function dropPlace(row, id) {
-  const above = row.previousElementSibling;
-  if (!above) return 1;
-  const at = ui.state.goals.filter((goal) => goal.id !== id).findIndex((goal) => goal.id === Number(above.dataset.goal));
-  return at === -1 ? null : at + 2;
-}
-
-function middle(el) {
-  return el.offsetTop + el.offsetHeight / 2;
-}
-
-// Moves a goal row aside by `change` and glides it from where it was.
-function slide(el, change) {
-  const was = el.getBoundingClientRect().top;
-  change();
-  if (REDUCED.matches) return;
-  el.animate([{ transform: `translateY(${was - el.getBoundingClientRect().top}px)` }, { transform: "none" }], { duration: 120, easing: "ease-out" });
-}
-
-function pauseGoal(goal, pause) {
-  const pausedAt = pause ? new Date().toISOString() : null;
-  return run(`goal:pause:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, paused_at: pausedAt } : other) }),
-        // A 409: it was paused or resumed already.
-        () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// Drop: the goal leaves the list at once and the sweeper stops using it; Undo puts it back in its
-// place, with its id, items and time.
-function dropGoal(goal) {
-  const dropping = run(`goal:drop:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: numberGoals(state.goals.filter((other) => other.id !== goal.id)) }),
-        // A 409: it was dropped already.
-        () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not dropped: ${error.message}`, { cause: error });
-    }
-  }, null);
-  toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
-}
-
-function restoreGoal(goal) {
-  return run(`goal:restore:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, goal.position) }),
-        () => api("POST", `/api/goals/${goal.id}/restore`),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not restored: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// A one-line box whose send key shows once it has text: Ctrl+Enter sends too. `sendIcon` is the key's
-// mark: a plus where the text becomes a new entry (a goal), the send arrow where it goes to someone.
-function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
-  const area = draftArea(key, placeholder, 1, "");
-  area.setAttribute("aria-label", label);
-  const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
-  area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  box.append(area, h("div", { class: "composer-foot" },
-    iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-  return box;
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -9369,8 +9728,7 @@ function sessionSpend(session) {
 // Where a session on no item came from and what is left to do with it, in one line, so the user sees whether to
 // close it or give it an item (feedback 337): Cockpit's own sweep and briefing need no item made for them; a session
 // waiting on a dialog or request is answered under Blocked and waiting; a stopped session needs no closing; a running
-// background Claude session Cockpit stops once idle (delivery.idle_stop_after); and one that asks the user something
-// gets an item and a step by itself (questions.asks).
+// background Claude session Cockpit stops once idle (delivery.idle_stop_after).
 function sessionOrigin(session, ended) {
   if (session.is_sweep) return "Cockpit's own session: it ranks and checks your steps. You need not make an item for it.";
   if (session.is_briefing) return "Cockpit's own session: it writes your morning briefing. You need not make an item for it.";
@@ -9379,13 +9737,13 @@ function sessionOrigin(session, ended) {
   const by = !start ? "Started outside Cockpit"
     : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
       + (day === "today" ? " today" : ` on ${day}`);
-  if (session.waits_on_dialog) return `${by}. It waits on you: answer it under Blocked and waiting.`;
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Inbox" : "under Blocked and waiting"}.`;
   if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
   if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
   // Cockpit stops only a background session (one with a job file) once it is idle.
   const left = session.job_state ? "Still running; Cockpit stops it after an hour idle, or 15 minutes when memory is low."
     : "Still running in its terminal.";
-  return `${by}. ${left}${ended ? "" : " If it asks you something, it gets an item and a step."}`;
+  return `${by}. ${left}`;
 }
 
 // A session no item lists (VIEW-3), as a row of the list like an item's: its name, what it does now, its marks,
@@ -10130,16 +10488,16 @@ function render(keepFocused) {
   // The first drawing takes the place of the ghosts the page opened with (UI-48).
   if (!ui.renderedAt) Loading.settle(document.querySelector(".layout"));
   // motion.js animates the steps and rows that this redraw adds, removes or moves.
+  // The sections this redraw leaves as they were.
+  const held = [];
   Motion.redraw(() => {
     renderCounts(state);
-    renderTimer(state);
     renderUsage(state);
     renderSweep(state);
     fitHeader();
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
-      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; redrawAskBlocks(ids, state); continue; }
-      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; continue; }
+      if (keepFocused && holdsField(ids)) { ui.pendingRender = true; held.push(...ids); redrawAskBlocks(ids, state); continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -10148,11 +10506,14 @@ function render(keepFocused) {
     // animations on the blocked cards on every poll.
     markClippedCalls();
   }, keepFocused ? "poll" : "action");
+  keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
+  warmNext(state);
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
+  if (!held.some(catchingUp)) caughtUp(ui.stateAskedAt);
   if (reopened.y !== null) {
     window.scrollTo(0, reopened.y);
     reopened.y = null;
@@ -10161,7 +10522,7 @@ function render(keepFocused) {
 
 // A command clamped to its lines fades at the bottom; the class says it is cut.
 function markClippedCalls() {
-  for (const call of document.querySelectorAll("#blocked pre.call")) {
+  for (const call of document.querySelectorAll(":is(#blocked, #next) pre.call")) {
     call.classList.toggle("clipped", !call.classList.contains("expanded") && call.scrollHeight > call.clientHeight + 1);
   }
 }
@@ -10209,6 +10570,10 @@ function opens(el, key) {
 function nextStepAction(key) {
   const step = ui.next;
   if (!step) return;
+  if (catchingUp("next")) {
+    toast("Updating: Next up shows again in a moment", false);
+    return;
+  }
   if (ui.focusLost) {
     toast("Keys paused: click the page", true);
     return;
@@ -10217,15 +10582,15 @@ function nextStepAction(key) {
   // item's last step E is Task done, which sends the reply box's text as the last message, as its key says.
   const finishing = key === "e" && finishesItem(step, drawn(ui.state));
   const reply = `msg:step:${step.id}`;
-  const unsent = [...(finishing ? [] : [reply]), `fb:step:${step.id}`, `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
+  const unsent = [...(finishing ? [] : [reply]), `close:${step.id}`].some((draft) => (ui.drafts.get(draft) || "").trim());
   if (unsent) {
-    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply, feedback or close reason on this step first.");
+    toast("Keys paused: unsent text on this step", true, null, "Send or clear the reply or close reason on this step first.");
     return;
   }
   if (finishing) taskDone(step, reply, document.querySelector(`[data-step="${step.id}"] .task-done`));
   else if (key === "e" && !readAsksNext(step)) act(step, "done");
   else if (key === "x") act(step, "dismiss");
-  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + 3600e3)) });
+  else if (key === "z") act(step, "snooze", { until: isoUtc(new Date(Date.now() + SNOOZE_KEY_HOURS * 3600e3)) });
 }
 
 document.addEventListener("keydown", (event) => {
@@ -10249,7 +10614,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "f") {
     event.preventDefault();
-    if (ui.picking) stopPicking(); else startPicking("feedback");
+    openAddWithPart();
     return;
   }
   if (ui.picking) return;
@@ -10265,6 +10630,10 @@ document.addEventListener("keydown", (event) => {
   const card = document.getElementById("next")?.getBoundingClientRect();
   if (!card || card.bottom <= header.getBoundingClientRect().bottom || card.top >= window.innerHeight) {
     toast("R, E, X and Z act on Next up: scroll up to it", false);
+    return;
+  }
+  if (catchingUp("next")) {
+    toast("Updating: Next up shows again in a moment", false);
     return;
   }
   if (event.key === "r") {
@@ -10299,13 +10668,13 @@ for (const type of ["pointerdown", "focusin"]) {
   });
 }
 // A press or keyboard focus outside the step whose timer runs pauses it (TRACK-6), as working elsewhere on
-// the page is leaving the step. The header's clock and page tabs (on a phone in the brand menu, which also
+// the page is leaving the step. The page tabs (on a phone in the brand menu, which also
 // starts feedback there), the time dialog, the toast and writing feedback (which holds the timer on its own)
 // leave it running. The pause waits for the press to land, so a redraw does not take the pressed key from
 // under it.
 const KEEPS_TIMER = [
-  "#timer", ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  ".feedback-box", "#feedback-mode", "#feedback-menu", ".motion-ghost",
+  ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
+  "#feedback-mode", "#feedback-menu", ".motion-ghost",
   ".command-dialog", ".command-trigger",
 ].join(", ");
 function pauseOutside(event) {
@@ -10321,9 +10690,20 @@ function pauseOutside(event) {
   setTimeout(() => {
     const now = ui.state && drawn(ui.state).timer;
     if (!now || now.step_id !== timer.step_id) return;
-    setTimer(timer.step_id, false);
-    toast("Paused: you left the step", false, { label: "Continue", run: () => setTimer(timer.step_id, true) });
+    pauseLeftStep(timer);
   });
+}
+
+// Leaving the step on the clock pauses it, with Continue to go back to it (TRACK-6). The page has no timer outside
+// the step's own card (TRACK-8, feedback 370), so with the list at the left Continue shows the timed item again
+// before it starts the timer: a timer never runs on a step out of sight. The pause shows at once (optimistic), so a
+// click on a row, which reaches both pauseOutside and selectItem, pauses once: pauseOutside's later look finds no timer.
+function pauseLeftStep(timer) {
+  setTimer(timer.step_id, false);
+  toast("Paused: you left the step", false, { label: "Continue", run: () => {
+    if (SIDEBAR) selectItem(timer.item_id);
+    return setTimer(timer.step_id, true);
+  } });
 }
 document.addEventListener("click", pauseOutside, true);
 document.addEventListener("focusin", pauseOutside, true);
@@ -10344,7 +10724,7 @@ for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    const card = !ui.refocusing && event.target.closest && event.target.closest("#blocked [data-request]");
+    const card = !ui.refocusing && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }
@@ -10466,11 +10846,106 @@ document.addEventListener("pointerup", () => releasePress(PRESS_CLICK_WAIT_MS), 
 document.addEventListener("pointercancel", () => releasePress(0), true);
 document.addEventListener("click", () => releasePress(0), true);
 
+// Back from the background, the cards the page shows may have left meanwhile: the state takes seconds to come, and
+// they would show until it does. When the state the page holds is older than a poll, "Updating…" stands in place of
+// the open card, Blocked and waiting and the queue until a state asked after the return is drawn (SPEC UI-60).
+// A part with a box the user types in stays in view; a state that fails to come shows the cards under the banner.
+// The sidebar part is its queue group (sidebar.css). The page's redraws meanwhile are still (motion.js), so no
+// card that left plays its exit, and Next up's keys wait.
+const CATCH_UP_SECTIONS = ["next", "blocked", "queue", "sidebar"];
+
+function startCatchUp() {
+  if (!ui.state || Date.now() - ui.stateAskedAt < POLL_MS) return;
+  ui.catchUpFrom = Date.now();
+  // A box keeps every part its section redraws with (SECTIONS): Next up's box keeps the queue on the classic page.
+  ui.catchUpKept = SECTIONS.map(([ids]) => ids).filter((ids) => ids.some((id) => CATCH_UP_SECTIONS.includes(id))
+    && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
+  document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
+  document.body.classList.add("catching-up");
+  checkListed(ui.catchUpFrom, ui.state);
+}
+
+// The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
+// seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
+// at once; the state follows and draws what is new. Otherwise "Updating…" stays until the state came.
+async function checkListed(from, shown) {
+  let listed;
+  try {
+    listed = await api("GET", "/api/listed");
+  } catch {
+    return;
+  }
+  if (ui.catchUpFrom === from && stillListed(shown, listed)) endCatchUp();
+}
+
+// Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
+// `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
+// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
+// work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
+// answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
+// refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
+const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
+
+function stillListed(shown, listed) {
+  if (ui.pendingRender) return false;
+  const ids = (list) => (list || []).map((entry) => entry.id);
+  const groups = (lists) => new Map(Object.entries(lists).flatMap(([group, members]) => members.map((id) => [id, group])));
+  const stepWas = groups({ queue: ids(shown.queue), ready_next: ids(shown.ready_next), snoozed: ids(shown.snoozed), with_agents: ids(shown.with_agents) });
+  const stepIs = groups(listed.steps);
+  const requestWas = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, ids(shown[key])])));
+  const requestIs = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, listed[key]])));
+  const waiting = new Set(listed.waiting_sessions);
+  const codex = new Set(listed.codex_requests.map(String));
+  const items = new Set(listed.items);
+  const itemsWere = new Set(shown.items.map((item) => item.id));
+  const drawn = (selector) => [...document.querySelectorAll(`:is(#next, #blocked, #queue, #sidebar .sidebar-group.queue) ${selector}`)]
+    .filter((el) => !el.closest(".motion-ghost, .close-copy"));
+  const stepStands = (id) => ui.left.has(id) || (stepIs.has(id) && stepIs.get(id) === stepWas.get(id));
+  const requestStands = (id) => requestIs.has(id) && requestIs.get(id) === requestWas.get(id);
+  const warningStands = (key) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "request") return requestStands(Number(id));
+    if (kind === "session") return waiting.has(id);
+    if (kind === "codex") return codex.has(id);
+    return false;
+  };
+  return (shown.queue[0]?.id ?? null) === (listed.steps.queue[0] ?? null)
+    && drawn("[data-step]").every((el) => stepStands(Number(el.dataset.step)))
+    && drawn("[data-request]").every((el) => requestStands(Number(el.dataset.request)))
+    && drawn("[data-warning]").every((el) => warningStands(el.dataset.warning))
+    && drawn(".waiting-card[data-session]").every((el) => waiting.has(el.dataset.session))
+    && drawn("[data-codex]").every((el) => codex.has(el.dataset.codex))
+    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)) === itemsWere.has(Number(el.dataset.item)))
+    && drawn("[data-handed]").every((el) => stepIs.get(Number(el.dataset.handed)) === "with_agents")
+    && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
+}
+
+// Whether the section with this id stands "Updating…".
+function catchingUp(id) {
+  return ui.catchUpFrom !== null && CATCH_UP_SECTIONS.includes(id) && !ui.catchUpKept.includes(id);
+}
+
+function caughtUp(askedAt) {
+  if (ui.catchUpFrom !== null && askedAt >= ui.catchUpFrom) endCatchUp();
+}
+
+function endCatchUp() {
+  if (ui.catchUpFrom === null) return;
+  ui.catchUpFrom = null;
+  ui.catchUpKept = [];
+  delete document.body.dataset.catchUpKept;
+  document.body.classList.remove("catching-up");
+  // flashes.js counts the cards from here.
+  document.dispatchEvent(new Event("cockpit:caught-up"));
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     if (ui.state) writeStored(SEEN_KEY, ui.state.now);
   } else {
     ui.seenBefore = readStored(SEEN_KEY, ui.seenBefore);
+    startCatchUp();
     refresh();
   }
 });
@@ -10615,29 +11090,19 @@ document.getElementById("update").addEventListener("click", (event) => {
   const arrow = event.currentTarget.querySelector(".icon");
   if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
 });
-document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
+document.getElementById("feedback-mode").addEventListener("click", openAddWithPart);
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {
   event.target.closest("details").open = false;
-  startPicking("feedback");
+  openAddWithPart();
 });
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
 // A click on the dark backdrop closes the full-size image; a click on the image does not.
 document.getElementById("lightbox").addEventListener("click", (event) => { if (event.target.id === "lightbox") closeLightbox(); });
-signInDialog().addEventListener("close", () => signInDialog().replaceChildren());
-window.addEventListener("focus", () => {
-  const field = signInDialog().querySelector(".sign-in-code");
-  if (field && !field.readOnly) field.focus();
-});
+window.addEventListener("focus", focusSignInCode);
 document.getElementById("add-box").addEventListener("click", (event) => { if (event.target.id === "add-box") closeAddBox(); });
-// Closed unanswered, the question about time counted after the user left waits on the header's timer; a
-// click beside the panel closes the dialog as Escape does.
-timeDialog().addEventListener("close", () => {
-  if (!ui.state) return;
-  renderTimer(drawn(ui.state));
-  if (SIDEBAR) placeTimer();
-});
+// A click beside the panel closes the time dialog as Escape does.
 timeDialog().addEventListener("click", (event) => { if (event.target === timeDialog()) timeDialog().close(); });
 
 // Images pasted onto a to-do (its row or its open editor) go onto that item; the add box takes its own.
@@ -10744,6 +11209,8 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
+  // A warning takes no reply: it has only its fix and close buttons.
+  if (row.dataset.warning) return;
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
     phoneOpen(true);
@@ -10792,9 +11259,9 @@ window.CockpitKeys?.connect({
     const found = foundWork(ui.state, words);
     return { tasks: found.items.length, sessions: found.sessions };
   },
-  // G P shows Priorities folded out; G M sorts the work list by Your latest message.
+  // G P opens the Priorities editor; G M sorts the work list by Your latest message.
   showSection: (id) => {
-    if (id === "goals") foldGoals(false);
+    if (id === "goals") openGoalsEditor();
     else if (id === "messages") showMessages();
     else if (id === "failed") openFailures();
   },
@@ -10815,13 +11282,24 @@ window.CockpitKeys?.connect({
     ...(ui.next ? [
       { id: "done", title: "Mark Next up done", keys: ["E"], run: () => nextStepAction("e") },
       { id: "dismiss", title: "Dismiss Next up", keys: ["X"], run: () => nextStepAction("x") },
-      { id: "snooze", title: "Snooze Next up for one hour", keys: ["Z"], run: () => nextStepAction("z") },
+      { id: "snooze", title: "Snooze Next up for two hours", keys: ["Z"], run: () => nextStepAction("z") },
     ] : []),
   ],
 });
 
 followFind();
 window.addEventListener("hashchange", followFind);
+// A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
+window.addEventListener("cockpit:page-closed", () => refresh());
+// A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
+// open, redraws the page when it closes.
+let choiceRefresh = null;
+window.addEventListener("cockpit:choice-saved", () => {
+  clearTimeout(choiceRefresh);
+  choiceRefresh = setTimeout(() => {
+    if (!document.querySelector("dialog.page-overlay[open]")) refresh();
+  }, 1000);
+});
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

@@ -52,7 +52,7 @@
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
     // An item can have a line in the sidebar and a row in a search's matches below the card.
-    if (node.closest("#sidebar")) return `sidebar:${node.dataset.item}`;
+    if (node.closest("#sidebar")) return node.dataset.warning ? `sidebar-warning:${node.dataset.warning}` : `sidebar:${node.dataset.item}`;
     for (const attr of ["data-step", "data-item", "data-session", "data-block", "data-page", "id", "href"]) {
       if (node.hasAttribute(attr)) return `${attr}:${node.getAttribute(attr)}`;
     }
@@ -69,7 +69,7 @@
   };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
-      "#sidebar .sidebar-list > li[data-item], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
+      "#sidebar .sidebar-list > li[data-item], #sidebar .sidebar-list > li[data-warning], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
     )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left") && !shownCard(node));
     return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")]
@@ -523,7 +523,7 @@
       ["Enter / O", "Open the highlighted row"], ["R", "Reply to the highlighted row, or Next up"], ["Esc", "Close a menu or clear the highlight"], ["?", "Show this guide"]]],
     ["Go to", destinations.map(([, label, , key]) => [`G then ${key.toUpperCase()}`, label])],
     ["Work on Cockpit", [["A / C", "Add work"], ["U", "Update the board"], ["F", "Feedback on part of the page"],
-      ["T", "Take the highlighted Ready next step to the top"], ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
+      ["T", "Take the highlighted Waiting next step to the top"], ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for two hours"], [`${modifier} Enter`, "Send a reply from its composer"]]],
     ["Vim editor (when enabled)", [["i / a", "Insert before / after the cursor"], ["Esc", "Return to Normal mode"],
       ["h / j / k / l", "Move in the prompt"], ["v · d w · u", "Visual selection · delete word · undo"], ["Tab", "Leave the editor"]]],
   ]) {

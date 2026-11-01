@@ -612,6 +612,10 @@
   // Longest the scroll position follows a redraw's motion.
   const HOLD_MS = 2000;
   let painted = false;
+  // Set by coverNext(): the next redraw the user's action brings swaps Next up's card in place, when it comes
+  // within COVER_MS of the call (an action that drew nothing leaves no cover behind for a later one).
+  let coveredAt = -Infinity;
+  const COVER_MS = 1000;
   let wasHidden = document.hidden;
   let keyAt = -Infinity;
   let pressed = null;
@@ -1050,9 +1054,17 @@
     { duration: POP_MS, easing: EASE_OUT, fill: "backwards" });
   }
 
-  function play(before, carried, ghosts) {
+  // Next up drops out of both snapshots when `covered`: the card that left and the card that came stay as drawn,
+  // with no fade, glide or change of height, since the action's own animation plays over them.
+  function uncover(snap) {
+    for (const [key, item] of snap.items) if (item.section && item.section.id === "next") snap.items.delete(key);
+    for (const [key, frame] of snap.frames) if (frame.el.closest("#next")) snap.frames.delete(key);
+  }
+
+  function play(before, carried, ghosts, covered) {
     const motion = !reduced();
     const after = snapshot(false);
+    if (covered) { uncover(before); uncover(after); }
     const started = [];
     adoptStandIns(before, after, carried);
 
@@ -1551,8 +1563,11 @@
   function redraw(draw, cause) {
     if (cause !== "poll" && cause !== "action") logError("motion", new Error(`Motion.redraw: cause must be "poll" or "action", got ${cause}`));
     const first = !painted;
-    const returned = wasHidden;
-    const still = first || wasHidden || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
+    // A page catching up after the tab came back (app.js, UI-60) draws what changed meanwhile as the tab's return does.
+    const returned = wasHidden || document.body.classList.contains("catching-up");
+    const covered = cause === "action" && performance.now() - coveredAt < COVER_MS;
+    if (cause === "action") coveredAt = -Infinity;
+    const still = first || returned || document.hidden || performance.now() - keyAt < KEY_QUIET_MS;
     painted = true;
     if (!document.hidden) wasHidden = false;
     stopHold();
@@ -1581,8 +1596,10 @@
     }
     draw();
     try {
-      const started = before ? play(before, carried, ghosts) : [];
-      if (anchor.length) holdAnchor(anchor, started, cause);
+      const started = before ? play(before, carried, ghosts, covered) : [];
+      // After a Send or close on the card, the next step shows from its top (to-do 424), not where the old one was read.
+      const revealed = covered && revealNext();
+      if (anchor.length && !revealed) holdAnchor(anchor, started, cause);
     } catch (error) {
       logError("motion: the redraw animation failed", error);
     }
@@ -1593,5 +1610,115 @@
     }
   }
 
-  window.Motion = Object.freeze({ redraw });
+  // A close or a Send on Next up plays its own animation over a copy of the card (app.js's closeAnimation and
+  // sendAway), so the step after it is drawn under that copy at once (to-do 406): the next redraw the user's action
+  // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
+  function coverNext() {
+    coveredAt = performance.now();
+  }
+
+  // Prototypes for to-do 424: where the page scrolls when a Send or close on the card brings the next step, with
+  // the page scrolled down the old card. The user picks one with ?scroll-next=<name> in the address; the page keeps
+  // the pick in this browser.
+  //   jump    the page is at the next step's top at once, under the leaving card's animation
+  //   follow  the page glides up to the next step's top while the leaving card's animation plays
+  //   after   the page holds still while the old card leaves, then glides up to the next step's top
+  //   off     the page holds still, as before
+  const REVEALS = ["jump", "follow", "after", "off"];
+  const REVEAL_KEY = "cockpit:scroll-next";
+  const GLIDE_MS = 360;
+  const AFTER_MS = 420;
+  let glide = 0;
+  let later = 0;
+
+  // The address's pick wins and the browser keeps it; where the browser keeps nothing, it holds for this page's life.
+  const revealAsked = new URLSearchParams(location.search).get("scroll-next");
+  let reveal = REVEALS.includes(revealAsked) ? revealAsked : "jump";
+  try {
+    if (REVEALS.includes(revealAsked)) localStorage.setItem(REVEAL_KEY, revealAsked);
+    else {
+      const kept = localStorage.getItem(REVEAL_KEY);
+      if (REVEALS.includes(kept)) reveal = kept;
+    }
+  } catch (error) {
+    logError("motion: the browser keeps no scroll-next pick", error);
+  }
+  if (revealAsked) {
+    const url = new URL(location.href);
+    url.searchParams.delete("scroll-next");
+    history.replaceState(history.state, "", url);
+    // app.js's toast is there once the page has loaded.
+    window.addEventListener("load", () => {
+      setTimeout(() => { if (typeof toast === "function") toast(`Scroll after Send or close: prototype "${reveal}"`); }, 800);
+    });
+  }
+
+  // The height of the bar that stays at the window's top over the page: the header, or on a phone the phone bar.
+  function topBar() {
+    const bar = document.querySelector(".phone-bar");
+    const phone = bar && getComputedStyle(bar).position === "sticky" ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+    return Math.max(headerLine(), phone);
+  }
+
+  // The scroll position that shows the top of the card column: the page's top when the card is near it.
+  function nextTop() {
+    const next = document.getElementById("next");
+    if (!next || !next.firstElementChild) return null;
+    const column = next.closest(".layout > .primary") || next;
+    const y = window.scrollY + column.getBoundingClientRect().top - headerLine();
+    const at = window.scrollY + next.getBoundingClientRect().top - topBar() - 12;
+    return Math.max(0, at - y < 240 ? y : at);
+  }
+
+  const shownStep = () => document.querySelector("#next > [data-step]:not(.motion-ghost)")?.dataset.step ?? null;
+
+  // Ends a glide under way and one still waiting to start.
+  function stopGlide() {
+    cancelAnimationFrame(glide);
+    glide = 0;
+    clearTimeout(later);
+    later = 0;
+  }
+  // Any scroll, press or key of the user's own (typing in the next reply box, moving to another item) ends it.
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) window.addEventListener(type, stopGlide, { capture: true, passive: true });
+
+  // Eases the page to `y` over `ms`. A scroll of the page's own meanwhile (an opened item goes to the top) ends it.
+  function glideTo(y, ms) {
+    stopGlide();
+    const from = window.scrollY;
+    if (Math.abs(from - y) < 1) return;
+    if (reduced()) { window.scrollTo({ top: y, behavior: "instant" }); return; }
+    const start = performance.now();
+    const ease = (t) => 1 - Math.pow(1 - t, 4);
+    let put = from;
+    const step = shownStep();
+    const tick = (now) => {
+      // Another step shows (an item was opened), or something else scrolled the page far: the page stays as it is.
+      if (shownStep() !== step || Math.abs(window.scrollY - put) > 80) { glide = 0; return; }
+      const t = Math.min(1, (now - start) / ms);
+      window.scrollTo({ top: from + (y - from) * ease(t), behavior: "instant" });
+      put = window.scrollY;
+      glide = t < 1 ? requestAnimationFrame(tick) : 0;
+    };
+    glide = requestAnimationFrame(tick);
+  }
+
+  // Returns whether it moved the page (or will), so the redraw does not also hold it still.
+  function revealNext() {
+    if (reveal === "off") return false;
+    const y = nextTop();
+    if (y === null || window.scrollY <= y + 1) return false;
+    if (reveal === "jump") { stopGlide(); window.scrollTo({ top: y, behavior: "instant" }); return true; }
+    if (reveal === "follow") { glideTo(y, GLIDE_MS); return true; }
+    // The page holds where it can while the old card leaves, then glides, if the same step still shows.
+    stopGlide();
+    const step = shownStep();
+    later = setTimeout(() => {
+      later = 0;
+      if (shownStep() === step) glideTo(nextTop() ?? 0, GLIDE_MS);
+    }, AFTER_MS);
+    return true;
+  }
+
+  window.Motion = Object.freeze({ redraw, coverNext });
 })();

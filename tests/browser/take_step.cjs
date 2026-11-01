@@ -95,7 +95,7 @@ async function main() {
       // The page moves a title into its own tooltip (data-tip) once it is drawn.
       const title = await button.evaluate((el) => el.getAttribute("title") || el.dataset.tip || "");
       check(`${width}: its tooltip says a step the user worked on keeps its place`,
-        title.includes("the last step you have not worked on since it took its place waits in Ready next;")
+        title.includes("the last step you have not worked on since it took its place waits in Waiting next;")
         && title.includes("when you worked on all of them, the last one you are not on waits."), title);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(`${width}: the page has no sideways scroll`, overflow <= 0, `${overflow}px too wide`);
@@ -152,7 +152,7 @@ async function main() {
       await user("POST", `/api/steps/${weak.id}/timer/start`);
       // The page takes the running timer from its next poll (every 5 s); a click to fetch it would pause the timer.
       await page.waitForFunction((id) => document.querySelector(`#next [data-step="${id}"]`) !== null
-        && document.querySelector("#timer .timer-chip") !== null, weak.id, { timeout: 15000 });
+        && document.querySelector(`#next [data-step="${id}"] .step-timer.running`) !== null, weak.id, { timeout: 15000 });
       let found = false;
       for (let n = 0; n < 60 && !found; n += 1) {
         await page.keyboard.press("j");
