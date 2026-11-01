@@ -118,15 +118,23 @@ FIGURE_SIZE_SCRIPT = (
 
 # Added to a figure's page: a link opens in a new tab, as a link in a step does. In a frame a plain link would load
 # its address inside the frame, which most sites refuse, and the page would be gone from the step or the Pages
-# view. A link within the page (`#below`) still moves within it, a download still downloads, and a page's own
+# view. A link within the page (`#below`) still moves within it, without a history entry, so the browser's Back
+# closes a page open over Cockpit (SPEC NEXT-47) in one press; a download still downloads, and a page's own
 # script that handles a click first keeps it. A link in an SVG chart (`href` or `xlink:href`) opens too.
 FIGURE_LINK_SCRIPT = (
     "<script>addEventListener('click', (event) => { const link = event.target.closest && event.target.closest('a[*|href]'); "
     "if (!link || event.defaultPrevented || link.hasAttribute('download')) return; "
     "const href = link.getAttribute('href') || link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || ''; "
-    "if (href.startsWith('#') || /^\\s*javascript:/i.test(href)) return; "
+    "if (/^\\s*javascript:/i.test(href)) return; "
+    "if (href.startsWith('#')) { event.preventDefault(); let id = href.slice(1); try { id = decodeURIComponent(id); } catch {} "
+    "const target = id && (document.getElementById(id) || document.getElementsByName(id)[0]); "
+    "if (target) target.scrollIntoView(); else if (!id || id === 'top') scrollTo(0, 0); return; } "
     "link.setAttribute('target', '_blank'); link.setAttribute('rel', 'noopener'); });</script>"
 )
+
+# Added to every page Cockpit frames (SPEC NEXT-48): it reports the user's choices in the page's named form controls
+# and sets the controls to the choices saved before. Inline for the same reason as the comment script below.
+PAGE_CHOICES_SCRIPT = f"<script>{(STATIC_DIR / 'page-choices-frame.js').read_text()}</script>"
 
 # Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
 # the marks. The page's policy allows no script from Cockpit's own address, so it goes inline.
@@ -519,6 +527,20 @@ class PageCommentAdd(Body):
     step_id: int | None
     anchor: Annotated[TextAnchor | PartAnchor, Field(discriminator="kind")]
     text: Annotated[str, StringConstraints(min_length=1, max_length=store.PAGE_COMMENT_CHARS)]
+
+
+class PageChoiceSet(Body):
+    nullable = frozenset({"step_id", "chosen"})
+
+    # The control's name on the page.
+    name: Annotated[str, StringConstraints(min_length=1, max_length=store.CHOICE_NAME_MAX)]
+    # Its value: one for a radio button, select or text box, a list for checkboxes or a multiple select, or null
+    # when the user cleared it.
+    chosen: str | list[str] | None
+    # The words the control shows for the value, such as its label.
+    label: Annotated[str, StringConstraints(max_length=store.CHOICE_VALUE_MAX * 2)]
+    # The step the page is open for, whose answer the choice goes with, or null on the Pages tab.
+    step_id: int | None
 
 
 class PageCommentsItem(Body):
@@ -1170,9 +1192,14 @@ def create_app(
     def usage_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
 
+    # The Pages view also opens in the layer over Cockpit's main page (SPEC NEXT-47, `&overlay=1`), so Cockpit's own
+    # pages may frame it.
     @app.get("/pages")
     def pages_page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache"})
+        policy = SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+        return FileResponse(
+            STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy}
+        )
 
     # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
     # while the rest of the page is broken.
@@ -1442,9 +1469,18 @@ def create_app(
     def show_item_figure(page_id: int, conn: Conn, comments: bool = False) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(
-            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
+            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + PAGE_CHOICES_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
             headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         )
+
+    # Choices on a page (SPEC NEXT-48): the page sets its controls to them, and a session reads them.
+    @app.get("/api/item-pages/{page_id}/choices")
+    def list_page_choices(page_id: int, conn: Conn) -> dict[str, Any]:
+        return {"choices": store.page_choices(conn, page_id)}
+
+    @app.put("/api/item-pages/{page_id}/choices", dependencies=[Depends(user_only)])
+    def set_page_choice(page_id: int, body: PageChoiceSet, conn: Conn) -> dict[str, Any]:
+        return {"choices": store.set_page_choice(conn, page_id, body.name, body.chosen, body.label, body.step_id)}
 
     @app.get("/api/item-pages/{page_id}/comments")
     def list_page_comments(page_id: int, conn: Conn) -> dict[str, Any]:

@@ -2589,8 +2589,8 @@ function flightStart(step, pressed) {
 function handOffDraft(key, step, where, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
-  // The user's page comments on the step go with the answer (NEXT-38), so they alone are an answer too.
-  if (!text && !stepPageComments(step, ui.state).length) return null;
+  // The user's page comments and choices on the step go with the answer (NEXT-38, NEXT-48), so they alone are an answer too.
+  if (!text && !stepPageComments(step, ui.state).length && !stepPageChoices(step, ui.state).length) return null;
   const fromRect = flightStart(step, document.querySelector(`textarea[data-key="${CSS.escape(key)}"]`));
   const choice = ui.choices.get(key) || null;
   const picks = ui.starts.get(key) || null;
@@ -2623,7 +2623,11 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        // Choices still saving from a page go with this answer (SPEC NEXT-48).
+        async () => {
+          await CockpitChoices.settled();
+          return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
+        },
         () => {
           if (undo) back = undo() !== false;
           if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
@@ -3747,6 +3751,8 @@ function pageComments(body, step) {
   for (const frame of body.querySelectorAll(".figure iframe.figure-frame")) {
     const match = /^\/pages\/(\d+)\/figure/.exec(frame.dataset.src || frame.getAttribute("src") || "");
     if (!match) continue;
+    // Choices made in the figure go with the answer to this step (NEXT-48, page-choices.js).
+    frame.dataset.step = String(step.id);
     frame.closest(".figure").append(h("a", {
       class: "figure-comment", href: pageForStep(Number(match[1]), step, true), target: "_blank", rel: "noopener",
       title: "Opens the page with a comment column; your comments go with your answer to this step",
@@ -3757,6 +3763,11 @@ function pageComments(body, step) {
 // The user's page comments that go with their answer to a step (NEXT-38), from the state.
 function stepPageComments(step, state) {
   return (state.page_comments || []).filter((comment) => comment.step_id === step.id);
+}
+
+// The user's choices on pages that go with their answer to a step (NEXT-48), from the state.
+function stepPageChoices(step, state) {
+  return (state.page_choices || []).filter((choice) => choice.step_id === step.id);
 }
 
 // Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
@@ -4088,7 +4099,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
-  const box = h("div", { class: `composer inline-send${area.value.trim() ? " filled drafted" : ""}` });
+  const box = h("div", { class: "composer inline-send" });
   const where = () => {
     const picked = select.value;
     if (picked.startsWith("session:")) return { session_id: picked.slice("session:".length) };
@@ -4099,7 +4110,12 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   };
   const send = () => (handOff ? handOffDraft(key, step, where(), name()) : sendMessage(key, context, where(), name(), step));
   const comments = handOff ? stepPageComments(step, state) : [];
-  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !comments.length, onclick: send });
+  const choices = handOff ? stepPageChoices(step, state) : [];
+  const carried = comments.length + choices.length;
+  // Page comments and choices alone are an answer, so Send shows with them as with words.
+  box.classList.toggle("filled", Boolean(area.value.trim()) || carried > 0);
+  box.classList.toggle("drafted", Boolean(area.value.trim()));
+  const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !carried, onclick: send });
   // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
@@ -4124,9 +4140,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ui.choices.set(key, select.value);
     saveDrafts();
     const filled = Boolean(area.value.trim());
-    box.classList.toggle("filled", filled);
+    box.classList.toggle("filled", filled || carried > 0);
     box.classList.toggle("drafted", filled);
-    sendButton.disabled = !filled && !comments.length;
+    sendButton.disabled = !filled && !carried;
     if (!filled) closeStartPicks(starting);
     if (askButton) askButton.disabled = !filled;
     if (forkButton) forkButton.disabled = !filled;
@@ -4161,6 +4177,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   explain();
   box.append(
     ...(comments.length > 0 ? [pendingComments(step, comments)] : []),
+    ...(choices.length > 0 ? [pendingChoices(step, choices)] : []),
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
@@ -4178,6 +4195,19 @@ function pendingComments(step, comments) {
       h("span", { class: "page-comment-on", text: ` · ${PageComments.onWords(comment.anchor)}` }),
       h("span", { class: "page-comment-text", text: comment.text }),
       iconButton("x", "Delete comment", { class: "button small ghost", onclick: () => deletePageComment(comment) })))));
+}
+
+// Above a step's reply box: the user's choices on pages that go with the answer (NEXT-48), each with its page and
+// what was chosen; the page changes or clears a choice.
+function pendingChoices(step, choices) {
+  const count = choices.length;
+  const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen);
+  return h("details", { class: "page-comments-pending" },
+    h("summary", null, h("b", { text: `${count} choice${count === 1 ? "" : "s"}` }), " on pages go with this answer"),
+    h("ul", null, choices.map((choice) => h("li", null,
+      h("a", { href: pageForStep(choice.page_id, step, false), text: choice.page_title }),
+      h("span", { class: "page-comment-on", text: ` · ${choice.name}` }),
+      h("span", { class: "page-comment-text", text: shown(choice) })))));
 }
 
 function deletePageComment(comment) {
@@ -4706,6 +4736,9 @@ function placeFigures() {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
       frame.parentNode.moveBefore(kept, frame);
+      // The kept frame now shows the page for the new frame's step, so the page's choices go to that step.
+      if (frame.dataset.step) kept.dataset.step = frame.dataset.step;
+      else delete kept.dataset.step;
       frame.remove();
     } else {
       Loading.frame(frame);
@@ -11041,6 +11074,17 @@ window.CockpitKeys?.connect({
 
 followFind();
 window.addEventListener("hashchange", followFind);
+// A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
+window.addEventListener("cockpit:page-closed", () => refresh());
+// A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
+// open, redraws the page when it closes.
+let choiceRefresh = null;
+window.addEventListener("cockpit:choice-saved", () => {
+  clearTimeout(choiceRefresh);
+  choiceRefresh = setTimeout(() => {
+    if (!document.querySelector("dialog.page-overlay[open]")) refresh();
+  }, 1000);
+});
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

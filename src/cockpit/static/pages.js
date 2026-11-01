@@ -12,6 +12,11 @@
 // comments with the answer. Without a step, or once the step is with its session, the comments go only with Add
 // as new item. Commenting starts on by itself for `&comment=1` (the step's "Comment on this page" link) and when
 // the step already has comments on the page.
+//
+// Overlay (SPEC NEXT-47): `&overlay=1` is this view inside the layer that opens a page over Cockpit's main page
+// (page-overlay.js). It shows the page alone, with Comment and Open in a new tab floating over its corner; the layer
+// draws the X, and Escape here asks it to close. Choices the user makes on the page (SPEC NEXT-48, page-choices.js)
+// go with the step's answer, as comments do.
 
 const POLL_MS = 60e3;
 // From this width a row shows its page here in place of the list; below it a row opens the page itself.
@@ -41,6 +46,13 @@ let replyError = "";
 // A comment Cockpit refused because the page changed, for the next version's column to show.
 let carried = "";
 if (stepId) document.body.classList.add("pages-step-mode");
+// In the layer over Cockpit's main page, for good.
+const overlay = new URLSearchParams(location.search).get("overlay") === "1";
+if (overlay) document.body.classList.add("pages-overlay-mode");
+const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// The last choice the user made on the shown page, as a short note by its buttons: {text, failed}, or null.
+let choiceNote = null;
+let choiceTimer = 0;
 
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -176,6 +188,15 @@ function renderList() {
 
 // One line over the page: back to the list, what the page is, and its buttons.
 function previewHead(page) {
+  const comment = h("button", {
+    class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment", onclick: toggleCommenting,
+  }, icon("chat"), commenting ? "Hide comments" : "Comment");
+  const note = choiceNote && h("span", { class: `pages-choice-note${choiceNote.failed ? " failed" : ""}`, role: "status", text: choiceNote.text });
+  if (overlay) {
+    return h("header", { class: "pages-preview-head pages-overlay-head" },
+      h("div", { class: "pages-preview-buttons" }, note, comment,
+        h("a", { class: "button small ghost", href: page.url, target: "_blank", rel: "noopener", "data-head": "open", title: "Open in a new tab", "aria-label": "Open in a new tab" }, icon("arrow"))));
+  }
   const version = page.revision > 1 ? `version ${page.revision}, ` : "";
   const changed = page.updated_at === page.created_at ? "shared" : "changed";
   // All work opens only items still on it; an archived item, or one done long enough ago to have left it, is named
@@ -197,10 +218,7 @@ function previewHead(page) {
       h("p", { class: "note" },
         Icons.cockpitTag(page.item_project), "On ", item, closed(page) ? " (closed)" : "",
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
-    h("div", { class: "pages-preview-buttons" },
-      h("button", {
-        class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment", onclick: toggleCommenting,
-      }, icon("chat"), commenting ? "Hide comments" : "Comment"),
+    h("div", { class: "pages-preview-buttons" }, note, comment,
       h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener", "data-head": "open" }, icon("arrow"), "Open the page")));
 }
 
@@ -279,6 +297,8 @@ function renderPreview() {
     ].filter(Boolean));
   }
   framedPage = { id: page.id, revision: page.revision };
+  // Choices on the page go with the answer to the step while it takes them (page-choices.js).
+  frame.dataset.step = stepTakes(step) ? String(step.id) : "";
   placeColumn(frame, page, stepTakes(step) ? step.id : null);
 }
 
@@ -386,13 +406,15 @@ function renderReply() {
   const page = pages.find((entry) => entry.id === shown);
   const toItem = !takes && Boolean(page && page.item_has_session);
   const here = column.mine();
-  // This step's unsent comments on its item's other pages go with the answer too.
+  // This step's unsent comments on its item's other pages go with the answer too, and its choices on its pages.
   const elsewhere = takes && state ? state.page_comments.filter((entry) => entry.step_id === step.id && entry.page_id !== shown) : [];
+  const choices = takes && state ? state.page_choices.filter((entry) => entry.step_id === step.id).length : 0;
   const count = here.length + elsewhere.length;
   const focused = document.activeElement && document.activeElement.id === "pages-reply-text";
   const pending = takes
-    ? count > 0 && h("p", { class: "pages-pending" }, h("b", { text: `${count} comment${count === 1 ? "" : "s"}` }),
-      " with this answer", elsewhere.length ? `, including ${elsewhere.length} on another page` : "")
+    ? (count > 0 || choices > 0) && h("p", { class: "pages-pending" },
+      h("b", { text: [count && `${count} comment${count === 1 ? "" : "s"}`, choices && `${choices} choice${choices === 1 ? "" : "s"}`].filter(Boolean).join(" and ") }),
+      " with this answer", elsewhere.length ? `, including ${elsewhere.length} comment${elsewhere.length === 1 ? "" : "s"} on another page` : "")
     : h("p", { class: "pages-pending" + (here.length ? "" : " quiet"), text: here.length
       ? toItem
         ? `${here.length} comment${here.length === 1 ? "" : "s"} ready to send to this item's session`
@@ -402,7 +424,7 @@ function renderReply() {
   const sending = takes ? send : sendToItem;
   const key = replyKey(takes);
   // Without a step, Send needs comments to send: the words alone are a message, which the item's own view sends.
-  const ready = (text) => !busy && (takes ? count > 0 || Boolean(text.trim()) : here.length > 0);
+  const ready = (text) => !busy && (takes ? count > 0 || choices > 0 || Boolean(text.trim()) : here.length > 0);
   const area = (takes || toItem) && h("textarea", {
     class: "field", id: "pages-reply-text", rows: 2, disabled: busy,
     "aria-label": takes ? "Your answer to the step" : "Your message to the item's session",
@@ -441,6 +463,8 @@ async function send() {
   renderReply();
   try {
     const text = savedReply(replyKey(true));
+    // Choices still saving from the page go with this answer (SPEC NEXT-48).
+    await CockpitChoices.settled();
     const message = await write(`/api/steps/${step.id}/hand-off`, { text });
     keepReply(replyKey(true), "");
     sent = { message, text };
@@ -637,6 +661,31 @@ document.addEventListener("keydown", (event) => {
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key === "p" || event.key === "P") { event.preventDefault(); column.togglePick(); }
   else if (event.key === "Escape") column.cancel();
+});
+// In the layer, Escape with nothing to stop closes it: pressed here, or in the page, whose comment script sends it.
+if (overlay) {
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || (column && !column.quiet())) return;
+    if (event.target.closest && event.target.closest("textarea, input, select, [contenteditable]") && event.target.value) return;
+    closeOverlay();
+  });
+  addEventListener("message", (event) => {
+    const frame = document.querySelector("#pages-preview iframe");
+    const message = event.data && event.data.cockpitPage;
+    if (!frame || event.source !== frame.contentWindow || !message || message.type !== "key" || message.key !== "Escape") return;
+    if (!column || column.quiet()) closeOverlay();
+  });
+}
+// A choice saved on the shown page: a short note by its buttons, and the reply box counts it.
+addEventListener("cockpit:choice", (event) => {
+  const { pageId, stepId: to, ok, error } = event.detail;
+  if (pageId !== shown) return;
+  choiceNote = ok
+    ? { text: to ? "Choice saved; it goes with your answer" : "Choice saved", failed: false }
+    : { text: `Choice not saved: ${error}`, failed: true };
+  clearTimeout(choiceTimer);
+  if (ok) choiceTimer = setTimeout(() => { choiceNote = null; renderPreview(); }, 4000);
+  loadState().then(renderPreview);
 });
 document.getElementById("pages-find").addEventListener("input", renderList);
 addEventListener("popstate", showChosen);

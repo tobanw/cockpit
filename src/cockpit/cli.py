@@ -731,6 +731,8 @@ def page_command(args: argparse.Namespace) -> str:
         content, _ = fetch("GET", f"/pages/{args.page_id}", None, None)
         args.out.write_bytes(content)
         return f"wrote page {args.page_id} ({len(content)} bytes) to {args.out}"
+    if args.action == "choices":
+        return json.dumps(call("GET", f"/api/item-pages/{args.page_id}/choices", None, None)["choices"], indent=2)
     if args.action == "remove":
         page = call("DELETE", f"/api/item-pages/{args.page_id}", None, args.agent)
         return f"removed page {page['id']} from item {page['item_id']}"
@@ -1083,6 +1085,12 @@ def main(argv: list[str] | None = None) -> int:
         "remove", parents=[agent], help=f"remove a page you added ({user_name()} can remove any)"
     )
     page_remove.add_argument("page_id", type=int, metavar="ID")
+    page_choices = page_commands.add_parser(
+        "choices",
+        help=f"print what {user_name()} chose on a page (its named form controls or `cockpit.choose`) as JSON: each"
+        " choice's name, value, the words the page shows for it, and whether it went with an answer yet",
+    )
+    page_choices.add_argument("page_id", type=int, metavar="ID")
 
     message = commands.add_parser(
         "message", help="a failed or waiting message (ids in `cockpit get`): dismiss it, or retry one of your own"
