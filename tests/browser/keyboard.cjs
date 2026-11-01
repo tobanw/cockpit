@@ -221,7 +221,12 @@ let page;
   await wrote("/api/steps/1/timer/pause");
   assert.deepEqual(writes.map((url) => new URL(url).pathname), ["/api/steps/1/timer/start", "/api/steps/1/timer/pause"]);
   writes.length = 0;
-  assert.equal(await page.locator(`#queue [data-step="${selected}"] .composer textarea`).evaluate((node) => node === document.activeElement), true);
+  // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
+  const reply = page.locator(`#queue [data-step="${selected}"] .composer textarea`);
+  for (let at = 0; !(await reply.evaluate((node) => node === document.activeElement)); at++) {
+    if (at > 20) throw new Error("R did not focus the highlighted row's reply box");
+    await delay(100);
+  }
   console.log("PASS J/K, arrows, Enter and R navigate, open and reply to a highlighted row");
   console.log("PASS Row identity and focus survive a real polling redraw");
 
@@ -317,6 +322,9 @@ let page;
   await page.screenshot({ path: path.join(work, "command-menu.png") });
   await press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
+  // On a phone the item and the list are two screens; Search sits in the rail, the list screen, which the item
+  // screen's bar opens (UI-56).
+  await page.locator(".phone-back").click();
   await page.getByRole("button", { name: "Search commands", exact: true }).click();
   assert.equal(await page.locator(".command-dialog").evaluate((node) => node.getBoundingClientRect().right <= innerWidth), true);
   await page.screenshot({ path: path.join(work, "command-menu-mobile.png") });
