@@ -69,6 +69,13 @@ async function main() {
       return { item, step, next };
     };
 
+    // The copy of the live data may hold the user's running timer, or its "Back after …" question; the page shows
+    // that timer's step instead of the queue's first. Return answers the question, and the timer stops.
+    const copied = await call("GET", "/api/state", user);
+    if (copied.away) await call("POST", `/api/steps/${copied.away.step_id}/timer/answer`, user, { question: copied.away.id, add: false });
+    const timer = (await call("GET", "/api/state", user)).timer;
+    if (timer) await call("POST", `/api/steps/${timer.step_id}/timer/pause`, user);
+
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 560 } });
     await context.setExtraHTTPHeaders({ cookie: user.cookie });
