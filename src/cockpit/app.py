@@ -1224,13 +1224,13 @@ def create_app(
         return FileResponse(STATIC_DIR / "usage.html", headers={"Cache-Control": "no-cache"})
 
     # The Pages view also opens in the layer over Cockpit's main page (SPEC NEXT-47, `&overlay=1`), so Cockpit's own
-    # pages may frame it.
+    # pages may frame it. It names its files with the main page's tag, so the layer takes them from the browser's
+    # cache, which already has most of them from the main page, and asks Cockpit only for the page itself.
     @app.get("/pages")
-    def pages_page() -> FileResponse:
+    def pages_page() -> HTMLResponse:
         policy = SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-        return FileResponse(
-            STATIC_DIR / "pages.html", headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy}
-        )
+        page = STATIC_REFERENCE.sub(rf'\1?v={static_tag}"', (STATIC_DIR / "pages.html").read_text())
+        return HTMLResponse(page, headers={"Cache-Control": "no-cache", "Content-Security-Policy": policy})
 
     # The emergency session (SPEC SESSION-21): a page and three calls that use no database, so they keep working
     # while the rest of the page is broken.

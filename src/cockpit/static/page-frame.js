@@ -290,12 +290,16 @@
   addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (picking) setPicking(false);
-      post({ type: "key", key: "Escape" });
       return;
     }
     const typing = event.target.closest && event.target.closest("input, textarea, select, [contenteditable]");
     if ((event.key === "p" || event.key === "P") && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) post({ type: "key", key: "p" });
   }, true);
+  // Escape goes to Cockpit once the page had its turn: a page that closes something of its own with it (and calls
+  // preventDefault) keeps it, so the layer over Cockpit stays open (SPEC NEXT-47).
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented) post({ type: "key", key: "Escape" });
+  });
 
   addEventListener("message", (event) => {
     if (event.source !== parent || !event.data || typeof event.data.cockpitComments !== "object") return;

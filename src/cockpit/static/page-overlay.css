@@ -14,6 +14,8 @@
   overflow: hidden;
 }
 .page-overlay::backdrop { background: #05080c66; }
+/* Loading: laid out at full size so the page measures the window it will show in, but not seen and not in the way. */
+.page-overlay.page-overlay-pending { position: fixed; inset: 0; z-index: 0; visibility: hidden; pointer-events: none; animation: none; }
 .page-overlay[open] { animation: page-overlay-in 160ms cubic-bezier(.2, .7, .2, 1); }
 @keyframes page-overlay-in { from { opacity: 0; transform: translateY(6px); } }
 .page-overlay-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
@@ -33,6 +35,29 @@
 .page-overlay-close:hover { background: var(--hover); }
 .page-overlay-close:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
 html.page-overlay-open { overflow: hidden; }
+/* While the layer waits for its page: a note over Cockpit's page, which stays as it was. */
+.page-overlay-wait {
+  position: fixed;
+  z-index: 1000;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-pop);
+  color: var(--text);
+  box-shadow: 0 4px 16px #0003;
+  font-size: 14px;
+  animation: page-overlay-in 160ms cubic-bezier(.2, .7, .2, 1);
+}
+.page-overlay-wait span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-overlay-wait.failed { border-color: var(--fail); flex-wrap: wrap; }
+.page-overlay-wait.failed span { white-space: normal; }
 @media (prefers-reduced-motion: reduce) {
-  .page-overlay[open] { animation: none; }
+  .page-overlay[open], .page-overlay-wait { animation: none; }
 }

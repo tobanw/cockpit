@@ -5,8 +5,19 @@
 // buttons, and the X, Escape or the browser's Back closes it to where the user was. The layer holds the Pages view
 // in its overlay form (`&overlay=1`, pages.js), so comments, their quotes and the page's choices go to the step that
 // opened it exactly as in the Pages view. A click with a modifier key, or the middle button, still opens a new tab.
+// Until the page has drawn, the layer stays hidden and Cockpit's page stays as it was, with a short "Opening" note
+// and Cancel over it: the Pages view in the layer says when it is ready.
 (() => {
+  // How long the note says only "Opening" before it adds that Cockpit is slow, and before it says the page did not
+  // open, with a link to open it in a tab of its own.
+  const SLOW_MS = 8e3;
+  const FAILED_MS = 45e3;
   let dialog = null;
+  // The note over Cockpit's page while the layer waits for its page, or null once it shows.
+  let wait = null;
+  let waitTimers = [];
+  // What had the keyboard when the user opened the page, which gets it back when they cancel the opening.
+  let opener = null;
   // Whether opening pushed a history entry, which closing takes back off.
   let pushed = false;
   // A close's own Back has not arrived yet; a page opened meanwhile waits for it (`queued`), so that Back leaves it.
@@ -33,12 +44,13 @@
     return `/pages?${params}`;
   }
 
-  function open(src, title) {
+  function open(src, title, href) {
     if (unwinding) {
-      queued = [src, title];
+      queued = [src, title, href];
       return;
     }
     if (dialog) close(false);
+    opener = document.activeElement;
     const frame = document.createElement("iframe");
     frame.className = "page-overlay-frame";
     frame.src = src;
@@ -59,10 +71,55 @@
       event.preventDefault();
       close(true);
     });
+    // Open but invisible while the page loads, at the layer's full size: a page that measures its window as it starts
+    // (a chart's width) measures the layer's, not nothing.
+    dialog.classList.add("page-overlay-pending");
     document.body.append(dialog);
+    dialog.show();
+    // Showing the hidden dialog takes the keyboard from the link; it stays there until the page shows.
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    const name = title || "the page";
+    const words = document.createElement("span");
+    words.textContent = `Opening ${name}…`;
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "button small ghost";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => close(false));
+    wait = document.createElement("div");
+    wait.className = "page-overlay-wait";
+    wait.setAttribute("role", "status");
+    wait.append(words, cancel);
+    document.body.append(wait);
+    waitTimers = [
+      setTimeout(() => { words.textContent = `Still opening ${name}: Cockpit is slow right now…`; }, SLOW_MS),
+      setTimeout(() => {
+        const tab = document.createElement("a");
+        tab.href = href;
+        tab.target = "_blank";
+        tab.rel = "noopener";
+        tab.className = "page-overlay-tab";
+        tab.textContent = "Open it in a new tab";
+        tab.addEventListener("click", () => close(false));
+        words.textContent = `Cockpit did not open ${name}.`;
+        cancel.before(tab);
+        wait.classList.add("failed");
+      }, FAILED_MS),
+    ];
+  }
+
+  // The page in the layer has drawn: the layer shows over Cockpit's page, with a history entry for Back to close it.
+  function reveal() {
+    if (!dialog || !wait) return;
+    waitTimers.forEach(clearTimeout);
+    wait.remove();
+    wait = null;
     document.documentElement.classList.add("page-overlay-open");
+    // From shown but invisible to modal: the frame stays where it is, so nothing reloads.
+    dialog.close();
+    dialog.classList.remove("page-overlay-pending");
     dialog.showModal();
-    frame.focus();
+    dialog.querySelector("iframe").focus();
     history.pushState({ cockpitPageOverlay: true }, "", location.href);
     pushed = true;
   }
@@ -72,9 +129,15 @@
     if (!dialog) return;
     const leaving = dialog;
     dialog = null;
+    waitTimers.forEach(clearTimeout);
+    wait?.remove();
+    wait = null;
     document.documentElement.classList.remove("page-overlay-open");
-    leaving.close();
+    if (leaving.open) leaving.close();
     leaving.remove();
+    // The keyboard goes back to the link the page was opened from, while the main page still has it.
+    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
     if (back && pushed) {
       unwinding = true;
       history.back();
@@ -88,11 +151,12 @@
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest && event.target.closest("a[href]");
-    if (!link || link.hasAttribute("download")) return;
+    // The failure note's own link opens the page in a tab of its own.
+    if (!link || link.hasAttribute("download") || link.classList.contains("page-overlay-tab")) return;
     const src = overlaySrc(link);
     if (!src) return;
     event.preventDefault();
-    open(src, link.textContent.trim());
+    open(src, link.textContent.trim(), link.href);
   }, true);
 
   addEventListener("popstate", () => {
@@ -102,17 +166,25 @@
     }
     unwinding = false;
     if (queued) {
-      const [src, title] = queued;
+      const [src, title, href] = queued;
       queued = null;
-      open(src, title);
+      open(src, title, href);
     }
   });
 
-  // The layer's Pages view asks to close: Escape pressed in it or in the page it frames.
+  // The layer's Pages view says its page has drawn, or asks to close: Escape pressed in it or in the page it frames.
   addEventListener("message", (event) => {
     if (!dialog || event.origin !== location.origin) return;
     const frame = dialog.querySelector("iframe");
-    if (event.source !== frame.contentWindow || !event.data || event.data.cockpitOverlay !== "close") return;
-    close(true);
+    if (event.source !== frame.contentWindow || !event.data) return;
+    if (event.data.cockpitOverlay === "ready") reveal();
+    else if (event.data.cockpitOverlay === "close") close(!wait);
   });
+
+  // Escape while the layer waits for its page cancels the opening.
+  document.addEventListener("keydown", (event) => {
+    if (!wait || event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    close(false);
+  }, true);
 })();

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import replace
@@ -1446,7 +1447,9 @@ def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: 
     assert listed[1]["added_by"] == "agent:algo-pr" and "html" not in listed[1]
 
     tab = world.client.get("/pages")
-    assert tab.status_code == 200 and '<script src="/static/pages.js" defer></script>' in tab.text
+    # It names its files with the main page's tag, so the layer takes them from the browser's cache (SPEC NEXT-47).
+    tag = re.search(r'src="/static/app.js\?v=([^"]+)"', world.client.get("/").text).group(1)
+    assert tab.status_code == 200 and f'<script src="/static/pages.js?v={tag}" defer></script>' in tab.text
     # Cockpit's own pages may frame the Pages view: it opens in the layer over the main page (SPEC NEXT-47).
     framed = app_module.SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
     assert tab.headers["content-security-policy"] == framed

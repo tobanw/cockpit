@@ -9,6 +9,8 @@
 // - opened again, the browser's Back closes it and stays on the main page;
 // - Send with an empty reply box hands the step off with the choices, and they show as sent;
 // - a click with Ctrl (a new tab) leaves the main page as it is;
+// - while the page loads, Cockpit's page stays with an "Opening" note; a slow read of Cockpit's state holds the page
+//   back no longer, and Cancel stops the opening; an Escape the page handles itself leaves the layer open;
 // - no page errors and no Content Security Policy errors.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -98,7 +100,9 @@ async function main() {
       const shot = (name) => page.screenshot({ path: path.join(SHOTS, `${label}-${scheme}-${name}.png`) });
       const at = `${label} (${scheme}, ${home})`;
 
-      await page.goto(`${info.origin}${home}`);
+      // On `/` the main page shows one inbox entry at a time; the test's own item is the one it opens, whatever else
+      // the live database's copy has waiting (a permission request comes first).
+      await page.goto(`${info.origin}${home}${home === "/" ? `#home/item/${item.id}` : ""}`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       await card.waitFor();
       const openCard = async () => {
@@ -112,7 +116,8 @@ async function main() {
 
       // Open: the layer shows the page alone, over the main page.
       await link.click();
-      const dialog = page.locator("dialog.page-overlay[open]");
+      // The layer as shown; while its page loads it is open but hidden (page-overlay-pending).
+      const dialog = page.locator("dialog.page-overlay[open]:not(.page-overlay-pending)");
       await dialog.waitFor();
       const layer = await openLayer(page);
       check(`${at}: the layer shows the step's page`, layer.url().includes(`/pages?id=${options.id}&step=${stepId}`) && layer.url().includes("overlay=1"), layer.url());
@@ -173,6 +178,11 @@ async function main() {
       const entries = await page.evaluate(() => history.length);
       check(`${at}: a link within the page adds no history entry`, entries === depth + 1, `${entries} entries, ${depth} before opening`);
       await figure2.locator("h1").click();
+      // A page that handles an Escape itself keeps it: the layer stays open.
+      await figure2.evaluate(() => document.addEventListener("keydown", (event) => event.preventDefault(), { once: true }));
+      await page.keyboard.press("Escape");
+      await sleep(800);
+      check(`${at}: an Escape the page handles itself leaves the layer open`, (await dialog.count()) === 1, "the layer closed");
       await page.keyboard.press("Escape");
       await waitFor(() => dialog.count(), (count) => count === 0);
       check(`${at}: Escape closes the layer`, (await dialog.count()) === 0, "still open");
@@ -194,6 +204,67 @@ async function main() {
       check(`${at}: a Ctrl click opens no layer`, (await dialog.count()) === 0, "a layer opened");
       if (tab) await tab.close();
 
+      // A slow read of Cockpit's state in the layer holds the page back no longer: the layer shows the page first.
+      // The layer's reads of Cockpit's state wait 20 s; `released` is when the first one goes on.
+      let released = Infinity;
+      const slowState = async (route) => {
+        if (route.request().frame().url().includes("overlay=1")) {
+          await sleep(20000);
+          released = Math.min(released, Date.now());
+        }
+        await route.continue().catch(() => {});
+      };
+      // The page itself waits until the note has been looked at, so a fast load cannot skip the note.
+      let letFigure;
+      const figureHeld = new Promise((resolve) => { letFigure = resolve; });
+      let hiddenWidth = 0;
+      const heldFigure = async (route) => {
+        await figureHeld;
+        await route.continue().catch(() => {});
+      };
+      await page.route("**/api/state", slowState);
+      await page.route(`**/pages/${options.id}/figure*`, heldFigure);
+      await openCard();
+      const started = Date.now();
+      await link.click();
+      const wait = page.locator(".page-overlay-wait");
+      await wait.waitFor();
+      check(`${at}: while the page loads, a note says it is opening over the main page`, (await wait.textContent()).startsWith("Opening")
+        && (await dialog.count()) === 0, await wait.textContent());
+      await shot("4-opening");
+      hiddenWidth = await page.locator("dialog.page-overlay-pending iframe").evaluate((frame) => frame.getBoundingClientRect().width).catch(() => 0);
+      check(`${at}: the hidden layer has its full width while it loads`, hiddenWidth >= page.viewportSize().width - 1, `width ${hiddenWidth}`);
+      letFigure();
+      await page.unroute(`**/pages/${options.id}/figure*`, heldFigure);
+      await dialog.waitFor({ timeout: 30000 });
+      const shownAt = Date.now();
+      check(`${at}: the layer shows its page before Cockpit's state arrives`, shownAt < released && (await wait.count()) === 0,
+        `shown ${shownAt - started} ms after the click, state released ${released - started} ms after it`);
+      const figure4 = await figureIn(await openLayer(page), options.id);
+      check(`${at}: the layer shows only once its page has drawn`, (await figure4.locator("input[value=b]").count()) === 1, "no page in the layer");
+      await page.locator(".page-overlay-close").click();
+      await waitFor(() => dialog.count(), (count) => count === 0);
+      await page.unroute("**/api/state", slowState);
+
+      // Cancel on the note stops the opening and leaves the main page and its history as they were.
+      const slowFigure = async (route) => {
+        await sleep(4000);
+        await route.continue().catch(() => {});
+      };
+      await page.route(`**/pages/${options.id}/figure*`, slowFigure);
+      await openCard();
+      const entriesBefore = await page.evaluate(() => history.length);
+      await link.focus();
+      await link.press("Enter");
+      await wait.waitFor();
+      await wait.locator("button", { hasText: "Cancel" }).click();
+      check(`${at}: Cancel gives the keyboard back to the link`, await link.evaluate((node) => node === document.activeElement), "focus is elsewhere");
+      await sleep(4500);
+      check(`${at}: Cancel stops the opening`, (await dialog.count()) === 0 && (await wait.count()) === 0
+        && (await page.locator("dialog.page-overlay").count()) === 0, "a layer is there");
+      check(`${at}: Cancel leaves the history as it was`, (await page.evaluate(() => history.length)) === entriesBefore && page.url() === before, page.url());
+      await page.unroute(`**/pages/${options.id}/figure*`, slowFigure);
+
       // A slow save goes on after the X, and Send waits for it: the answer carries the choice just made.
       await openCard();
       await link.click();
@@ -211,7 +282,7 @@ async function main() {
       await openCard();
       const send = card.locator(".button.send");
       check(`${at}: Send works with only choices`, !(await send.isDisabled()), "Send disabled");
-      await shot("4-card");
+      await shot("5-card");
       await send.click();
       const sent = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.every((c) => c.sent));
       check(`${at}: Send carries the choices`, sent.choices.length === 2 && sent.choices.every((c) => c.sent), JSON.stringify(sent.choices));
@@ -233,7 +304,7 @@ async function main() {
 // A frame anywhere in the page whose address passes `match`, once loaded.
 // The frame of the open layer (a closed one stays hidden a few seconds), and the shared page's frame inside it.
 async function openLayer(page) {
-  const handle = await page.locator("dialog.page-overlay[open] iframe.page-overlay-frame").elementHandle();
+  const handle = await page.locator("dialog.page-overlay[open]:not(.page-overlay-pending) iframe.page-overlay-frame").elementHandle();
   const frame = await handle.contentFrame();
   await frame.waitForLoadState("load");
   return frame;

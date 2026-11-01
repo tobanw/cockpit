@@ -50,6 +50,13 @@ if (stepId) document.body.classList.add("pages-step-mode");
 const overlay = new URLSearchParams(location.search).get("overlay") === "1";
 if (overlay) document.body.classList.add("pages-overlay-mode");
 const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// The layer stays hidden, with Cockpit's page showing, until this view says its page has drawn (or what stops it).
+let readySent = false;
+function overlayReady() {
+  if (!overlay || readySent) return;
+  readySent = true;
+  parent.postMessage({ cockpitOverlay: "ready" }, location.origin);
+}
 // The last choice the user made on the shown page, as a short note by its buttons: {text, failed}, or null.
 let choiceNote = null;
 let choiceTimer = 0;
@@ -241,6 +248,10 @@ function theStep() {
 // Whether the user's answer to the step can take comments now: open, and not with its session.
 const stepTakes = (step) => Boolean(step && !step.handoff && !step.left);
 
+// The step whose answer comments and choices go with now, or null. Before Cockpit's state arrives, the step the
+// address names, which almost always still takes them.
+const takesNow = (step) => (state ? (stepTakes(step) ? step.id : null) : stepId);
+
 // Where comments go when the step takes none is said once, under the page, by renderReply.
 function stepHead(step) {
   if (!step) {
@@ -256,13 +267,17 @@ function stepHead(step) {
 function renderPreview() {
   const pane = document.getElementById("pages-preview");
   const page = pages.find((entry) => entry.id === shown);
-  // A shown page takes the whole width; without one the list does.
-  document.body.classList.toggle("pages-reading", Boolean(page));
+  // A shown page takes the whole width; without one the list does. The layer has no list: it shows that its page
+  // is gone.
+  const loaded = drawnPrint !== "";
+  document.body.classList.toggle("pages-reading", Boolean(page) || (overlay && loaded));
   if (!page) {
     keepWriting();
     detachColumn();
     framedPage = null;
-    pane.replaceChildren(...(stepId && pages.length ? [h("p", { class: "pages-empty", text: "This page no longer exists." })] : []));
+    // Until the pages have come there is nothing to say yet; then a page asked for by a step or the layer is gone.
+    pane.replaceChildren(...((stepId || overlay) && loaded ? [h("p", { class: "pages-empty", text: "This page no longer exists." })] : []));
+    if (loaded) overlayReady();
     return;
   }
   if (page.id !== framedPage?.id) commenting = page.id === commentOn || stepCommentsHere(page);
@@ -290,6 +305,7 @@ function renderPreview() {
       sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads",
     });
     Loading.frame(frame);
+    frame.addEventListener("load", overlayReady, { once: true });
     pane.replaceChildren(...[
       previewHead(page),
       h("div", { class: "pages-reader" }, frame),
@@ -297,9 +313,11 @@ function renderPreview() {
     ].filter(Boolean));
   }
   framedPage = { id: page.id, revision: page.revision };
-  // Choices on the page go with the answer to the step while it takes them (page-choices.js).
-  frame.dataset.step = stepTakes(step) ? String(step.id) : "";
-  placeColumn(frame, page, stepTakes(step) ? step.id : null);
+  // Comments and choices on the page go with the answer to the step while it takes them (page-choices.js). When the
+  // address's step takes none after all, Cockpit refuses a comment, and saves a choice without the step.
+  const takes = takesNow(step);
+  frame.dataset.step = takes ? String(takes) : "";
+  placeColumn(frame, page, takes);
 }
 
 // The sidebar beside the frame while the user is commenting: the step's ask, when a step opened the page, over
@@ -313,6 +331,13 @@ function placeColumn(frame, page, takes) {
     detachColumn();
     reader.querySelector(".pages-side")?.remove();
     renderReply();
+    return;
+  }
+  // Where comments go depends on the step, so the column waits for Cockpit's state to say whether it takes answers.
+  if (stepId && !state) {
+    detachColumn();
+    reader.querySelector(".pages-side")?.remove();
+    reader.append(h("div", { class: "pages-side" }, stepHead(null)));
     return;
   }
   if (column && column.stepId === takes && reader.querySelector(".pc-column")) {
@@ -548,6 +573,9 @@ async function addAsItem() {
   replyError = "";
   renderReply();
   try {
+    // The new item's session starts in Cockpit's first checkout, which Cockpit's state names.
+    if (!state) await loadState();
+    if (!state) throw new Error("Cockpit could not read its state, so it cannot start the new item's session");
     const item = await write(`/api/item-pages/${shown}/comments/item`, { comment_ids: ids });
     try {
       await write("/api/messages", {
@@ -609,7 +637,7 @@ async function load() {
   if (print === drawnPrint) {
     // The step may have gone to its session or come back meanwhile, which moves where comments go.
     const step = theStep();
-    if (column && column.stepId !== (stepTakes(step) ? step.id : null)) renderPreview();
+    if (column && column.stepId !== takesNow(step)) renderPreview();
     else {
       // A session may have asked the step again meanwhile: the heading shows the question the answer goes to.
       document.querySelector("#pages-preview .pages-step")?.replaceWith(stepHead(step));
@@ -621,8 +649,11 @@ async function load() {
   pages = data.pages;
   // A page the user chose stays while it exists, whatever the address says.
   if (!pages.some((page) => page.id === shown)) shown = chosen();
-  renderCount();
-  renderList();
+  // The layer shows one page and never the list.
+  if (!overlay) {
+    renderCount();
+    renderList();
+  }
   renderPreview();
 }
 
@@ -639,6 +670,7 @@ async function loadState() {
 function refresh() {
   load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
     logError("loading the pages", error);
+    overlayReady();
     Loading.failed(document);
     document.getElementById("banner").replaceChildren(h("div", { class: "banner fail", text: `Cockpit could not load the pages: ${error.message}` }));
   });
@@ -689,7 +721,14 @@ addEventListener("cockpit:choice", (event) => {
 });
 document.getElementById("pages-find").addEventListener("input", renderList);
 addEventListener("popstate", showChosen);
-loadState().then(refresh);
+// The page itself first: Cockpit's state (the step, where comments go) can take seconds on a busy devbox, and the
+// page waits for nothing in it.
+refresh();
+loadState().then(() => {
+  const page = pages.find((entry) => entry.id === shown);
+  if (page && page.id === framedPage?.id && !commenting && stepCommentsHere(page)) commenting = true;
+  renderPreview();
+});
 setInterval(() => { if (!document.hidden) loadState().then(refresh); }, POLL_MS);
 addEventListener("online", () => refresh());
 document.addEventListener("visibilitychange", () => {
