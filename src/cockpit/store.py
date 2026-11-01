@@ -1581,6 +1581,29 @@ def _ranked_open(
     }
 
 
+def listed_steps(conn: sqlite3.Connection, now: datetime) -> dict[str, list[int]]:
+    """The ids of the open steps in each list the page shows (the user's queue, ready next, snoozed and the steps
+    handed to agents), in the page's order, without the rest of the state: a page back from the background checks
+    the cards it shows against them (SPEC UI-60)."""
+    # Only the items with an open step: the ranking reads no other, and reading all of them is most of the time.
+    items = {
+        item["id"]: item for item in db.rows(conn.execute(
+            f"SELECT * FROM items WHERE archived = 0 AND id IN (SELECT s.item_id FROM steps s WHERE {OPEN})"
+        ).fetchall())
+    }
+    ordered = _ranked_open(conn, items, now)
+    return {group: [step["id"] for step in steps] for group, steps in ordered.items()}
+
+
+def at_dialogs(sessions: list[Session]) -> list[Session]:
+    """The Claude sessions at a dialog in their terminal, which Blocked and waiting lists (SPEC PERM-8); the sweep's
+    own session stays off it."""
+    return [
+        session for session in sessions
+        if session.provider != "codex" and session.waits_on_dialog and session.name not in SWEEP_SESSION_NAMES
+    ]
+
+
 def queue_top(conn: sqlite3.Connection, now: datetime, count: int) -> list[dict[str, Any]]:
     """The first `count` steps of the user's queue, in the order the page shows them."""
     return _ranked_open(conn, _unarchived_items(conn), now)["queue"][:count]
@@ -4297,9 +4320,7 @@ def page_state(
     # only an answer to the dialog moves one on (SPEC PERM-8). A session that stopped to ask the user something
     # reaches them as a step (questions.py). The Markdown is for agents (`cockpit get --json`), the HTML for the page.
     waiting_sessions = []
-    for session in sessions:
-        if session.provider == "codex" or not session.waits_on_dialog or session.name in SWEEP_SESSION_NAMES:
-            continue
+    for session in at_dialogs(sessions):
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {"last_message": text, "last_message_html": markdown_html(text)})
     # Read without the recent-history limit, so the sweep's flood guard sees every earlier send.

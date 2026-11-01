@@ -10631,6 +10631,63 @@ function startCatchUp() {
     && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
   document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
   document.body.classList.add("catching-up");
+  checkListed(ui.catchUpFrom, ui.state);
+}
+
+// The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
+// seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
+// at once; the state follows and draws what is new. Otherwise "Updating…" stays until the state came.
+async function checkListed(from, shown) {
+  let listed;
+  try {
+    listed = await api("GET", "/api/listed");
+  } catch {
+    return;
+  }
+  if (ui.catchUpFrom === from && stillListed(shown, listed)) endCatchUp();
+}
+
+// Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
+// `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
+// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item still
+// on All work; a handed step on Next up still with its agent; and Next up's queue top the same. A warning the quick
+// answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
+// refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
+const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
+
+function stillListed(shown, listed) {
+  if (ui.pendingRender) return false;
+  const ids = (list) => (list || []).map((entry) => entry.id);
+  const groups = (lists) => new Map(Object.entries(lists).flatMap(([group, members]) => members.map((id) => [id, group])));
+  const stepWas = groups({ queue: ids(shown.queue), ready_next: ids(shown.ready_next), snoozed: ids(shown.snoozed), with_agents: ids(shown.with_agents) });
+  const stepIs = groups(listed.steps);
+  const requestWas = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, ids(shown[key])])));
+  const requestIs = groups(Object.fromEntries(REQUEST_LISTS.map((key) => [key, listed[key]])));
+  const waiting = new Set(listed.waiting_sessions);
+  const codex = new Set(listed.codex_requests.map(String));
+  const items = new Set(listed.items);
+  const drawn = (selector) => [...document.querySelectorAll(`:is(#next, #blocked, #queue, #sidebar .sidebar-group.queue) ${selector}`)]
+    .filter((el) => !el.closest(".motion-ghost, .close-copy"));
+  const stepStands = (id) => ui.left.has(id) || (stepIs.has(id) && stepIs.get(id) === stepWas.get(id));
+  const requestStands = (id) => requestIs.has(id) && requestIs.get(id) === requestWas.get(id);
+  const warningStands = (key) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "request") return requestStands(Number(id));
+    if (kind === "session") return waiting.has(id);
+    if (kind === "codex") return codex.has(id);
+    return false;
+  };
+  const handed = ids(shown.with_agents.filter((step) => step.item_id === ui.shownItem));
+  return (shown.queue[0]?.id ?? null) === (listed.steps.queue[0] ?? null)
+    && drawn("[data-step]").every((el) => stepStands(Number(el.dataset.step)))
+    && drawn("[data-request]").every((el) => requestStands(Number(el.dataset.request)))
+    && drawn("[data-warning]").every((el) => warningStands(el.dataset.warning))
+    && drawn(".waiting-card[data-session]").every((el) => waiting.has(el.dataset.session))
+    && drawn("[data-codex]").every((el) => codex.has(el.dataset.codex))
+    && drawn("[data-item]").every((el) => items.has(Number(el.dataset.item)))
+    && (!drawn(".handed-note").length || handed.every((id) => stepIs.get(id) === "with_agents"))
+    && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
 }
 
 // Whether the section with this id stands "Updating…".

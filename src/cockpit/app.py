@@ -1243,6 +1243,56 @@ def create_app(
 
     # API
 
+    def blocked_lists(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> dict[str, list[dict]]:
+        """The permission cards by where the page shows them. A refusal waits a while before the page shows it, and one
+        the session got past folds away under its own line (SPEC PERM-18). The session's own list (`cockpit permission
+        list`) shows all three. A dialog that closed in its session stays a minute, marked closed, out of the Blocked
+        count (PERM-23)."""
+        cards = permissions.open_requests(
+            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
+        )
+        return {
+            "permission_requests": [
+                card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
+            ],
+            "settled_requests": [card for card in cards if card["settled"]],
+            "moved_past": [card for card in cards if not card["held"] and card["moved_past"]],
+            "held_requests": [card for card in cards if card["held"]],
+        }
+
+    def dialog_waiters(
+        conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime], waiting: list[str],
+        permission_requests: list[dict],
+    ) -> list[str]:
+        """Of the sessions `waiting` at a dialog, those Blocked and waiting lists: a session at a dialog that came to
+        Cockpit shows once, as that request with its answers; once the user answered it, not at all while the answer
+        reaches the dialog."""
+        asking = {request["session_id"] for request in permission_requests if request["kind"] == "asked"}
+        asking |= permissions.just_answered(conn, now, dialogs)
+        return [session_id for session_id in waiting if session_id not in asking]
+
+    @app.get("/api/listed")
+    def listed(conn: Conn) -> dict[str, Any]:
+        """The ids of what the page lists in Next up, Blocked and waiting and the queue, in a fraction of the state's
+        time: a page back from the background shows its cards again once none of them has gone, rather than
+        "Updating…" until the whole state came (SPEC UI-60)."""
+        now = datetime.now(UTC)
+        sessions = session_cache.snapshot(wait=False).sessions
+        dialogs = store.open_dialogs(sessions)
+        blocked = blocked_lists(conn, now, dialogs)
+        waiting = [session.session_id for session in store.at_dialogs(sessions)]
+        return {
+            "steps": store.listed_steps(conn, now),
+            # The items the state lists: All work's (store.on_all_work).
+            "items": [
+                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, pinned_at FROM items WHERE archived = 0")
+                if store.on_all_work(row, now)
+            ],
+            **{key: [card["id"] for card in cards] for key, cards in blocked.items()},
+            "codex_requests": [request["id"] for request in deliverer.codex.requests()] if deliverer.codex is not None else [],
+            "waiting_sessions": dialog_waiters(conn, now, dialogs, waiting, blocked["permission_requests"]),
+        }
+
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
@@ -1252,18 +1302,7 @@ def create_app(
         sessions = listing.sessions
         dialogs = store.open_dialogs(sessions)
         result = store.page_state(conn, request.state.me, sessions, listing.warnings, settings.checkouts_dir)
-        cards = permissions.open_requests(
-            conn, now, Path.home(), permissions.auto_sentences(settings.claude_settings), dialogs
-        )
-        # A refusal waits a while before the page shows it, and one the session got past folds away under its own
-        # line (SPEC PERM-18). The session's own list (`cockpit permission list`) shows all three. A dialog that closed
-        # in its session stays a minute, marked closed, out of the Blocked count (PERM-23).
-        result["permission_requests"] = [
-            card for card in cards if not card["held"] and not card["moved_past"] and not card["settled"]
-        ]
-        result["settled_requests"] = [card for card in cards if card["settled"]]
-        result["moved_past"] = [card for card in cards if not card["held"] and card["moved_past"]]
-        result["held_requests"] = [card for card in cards if card["held"]]
+        result |= blocked_lists(conn, now, dialogs)
         result["account_problems"] = [
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
@@ -1287,14 +1326,11 @@ def create_app(
         # Blocked counts Claude permission requests only: the header names them as calls auto mode blocked.
         # Codex approvals and questions show under Blocked from codex_requests.
         result["counts"]["blocked"] = len(result["permission_requests"])
-        # A session at a dialog that came to Cockpit shows once, as that request with its answers; once the user
-        # answered it, not at all while the answer reaches the dialog.
-        asking = {request["session_id"] for request in result["permission_requests"] if request["kind"] == "asked"}
-        asking |= permissions.just_answered(conn, now, dialogs)
-        result["waiting_sessions"] = [
-            session for session in result["waiting_sessions"]
-            if not (session["waits_on_dialog"] and session["session_id"] in asking)
-        ]
+        shown = set(dialog_waiters(
+            conn, now, dialogs, [session["session_id"] for session in result["waiting_sessions"]],
+            result["permission_requests"],
+        ))
+        result["waiting_sessions"] = [session for session in result["waiting_sessions"] if session["session_id"] in shown]
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
         result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
