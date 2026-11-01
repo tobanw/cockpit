@@ -89,7 +89,13 @@ async function main() {
       await area.fill(`Dialog test ${width}`);
       await area.press("Escape");
       check(`${width} px: Escape closes it`, await dialog.isHidden(), "still open");
-      check(`${width} px: focus goes back to Add`, await page.evaluate(() => document.activeElement.id === "add"), "elsewhere");
+      // Opened with a click, closing lets go of the focus, so Add shows no ring (feedback 372); opened with the A key,
+      // the focus goes back to Add.
+      check(`${width} px: opened with a click, Escape leaves no key focused`, await page.evaluate(() => document.activeElement === document.body), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+      await page.keyboard.press("a");
+      await area.waitFor();
+      await area.press("Escape");
+      check(`${width} px: opened with the A key, focus goes back to Add`, await page.evaluate(() => document.activeElement.id === "add"), "elsewhere");
       await page.locator("#add").click();
       check(`${width} px: the draft is there again`, (await area.inputValue()) === `Dialog test ${width}`, await area.inputValue());
       await page.mouse.click(4, 890);

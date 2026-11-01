@@ -18,8 +18,9 @@ const SESSION_LOG_IDLE_MS = 15000;
 const sidebar = { restored: false };
 
 // One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
-// 29 Oct: "Use 2 as a basis, Priorities should be collapsed and just show the number"). From the top: the brand menu,
-// which holds every page, with Add and Feedback beside it; Search, Priorities, Pinned, the list of items, and a foot
+// 29 Oct: "Use 2 as a basis"). From the top: the brand menu, which holds every page, with Add and Feedback beside
+// it; Priorities as one box (to-do 430, 1 Nov: "move the priorities above the search bar"), Search, Pinned, the list
+// of items, and a foot
 // with both accounts' use, gcloud and the light (to-do 417, 1 Nov: "all itmes here should move to the menu, + and
 // feedback instead move to the top + bar ... sweeper active and restart can be deleted"). The parts move here whole,
 // so every script that fills or reads them by id keeps working; keyboard.js has put Search into the top bar before
@@ -41,8 +42,8 @@ function buildRail() {
   label.append(Icons.icon("terminal"), "Sessions");
   sessions.append(label);
   brand.querySelector(".menu-list").prepend(sessions);
-  // Add makes a tracked item, and Feedback sits beside it (feedback on item 369, 30 Oct: "no reason to have two
-  // different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
+  // Feedback, then Add (to-do 422): both make a tracked item, Feedback with a part of the page picked first, and
+  // Feedback is styled as the + (feedback on item 369, 30 Oct: "no reason to have two different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
   // closes it (renderSidebar).
   const add = document.createElement("button");
   add.className = "button small ghost icon-only sidebar-add";
@@ -58,9 +59,10 @@ function buildRail() {
   rail.className = "rail";
   rail.setAttribute("aria-label", "Menu, priorities and your items");
   rail.append(
-    div("rail-top", brand, div("rail-actions", add, feedback)),
+    div("rail-top", brand, div("rail-actions", feedback, add)),
+    byId("goals"),
     div("rail-search", document.querySelector(".command-trigger")),
-    byId("goals"), byId("pinned"), byId("sidebar"),
+    byId("pinned"), byId("sidebar"),
     div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
   document.querySelector("main.layout").prepend(rail);
   // Warnings head the card's column, so the rail keeps the top of the page.
@@ -270,6 +272,17 @@ function followQueue(step) {
   keepSelected(null);
 }
 
+// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list (to-do
+// 427, 1 Nov: "when clicking the button indicating there is something new it should go to the top priority right
+// now"). The card then follows the queue again, as after the user answers a step (followQueue). A step kept as "Left
+// your queue" at the top of that order moves below the first live step, keeping its draft, so it does not take the
+// card. Both keys sit on the card, so the card is already on screen.
+function showQueueTop() {
+  if (!SIDEBAR) return;
+  keepSelected(null);
+  for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
+}
+
 // The step of an item on the card: its step in the queue, Ready next or Snoozed, in that order.
 function stepOfItem(itemId, lists) {
   for (const [group, steps] of [["next", lists.queue], ["ready", lists.ready], ["snoozed", lists.snoozed]]) {
@@ -282,8 +295,7 @@ function stepOfItem(itemId, lists) {
 // The card: the warning the user opened; else the picked item's step, or its open row when it has no step for the
 // user; with nothing picked, the queue's first step, as Next up shows it without the sidebar. Warnings rank above
 // every step but the one the user is on (SPEC UI-52): with nothing picked, the first warning takes Next up unless
-// the user opened, pressed or took the queue's first step. `ui.warnAfter` is the queue step whose row the warnings'
-// rows follow in Inbox, null for the top.
+// the user opened, pressed or took the queue's first step.
 function renderSelected(state, lists) {
   let itemId = selectedItem();
   const items = new Map(state.items.map((item) => [item.id, item]));
@@ -296,7 +308,6 @@ function renderSelected(state, lists) {
     : warnings.find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
   ui.warningOpen = opened ? opened.key : null;
   ui.shownWarning = null;
-  ui.warnAfter = null;
   const first = lists.queue[0];
   const onFirst = Boolean(first) && (first.left || ui.placed.has(first.id) || taken(first));
   const warning = opened || (itemId === null && !onFirst ? warnings[0] : null);
@@ -309,12 +320,10 @@ function renderSelected(state, lists) {
   }
   if (itemId === null) {
     ui.shownItem = first ? first.item_id : null;
-    ui.warnAfter = first && !first.left ? first.id : null;
     renderNext(first, state);
     return;
   }
   ui.shownItem = itemId;
-  if (found && found.group === "next") ui.warnAfter = found.step.id;
   if (found && found.group !== "snoozed") { renderNext(found.step, state); return; }
   ui.next = null;
   if (found) {
@@ -394,9 +403,10 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// Busy, Waiting and Finished this week start folded, as Snoozed does: the user does nothing with them (layout 4 on
-// step 758; the user on step 864: "busy and waiting should also be collapsed by default").
-const RAIL_FOLDED = new Set(["busy", "waiting", "done"]);
+// Waiting next, Busy, Waiting and Finished this week start folded, as Snoozed does: the user does nothing with them
+// (layout 4 on step 758; the user on step 864: "busy and waiting should also be collapsed by default"; on item 380,
+// 1 Nov: "ready next should be collapsed by default and called waiting next").
+const RAIL_FOLDED = new Set(["ready", "busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
 // (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
@@ -424,16 +434,18 @@ function renderSidebar(state) {
       row.dataset.step = step.id;
       return row;
     });
-  const queue = ui.order.map((id) => state.queue.find((step) => step.id === id)).filter(Boolean);
-  // The warnings come right after the step the user is on, or first (renderSelected, SPEC UI-52).
-  const queueRows = stepRows(queue, "queue");
-  const after = queueRows.findIndex((row) => Number(row.dataset.step) === ui.warnAfter);
-  queueRows.splice(after + 1, 0, ...warningList(state).map(warningRow));
-  // Every item shows once, in its first group: the queue, Ready next, the steps handed to agents (first in Busy),
-  // Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
+  // Inbox lists the queue in its ranked order, also while the card holds the step the user opened in its place
+  // (NEXT-16): a newer step that ranks above it moves up here at once, and the rows glide to their new places
+  // (motion.js), while the card stays on the user's step and shows Resorted (to-do 427, 1 Nov: "when the current task
+  // is not top priority anymore, do move things around already with an animation in the bar on the left").
+  const queue = state.queue;
+  // The warnings head Inbox, above the step the user is on (SPEC UI-52).
+  const queueRows = [...warningList(state).map(warningRow), ...stepRows(queue, "queue")];
+  // Every item shows once, in its first group: the queue, Waiting next (ready-next steps), the steps handed to agents
+  // (first in Busy), Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
   const mine = [
     ["queue", "Inbox", queueRows, true],
-    ["ready", "Ready next", stepRows(state.ready_next, "ready"), true],
+    ["ready", "Waiting next", stepRows(state.ready_next, "ready"), !RAIL_FOLDED.has("ready")],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
   const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);

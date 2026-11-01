@@ -117,7 +117,6 @@ const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
 // Whether the user folded Priorities away in this browser (UI-41).
 // In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
-const GOALS_FOLDED_KEY = SIDEBAR ? "cockpit.rail.goalsFolded" : "cockpit.goalsFolded";
 // The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 const STARTS_KEY = "cockpit.draft-starts";
@@ -175,7 +174,6 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
-  warnAfter: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
   closed: new Set(reopened.closed),
@@ -187,11 +185,10 @@ const ui = {
   // The side chat questions the last state showed still asking, null before the first state (MSG-11).
   sideAsking: null,
   busy: new Set(),
-  // Per goal id: the words saved while that goal's earlier save was on its way, which go once it is done.
-  goalsAfter: new Map(),
-  goalsFolded: readStored(GOALS_FOLDED_KEY, SIDEBAR) === true,
-  // A press on the Priorities heading is under way: the goals wait to redraw until its click folds them.
-  goalsPress: false,
+  // The words of a Priorities save the server refused, which the next edit starts from; null otherwise.
+  goalsUnsaved: null,
+  // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
+  goalsNext: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -201,8 +198,6 @@ const ui = {
   showAllSessions: false,
   seenBefore: readStored(SEEN_KEY, null),
   pendingRender: false,
-  // The goal the user is dragging to a new place, or null; the goals wait to redraw until it is let go.
-  goalDrag: null,
   // When the user pressed a pointer that has not yet clicked (performance.now()), or null; redraws wait for the click.
   pressedAt: null,
   // Whether a pointer is down, perhaps still drawing a text selection: the Comment button waits for its release.
@@ -312,8 +307,6 @@ const ui = {
   removedByUser: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
-  // Why the server refused the last goal the user added, shown under the goals box until the next one.
-  goalError: "",
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
   closedRules: new Set(),
   // Per rule draft key: the rule the draft changes in place (PERM-11), when the user pressed its Edit.
@@ -324,6 +317,10 @@ const ui = {
   addImages: [],
   // The part of the page attached to the to-do in the Add box (CONTROL-9), shaped like `pick`, or null.
   addPart: null,
+  // True while Feedback's pick runs before the Add box opens (openAddWithPart).
+  addPartFirst: false,
+  // Whether the Add box was opened with a click or tap (`pointerLast`), so closing it gives no key the focus.
+  addByPointer: false,
   // Whether the to-do in the Add box starts in the Pinned list (CONTROL-13).
   addPinned: false,
   // The to-do the Add box adds more words to (CONTROL-18), {id, title}, or null when it makes a new item.
@@ -2961,7 +2958,7 @@ function markHover(el) {
 function startPicking(purpose) {
   ui.picking = purpose;
   document.body.classList.add("picking");
-  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback");
+  document.getElementById("feedback-mode").classList.toggle("on", purpose === "feedback" || ui.addPartFirst);
   const bar = document.getElementById("pick-bar");
   bar.classList.toggle("for-add", purpose === "add");
   renderPickBar();
@@ -2973,7 +2970,7 @@ function startPicking(purpose) {
 function renderPickBar() {
   const purpose = ui.picking;
   const tap = TOUCH.matches ? "Tap" : "Click";
-  const words = purpose === "add" ? `${tap} the part to attach to your to-do`
+  const words = purpose === "add" ? (ui.addPartFirst ? `${tap} the part your to-do is about` : `${tap} the part to attach to your to-do`)
     : ui.pick ? `${tap} it again for another guess`
       : `${tap} the part your feedback is about`;
   document.getElementById("pick-bar").replaceChildren(
@@ -2993,7 +2990,12 @@ function stopPicking() {
   document.getElementById("feedback-mode").classList.remove("on");
   document.getElementById("pick-bar").hidden = true;
   markHover(null);
-  if (purpose === "add") renderAddBox();
+  // Feedback's pick stopped before a part was picked: there is no to-do to write, so the Add box stays closed.
+  // From the keyboard, the focus goes back to Feedback.
+  if (purpose === "add" && ui.addPartFirst) {
+    closeAddBox();
+    if (!ui.addByPointer && !document.activeElement?.offsetParent) document.getElementById("feedback-mode").focus();
+  } else if (purpose === "add") renderAddBox();
   // Leaving feedback mode without a part ends the feedback's time.
   if (purpose === "feedback" && !ui.pick) releaseFeedbackHold();
 }
@@ -4692,7 +4694,9 @@ function parkFigures(ids) {
 
 function placeFigures() {
   const parked = new Map();
-  for (const frame of figurePark.children) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
+  // A frame loaded ahead for a step about to show (`warmNext`) serves too, once its frames are parked and kept.
+  const kept = figurePark.moveBefore ? [...figurePark.children, ...figureWarm.querySelectorAll("iframe.figure-frame")] : [];
+  for (const frame of kept) parked.set(figureAddress(frame), [...(parked.get(figureAddress(frame)) || []), frame]);
   for (const frame of document.querySelectorAll("iframe.figure-frame[data-src]")) {
     const kept = (parked.get(frame.dataset.src) || []).shift();
     if (kept) {
@@ -4705,6 +4709,50 @@ function placeFigures() {
     }
   }
   figurePark.replaceChildren();
+}
+
+// The steps that may take Next up's card next, the first few of the queue the card does not show, load ahead
+// (UI-16): their histories, figure images and figure pages. The card that takes over after a Send or a close then
+// draws at its full height at once, rather than growing as each part arrives and pushing the rest down. A figure
+// page loads in a frame out of sight, in a paragraph as wide as one on the card, so it reports the height it will
+// have there before its card shows, and that frame then moves onto the card (`placeFigures`).
+const WARM_STEPS = 3;
+const figureWarm = h("div", { class: "prose figure-warm", "aria-hidden": "true" });
+let warmImages = new Map();
+
+function warmNext(state) {
+  const onCard = new Set([...document.querySelectorAll("#next [data-step]")].map((el) => Number(el.dataset.step)));
+  const byId = new Map(state.queue.map((step) => [step.id, step]));
+  const steps = ui.order.filter((id) => byId.has(id) && !onCard.has(id)).slice(0, WARM_STEPS).map((id) => byId.get(id));
+  const images = new Map();
+  const frames = new Map();
+  for (const step of steps) {
+    warmHistory(step.item_id, state);
+    for (const id of figureImages(step)) {
+      const image = warmImages.get(id) || new Image();
+      if (!image.src) image.src = `/api/item-images/${id}`;
+      images.set(id, image);
+    }
+    const holder = document.createElement("template");
+    holder.innerHTML = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
+    for (const frame of holder.content.querySelectorAll("iframe.figure-frame")) frames.set(frame.getAttribute("src"), frame);
+  }
+  warmImages = images;
+  if (!figureWarm.isConnected) document.body.append(figureWarm);
+  const card = document.querySelector("#next .prose");
+  figureWarm.style.width = `${card ? card.clientWidth : document.getElementById("next").clientWidth}px`;
+  for (const holder of [...figureWarm.children]) {
+    const frame = holder.querySelector("iframe.figure-frame");
+    if (frame && frames.has(figureAddress(frame))) frames.delete(figureAddress(frame));
+    else holder.remove();
+  }
+  const shown = new Set([...document.querySelectorAll("iframe.figure-frame")].map(figureAddress));
+  for (const [address, frame] of frames) {
+    if (shown.has(address)) continue;
+    // Out of sight a lazy frame would wait to load until it shows.
+    frame.removeAttribute("loading");
+    figureWarm.append(h("p", {}, frame));
+  }
 }
 
 // Server Markdown in a block. Its collapsible blocks (<details>) start closed, and a redraw
@@ -5535,9 +5583,9 @@ function reorderButton(step, state, isNext) {
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
   const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
-  const news = waiting ? `${name} waits in Ready next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const news = waiting ? `${name} waits in Waiting next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
-    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Ready next.`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Waiting next.`
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
@@ -5634,7 +5682,7 @@ function holdPlace(stepId) {
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
     title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you have not worked on since it took its place waits in Ready next;"
+      + "With all four places taken, the last step you have not worked on since it took its place waits in Waiting next;"
       + " when you worked on all of them, the last one you are not on waits.",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
@@ -5646,6 +5694,7 @@ function takeButton(step) {
 function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
+  showQueueTop();
   act(step, "take");
   scrollToId("next");
 }
@@ -5660,6 +5709,7 @@ function takeBack(step) {
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  showQueueTop();
   if (timerRuns(step)) setTimer(step.id, false);
   else render(false);
   scrollToId("next");
@@ -5781,8 +5831,8 @@ function renderCounts(state) {
     count.textContent = feedback || "";
   }
   document.getElementById("feedback-mode").title = feedback > 0
-    ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${feedback}`
-    : "Feedback on a part of the page";
+    ? `Feedback: pick a part of the page, then add a to-do about it\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    : "Feedback: pick a part of the page, then add a to-do about it";
 }
 
 // Above 1000 px the tabs, the timer, the usage and the keys share one line. When they do not fit there, the
@@ -6777,7 +6827,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
             ui.showAllQueue ? "Show fewer" : `Show ${hidden} more`)))
     : null;
   const ready = readySteps.length
-    ? disclosure("ready-next", "group ready-next", groupSummary("Ready next", readySteps.length,
+    ? disclosure("ready-next", "group ready-next", groupSummary("Waiting next", readySteps.length,
         "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
@@ -6795,6 +6845,14 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
+// Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
+// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
+// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
+// card offers Run and Deny only.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
+  + " stops it asking. Run lets this one call go ahead and saves nothing.";
+
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
 }
@@ -6809,7 +6867,7 @@ function blockTag(request) {
 
 // What stopped the call, as the card's one line: the kind and auto mode's rule class.
 function requestLine(request) {
-  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.kind === "asked") return "Permission dialog · Claude Code asks, not auto mode";
   if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
   const tag = blockTag(request);
   if (tag) return `Auto mode · ${tag}`;
@@ -6820,7 +6878,7 @@ function requestLine(request) {
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
-  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.kind === "asked") return DIALOG_WHY;
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
@@ -6829,12 +6887,9 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
-// when there are any.
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
 function ruleListOf(request) {
-  const chosen = ui.choices.get(`perm:req:${request.id}`);
-  if (chosen) return chosen;
-  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
+  return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -7292,6 +7347,15 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
+// something only with it. The user's home folder shows as `~`.
+function callFolder(cwd) {
+  if (!cwd) return null;
+  const home = ui.state.home;
+  const folder = home && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  return h("p", { class: "call-folder", title: cwd }, "Runs in ", h("code", { text: folder }));
+}
+
 function blockedCard(request, sessions, top) {
   const asked = request.kind === "asked";
   const tell = !asked && Boolean(request.ask_draft);
@@ -7303,7 +7367,8 @@ function blockedCard(request, sessions, top) {
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
   const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
+  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -7323,16 +7388,15 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Run this call and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? "Changes the rule below, in every session.\nThen the session is told to retry."
         : ruleOpen
-          ? (asked ? "Run this call and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Run this call and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? "Adds the rule below, kept for every session.\nThen the session is told to retry."
+          : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry.",
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Run and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Run and add rule" : "Add rule and retry") : (asked ? "Run and add rule…" : "Add rule…"),
+      : changing ? "Change rule and retry" : ruleOpen ? "Add rule and retry" : "Add rule…",
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7350,7 +7414,6 @@ function blockedCard(request, sessions, top) {
             : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("play"), h("span", { class: "label", text: "Run" })),
-        ruleButton,
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
           : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
@@ -7397,8 +7460,11 @@ function blockedCard(request, sessions, top) {
     callExplanation(request),
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
+    callFolder(request.cwd),
     callChanges(request),
-    coveredNote(request),
+    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
+    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
+      : coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
@@ -7426,6 +7492,7 @@ function settledCard(request, sessions) {
     request.explanation?.plain && h("p", { class: "explain" }, codeSpans(request.explanation.plain)),
     clampedText(`call:${request.id}`, request.tool_name === "Bash"
       ? [shellCall(String(request.tool_input?.command ?? request.summary))] : request.summary, request.summary),
+    callFolder(request.cwd),
     h("p", { class: "request-note settled-note" }, h("span", {
       text: `The dialog closed in the session at ${clock(request.resolved_at)}, answered there or on its own, and the session went on. Nothing to do here.`,
     })));
@@ -7560,6 +7627,9 @@ function codexRequestCard(request) {
     }).filter(([, value]) => value !== undefined && value !== null));
     // The whole request, clamped like a Claude call's, since Allow approves all of it (pattern 14).
     content.append(clampedText(`codex-call:${request.id}`, JSON.stringify(details, null, 2), null));
+    // The folder in plain sight too, as a long command can push it out of the clamped request (PERM-26).
+    const folder = callFolder(p.cwd);
+    if (folder) content.append(folder);
     const offered = p.availableDecisions;
     if (!offered || offered.includes("accept")) content.append(h("button", {
       type: "button", class: "button", onclick: () => send({ decision: "accept" }, false),
@@ -7611,7 +7681,7 @@ function openOnSentence(request) {
 }
 
 // On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
-// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row in Your queue after the step the user is on, which
+// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user is on, which
 // opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
 // The classic page keeps the Blocked and waiting panel above Next up.
 function blockedWarnings(state) {
@@ -7657,7 +7727,7 @@ function blockedWarnings(state) {
 }
 
 function renderBlocked(state) {
-  // The page with the rail shows these as warnings in Your queue (blockedWarnings).
+  // The page with the rail shows these as warnings in Inbox (blockedWarnings).
   if (SIDEBAR) { fill("blocked"); return; }
   const requests = state.permission_requests;
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
@@ -7827,8 +7897,20 @@ function historyVersion(itemId, state) {
 function historyOf(itemId, version) {
   const known = ui.histories.get(itemId);
   const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
-  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version);
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, false);
+  // A fetch begun ahead (`warmHistory`) now has a card waiting for it, so it redraws when it lands.
+  if (known && known.loading) known.quiet = false;
   return known || null;
+}
+
+// The history of an item whose step is about to show on Next up (`warmNext`), fetched before it shows so its card
+// draws whole at once rather than with a ghost the history then pushes down. It redraws nothing when it lands,
+// unless a card asked for it in the meantime.
+function warmHistory(itemId, state) {
+  const version = historyVersion(itemId, state);
+  const known = ui.histories.get(itemId);
+  const fresh = known && known.version === version && Date.now() - known.at < HISTORY_STALE_MS;
+  if (!fresh && !(known && known.loading)) loadHistory(itemId, known, version, true);
 }
 
 // What a history says, without the times that run on with the clock: `now` and each gap's time split.
@@ -7837,17 +7919,19 @@ function historyPrint(data) {
 }
 
 // Fetches an item's history and redraws when what it says changed or it did not load.
-function loadHistory(itemId, known, version) {
-  ui.histories.set(itemId, { ...known, loading: true });
+function loadHistory(itemId, known, version, quiet) {
+  ui.histories.set(itemId, { ...known, loading: true, quiet });
   api("GET", `/api/items/${itemId}/history`).then(
     (data) => {
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { data, version, at: Date.now(), loading: false, error: "" });
-      if (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data)) safeRender();
+      if (wanted && (!known || !known.data || known.error || historyPrint(data) !== historyPrint(known.data))) safeRender();
     },
     (error) => {
       console.error(`history of item ${itemId} did not load`, error);
+      const wanted = !ui.histories.get(itemId).quiet;
       ui.histories.set(itemId, { ...known, version, at: Date.now(), loading: false, error: error.message });
-      safeRender();
+      if (wanted) safeRender();
     },
   );
 }
@@ -7858,7 +7942,7 @@ function refreshShownHistories() {
   for (const section of document.querySelectorAll("section.history[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
-    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version);
+    if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
   }
 }
 
@@ -8582,8 +8666,15 @@ function closeLightbox() {
 const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
+// Whether the user's last press was a click or tap rather than a key: the Add box notes it as it opens, and closing
+// it gives the focus back to Add only for a box opened from the keyboard (feedback 372).
+let pointerLast = false;
+addEventListener("pointerdown", () => { pointerLast = true; }, true);
+addEventListener("keydown", () => { pointerLast = false; }, true);
+
 function openAddBox() {
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8592,6 +8683,7 @@ function openAddMore(item) {
   if (ui.picking === "add") stopPicking();
   ui.addTo = { id: item.id, title: item.title };
   ui.adding = true;
+  ui.addByPointer = pointerLast;
   renderAddBox();
 }
 
@@ -8621,11 +8713,29 @@ function closeAddBox() {
   const inside = document.getElementById("add-box").contains(document.activeElement);
   ui.adding = false;
   ui.addTo = null;
+  ui.addPartFirst = false;
   // A list left open in Add does not open again with the next Add.
   for (const each of [...ui.open]) if (each.startsWith(`start:${ADD_KEY}:`)) ui.open.delete(each);
   if (ui.picking === "add") stopPicking();
   renderAddBox();
-  if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+  // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
+  // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  // The flag stays, so a box that comes back after a refused Add closes the same way.
+  if (inside && ui.addByPointer) document.activeElement.blur();
+  else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
+}
+
+// Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
+// part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
+// before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
+function openAddWithPart() {
+  if (ui.picking) { stopPicking(); return; }
+  ui.addTo = null;
+  ui.adding = true;
+  ui.addByPointer = pointerLast;
+  ui.addPartFirst = true;
+  startPicking("add");
+  renderAddBox();
 }
 
 // Feedback instead: the words move to the feedback box, after any feedback draft already there, and the box
@@ -8646,6 +8756,7 @@ function addAsFeedback() {
 // Wider and Narrower as in feedback mode; Add sends its place and text with the user's words.
 function attachPart(el, from) {
   ui.addPart = { ...pickTarget(el), from };
+  ui.addPartFirst = false;
   stopPicking();
   renderAddBox();
 }
@@ -8970,102 +9081,85 @@ function addMore() {
   if (staged.length) holdLeave(adding);
 }
 
-// The user's goals (SPEC CONTROL-12): one list, most important first. A new goal goes on top; each
-// change wakes the sweeper. A paused goal keeps its place, dimmed, and counts for nothing until
-// The user resumes it.
+// The user's priorities (SPEC CONTROL-12, UI-65): one box at the top of the rail, above Search, holding the list as
+// plain text, one priority per line, most important first, or "[empty]" while there is none. A click opens the
+// editor, one text area with the same lines; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
-  const counts = new Map();
-  for (const item of state.items) if (item.goal_id !== null) counts.set(item.goal_id, (counts.get(item.goal_id) || 0) + 1);
-  const places = goalPlaces(state.goals);
-  const rows = state.goals.map((goal) => {
-    const key = `goal:${goal.id}`;
-    const pending = typeof goal.id === "string";
-    const place = places.get(goal.id);
-    const input = h("textarea", { class: "field", rows: 1, "data-key": key, "aria-label": place ? `Priority ${place}` : "Paused priority", disabled: pending });
-    input.value = ui.drafts.get(key) ?? goal.text;
-    input.addEventListener("input", () => { ui.drafts.set(key, input.value); saveDrafts(); });
-    input.addEventListener("change", () => { if (input.isConnected) rewordGoal(goal, input.value); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); input.blur(); } });
-    // The place's card: the goal as its header, then where it ranks and how many items carry it.
-    const count = counts.get(goal.id) || 0;
-    const items = count ? `${plural(count, "item serves", "items serve")} it` : "No item serves it yet";
-    const rank = place ? `Priority ${place}` : "Paused: its items rank as if they served no priority";
-    // The place is focusable (tabindex -1) so a phone's touch adjustment, which moves a finger's press onto the
-    // nearest element that takes presses, leaves a press on it there instead of on the goal's text.
-    return h("li", { class: goal.paused_at ? "paused" : null, "data-goal": goal.id },
-      h("span", { class: "goal-place", tabindex: "-1", title: `${goal.text}\n${rank}\n${items}${pending ? "" : "\nDrag to move it"}`, onpointerdown: (event) => dragGoal(event, goal) },
-        place ? String(place) : icon("pause")),
-      input,
-      h("span", { class: "goal-tools reveal" },
-        iconButton("up", "Move up", {
-          class: "button small ghost", disabled: pending || goal.position === 1, onclick: () => moveGoal(goal, goal.position - 1),
-        }),
-        goal.paused_at
-          ? iconButton("play", "Resume: the priority counts again in its place", { class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, false) })
-          : iconButton("pause", "Pause: the priority keeps its place, but the sweeper leaves it aside and its items rank as if they served no priority, until you resume it", {
-            class: "button small ghost", disabled: pending, onclick: () => pauseGoal(goal, true),
-          }),
-        iconButton("down", "Move down", {
-          class: "button small ghost", disabled: pending || goal.position === state.goals.length, onclick: () => moveGoal(goal, goal.position + 1),
-        }),
-        iconButton("x", "Drop: this priority no longer holds; the sweeper stops using it", {
-          class: "button small ghost", disabled: pending, onclick: () => dropGoal(goal),
-        })));
-  });
-  // The heading folds the list away and back (UI-41); folded, it keeps the count, and on a wide screen with nothing
-  // pinned the side column narrows to it, so the main column takes the room (style.css). In the rail the whole
-  // heading row folds it.
-  const folded = ui.goalsFolded;
-  const head = sectionHead("Priorities",
-    folded && rows.length > 0 && h("span", { class: "group-count", text: rows.length }),
-    iconButton("chevron", folded ? "Show your priorities" : "Hide priorities", {
-      class: "button small ghost head-action goals-fold", "aria-expanded": String(!folded), "aria-controls": "goals",
-      onclick: () => foldGoals(!ui.goalsFolded),
-    }));
-  head.firstChild.title = `What matters in your work, most important first. Each change wakes the sweeper, and every sweep reads them; the items of a higher priority rank higher. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "at the bottom of the rail" : "at the top right"} (F).`;
-  (SIDEBAR ? head : head.firstChild).addEventListener("click", (event) => {
-    if (!event.target.closest("button")) foldGoals(!ui.goalsFolded);
-  });
-  head.addEventListener("pointerdown", holdGoals);
-  document.getElementById("goals").classList.toggle("folded", folded);
-  if (folded) { fill("goals", head); return; }
+  const lines = state.goals.map((goal) => goal.text);
   fill("goals",
-    head,
-    quickBox(GOAL_KEY, "What matters in your work now?", "New priority", "plus", "Add priority", addGoal),
-    ui.goalError && h("p", { class: "send-error", text: ui.goalError }),
-    rows.length > 0 && h("ul", { class: "goal-list" }, rows));
-  // A long goal shows four lines, faded at the foot, until the user clicks into it.
-  for (const area of document.querySelectorAll("#goals .goal-list .field")) area.classList.toggle("clipped", area.scrollHeight > area.clientHeight + 1);
+    h("h2", { class: "goals-label", text: "Priorities" }),
+    h("button", {
+      class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
+      "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
+      title: `What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${SIDEBAR ? "beside the menu" : "at the top right"} (F).`,
+      onclick: openGoalsEditor,
+    }, lines.length ? lines.join("\n") : "[empty]"));
+  const box = document.querySelector("#goals .goals-box");
+  box.classList.toggle("clipped", box.scrollHeight > box.clientHeight + 1);
 }
 
-// The press takes focus from a goal's box, and the save that starts redraws the goals: the heading would be
-// replaced under the pointer and the click lost. They wait from the press on, until the click or the release.
-function holdGoals(event) {
-  if (event.button !== 0) return;
-  ui.goalsPress = true;
-  // A release in another window or tab never reaches this page: leaving it ends the hold too.
-  const release = () => {
-    for (const type of ["pointerup", "pointercancel"]) document.removeEventListener(type, release, true);
-    window.removeEventListener("blur", release);
-    document.removeEventListener("visibilitychange", release);
-    // After the release's click, which ends the hold itself when it lands on the heading.
-    setTimeout(() => {
-      if (!ui.goalsPress) return;
-      ui.goalsPress = false;
-      if (ui.pendingRender) render(false);
-    });
+function goalsDialog() {
+  return document.getElementById("goals-dialog");
+}
+
+// The editor holds the list as it now stands, or the words of a save the server refused.
+function openGoalsEditor() {
+  const dialog = goalsDialog();
+  const field = h("textarea", {
+    class: "field goals-field", rows: 8, spellcheck: "true", "aria-label": "Your priorities, one per line",
+    placeholder: "What matters in your work now? One priority per line, most important first.",
+  });
+  field.value = ui.goalsUnsaved ?? drawn(ui.state).goals.map((goal) => goal.text).join("\n");
+  const close = () => dialog.close();
+  const save = () => {
+    close();
+    saveGoals(field.value);
   };
-  for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, release, true);
-  window.addEventListener("blur", release);
-  document.addEventListener("visibilitychange", release);
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); }
+  });
+  dialog.replaceChildren(h("form", { class: "time-panel goals-panel", tabindex: "-1", onsubmit: (event) => { event.preventDefault(); save(); } },
+    h("h2", { id: "goals-dialog-title", text: "Priorities" }),
+    h("p", { class: "time-note", text: "One per line, most important first. The sweeper ranks your work by them." }),
+    field,
+    h("div", { class: "time-actions" },
+      h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
+      h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
+  if (!dialog.open) {
+    dialog.showModal();
+    // A redraw while the editor was open replaced the box that opened it: the focus goes back to the box drawn now.
+    dialog.addEventListener("close", () => document.querySelector("#goals .goals-box")?.focus(), { once: true });
+  }
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
 }
 
-function foldGoals(folded) {
-  ui.goalsPress = false;
-  if (ui.goalsFolded === folded) { if (ui.pendingRender) render(false); return; }
-  ui.goalsFolded = folded;
-  writeStored(GOALS_FOLDED_KEY, folded);
-  render(false);
+// The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
+// every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
+// A save made while the last one is on its way goes once that one is done.
+function saveGoals(value) {
+  if (ui.busy.has("goals:set")) { ui.goalsNext = value; return null; }
+  const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
+  const before = drawn(ui.state).goals;
+  ui.goalsUnsaved = null;
+  if (texts.join("\n") === before.map((goal) => goal.text).join("\n") && before.every((goal) => !goal.paused_at)) return null;
+  const local = (goals) => texts.map((text, index) => {
+    const same = goals.find((goal) => goal.text === text);
+    return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };
+  });
+  return run("goals:set", async () => {
+    try {
+      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+        () => api("PUT", "/api/goals", { texts }),
+        () => { ui.goalsUnsaved = value; });
+    } catch (error) {
+      throw new Error(`Priorities not saved: ${error.message}`, { cause: error });
+    }
+  }, null).then(() => {
+    const next = ui.goalsNext;
+    ui.goalsNext = null;
+    if (next !== null) saveGoals(next);
+  });
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.
@@ -9073,225 +9167,6 @@ function goalPlaces(goals) {
   const places = new Map();
   for (const goal of goals) if (!goal.paused_at) places.set(goal.id, places.size + 1);
   return places;
-}
-
-// The goals with `goal` at `position` (1 is the top; past the end is the bottom), numbered again.
-function placeGoal(goals, goal, position) {
-  const others = goals.filter((other) => other.id !== goal.id);
-  others.splice(Math.min(position, others.length + 1) - 1, 0, goal);
-  return numberGoals(others);
-}
-
-function numberGoals(goals) {
-  return goals.map((goal, index) => ({ ...goal, position: index + 1 }));
-}
-
-const GOAL_KEY = "goal:new";
-
-// A new goal shows on top at once and wakes the sweeper; if the server refuses, the words go back
-// into the box with the reason under it.
-function addGoal() {
-  const sent = ui.drafts.get(GOAL_KEY) || "";
-  const text = sent.trim();
-  if (!text) return null;
-  takeDraft(GOAL_KEY);
-  const local = { id: `local-${++ui.sendCount}`, text, position: 1, created_at: new Date().toISOString(), paused_at: null };
-  ui.goalError = "";
-  return run(`goal:${local.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, local, 1) }),
-        () => apiWritten("POST", "/api/goals", { text }, { key: GOAL_KEY, text: sent }),
-        () => restoreDraft(GOAL_KEY, sent));
-    } catch (error) {
-      ui.goalError = `Priority not added: ${error.message}`;
-      throw new Error(ui.goalError, { cause: error });
-    }
-  }, () => { ui.pendingRender = true; });
-}
-
-// A goal's box saves when the user leaves it or presses Enter. An emptied box drops the goal, with Undo. Words saved
-// while the goal's earlier save is on its way stay in the box and go once that one is done. Words saved after
-// that save freed its key but before the waiting words went (the page refreshes in between) take their place.
-function rewordGoal(goal, value) {
-  const key = `goal:${goal.id}`;
-  const saving = `goal:edit:${goal.id}`;
-  if (ui.busy.has(saving) || ui.goalsAfter.has(goal.id)) {
-    ui.goalsAfter.set(goal.id, value);
-    return null;
-  }
-  const text = value.trim();
-  clearDraft(key, value);
-  if (!text) return dropGoal(goal);
-  if (text === goal.text) return null;
-  return run(saving, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, text } : other) }),
-        () => api("PUT", `/api/goals/${goal.id}`, { text }),
-        // A failed save puts its words back in the box, unless a newer rewording waits to be saved or is being typed.
-        () => { if (!ui.goalsAfter.has(goal.id) && !ui.drafts.has(key)) { ui.drafts.set(key, value); saveDrafts(); } });
-    } catch (error) {
-      throw new Error(`Priority not saved: ${error.message}`, { cause: error });
-    }
-  }, null).then((saved) => {
-    if (!ui.goalsAfter.has(goal.id)) return;
-    const newer = ui.goalsAfter.get(goal.id);
-    ui.goalsAfter.delete(goal.id);
-    // The newer rewording is compared with the text this save left on the server, not with ui.state: a poll
-    // that was under way when the save ended has not read it yet.
-    rewordGoal({ ...goal, text: saved ? text : goal.text }, newer);
-  });
-}
-
-function moveGoal(goal, position) {
-  return run(`goal:move:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, position) }),
-        () => api("POST", `/api/goals/${goal.id}/move`, { position }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not moved: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// How far the pointer moves before a press on a goal's place becomes a drag.
-const DRAG_START_PX = 4;
-
-// Dragging a goal by its place puts it anywhere in the list in one move (CONTROL-11, feedback 319: "moving these
-// around is clunky would be better being able to drag"), with a mouse or a finger. The row follows the pointer,
-// the others step aside once its edge passes their middle, and letting go moves the goal there. A cancelled drag (the
-// browser took the pointer, or the row lost it) puts the list back as it was.
-function dragGoal(event, goal) {
-  // One drag at a time. While feedback picks a part, a press on the page picks; while a new goal is still being
-  // saved (it shows with a string id), the server's places are not yet the page's.
-  if (event.button !== 0 || ui.goalDrag !== null || ui.picking) return;
-  if (drawn(ui.state).goals.some((other) => typeof other.id === "string")) return;
-  const handle = event.currentTarget;
-  const row = handle.closest("li");
-  const list = row.parentElement;
-  // Places are read from the rows' layout (offsetTop), which neither the dragged row's shift nor a gliding
-  // row's animation moves.
-  const startTop = row.offsetTop;
-  const startY = event.clientY;
-  let moving = false;
-  // The goals wait to redraw from the press on: the press takes focus from a goal's box, and the save that
-  // starts would otherwise redraw the list under the pointer before it moves.
-  handle.setPointerCapture(event.pointerId);
-  ui.goalDrag = goal.id;
-  // The drag's own pointer only, heard on the document: when the handle leaves the page, its lost capture
-  // goes to the document.
-  const mine = (heard) => heard.pointerId === event.pointerId;
-  const move = (moved) => {
-    if (!mine(moved)) return;
-    if (!moving) {
-      if (Math.abs(moved.clientY - startY) < DRAG_START_PX) return;
-      moving = true;
-      row.classList.add("dragging");
-    }
-    const top = startTop + moved.clientY - startY;
-    for (;;) {
-      const before = row.previousElementSibling;
-      const after = row.nextElementSibling;
-      // The neighbour moves round the row: taking the row out of the list would end its pointer capture.
-      if (before && top < middle(before)) slide(before, () => list.insertBefore(before, row.nextElementSibling));
-      else if (after && top + row.offsetHeight > middle(after)) slide(after, () => list.insertBefore(after, row));
-      else break;
-    }
-    row.style.transform = `translateY(${top - row.offsetTop}px)`;
-  };
-  const end = (ended) => {
-    if (!mine(ended)) return;
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.removeEventListener(type, end);
-    document.removeEventListener("pointermove", move);
-    ui.goalDrag = null;
-    row.classList.remove("dragging");
-    row.style.transform = "";
-    const current = ui.state.goals.find((other) => other.id === goal.id);
-    const position = moving && ended.type === "pointerup" && !ui.picking && current ? dropPlace(row, goal.id) : null;
-    if (position !== null && position !== current.position) moveGoal(current, position);
-    else if (moving || ui.pendingRender) render(false);
-  };
-  document.addEventListener("pointermove", move);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(type, end);
-}
-
-// The place a dropped goal goes to: right after the goal now above it on the page, counted in the goals as the
-// server last sent them, so a goal a poll added or dropped during the drag does not shift it. Null when the goal
-// above is gone, and the drag then ends as a cancel.
-function dropPlace(row, id) {
-  const above = row.previousElementSibling;
-  if (!above) return 1;
-  const at = ui.state.goals.filter((goal) => goal.id !== id).findIndex((goal) => goal.id === Number(above.dataset.goal));
-  return at === -1 ? null : at + 2;
-}
-
-function middle(el) {
-  return el.offsetTop + el.offsetHeight / 2;
-}
-
-// Moves a goal row aside by `change` and glides it from where it was.
-function slide(el, change) {
-  const was = el.getBoundingClientRect().top;
-  change();
-  if (REDUCED.matches) return;
-  el.animate([{ transform: `translateY(${was - el.getBoundingClientRect().top}px)` }, { transform: "none" }], { duration: 120, easing: "ease-out" });
-}
-
-function pauseGoal(goal, pause) {
-  const pausedAt = pause ? new Date().toISOString() : null;
-  return run(`goal:pause:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: state.goals.map((other) => other.id === goal.id ? { ...other, paused_at: pausedAt } : other) }),
-        // A 409: it was paused or resumed already.
-        () => api("POST", `/api/goals/${goal.id}/${pause ? "pause" : "resume"}`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not ${pause ? "paused" : "resumed"}: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// Drop: the goal leaves the list at once and the sweeper stops using it; Undo puts it back in its
-// place, with its id, items and time.
-function dropGoal(goal) {
-  const dropping = run(`goal:drop:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: numberGoals(state.goals.filter((other) => other.id !== goal.id)) }),
-        // A 409: it was dropped already.
-        () => api("POST", `/api/goals/${goal.id}/drop`).catch((error) => { if (error.status !== 409) throw error; }),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not dropped: ${error.message}`, { cause: error });
-    }
-  }, null);
-  toast("Priority dropped", false, { label: "Undo", run: () => dropping.then(() => restoreGoal(goal)) }, goal.text);
-}
-
-function restoreGoal(goal) {
-  return run(`goal:restore:${goal.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, goals: placeGoal(state.goals, goal, goal.position) }),
-        () => api("POST", `/api/goals/${goal.id}/restore`),
-        null);
-    } catch (error) {
-      throw new Error(`Priority not restored: ${error.message}`, { cause: error });
-    }
-  }, null);
-}
-
-// A one-line box whose send key shows once it has text: Ctrl+Enter sends too. `sendIcon` is the key's
-// mark: a plus where the text becomes a new entry (a goal), the send arrow where it goes to someone.
-function quickBox(key, placeholder, label, sendIcon, sendWords, send) {
-  const area = draftArea(key, placeholder, 1, "");
-  area.setAttribute("aria-label", label);
-  const box = h("div", { class: `composer quick-box${area.value.trim() ? " filled" : ""}` });
-  area.addEventListener("input", () => box.classList.toggle("filled", Boolean(area.value.trim())));
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
-  });
-  box.append(area, h("div", { class: "composer-foot" },
-    iconButton(sendIcon, sendWords, { class: "button send", "data-key": "Ctrl+Enter", onclick: send })));
-  return box;
 }
 
 // Where your Archive of a session stands (SESSION-4), as a card: the state, then why; an archived
@@ -9506,7 +9381,7 @@ function sessionOrigin(session, ended) {
   const by = !start ? "Started outside Cockpit"
     : `Started by ${start.author === "cockpit" ? "Cockpit" : start.author === "user" ? "you" : `agent ${actorWords(start.author)}`}`
       + (day === "today" ? " today" : ` on ${day}`);
-  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Your queue" : "under Blocked and waiting"}.`;
+  if (session.waits_on_dialog) return `${by}. It waits on you: answer it ${SIDEBAR ? "from its red row in Inbox" : "under Blocked and waiting"}.`;
   if (!session.alive) return `${by}. ${ended ? "Stopped, with its task finished" : "Stopped"}: nothing to close.`;
   if (session.provider === "codex") return `${by}. A Codex thread, still open.`;
   // Cockpit stops only a background session (one with a job file) once it is idle.
@@ -10267,7 +10142,6 @@ function render(keepFocused) {
     renderBanner(state);
     for (const [ids, draw] of SECTIONS) {
       if (keepFocused && holdsField(ids)) { ui.pendingRender = true; held.push(...ids); redrawAskBlocks(ids, state); continue; }
-      if ((ui.goalDrag !== null || ui.goalsPress) && ids.includes("goals")) { ui.pendingRender = true; held.push(...ids); continue; }
       parkFigures(ids);
       draw(state);
     }
@@ -10279,6 +10153,7 @@ function render(keepFocused) {
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
+  warmNext(state);
   renderStatus();
   restoreFocus(focus);
   ui.renderedAt = Date.now();
@@ -10383,7 +10258,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "f") {
     event.preventDefault();
-    if (ui.picking) stopPicking(); else startPicking("feedback");
+    openAddWithPart();
     return;
   }
   if (ui.picking) return;
@@ -10859,11 +10734,11 @@ document.getElementById("update").addEventListener("click", (event) => {
   const arrow = event.currentTarget.querySelector(".icon");
   if (arrow) arrow.animate([{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }], { duration: 640, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
 });
-document.getElementById("feedback-mode").addEventListener("click", () => { if (ui.picking) stopPicking(); else startPicking("feedback"); });
+document.getElementById("feedback-mode").addEventListener("click", openAddWithPart);
 // On a phone the header has no room for the feedback button; the brand menu holds it instead (UI-20).
 document.getElementById("feedback-menu").addEventListener("click", (event) => {
   event.target.closest("details").open = false;
-  startPicking("feedback");
+  openAddWithPart();
 });
 document.getElementById("add").addEventListener("click", () => { if (ui.adding) closeAddBox(); else openAddBox(); });
 document.getElementById("reload").addEventListener("click", reloadKeepingPlace);
@@ -11032,9 +10907,9 @@ window.CockpitKeys?.connect({
     const found = foundWork(ui.state, words);
     return { tasks: found.items.length, sessions: found.sessions };
   },
-  // G P shows Priorities folded out; G M sorts the work list by Your latest message.
+  // G P opens the Priorities editor; G M sorts the work list by Your latest message.
   showSection: (id) => {
-    if (id === "goals") foldGoals(false);
+    if (id === "goals") openGoalsEditor();
     else if (id === "messages") showMessages();
     else if (id === "failed") openFailures();
   },

@@ -1297,11 +1297,12 @@ def report(
         return get_request(conn, cursor.lastrowid)  # ty: ignore[invalid-argument-type]
     with db.transaction(conn):
         existing = None
+        # The same call in another folder is another call: its card names the folder it runs in (PERM-26).
         if kind == "denied":
             existing = conn.execute(
                 "SELECT id FROM permission_requests WHERE kind = 'denied' AND state = 'open'"
-                " AND session_id = ? AND tool_name = ? AND tool_input = ?",
-                (session_id, tool_name, text),
+                " AND session_id = ? AND cwd = ? AND tool_name = ? AND tool_input = ?",
+                (session_id, cwd, tool_name, text),
             ).fetchone()
         if existing is not None:
             conn.execute(
