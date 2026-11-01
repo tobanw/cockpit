@@ -2344,7 +2344,8 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
 /* The user's priorities (UI-65): one line, the word Priorities and then the list run together, cut off with an
-   ellipsis, or "[empty]"; a click opens the editor over the page. It has Search's height and frame. */
+   ellipsis, or "[empty]"; a click opens the editor over the page. It has Search's height but no white field: it
+   takes the colour of what it sits on and shades on hover, as a row of the list does (to-do 450). */
 .goals-box {
   display: flex;
   align-items: baseline;
@@ -2354,8 +2355,7 @@ details.menu:not([open]) > .menu-list { display: none; }
   padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-sm, 6px);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--margin-line);
+  background: none;
   color: var(--text);
   font: inherit;
   font-size: var(--fs-meta);
@@ -2367,7 +2367,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .goals-label { flex: none; color: var(--text-2); font-weight: 600; }
 .goals-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .goals-box.empty .goals-text { color: var(--text-3); }
-.goals-box:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
+.goals-box:hover { background: var(--hover); }
 .goals-dialog { width: min(560px, calc(100vw - 32px)); }
 .time-panel .goals-field {
   width: 100%;
