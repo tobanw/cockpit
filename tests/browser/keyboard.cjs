@@ -309,7 +309,9 @@ let page;
   assert.equal(await palette.isVisible(), true);
   await press("Escape");
   assert.deepEqual(errors, []);
-  assert.equal(writes.length, 0);
+  // Each page load above may start the timer of the step it shows open, and leaving it pauses it (TRACK-2, TRACK-6),
+  // as the page's tick happens to fall; nothing else writes.
+  assert.deepEqual(writes.filter((url) => !/^\/api\/steps\/\d+\/timer\/(start|pause)$/.test(new URL(url).pathname)), []);
   console.log("PASS Empty search is safe, no browser errors, no work mutations");
 
   await press(`${mod}+k`);
