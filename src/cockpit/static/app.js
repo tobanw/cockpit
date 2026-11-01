@@ -7766,9 +7766,9 @@ function blockedCard(request, sessions, top) {
     call,
     callFolder(request.cwd),
     callChanges(request),
-    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
-    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
-      : coveredNote(request),
+    // A dialog shows no sentences that cover it, which never answer a dialog, and no note on why it asks: Run does
+    // what the user expects, so the card needs no explanation (PERM-27).
+    !asked && coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
