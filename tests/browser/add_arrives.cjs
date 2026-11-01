@@ -2,15 +2,19 @@
 // of Busy, pulsing (to-do 425: "Just added section is not needed things need to go in busy"; "the animation when
 // creating something should move towards busy"; "covered by a [Undo] button with some clear visualization of timer.
 // Undo will take it back in the modal"; "the just added ones should be maybe a different pulsing background and stay
-// at the top of busy for a while").
+// at the top of busy for a while"), and to-do 440: "the undo should be on the busy title itself unless it's not
+// collapsed but by default it should stay collapsed and stay so".
 // Checks, on the main page at 1280 px dark and 390 px light, from the press of Enter in the Add box on:
-// - no Just added group shows; the new row is in Busy, opened, and in view;
-// - for its first seconds the row is an Undo button whose bar runs down and whose seconds count down, and the Add has
-//   not gone to the server; at 1280 the Add box flies into the row (none with reduced motion at 390);
+// - no Just added group shows; the new row is in Busy, which stays folded, and Busy's heading is in view;
+// - for its first seconds Busy's heading is covered by an Undo button whose bar runs down and whose seconds count
+//   down, and the Add has not gone to the server; at 1280 the Add box flies onto the heading (none with reduced motion
+//   at 390); afterwards the heading shows Busy and its count again, and Busy is still folded;
 // - after the Undo time the Add goes out once, and the row turns into the to-do's own row, first in Busy and pulsing,
 //   still so after a few seconds (a still tint with reduced motion);
-// - Undo on a second to-do takes it back into the Add box with its words, and nothing reaches the server; on a phone's
-//   item screen, which hides the list, the notice's Undo does;
+// - Undo on a second to-do, with Busy now opened by the user, is its row in the list and not the heading, and takes it
+//   back into the Add box with its words, and nothing reaches the server; on a phone's item screen, which hides the
+//   list, the notice's Undo does;
+// - at 1280, with Busy folded again, the heading's Undo takes a third to-do back the same way and leaves Busy folded;
 // - it is never listed twice, also when a poll brings the server's item before the server answers the Add (held here
 //   for 3 s);
 // - two Adds of the same text, the second's answer held while polls bring both, show as two rows (1280 px);
@@ -32,6 +36,13 @@ const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chr
 const { chromium } = require(PLAYWRIGHT);
 const ROOT = path.join(__dirname, "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Presses the button that matches `selector` and holds `text`, inside the page: the list redraws on every poll, and on
+// a loaded devbox a click from outside often meets a button that was just replaced.
+const pressIn = (page, selector, text) => page.evaluate(([selector, text]) => {
+  const button = [...document.querySelectorAll(selector)].find((one) => one.textContent.includes(text));
+  if (!button) throw new Error(`no ${selector} with ${text}`);
+  button.click();
+}, [selector, text]);
 async function up(work, server) {
   const file = path.join(work, "cookie.json"); const end = Date.now() + 90e3;
   while (Date.now() < end) {
@@ -59,6 +70,8 @@ async function up(work, server) {
       // A phone opens on the item screen; the list is the screen behind its bar's key.
       if (width === 390) await page.locator(".phone-back").click();
       await page.locator("#sidebar .sidebar-groups").waitFor({ timeout: 120000 });
+      const busyOpen = () => page.evaluate(() => Boolean(document.querySelector("#sidebar .sidebar-group.busy")?.open));
+      check(`${width}: Busy starts folded`, !(await busyOpen()), "open");
       const title = `Renew passport ${width}`;
       // At 1280 the server's answer to the Add is held while polls bring the new item; at 390 the reader is far down.
       if (width === 1280) {
@@ -82,7 +95,7 @@ async function up(work, server) {
       await page.locator('#add-box textarea[data-key="add:new"]').fill(title);
       // Watch every drawing of the list from the press on.
       await page.evaluate((title) => {
-        const seen = window.__seen = { lit: false, litReal: false, maxRows: 0, firstGroup: new Set(), inView: false, group: new Set(), justAdded: false, flight: false, held: false };
+        const seen = window.__seen = { lit: false, litReal: false, maxRows: 0, firstGroup: new Set(), inView: false, group: new Set(), justAdded: false, flight: false, held: false, opened: false };
         new MutationObserver(() => { if (document.querySelector(".add-flight")) seen.flight = true; }).observe(document.body, { childList: true });
         // In view: below the top bar and above the screen's bottom edge, in the list's own scroll box too.
         const inView = window.__inView = (box) => {
@@ -103,15 +116,17 @@ async function up(work, server) {
           }
           const first = document.querySelector("#sidebar .sidebar-group");
           if (rows.length) seen.firstGroup.add(first ? first.className : "");
+          const busy = document.querySelector("#sidebar .sidebar-group.busy");
+          if (busy?.open) seen.opened = true;
+          if (busy && rows.length && inView(busy.querySelector(":scope > summary").getBoundingClientRect())) seen.inView = true;
         };
         new MutationObserver(look).observe(document.getElementById("sidebar"), { childList: true, subtree: true });
         addEventListener("scroll", look, { capture: true, passive: true });
       }, title);
       const pressed = Date.now();
       await page.keyboard.press("Enter");
-      await page.locator("#sidebar li.side-item", { hasText: title }).first().waitFor();
-      // The held row: Undo with its bar running down and the seconds left, and nothing sent yet.
-      const undo = page.locator("#sidebar li.side-item.held", { hasText: title }).locator("button.undo-add");
+      await page.locator("#sidebar li.side-item", { hasText: title }).first().waitFor({ state: "attached" });
+      // Busy's heading is the Undo, with its bar running down and the seconds left, and nothing sent yet.
       // The bar's width (its scale along the row) and the seconds, sampled twice 1.2 s apart inside the page, so a
       // stopped timer fails and a slow test run does not stretch the gap. On a loaded machine the browser draws fewer
       // frames and the bar's animation clock lags the wall clock, so the bar only has to shrink by a twentieth (1.2 s is a
@@ -119,12 +134,16 @@ async function up(work, server) {
       const [heldNow, heldLater] = await page.evaluate(async ([title, pressed]) => {
         // Each sample finds the row again, as a redraw replaces it.
         const sample = () => {
-          const button = [...document.querySelectorAll("#sidebar li.side-item.held button.undo-add")].find((one) => one.textContent.includes(title));
+          const button = [...document.querySelectorAll("#sidebar .sidebar-group > summary > button.busy-undo")].find((one) => one.textContent.includes(title));
           if (!button) return { gone: true };
           const fill = button.querySelector(".undo-add-fill");
           const transform = getComputedStyle(fill).transform;
+          const box = button.getBoundingClientRect(); const head = button.parentElement.getBoundingClientRect();
           return { text: button.textContent, animation: getComputedStyle(fill).animationName, scale: transform === "none" ? 1 : new DOMMatrix(transform).a,
-            secs: button.querySelector(".undo-add-secs").textContent, group: button.closest("details").className, open: button.closest("details").open };
+            secs: button.querySelector(".undo-add-secs").textContent, group: button.closest("details").className, open: button.closest("details").open,
+            // It covers the heading but its fold arrow, which still opens Busy.
+            covers: getComputedStyle(button).display !== "none" && box.right >= head.right - 1 && box.left > head.left + 8 && box.left <= head.left + 24
+              && box.height >= head.height - 1 };
         };
         const first = { ...sample(), at: Date.now() - pressed };
         await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -132,13 +151,15 @@ async function up(work, server) {
       }, [title, pressed]).catch((error) => [{ error: error.message }, {}]);
       await page.screenshot({ path: path.join(work, `add-held-${width}.png`) });
       const secs = (one) => Number((/^(\d) s$/.exec(one.secs || "") || [])[1]);
-      check(`${width}: the new row is an Undo button in Busy, opened`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "") && heldNow.open, JSON.stringify(heldNow));
+      check(`${width}: Busy's heading is covered by the Undo, Busy folded`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "") && !heldNow.open && heldNow.covers, JSON.stringify(heldNow));
       check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.05 && heldLater.scale > 0,
         `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after Enter`);
       check(`${width}: its seconds count down`, secs(heldNow) >= 2 && secs(heldNow) <= 6 && secs(heldLater) < secs(heldNow) && secs(heldLater) >= 1,
         `${heldNow.secs} then ${heldLater.secs}`);
       check(`${width}: nothing sent while Undo is on offer`, posts.length === 0, posts.length);
       await page.waitForFunction(() => !document.querySelector("#sidebar .undo-add"), null, { timeout: 15000 });
+      const head = await page.locator("#sidebar .sidebar-group.busy > summary").innerText();
+      check(`${width}: then the heading reads Busy and its count, still folded`, /^Busy\s*\d+$/.test(head.trim()) && !(await busyOpen()), JSON.stringify(head));
       // Playwright reports the request a moment after the page sent it.
       for (let i = 0; i < 50 && posts.length === 0; i++) await sleep(100);
       check(`${width}: the Add goes out after the Undo time`, posts.length === 1 && posts.at(0) - pressed >= 5500, JSON.stringify(posts.map((at) => at - pressed)));
@@ -160,12 +181,15 @@ async function up(work, server) {
       check(`${width}: no Just added group`, !seen.justAdded, "Just added shown");
       check(`${width}: held row seen by the watcher`, seen.held, "never held");
       check(`${width}: ${width === 390 ? "no flight with reduced motion" : "the Add box flies into the row"}`, seen.flight === (width !== 390), String(seen.flight));
-      check(`${width}: in view`, seen.inView, "never in view");
-      const end = await page.locator("#sidebar li.side-item", { hasText: title }).first()
-        .evaluate((li) => { const box = li.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, inView: window.__inView(box) }; });
-      check(`${width}: still in view at the end`, end.inView, JSON.stringify(end));
+      check(`${width}: Busy's heading in view`, seen.inView, "never in view");
+      check(`${width}: Busy never opened by the Add`, !seen.opened && !(await busyOpen()), "opened");
+      const end = await page.locator("#sidebar .sidebar-group.busy > summary")
+        .evaluate((el) => { const box = el.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, inView: window.__inView(box) }; });
+      check(`${width}: Busy's heading still in view at the end`, end.inView, JSON.stringify(end));
+      // The user opens Busy: the new to-do leads it.
+      await page.locator("#sidebar .sidebar-group.busy > summary").click();
       const fresh = await page.locator("#sidebar li.side-item", { hasText: title }).first().evaluate((li) => ({
-        fresh: li.classList.contains("fresh"), first: li.parentElement.firstElementChild === li, group: li.closest("details").className,
+        fresh: li.classList.contains("fresh"), first: li.parentElement.firstElementChild === li, group: li.closest("details").className, open: li.closest("details").open,
         pulse: getComputedStyle(li.querySelector(".side-row")).animationName }));
       check(`${width}: still first in Busy, pulsing, seconds later`, fresh.fresh && fresh.first && /\bbusy\b/.test(fresh.group)
         && fresh.pulse === (width === 390 ? "none" : "fresh-pulse"), JSON.stringify(fresh));
@@ -184,7 +208,14 @@ async function up(work, server) {
       await page.locator('#add-box textarea[data-key="add:new"]').fill(undone);
       await page.keyboard.press("Enter");
       if (width === 390) await page.locator("#toast button", { hasText: "Undo" }).click();
-      else await page.locator("#sidebar li.side-item.held", { hasText: undone }).locator("button.undo-add").click();
+      else {
+        // Busy is open now: the Undo is the row in the list, and the heading shows its name.
+        await page.locator("#sidebar li.side-item.held", { hasText: undone }).waitFor();
+        const shown = await page.evaluate(() => ({ open: document.querySelector("#sidebar .sidebar-group.busy").open,
+          headingUndo: [...document.querySelectorAll("#sidebar .busy-undo")].some((b) => getComputedStyle(b).display !== "none") }));
+        check(`${width}: with Busy open the row is the Undo, not the heading`, shown.open && !shown.headingUndo, JSON.stringify(shown));
+        await pressIn(page, "#sidebar li.side-item.held button.undo-add", undone);
+      }
       const back = await page.locator('#add-box textarea[data-key="add:new"]').inputValue().catch(() => "");
       check(`${width}: Undo opens the Add box with the words`, await page.locator("#add-box").isVisible() && back === undone, back);
       // A removed row fades out where it was (motion.js), so the row may show for that moment.
@@ -247,6 +278,29 @@ async function up(work, server) {
           later.waited === "Undo" && later.buttons.includes("Open") && later.buttons.includes("Add more") && !later.buttons.includes("Undo"), JSON.stringify(later));
       }
       if (width === 1280) {
+        // Busy folded again: the heading's Undo takes the to-do back and Busy stays folded.
+        await page.locator("#sidebar .sidebar-group.busy > summary").click();
+        const third = `Undo from the heading ${width}`;
+        const sentBefore = posts.length;
+        await page.locator(".sidebar-add").click();
+        await page.locator('#add-box textarea[data-key="add:new"]').fill(third);
+        await page.keyboard.press("Enter");
+        await page.locator("#sidebar .busy-undo", { hasText: third }).waitFor();
+        // The fold arrow beside the heading's Undo still opens Busy, and its row is the Undo there; folded again, the
+        // heading is the Undo again.
+        const arrow = await page.locator("#sidebar .sidebar-group.busy > summary").evaluate((el) => { const box = el.getBoundingClientRect(); return { x: box.left + 13, y: box.top + box.height / 2 }; });
+        await page.mouse.click(arrow.x, arrow.y);
+        const opened = await page.evaluate((third) => ({ open: document.querySelector("#sidebar .sidebar-group.busy").open,
+          row: [...document.querySelectorAll("#sidebar li.side-item.held button.undo-add")].some((b) => b.textContent.includes(third) && b.getBoundingClientRect().height > 0) }), third);
+        check(`${width}: the fold arrow opens Busy while the heading is the Undo`, opened.open && opened.row, JSON.stringify(opened));
+        await page.mouse.click(arrow.x, arrow.y);
+        await pressIn(page, "#sidebar .busy-undo", third);
+        const words = await page.locator('#add-box textarea[data-key="add:new"]').inputValue().catch(() => "");
+        await sleep(7000);
+        check(`${width}: the heading's Undo takes it back, Busy stays folded, nothing sent`,
+          words === third && !(await busyOpen()) && posts.length === sentBefore && !(await page.locator("#sidebar .busy-undo").count()), JSON.stringify({ words, sent: posts.length - sentBefore }));
+        await page.keyboard.press("Escape");
+        await page.evaluate(() => { ui.drafts.delete(ADD_KEY); });
         // Two Adds of the same text: the first answers at once, the second's answer is held while polls bring both.
         const twin = "Book dentist 1280";
         let adds = 0;

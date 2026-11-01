@@ -482,8 +482,11 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
+  // While Busy is folded, a to-do held for its Undo time covers Busy's heading with its Undo (busyUndo).
+  const held = busyHeld(state);
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
-    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: count })],
+    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: count }),
+      key === "busy" && held && busyUndo(held.item, held.hold)],
       h("ul", { class: "sidebar-list" }, rows), open);
     group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
     return group;
@@ -510,19 +513,20 @@ function freshTodos(state) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-// After the redraw that first shows the to-do just added: Busy opens and the row scrolls into view, once. motion.js
-// puts the page back where the reader was once the list is drawn, and a scroll of the page's own stops that, so the
-// row is looked up in the next frame.
+// After the redraw that first shows the to-do just added, its place scrolls into view, once: its row while Busy is
+// open, else Busy's heading, which carries the Undo then. Busy stays as the user left it, folded by default (to-do 440,
+// 1 Nov: "the undo should be on the busy title itself unless it's not collapsed but by default it should stay
+// collapsed and stay so"). motion.js puts the page back where the reader was once the list is drawn, and a scroll of
+// the page's own stops that, so the place is looked up in the next frame.
 function showArrived() {
   const arrived = ui.arrived;
   if (!arrived || arrived.scrolled) return;
   requestAnimationFrame(() => {
     if (ui.arrived !== arrived || arrived.scrolled) return;
-    const row = document.querySelector(`#sidebar li[data-item="${CSS.escape(String(arrived.id))}"]`);
+    const row = arrivedPlace(arrived.id);
     if (!row) return;
     arrived.scrolled = true;
     ui.arrived = null;
-    for (let group = row.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
     row.scrollIntoView({ block: "nearest" });
     // On a phone the list scrolls with the page, and the top bar covers the page's top edge and can grow taller after
     // the scroll: the row goes to the middle of the screen.
@@ -530,6 +534,21 @@ function showArrived() {
       row.scrollIntoView({ block: "center" });
     }
   });
+}
+
+// Where the to-do just added shows in the list: its row while every group around it is open, else the heading of
+// the folded group that holds it. Null when it shows nowhere.
+function arrivedPlace(id) {
+  const row = document.querySelector(`#sidebar li[data-item="${CSS.escape(String(id))}"]`);
+  const folded = row && row.closest("details:not([open])");
+  return folded ? folded.querySelector(":scope > summary") : row;
+}
+
+// The newest to-do held for its Undo time whose Undo is a row in Busy (`hold.row`), with its hold; null when none is.
+function busyHeld(state) {
+  const items = state.items.filter((item) => ui.addsHeld.get(item.id)?.row && sidebarGroup(item, state) === "busy");
+  const item = items.sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  return item ? { item, hold: ui.addsHeld.get(item.id) } : null;
 }
 
 // The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
@@ -643,23 +662,35 @@ function sidebarRow(item, group, sessions) {
 }
 
 // The row of a to-do whose Add waits for its Undo time (to-do 425): the whole row is an Undo button, which takes the
-// to-do back into the Add box. A tint fills it and runs down from right to left as the time passes, and the seconds
-// left count down at its end. Each drawing picks the bar up where the last one left it.
+// to-do back into the Add box.
 function heldRow(item, hold) {
+  return h("li", { "data-item": item.id, class: "side-item held" }, undoAddButton(item, hold, "side-row undo-add", hold.undo));
+}
+
+// While Busy is folded, the newest held to-do's Undo covers Busy's heading (to-do 440): the same button as its row,
+// over the heading's icon, name and count; the fold arrow stays free (sidebar.css). A press undoes and leaves Busy
+// folded. Once the user opens Busy, the heading
+// shows its name again (sidebar.css) and the row in the list is the Undo.
+function busyUndo(item, hold) {
+  return undoAddButton(item, hold, "undo-add busy-undo", (event) => { event.preventDefault(); hold.undo(); });
+}
+
+// The Undo of a to-do whose Add waits for its Undo time: a tint fills it and runs down from right to left as the time
+// passes, and the seconds left count down at its end. Each drawing picks the bar up where the last one left it.
+function undoAddButton(item, hold, cls, onclick) {
   const left = Math.max(0, hold.at + UNDO_ADD_MS - Date.now());
-  const row = h("li", { "data-item": item.id, class: "side-item held" },
-    h("button", { class: "side-row undo-add", type: "button", onclick: hold.undo,
-      title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
-      h("span", { class: "undo-add-fill", "aria-hidden": "true" }),
-      h("span", { class: "sidebar-lead" }, icon("back")),
-      h("span", { class: "undo-add-label", text: "Undo" }),
-      h("span", { class: "sidebar-title", text: item.title }),
-      h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) })));
+  const button = h("button", { class: cls, type: "button", onclick,
+    title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
+    h("span", { class: "undo-add-fill", "aria-hidden": "true" }),
+    h("span", { class: "sidebar-lead" }, icon("back")),
+    h("span", { class: "undo-add-label", text: "Undo" }),
+    h("span", { class: "sidebar-title", text: item.title }),
+    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) }));
   // Set through the style object: the page's Content-Security-Policy refuses style attributes.
-  row.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
-  row.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
+  button.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
+  button.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
   tickUndo();
-  return row;
+  return button;
 }
 
 function undoSeconds(left) {
@@ -676,14 +707,14 @@ function tickUndo() {
   }, 200);
 }
 
-// The Add box flies into the new to-do's row in Busy: a panel the size of the box shrinks and moves onto the row,
-// then fades, so the eye follows the to-do to where it went (to-do 425). It runs after showArrived opened Busy and
-// scrolled the row into view. No flight with reduced motion, or when the row is out of sight (the item screen on a
-// phone).
+// The Add box flies into the new to-do's place in Busy: a panel the size of the box shrinks and moves onto its row,
+// or onto Busy's heading while Busy is folded, then fades, so the eye follows the to-do to where it went (to-do 425,
+// to-do 440). It runs after showArrived scrolled that place into view. No flight with reduced motion, or when the
+// place is out of sight (the item screen on a phone).
 function flyToRow(from, id, title) {
   if (!from || !from.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   requestAnimationFrame(() => {
-    const row = document.querySelector(`#sidebar li[data-item="${CSS.escape(String(id))}"]`);
+    const row = arrivedPlace(id);
     const to = row && row.getBoundingClientRect();
     if (!to || !to.width || to.bottom < 0 || to.top > window.innerHeight) return;
     const ghost = h("div", { class: "add-flight", "aria-hidden": "true" }, h("span", { text: title }));
@@ -697,7 +728,7 @@ function flyToRow(from, id, title) {
     ], { duration: 520, easing: "cubic-bezier(.3,.7,.2,1)", fill: "both" });
     const land = () => {
       ghost.remove();
-      for (const shown of document.querySelectorAll(`#sidebar li[data-item="${CSS.escape(String(id))}"]`)) shown.classList.remove("landing");
+      for (const shown of document.querySelectorAll(`#sidebar li[data-item="${CSS.escape(String(id))}"], #sidebar .sidebar-group > summary.landing`)) shown.classList.remove("landing");
     };
     flight.finished.then(land, land);
   });
