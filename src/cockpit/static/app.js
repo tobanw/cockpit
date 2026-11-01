@@ -5655,6 +5655,7 @@ function takeButton(step) {
 function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
+  showQueueTop();
   act(step, "take");
   scrollToId("next");
 }
@@ -5669,6 +5670,7 @@ function takeBack(step) {
 function reorder(step) {
   ui.placed.delete(step.id);
   for (const id of ui.placed.keys()) if (!timerRuns(stepOnPage(id))) ui.placed.delete(id);
+  showQueueTop();
   if (timerRuns(step)) setTimer(step.id, false);
   else render(false);
   scrollToId("next");
