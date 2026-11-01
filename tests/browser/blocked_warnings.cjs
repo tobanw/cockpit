@@ -106,7 +106,10 @@ let browser;
     // The older dialog's row opens it, and a press on the row counts as working on it, so it stays while the session
     // withdraws it. Run answers it, its row goes and Next up goes on to the other dialog.
     if (phone) await page.evaluate(() => setPhoneScreen(true, false));
+    // The press tells the server the user is on the call; the withdrawal waits for that, or it races the press.
+    const marked = page.waitForResponse((response) => response.url().endsWith(`/api/permissions/requests/${older}/active`));
     await page.locator(`#sidebar li.warn-row[data-request="${older}"] .side-row`).click();
+    await marked;
     const olderCard = page.locator(`#next > .blocked-card[data-request="${older}"]`);
     await olderCard.waitFor();
     const withdrawn = await fetch(`${origin}/api/permissions/requests/${older}/withdraw`, { method: "POST", headers: AGENT, body: JSON.stringify({ session_id: SESSION_A }) });
@@ -148,8 +151,12 @@ let browser;
     await page.goto(origin + "/");
     const thirdCard = page.locator(`#next > .blocked-card[data-request="${third}"]`);
     await thirdCard.waitFor();
+    // The answer reaches the server before the page closes, or the next width finds this dialog still open.
+    const answered = page.waitForResponse((response) => response.url().includes(`/api/permissions/requests/${third}/`) && !response.url().endsWith("/active")
+      && response.request().method() === "POST");
     await thirdCard.locator("button.primary", { hasText: "Run" }).click();
     await page.locator(`#sidebar li.warn-row[data-request="${third}"]`).waitFor({ state: "detached" });
+    await answered;
     assert.deepEqual(errors, []);
     console.log(`PASS ${width}: dialogs are red rows in Your queue and open on Next up`);
     await context.close();

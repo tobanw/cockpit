@@ -6807,10 +6807,12 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
 // Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
-// files, outside auto mode's judgement, so an auto-mode sentence never answers a dialog (the `rm` sentence of request
-// 301 was in place for dialogs 342 and 343). Its card offers tool rules only, behind a closed editor.
-const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode, so auto-mode"
-  + " sentences do not cover them. Run lets this one call go ahead and saves nothing.";
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
+// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
+// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
+// card offers Run and Deny only.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
+  + " stops it asking. Run lets this one call go ahead and saves nothing.";
 
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
@@ -6846,12 +6848,9 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
-// when there are any.
+// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
 function ruleListOf(request) {
-  const chosen = request.kind !== "asked" && ui.choices.get(`perm:req:${request.id}`);
-  if (chosen) return chosen;
-  return request.kind === "asked" ? "allow" : "auto";
+  return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -7117,7 +7116,7 @@ function ruleEditor(request, sessions, close) {
   const ownKey = `perm:req:${request.id}:own:${list}`;
   const draft = ruleDraft(request, list);
   const pick = (value) => { ui.choices.set(choiceKey, value); ui.expanded.add(`rule:${request.id}`); render(false); };
-  const seg = request.kind !== "asked" && h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
     [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
      ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
@@ -7319,8 +7318,9 @@ function blockedCard(request, sessions, top) {
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
-  const openByDefault = top && !asked && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
+  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
+  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -7340,16 +7340,15 @@ function blockedCard(request, sessions, top) {
     title: retryOnly
       ? null
       : changing
-        ? (asked ? "Run this call and change the rule as edited below" : "Changes the rule below, in every session.\nThen the session is told to retry.")
+        ? "Changes the rule below, in every session.\nThen the session is told to retry."
         : ruleOpen
-          ? (asked ? "Run this call and add the rule below" : "Adds the rule below, kept for every session.\nThen the session is told to retry.")
-          : (asked ? "Run this call and add a rule, so matching calls run without asking" : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry."),
+          ? "Adds the rule below, kept for every session.\nThen the session is told to retry."
+          : "Add rule: a sentence or tool rule for every session.\nThen the session is told to retry.",
     onclick: ruleOpen || retryOnly ? () => allowWithRule(request) : openRule,
   }, icon(retryOnly ? "retry" : changing ? "pencil" : "plus"), h("span", {
     class: "label",
     text: retryOnly ? "Retry"
-      : changing ? (asked ? "Run and change rule" : "Change rule and retry")
-        : ruleOpen ? (asked ? "Run and add rule" : "Add rule and retry") : (asked ? "Run and add rule…" : "Add rule…"),
+      : changing ? "Change rule and retry" : ruleOpen ? "Add rule and retry" : "Add rule…",
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
@@ -7367,7 +7366,6 @@ function blockedCard(request, sessions, top) {
             : "Run: only this call goes ahead; no rule is saved.\nThe session's own dialog stays open; the first answer counts.",
           onclick: () => answerQuietly(request, "allow", { rule: null, list: null }) },
           icon("play"), h("span", { class: "label", text: "Run" })),
-        ruleButton,
         iconButton("ban", ended
           ? "Deny: only this call is refused; nothing is saved.\nCockpit restarts the session and tells it you refused."
           : "Deny: only this call is refused; nothing is saved.\nThe session is told you refused it.",
