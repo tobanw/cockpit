@@ -1473,11 +1473,11 @@ def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> N
                                                                "body": f"![x]({target})"}, headers=world.agent())
         assert refused.status_code == 400 and f"{target.split()[0]} is not a" in refused.json()["detail"], refused.text
 
-    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, and
-    # tells Cockpit's page its height.
+    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, tells
+    # Cockpit's page its height, and passes on the choices the user makes on it (SPEC NEXT-48).
     served = world.client.get(f"/pages/{page['id']}/figure")
     assert served.status_code == 200
-    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT
+    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT + app_module.PAGE_CHOICES_SCRIPT
     policy = served.headers["content-security-policy"]
     assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
     assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
