@@ -6804,6 +6804,12 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // naming this call for 15 minutes). The rule editor offers suggestions to pick
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
+// Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
+// files, outside auto mode's judgement, so an auto-mode sentence never answers a dialog (the `rm` sentence of request
+// 301 was in place for dialogs 342 and 343). Its card offers tool rules only, behind a closed editor.
+const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode, so auto-mode"
+  + " sentences do not cover them. Run lets this one call go ahead and saves nothing.";
+
 function requestKind(request) {
   return request.kind === "asked" ? "Waiting for your permission" : "Blocked by auto mode";
 }
@@ -6818,7 +6824,7 @@ function blockTag(request) {
 
 // What stopped the call, as the card's one line: the kind and auto mode's rule class.
 function requestLine(request) {
-  if (request.kind === "asked") return "Permission dialog · No rule allows it";
+  if (request.kind === "asked") return "Permission dialog · Claude Code asks, not auto mode";
   if (request.reason === "Classifier unavailable") return "Auto mode · Checker unavailable";
   const tag = blockTag(request);
   if (tag) return `Auto mode · ${tag}`;
@@ -6829,7 +6835,7 @@ function requestLine(request) {
 // its cause from the server, read against what the session was doing (PERM-13).
 function requestWhy(request) {
   if (request.kind === "asked" && request.hook_ended_at) return dialogEndedText(request);
-  if (request.kind === "asked") return "No rule allows this call on its own, so the session asks you and waits for your answer.";
+  if (request.kind === "asked") return DIALOG_WHY;
   if (request.reason === "Classifier unavailable") {
     return "Auto mode's checker was unavailable, so this call was stopped without being judged. If the call is fine, allow it.";
   }
@@ -6841,9 +6847,9 @@ function requestWhy(request) {
 // A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30); a dialog's on the tool rules
 // when there are any.
 function ruleListOf(request) {
-  const chosen = ui.choices.get(`perm:req:${request.id}`);
+  const chosen = request.kind !== "asked" && ui.choices.get(`perm:req:${request.id}`);
   if (chosen) return chosen;
-  return request.kind === "asked" && request.suggested_rules.length ? "allow" : "auto";
+  return request.kind === "asked" ? "allow" : "auto";
 }
 
 function ruleDraftKey(request, list) {
@@ -7109,7 +7115,7 @@ function ruleEditor(request, sessions, close) {
   const ownKey = `perm:req:${request.id}:own:${list}`;
   const draft = ruleDraft(request, list);
   const pick = (value) => { ui.choices.set(choiceKey, value); ui.expanded.add(`rule:${request.id}`); render(false); };
-  const seg = h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
+  const seg = request.kind !== "asked" && h("div", { class: "seg", role: "group", "aria-label": "Kind of rule" },
     [["auto", "Sentence", "An auto-mode sentence tells the auto-mode check what is fine; it still judges each call"],
      ["allow", "Tool rule", "A tool rule lets every matching call run without asking and skips the auto-mode check"]]
       .map(([value, words, tip]) => h("button", { type: "button", class: value === list ? "on" : null, "aria-pressed": String(value === list), title: tip, onclick: () => pick(value) }, words)));
@@ -7311,7 +7317,7 @@ function blockedCard(request, sessions, top) {
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
-  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
+  const openByDefault = top && !asked && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
   const ruleOpen = ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
@@ -7407,7 +7413,9 @@ function blockedCard(request, sessions, top) {
     request.cause && !readingIn(request) && h("p", { class: "cause" }, codeSpans(request.cause.text)),
     call,
     callChanges(request),
-    coveredNote(request),
+    // A dialog says why it asks in place of the sentences that cover it, which never answer a dialog (PERM-27).
+    asked ? !ended && h("div", { class: "request-note covered dialog-why" }, icon("info"), h("span", { text: DIALOG_WHY }))
+      : coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
     !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
