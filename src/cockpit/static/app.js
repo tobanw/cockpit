@@ -1317,17 +1317,16 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
     if (!done || !outcome.answer) return;
     if (outcome.answer.message) mark.id = outcome.answer.message.id;
     const end = sessionEndWords(outcome.answer.session_end);
-    if (end) retoast(shown, first, `${tip}\n${end}`);
+    if (end && shown !== null) retoast(shown, first, `${tip}\n${end}`);
   });
   return finishing;
 }
 
-// The notice after the user closes a task (CONTROL-17): plum like the close keys. On the page with the list at the
-// left it reads `head` alone, as Finished this week's count rolls up with the close (to-do 478, 2 Nov: "this is not
-// needed we already have the animation in finished this week"). Where the list is not shown it adds the count of
-// tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change is in.
+// The words of the notice after the user closes a task where the list is not shown (CONTROL-17): `head` and the
+// count of tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change
+// is in.
 function closedWords(head) {
-  return closeListShown() ? head : `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
+  return `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
 }
 
 // Whether a close goes to Finished this week in the list at the left: not on the classic page, which draws no
@@ -1351,10 +1350,12 @@ const UNDO_CLOSE_MS = TOAST_MS;
 
 // The notice after a close, and its Undo. On the page with the list at the left, the closed tasks go to Finished this
 // week and the Undo sits there for UNDO_CLOSE_MS: on the group's heading while it is folded, as each task's row once it
-// is open (`closeHeld` in sidebar.js); the notice at the foot keeps only its words (to-do 468, 2 Nov: "Task done
-// should move it to finished this week, and there can be an undo there, no need for the undo at the very bottom").
-// The classic page draws no list, and a phone's item screen hides it: there the notice offers Undo. `itemIds`: the
-// tasks the close ended. `gone`, when set, runs once the Undo time ends without it, as the notice's would (MSG-8).
+// is open (`closeHeld` in sidebar.js), and no notice shows at the foot, as Finished this week's count rolls up with the
+// close (to-do 468, 2 Nov: "Task done should move it to finished this week, and there can be an undo there, no need
+// for the undo at the very bottom"; to-do 481: "closed is not needed we have the animation in the finished"); it
+// returns null then. The classic page draws no list, and a phone's item screen hides it: there the notice shows and
+// offers Undo, and it returns the notice's number. `itemIds`: the tasks the close ended. `gone`, when set, runs once
+// the Undo time ends without it, as the notice's would (MSG-8).
 function closedNotice(text, itemIds, undo, gone, tip) {
   if (!closeListShown()) return closedToast(text, undo, gone, tip);
   const hold = { at: Date.now(), itemIds, timer: null };
@@ -1369,7 +1370,7 @@ function closedNotice(text, itemIds, undo, gone, tip) {
   hold.timer = setTimeout(hold.end, UNDO_CLOSE_MS);
   ui.closesHeld.add(hold);
   render(false);
-  return closedToast(text, null, null, tip);
+  return null;
 }
 
 // A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
@@ -1491,7 +1492,9 @@ function closeListed(step, items, card, pressed) {
     const words = result.finished.length
       ? `Closed ${result.finished.length} of ${tasks.length}! ${result.refused.length} changed and stay open`
       : `None closed: the ${plural(tasks.length, "task", "tasks")} changed and stay open`;
-    retoast(shown, words, `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`);
+    const why = `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`;
+    // With no notice shown (the list at the left), the tasks that stayed open still get one.
+    if (shown === null) toast(words, false, null, why); else retoast(shown, words, why);
   });
   return finishing;
 }
@@ -1779,10 +1782,34 @@ function closeEnd(animation, piece) {
   animation.finished.catch(() => {}).then(() => piece.remove());
 }
 
-// Where the closed notice counts the close: its check, once the notice shows. Read a frame after the press,
-// when the notice is in; without one, the corner it shows in. The notice is still lifting and growing into
-// place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
+// Where the close is counted. On the page with the list at the left, Finished this week: the closed task's row
+// while the group is open, its heading's count while it is folded (`closedNotice`); a group scrolled out of the
+// list's view, the list's edge on the way to it. Elsewhere the closed notice's check, once the notice shows; without
+// one, the corner it shows in. Read a frame after the press, when the notice is in: it is still lifting and growing
+// into place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
 function noticeMark() {
+  if (closeListShown()) {
+    const list = document.getElementById("sidebar");
+    const group = list && list.querySelector(".sidebar-group.done");
+    const row = group && group.open ? group.querySelector(".held-close .sidebar-lead") : null;
+    const el = row || (group && group.querySelector(":scope > summary .group-count"));
+    if (el) {
+      // Where it lands: motion.js may still be gliding the heading or row (`translate`) into place.
+      const at = el.getBoundingClientRect();
+      let dx = 0;
+      let dy = 0;
+      for (let up = el; up && up !== list; up = up.parentElement) {
+        const [x = 0, y = 0] = (getComputedStyle(up).translate || "").split(" ").map((part) => parseFloat(part) || 0);
+        dx += x;
+        dy += y;
+      }
+      const rect = new DOMRect(at.left - dx, at.top - dy, at.width, at.height);
+      const view = list.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      const inView = y >= view.top && y <= view.bottom;
+      return { x: rect.left + rect.width / 2, y: Math.min(Math.max(y, view.top + 8), view.bottom - 8), el: inView ? el : null };
+    }
+  }
   const toastEl = document.getElementById("toast");
   const mark = !toastEl.hidden && toastEl.classList.contains("closed") ? toastEl.querySelector(":scope > .icon") : null;
   if (!mark) return { x: innerWidth - 48, y: innerHeight - 40, el: null };
@@ -1882,8 +1909,8 @@ function closeStamp(close) {
   document.documentElement.style.setProperty("--close-grunge", `url(${canvas.toDataURL()})`);
 });
 
-// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks into the closed
-// notice, whose check swells as it lands.
+// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks to where the close is
+// counted (`noticeMark`: Finished this week, or the closed notice's check), which swells as it lands.
 function closeSlingshot(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
@@ -2018,7 +2045,8 @@ function drawConfetti(now) {
 }
 
 // Coin: the card collapses into the key, and three plum coins pop out of it, spin as they arc up and drop
-// into the closed notice, whose check swells at each catch.
+// where the close is counted (`noticeMark`: Finished this week, or the closed notice's check), which swells at
+// each catch.
 function closeCoin(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
