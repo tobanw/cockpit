@@ -403,7 +403,7 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// Waiting next, Busy, Waiting and Finished this week start folded, as Snoozed does: the user does nothing with them
+// Waiting next, Busy, Waiting and Finished this week start folded: the user does nothing with them
 // (layout 4 on step 758; the user on step 864: "busy and waiting should also be collapsed by default"; on item 380,
 // 1 Nov: "ready next should be collapsed by default and called waiting next").
 const RAIL_FOLDED = new Set(["ready", "busy", "waiting", "done"]);
@@ -411,12 +411,12 @@ const RAIL_FOLDED = new Set(["ready", "busy", "waiting", "done"]);
 // (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
   emergency: "alert", queue: "person", ready: "stack",
-  busy: "terminal", waiting: "hourglass", done: "done", snoozed: "clock",
+  busy: "terminal", waiting: "hourglass", done: "done",
 };
 
 // One line per item, grouped by who moves next: the user's steps in queue order, then Busy, which starts with the
-// steps the user handed to an agent, then Waiting, as the list of work groups them (SPEC VIEW-27). Some groups start
-// folded (RAIL_FOLDED).
+// steps the user handed to an agent, then Waiting, which also holds the user's snoozed steps, each with a clock
+// (SPEC VIEW-27, VIEW-32). Some groups start folded (RAIL_FOLDED).
 function renderSidebar(state) {
   const items = new Map(state.items.map((item) => [item.id, item]));
   const sessions = sessionMap(state);
@@ -441,7 +441,9 @@ function renderSidebar(state) {
   // The warnings head Inbox, above the step the user is on (SPEC UI-52).
   const queueRows = [...warningList(state).map(warningRow), ...stepRows(queue, "queue")];
   // Every item shows once, in its first group: the queue, Waiting next (ready-next steps), the steps handed to agents
-  // (first in Busy), Snoozed, then Busy and Waiting. Snoozed takes its items before Busy and Waiting, and shows last.
+  // (first in Busy), the snoozed steps (in Waiting, after its handed steps, the soonest to wake first), then Busy and
+  // Waiting by the item's group. A snoozed step takes its item before Busy and Waiting do (to-do 460, 2 Nov: "snoozed
+  // ones should go in waiting but have a special icon").
   // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
   const mine = [
     ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow(state)], true, queueRows.length],
@@ -450,7 +452,9 @@ function renderSidebar(state) {
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
   const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
-  const snoozed = ["snoozed", "Snoozed", stepRows(state.snoozed, "snoozed"), false];
+  const snoozed = [...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
+    .filter((step) => !step.left && take(step.item_id))
+    .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
   // with a pulsing background, so they are easy to find and act on (to-do 425).
   const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => {
@@ -467,9 +471,10 @@ function renderSidebar(state) {
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
-    return [group, label, [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
+    return [group, label, [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
+      ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
   });
-  const groups = [...mine, ...byGroup, snoozed];
+  const groups = [...mine, ...byGroup];
   // While a new session's message box is open, an x beside Add closes it.
   const starting = ui.expanded.has("msg:new-session");
   const actions = document.querySelector(".rail-actions");
@@ -667,6 +672,29 @@ function sidebarRow(item, group, sessions) {
       hidden: typeof item.id !== "number" || !itemHasDraft(item.id) }, icon("pencil")),
     h("span", { class: "sidebar-age", text: age(group === "done" ? endedAt(item) : item.updated_at) })));
   return row;
+}
+
+// A snoozed step's row in Waiting (to-do 460): the item's line with a clock before its time, and the time is how long
+// until the step wakes back into the queue; hovering it says when.
+function snoozedRow(step, item, sessions) {
+  const row = sidebarRow(item, "snoozed", sessions);
+  row.dataset.step = step.id;
+  row.classList.add("snoozed");
+  const wakes = `Snoozed until ${when(new Date(step.snoozed_until))}`;
+  const button = row.querySelector(".side-row");
+  button.title = `${item.title}\n${wakes}`;
+  const time = row.querySelector(".sidebar-age");
+  time.textContent = untilWords(step.snoozed_until);
+  time.before(h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")));
+  return row;
+}
+
+// How long until a moment, as short as `age` puts how long ago: "5m", "3h", "2d".
+function untilWords(iso) {
+  const minutes = Math.ceil(Math.max(0, new Date(iso).getTime() - Date.now()) / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 2880) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
 }
 
 // The row of a to-do whose Add waits for its Undo time (to-do 425): the whole row is an Undo button, which takes the

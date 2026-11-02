@@ -69,7 +69,8 @@ async function main() {
       check(`${page_path}: no group by who holds the ball`, old.length === 0, old.join(", "));
       for (const group of ["waiting", "busy"]) {
         await page.locator(`${groupSel(group)} > summary`).click();
-        const row = page.locator(`${groupSel(group)} ${rowSel}`).first();
+        // A snoozed step's row in Waiting says when it wakes instead (snoozed_waiting.cjs).
+        const row = page.locator(`${groupSel(group)} ${rowSel}:not(.snoozed)`).first();
         const item = items.get(await row.getAttribute("data-item"));
         // The page adds the time in the user's zone to a line with tip_at; the check reads the line's start.
         const expected = (one) => one.tip;

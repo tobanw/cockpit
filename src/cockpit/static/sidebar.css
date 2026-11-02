@@ -173,6 +173,10 @@ body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .side
 .sidebar-draft { display: inline-flex; color: var(--accent-text); }
 .sidebar-draft[hidden] { display: none; }
 .sidebar-draft .icon { width: 13px; height: 13px; }
+/* A snoozed step in Waiting: a small clock in the user's amber before the time until it wakes (to-do 460). */
+.sidebar-snoozed { display: inline-flex; color: var(--accent-text); }
+.sidebar-snoozed .icon { width: 13px; height: 13px; }
+.sidebar-list li.sel:not(.warn-row) .sidebar-snoozed { color: var(--picked-accent); }
 .sidebar-age { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
 .sidebar-list li.urgent .sidebar-title, .sidebar-list li.high .sidebar-title { font-weight: 600; }
 .sidebar-list li.urgent .sidebar-title { color: var(--fail); }
