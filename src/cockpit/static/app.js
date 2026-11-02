@@ -228,6 +228,8 @@ const ui = {
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
   // matches it needs no second redraw.
   drawnPrint: "",
+  // Since when the page has read the state without a long gap (`refresh`).
+  watchedSince: null,
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
@@ -774,6 +776,7 @@ async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
   const okBefore = ui.lastOk;
+  const watchedBefore = ui.watchedSince;
   try {
     const asked = ++ui.tick;
     const askedAt = Date.now();
@@ -808,7 +811,11 @@ async function refresh() {
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
-    ui.lastOk = new Date();
+    const okAt = new Date();
+    // Since when the page has read every state with no gap longer than ARRIVED_MS between them: a change in that time
+    // happened at most one poll before the page saw it (sidebar.js `busyArrivals`).
+    if (!ui.lastOk || okAt - ui.lastOk > ARRIVED_MS) ui.watchedSince = okAt.getTime();
+    ui.lastOk = okAt;
     ui.error = "";
     ui.catchUpFailed = false;
     if (ui.version === null && state.version) ui.version = state.version;
@@ -837,6 +844,7 @@ async function refresh() {
     // failure reaches the banner.
     ui.fingerprint = "";
     ui.lastOk = okBefore;
+    ui.watchedSince = watchedBefore;
     // The banner says the cards are old; they show again under it.
     if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
     endCatchUp();
@@ -1311,17 +1319,16 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
     if (!done || !outcome.answer) return;
     if (outcome.answer.message) mark.id = outcome.answer.message.id;
     const end = sessionEndWords(outcome.answer.session_end);
-    if (end) retoast(shown, first, `${tip}\n${end}`);
+    if (end && shown !== null) retoast(shown, first, `${tip}\n${end}`);
   });
   return finishing;
 }
 
-// The notice after the user closes a task (CONTROL-17): plum like the close keys. On the page with the list at the
-// left it reads `head` alone, as Finished this week's count rolls up with the close (to-do 478, 2 Nov: "this is not
-// needed we already have the animation in finished this week"). Where the list is not shown it adds the count of
-// tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change is in.
+// The words of the notice after the user closes a task where the list is not shown (CONTROL-17): `head` and the
+// count of tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change
+// is in.
 function closedWords(head) {
-  return closeListShown() ? head : `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
+  return `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
 }
 
 // Whether a close goes to Finished this week in the list at the left: not on the classic page, which draws no
@@ -1345,10 +1352,12 @@ const UNDO_CLOSE_MS = TOAST_MS;
 
 // The notice after a close, and its Undo. On the page with the list at the left, the closed tasks go to Finished this
 // week and the Undo sits there for UNDO_CLOSE_MS: on the group's heading while it is folded, as each task's row once it
-// is open (`closeHeld` in sidebar.js); the notice at the foot keeps only its words (to-do 468, 2 Nov: "Task done
-// should move it to finished this week, and there can be an undo there, no need for the undo at the very bottom").
-// The classic page draws no list, and a phone's item screen hides it: there the notice offers Undo. `itemIds`: the
-// tasks the close ended. `gone`, when set, runs once the Undo time ends without it, as the notice's would (MSG-8).
+// is open (`closeHeld` in sidebar.js), and no notice shows at the foot, as Finished this week's count rolls up with the
+// close (to-do 468, 2 Nov: "Task done should move it to finished this week, and there can be an undo there, no need
+// for the undo at the very bottom"; to-do 481: "closed is not needed we have the animation in the finished"); it
+// returns null then. The classic page draws no list, and a phone's item screen hides it: there the notice shows and
+// offers Undo, and it returns the notice's number. `itemIds`: the tasks the close ended. `gone`, when set, runs once
+// the Undo time ends without it, as the notice's would (MSG-8).
 function closedNotice(text, itemIds, undo, gone, tip) {
   if (!closeListShown()) return closedToast(text, undo, gone, tip);
   const hold = { at: Date.now(), itemIds, timer: null };
@@ -1363,7 +1372,7 @@ function closedNotice(text, itemIds, undo, gone, tip) {
   hold.timer = setTimeout(hold.end, UNDO_CLOSE_MS);
   ui.closesHeld.add(hold);
   render(false);
-  return closedToast(text, null, null, tip);
+  return null;
 }
 
 // A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
@@ -1486,7 +1495,9 @@ function closeListed(step, items, card, pressed) {
     const words = result.finished.length
       ? `Closed ${result.finished.length} of ${tasks.length}! ${result.refused.length} changed and stay open`
       : `None closed: the ${plural(tasks.length, "task", "tasks")} changed and stay open`;
-    retoast(shown, words, `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`);
+    const why = `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`;
+    // With no notice shown (the list at the left), the tasks that stayed open still get one.
+    if (shown === null) toast(words, false, null, why); else retoast(shown, words, why);
   });
   return finishing;
 }
@@ -1774,10 +1785,34 @@ function closeEnd(animation, piece) {
   animation.finished.catch(() => {}).then(() => piece.remove());
 }
 
-// Where the closed notice counts the close: its check, once the notice shows. Read a frame after the press,
-// when the notice is in; without one, the corner it shows in. The notice is still lifting and growing into
-// place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
+// Where the close is counted. On the page with the list at the left, Finished this week: the closed task's row
+// while the group is open, its heading's count while it is folded (`closedNotice`); a group scrolled out of the
+// list's view, the list's edge on the way to it. Elsewhere the closed notice's check, once the notice shows; without
+// one, the corner it shows in. Read a frame after the press, when the notice is in: it is still lifting and growing
+// into place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
 function noticeMark() {
+  if (closeListShown()) {
+    const list = document.getElementById("sidebar");
+    const group = list && list.querySelector(".sidebar-group.done");
+    const row = group && group.open ? group.querySelector(".held-close .sidebar-lead") : null;
+    const el = row || (group && group.querySelector(":scope > summary .group-count"));
+    if (el) {
+      // Where it lands: motion.js may still be gliding the heading or row (`translate`) into place.
+      const at = el.getBoundingClientRect();
+      let dx = 0;
+      let dy = 0;
+      for (let up = el; up && up !== list; up = up.parentElement) {
+        const [x = 0, y = 0] = (getComputedStyle(up).translate || "").split(" ").map((part) => parseFloat(part) || 0);
+        dx += x;
+        dy += y;
+      }
+      const rect = new DOMRect(at.left - dx, at.top - dy, at.width, at.height);
+      const view = list.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      const inView = y >= view.top && y <= view.bottom;
+      return { x: rect.left + rect.width / 2, y: Math.min(Math.max(y, view.top + 8), view.bottom - 8), el: inView ? el : null };
+    }
+  }
   const toastEl = document.getElementById("toast");
   const mark = !toastEl.hidden && toastEl.classList.contains("closed") ? toastEl.querySelector(":scope > .icon") : null;
   if (!mark) return { x: innerWidth - 48, y: innerHeight - 40, el: null };
@@ -1877,8 +1912,8 @@ function closeStamp(close) {
   document.documentElement.style.setProperty("--close-grunge", `url(${canvas.toDataURL()})`);
 });
 
-// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks into the closed
-// notice, whose check swells as it lands.
+// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks to where the close is
+// counted (`noticeMark`: Finished this week, or the closed notice's check), which swells as it lands.
 function closeSlingshot(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
@@ -2013,7 +2048,8 @@ function drawConfetti(now) {
 }
 
 // Coin: the card collapses into the key, and three plum coins pop out of it, spin as they arc up and drop
-// into the closed notice, whose check swells at each catch.
+// where the close is counted (`noticeMark`: Finished this week, or the closed notice's check), which swells at
+// each catch.
 function closeCoin(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
@@ -6506,19 +6542,19 @@ function renderUsage(state) {
 // work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
 // filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
 // they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
-function usagePill({ accounts, error, codex }) {
+function usagePill({ accounts, error, codex, machine }) {
   // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
   // is unreadable: …"); the Codex weeks, read apart from it, still show.
   if (error) {
     return [h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") })),
-    usageCaps([], codex)];
+    usageCaps([], codex, machine)];
   }
-  return usageCaps(accounts, codex);
+  return usageCaps(accounts, codex, machine);
 }
 
-function usageCaps(accounts, codex) {
-  if (!accounts.length && !codex.length) return null;
+function usageCaps(accounts, codex, machine) {
+  if (!accounts.length && !codex.length && !machine) return null;
   // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
@@ -6534,13 +6570,50 @@ function usageCaps(accounts, codex) {
     lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
     codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
   ].filter(Boolean).join("; ");
-  const pill = h("span", { class: "usage caps", role: "img", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
+  // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
+  const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
     lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
     codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
-    ending && h("span", { class: "acct-key" }, icon("key")));
+    ending && h("span", { class: "acct-key" }, icon("key")),
+    machineLamp(machine));
   pill.style.setProperty("--cap", `${width}px`);
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
+}
+
+// The devbox's load (SPEC UI-69, machine.py): one lamp after the capsules, inside their box so it stays beside them
+// where the box stretches, in the worst colour of processor, memory and disk. Its own hover card, which the
+// tooltip picks over the capsules' as the innermost, holds the numbers. A reading that failed shows a grey lamp.
+function machineLamp(machine) {
+  if (!machine) return null;
+  const rows = machine.error ? [] : machineRows(machine);
+  const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
+  const lamp = h("span", { class: `machine-lamp ${machine.error ? "fail" : machine.level}`, role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+    h("span", { class: "machine-dot" }));
+  lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
+    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
+    machine.error
+      ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
+      : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
+  return lamp;
+}
+
+// One line per reading, in its own colour: how far the processor is over or under its cores, memory, disk. The
+// processor's words follow the server's level, so they agree with the colour where the rounded load sits on a line.
+function machineRows(machine) {
+  const times = machine.load / machine.cores;
+  const cpu = {
+    over: `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`,
+    near: `Processor: all ${machine.cores} cores busy, some work waits`,
+    under: `Processor: about ${Math.min(99, Math.round(times * 100))}% of ${machine.cores} cores busy`,
+  }[machine.cpu];
+  const swap = machine.swap_used_gb >= 0.5 ? `, ${machine.swap_used_gb} GB moved to swap` : "";
+  const diskUsed = Math.round(100 * (1 - machine.disk_free_gb / machine.disk_total_gb));
+  return [
+    [machine.cpu, cpu],
+    [machine.memory, `Memory: ${machine.memory_used_gb} of ${machine.memory_total_gb} GB in use${swap}`],
+    [machine.disk, `Disk: ${diskUsed}% full, ${machine.disk_free_gb} GB free`],
+  ];
 }
 
 // gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
@@ -9234,6 +9307,8 @@ function openAddMore(item) {
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
 // still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
+// How long a row that came into Busy stays lit at its top (to-do 479).
+const ARRIVED_MS = 60 * 1000;
 // How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
 const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {

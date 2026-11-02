@@ -2,9 +2,10 @@
 // - the list at the left has no key of its own that closes finished tasks;
 // - a session's step that lists tasks to close shows each with the session's why, all ticked;
 // - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
-// - one press on the plum key with the stack icon closes the ticked tasks and the step, with the plum notice;
-// - the notice has no Undo: it sits on Finished this week's heading (to-do 468), and reopens the tasks and the step,
-//   also when pressed before the close answered;
+// - one press on the plum key with the stack icon closes the ticked tasks and the step, with no notice at the foot
+//   (to-do 481);
+// - the Undo sits on Finished this week's heading (to-do 468), and reopens the tasks and the step, also when pressed
+//   before the close answered;
 // - no page errors.
 // Saves screenshots of the step at 1440 and 390 px in the work dir.
 //
@@ -112,14 +113,13 @@ async function main() {
     check("a tick keeps focus when Space toggles it", focus.tag === "INPUT" && focus.key.startsWith("closes:") && !focus.checked, JSON.stringify(focus));
     check("the plum key names how many close", (await go.textContent()).trim() === "Close 2 tasks", await go.textContent());
     await go.click({ timeout: 20000 });
-    const toast = page.locator("#toast.closed");
-    await toast.waitFor();
-    check("the plum notice counts the closed tasks, without the day's count", (await toast.locator(".toast-text").textContent()).trim() === "Closed 2!",
-      await toast.locator(".toast-text").textContent());
-    check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
     // Finished this week starts folded, so the close's Undo sits on its heading.
     const undo = page.locator("#sidebar .sidebar-group.done > summary button.busy-undo");
     check("Finished this week's heading offers Undo", await undo.waitFor().then(() => true, () => false), "no Undo on the heading");
+    check("no Closed! notice shows at the foot", await page.evaluate(() => {
+      const el = document.getElementById("toast");
+      return el.hidden || !el.classList.contains("closed");
+    }), await page.locator("#toast").innerHTML());
     const settle = async (want) => {
       let stages = [];
       for (let tries = 0; tries < 40; tries += 1) {

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import accounts, config, resets, usage
+from cockpit import accounts, config, machine, resets, usage
 from tests.conftest import World
 
 NOW = datetime(2026, 10, 5, 8, 30, tzinfo=UTC)
@@ -146,8 +146,9 @@ def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
     assert str(path) in result["error"]
 
 
-def test_the_state_carries_the_usage(world: World) -> None:
-    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": []}
+def test_the_state_carries_the_usage(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machine, "read", lambda: {"level": "under"})
+    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "machine": {"level": "under"}}
     now = datetime.now(UTC).timestamp()
     limits = {"five_hour": {"used_percentage": 12, "resets_at": now + 3600}}
     save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, limits, now)})
