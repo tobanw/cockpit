@@ -350,6 +350,8 @@ const ui = {
   addsHeld: new Map(),
   // Closes whose Undo sits in Finished this week (`closedNotice`), while it is on offer: {at, itemIds, timer, undo, end}.
   closesHeld: new Set(),
+  // Hand-offs whose Undo sits in Busy (`handedNotice`), while it is on offer: {at, stepId, to, timer, undo, end, drop}.
+  handsHeld: new Set(),
   // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
   undoTick: null,
   // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
@@ -1366,9 +1368,10 @@ function closedNotice(text, itemIds, undo, gone, tip) {
 
 // A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
 // stop the page's timers in the background.
+// A hand-off's Undo in Busy ends the same way, so its message goes out.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden || !ui.closesHeld.size) return;
-  for (const hold of [...ui.closesHeld]) hold.end();
+  if (!document.hidden) return;
+  for (const hold of [...ui.closesHeld, ...ui.handsHeld]) hold.end();
 });
 
 // Close in an expanded All work row archives the item at once, with the same animation and notice as a close
@@ -2751,12 +2754,62 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
-  const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
-    "Your message goes once this notice is gone; until then Take back stops it for certain.");
-  offerFollowUp(shown, handing, mark, label, step.id);
+  const shown = handedNotice(step, label, sent, () => releaseHandOff(handing, mark));
+  if (shown !== null) offerFollowUp(shown, handing, mark, label, step.id);
   if (away) away(); else flyToAgents(step, fromRect);
   return handing;
+}
+
+// How long a hand-off's Undo stays in Busy: as long as the notice with Take back shows where there is no list.
+const UNDO_HAND_MS = TOAST_MS;
+
+// Where a sent step goes to wait for its Undo time (MSG-8). On the page with the list at the left, the step goes to
+// Busy, and its Undo sits there for UNDO_HAND_MS: on Busy's heading while Busy is folded, as the step's row once it is
+// open (`handHeld` in sidebar.js); no notice shows at the foot (to-do 482, 2 Nov: "we don't need black undo take back
+// at the bottom it's enough to have an undo in the busy where it should be going"). The message waits on the server
+// until the Undo time ends (`gone`), and Undo takes the step back as Take back does. The classic page draws no list,
+// and a phone's item screen hides it: there the notice with Take back and Add more (MSG-10) shows, and its number
+// comes back; on the list page this returns null. So it does when another step of the item stays in Inbox or
+// Waiting next, or is with an agent already: the list draws each item once, by that step, so it draws no row for the
+// sent step to hold the Undo.
+// `sent` settles with whether Cockpit took the hand-off.
+function handedNotice(step, label, sent, gone) {
+  const listed = [...ui.state.queue, ...ui.state.ready_next, ...ui.state.with_agents].some((other) => other.item_id === step.item_id && other.id !== step.id && !other.left);
+  if (!closeListShown() || listed) {
+    return toast(`Sent to ${label}; the step comes back only if it needs you`, false,
+      { label: "Take back", run: () => takeBack(step), gone },
+      "Your message goes once this notice is gone; until then Take back stops it for certain.");
+  }
+  const hold = { at: Date.now(), stepId: step.id, to: label, timer: null };
+  const release = () => {
+    if (!ui.handsHeld.has(hold)) return false;
+    clearTimeout(hold.timer);
+    ui.handsHeld.delete(hold);
+    return true;
+  };
+  hold.undo = () => takeBack(step);
+  hold.end = () => { if (hold.returning || !release()) return; gone(); render(false); };
+  // A refused hand-off, or a Take back Cockpit took, ends the Undo with nothing to release.
+  hold.drop = () => { if (release()) render(false); };
+  // A Take back on its way (`takeBack`) stops the Undo's time; should Cockpit refuse it, the message goes as it would
+  // have once the time ran out.
+  // A Take back pressed again after a refusal takes over: only the latest one settles the Undo.
+  hold.returning = false;
+  hold.takingBack = (acting) => {
+    hold.returning = true;
+    hold.acting = acting;
+    clearTimeout(hold.timer);
+    acting.then((done) => {
+      if (hold.acting !== acting) return;
+      hold.returning = false;
+      if (done) hold.drop(); else hold.end();
+    });
+  };
+  hold.timer = setTimeout(hold.end, UNDO_HAND_MS);
+  ui.handsHeld.add(hold);
+  sent.then((done) => { if (!done) hold.drop(); });
+  render(false);
+  return null;
 }
 
 // Add more (MSG-10): while the notice with Take back shows, the user writes a follow-up for the same session.
@@ -2942,6 +2995,8 @@ function sendAway(step) {
     // A poll's redraw may have replaced Busy while the copy flew, so the landing lights up the Busy drawn then.
     const land = () => {
       const now = busyPlace();
+      // A heading that holds the Undo lights up and rolls its count on its own (sidebar.js `headingUndo`).
+      if (now.target && now.target.classList.contains("holding")) return;
       if (now.count) now.count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT });
       if (now.target && !REDUCED.matches) {
         now.target.animate([{ backgroundColor: "var(--accent-bg)" }, { backgroundColor: "transparent" }], { duration: 700, easing: "ease-out" });
@@ -6066,10 +6121,15 @@ function takeStep(step) {
 }
 
 // Take back leads the queue as a take does (CONTROL-3, MSG-8): no step the user read holds a place above it.
+// A hand-off whose Undo is on offer in Busy waits for the Take back's answer (`handedNotice`).
 function takeBack(step) {
   ui.placed.clear();
   ui.order = [];
-  act(step, "return");
+  // A second press while a Take back is on its way does nothing (`act`), so it leaves the Undo to the first.
+  const again = ui.inFlight.get(step.id)?.undoing === true;
+  const acting = act(step, "return");
+  if (!again) for (const hold of [...ui.handsHeld]) if (hold.stepId === step.id) hold.takingBack(acting);
+  render(false);
 }
 
 function reorder(step) {
