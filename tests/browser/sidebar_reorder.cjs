@@ -49,7 +49,7 @@ async function main() {
       return response.json();
     };
     const copied = await call(user, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const stamp = Date.now();
     const putStep = async (title, ask, score) => {
       const key = `note:sidebar-reorder-${stamp}-${score}`;

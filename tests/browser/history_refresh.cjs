@@ -67,7 +67,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:history-refresh-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "History refresh test", priority: "urgent", sessions: [SESSION_B] });
@@ -96,6 +96,8 @@ async function main() {
     page.on("request", (request) => { if (request.url().endsWith(`/history`)) fetches.push(Date.now()); });
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
+    // The history sits folded under the step (NEXT-52); open it.
+    await card.locator(".fold-all > summary").click();
     const history = card.locator("section.history");
     await history.waitFor();
     check("the step card shows its history", await history.count() === 1, "no history on the card");

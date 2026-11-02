@@ -69,7 +69,7 @@ async function main() {
     // The copied database's open steps are snoozed, and five steps of this run's own fill the user's four places and
     // wait in Waiting next: the queue then has the groups Waiting next and Snoozed.
     const copied = await call(headers, "GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     for (let n = 1; n <= 5; n += 1) {
       const key = `note:one-view-mine-${run}-${n}`;

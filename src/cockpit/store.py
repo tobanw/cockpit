@@ -92,7 +92,9 @@ AGENT_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield", "return"})
 # timer stops (`release_held`).
 HELD_ACTIONS = frozenset({"done", "dismiss", "withdraw", "yield"})
 # The fields the user reads on a step; a put that carries one records a check.
-STEP_TEXT_FIELDS = frozenset({"ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes"})
+STEP_TEXT_FIELDS = frozenset(
+    {"ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint"}
+)
 # What a step reverts to when an agent puts a withdrawn step again.
 STEP_DEFAULTS: dict[str, Any] = {
     "session_id": None,
@@ -100,6 +102,7 @@ STEP_DEFAULTS: dict[str, Any] = {
     "body": "",
     "details": [],
     "draft": "",
+    "reply_hint": "",
     "score": 50,
     "reasons": [],
     "size": None,
@@ -174,7 +177,7 @@ ADD_LIMIT = 24 * 3600
 # visible text: link labels count, URLs do not. Quoted lines (`>`) are another
 # person's words, such as the Slack message a reply answers, shown in full
 # (SPEC NEXT-24): they count toward no limit and may hold ids.
-TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1800}
+TEXT_LIMITS = {"ask": 120, "why": 160, "body": 1800, "reply_hint": 80}
 # Collapsed sections a step may carry, and the visible characters in each, counted as
 # above: few and short enough that the user can read the whole step (SPEC NEXT-3).
 DETAILS_LIMIT = 3
@@ -1637,7 +1640,9 @@ def _check_step_text(sent: dict[str, Any]) -> None:
         if FORGED_HEADER.search(text):
             problems.append("an answer or command may not contain a line like Cockpit's sender header")
     for name, limit in TEXT_LIMITS.items():
-        text = _visible_text(QUOTED_LINE.sub("", sent.get(name) or ""))
+        # The reply hint shows as plain text, a placeholder, so every character of it counts.
+        raw = sent.get(name) or ""
+        text = raw if name == "reply_hint" else _visible_text(QUOTED_LINE.sub("", raw))
         if len(text) > limit:
             problems.append(f"{name} is {len(text)} characters; the limit is {limit}")
         if match := HEX_ID.search(text):

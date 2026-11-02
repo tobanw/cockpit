@@ -60,7 +60,7 @@ async function main() {
     // The copied database's open steps are snoozed, so this run's step takes Next up.
     const user = { cookie, origin: info.origin, "content-type": "application/json" };
     const copied = await getState();
-    await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const itemKey = `note:ask-fork-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Reranker trial", sessions: [SESSION_B] });
     const { step: own } = await call("POST", "/api/steps", AGENT,

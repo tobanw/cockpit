@@ -514,6 +514,9 @@
 
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    // While the user picks a part of Cockpit's page (app.js), a click on a link picks the link; app.js's own
+    // listener comes later on the same node, so it cannot stop this one first.
+    if (document.body.classList.contains("picking")) return;
     const link = event.target.closest && event.target.closest("a[href]");
     // The loading sheet's own link, once the page did not load, opens it in a tab of its own.
     if (!link || link.hasAttribute("download") || link.classList.contains("page-overlay-tab")) return;

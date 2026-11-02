@@ -55,7 +55,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's steps lead the queue.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     // Both steps answer to the fake session, but only the first item has it as its own (primary) session, so a draft
     // in that session's conversation view is the first item's alone.

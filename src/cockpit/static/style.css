@@ -150,6 +150,8 @@
      each pace colour meets 3:1 on it. */
   --cap-claude: oklch(0.92 0.045 68);
   --cap-codex: oklch(0.92 0 0);
+  /* The devbox lamp's dark yellow (UI-69): the processor's top colour, below orange and red. */
+  --lamp-busy: oklch(0.63 0.13 95);
   /* A shell command's words on a blocked card (PERM-22): the command in the text's own colour, the joins in the
      Blocked panel's clay, the rest quieter. */
   --sh-keyword: oklch(0.5 0.15 300);
@@ -225,6 +227,7 @@
     --lamp-orange-fill: var(--lamp-orange);
     --cap-claude: oklch(0.4 0.045 60);
     --cap-codex: oklch(0.41 0 0);
+    --lamp-busy: oklch(0.78 0.14 95);
     --lamp-slate: oklch(0.66 0.035 250);
     --sh-keyword: oklch(0.76 0.11 300);
     --sh-string: oklch(0.78 0.1 150);
@@ -296,7 +299,7 @@ b, strong { font-weight: 600; }
    height (app.js), which grows when it wraps on a narrow screen or holds the Add box. */
 section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16px); }
 /* A long unbroken word (a URL, a path) wraps instead of pushing the page sideways. */
-.ask, .why, .item-title, .row-title { overflow-wrap: anywhere; }
+.ask, .why, .item-title, .row-title, .task-heading { overflow-wrap: anywhere; }
 /* Shown on phones only, where it stands in for a header button; in the brand menu it outranks the
    menu's own button rule. */
 .phone-only, .brand-menu .menu-list > .phone-only { display: none; }
@@ -489,6 +492,21 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
+/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square with the capsules' rounded corners, as tall as the two capsule bars and level
+   with them, in the worst of its three readings' colours; grey when they could not be read. */
+.machine-lamp { display: inline-flex; flex: none; cursor: default; }
+.machine-dot { width: 15px; height: 15px; border-radius: 4px; background: var(--pace, var(--text-3)); }
+.machine-lamp.under { --pace: var(--lamp-green); }
+.machine-lamp.busy { --pace: var(--lamp-busy); }
+.machine-lamp.near { --pace: var(--lamp-orange-fill); }
+.machine-lamp.over { --pace: var(--lamp-red); }
+.mc-rows { display: grid; gap: 2px; }
+.mc-row { display: flex; align-items: baseline; gap: 6px; }
+.mc-row::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pace); transform: translateY(-1px); }
+.mc-row.under { --pace: oklch(0.76 0.14 150); }
+.mc-row.busy { --pace: oklch(0.84 0.14 95); }
+.mc-row.near { --pace: oklch(0.76 0.16 60); }
+.mc-row.over { --pace: oklch(0.72 0.16 25); }
 /* A report that cannot be read: a red alert and the error's words, cut to fit; the tooltip has them all. */
 .usage.fail { width: 164px; padding: 0 8px; gap: 8px; border-radius: var(--radius-sm); color: var(--lamp-red); }
 .usage-error { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1195,20 +1213,26 @@ summary.button::-webkit-details-marker { display: none; }
 .item-status-label { display: block; color: var(--text-3); font-size: var(--fs-meta); }
 .item-project { margin: 0 0 4px; color: var(--text-3); font-size: var(--fs-meta); }
 
-.ask { font-size: var(--fs-ask); line-height: 32px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
+.ask, .task-heading { font-size: var(--fs-ask); line-height: 32px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 10px; max-width: 32em; }
+/* A step card heads with its task's name, the short line under it (NEXT-49, UI-68): what happened in a quiet
+   grey, then the next decision in the text's own colour, where the eye lands. */
+.task-heading { margin-bottom: 4px; }
+.ask.short-line { font-size: var(--fs-read); line-height: 23px; font-weight: 500; letter-spacing: normal; margin: 0 0 16px; max-width: var(--measure); }
+.short-line .short-done { color: var(--text-3); }
+.short-line .short-next { color: var(--text); }
 /* A link in the ask reads as a link: amber text (it waits on the user) on a 1 px underline, 2 px under the
    pointer; the text keeps its colour, which holds AA on the card in both themes. */
 .ask a { color: var(--accent-text); text-decoration-thickness: 1px; text-underline-offset: 4px; text-decoration-color: currentColor; }
 .ask code { font-size: .7em; }
-.step-full .ask { font-size: 21px; line-height: 26px; }
+.step-full :is(.ask:not(.short-line), .task-heading) { font-size: 21px; line-height: 26px; }
 /* New since the user last looked: a still amber light before the ask. */
 .new-dot { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
 .ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 12px; height: 12px; }
 /* Before the ask's words, centred in the line from its top. */
-.ask .quick-mark { margin: calc((1lh - 16px) / 2) 8px 0 0; vertical-align: top; }
-.ask .quick-mark .icon { width: 16px; height: 16px; }
+.task-heading .quick-mark { margin: calc((1lh - 16px) / 2) 8px 0 0; vertical-align: top; }
+.task-heading .quick-mark .icon { width: 16px; height: 16px; }
 /* The why: two lines at most, the rest in its tooltip. */
 .why { color: var(--text-2); margin: 0 0 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .next-card .why { font-size: var(--fs-read); line-height: 23px; margin-bottom: 14px; }
@@ -1476,7 +1500,7 @@ body.catch-up-veiled:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::befo
 
 /* A kept row: the step left the user's lists. It stays, dimmed, with its draft and reply box until the user closes it. */
 .row.left > .row-head :is(.rank, .row-title, .row-side),
-.left :is(.ask, .step-context, .why, .chips, .prose.body, .details, .draft, .links) { opacity: .55; }
+.left :is(.ask, .task-heading, .step-context, .why, .chips, .prose.body, .details, .draft, .links) { opacity: .55; }
 .left-note { display: flex; align-items: center; gap: 4px; min-height: 24px; font-size: var(--fs-meta); color: var(--text-2); }
 .left-words { display: inline-flex; align-items: center; gap: 4px; cursor: help; }
 .left-words .icon { width: 12px; height: 12px; color: var(--text-3); }
@@ -2894,7 +2918,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      answers on a row share its width. */
   .answers .button { flex: 1 1 auto; }
   .answer-words { display: block; -webkit-line-clamp: none; }
-  .ask { font-size: 24px; line-height: 30px; }
+  :is(.ask:not(.short-line), .task-heading) { font-size: 24px; line-height: 30px; }
   /* Too little card padding to hang marks in: a labelled paragraph steps in for its mark; the rest of the
      text and the callout keep the title's edge. */
   .prose.body.has-labels { padding-left: 0; }
@@ -3305,6 +3329,18 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .hist-fold > summary:is(:hover, :focus-visible) .time-totals { visibility: visible; opacity: 1; pointer-events: auto; }
 .hist-fold > .hist-list { margin-left: -76px; }
 .hist-error { margin: 0 0 12px; font-size: var(--fs-meta); }
+/* A step card's history, folded (NEXT-50, NEXT-52): the task in one sentence, the user's latest message in the
+   user's amber, and one line that opens the rest. A rule under it closes it off from the step's content. */
+.hist-fold-card { max-width: var(--measure); margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid var(--line); font-size: var(--fs-meta); line-height: 18px; color: var(--text-2); }
+.fold-summary { margin: 0 0 8px; font-size: var(--fs-body); line-height: 21px; color: var(--text-2); text-wrap: pretty; }
+.fold-said { margin: 0 0 8px; padding: 4px 10px 5px; border-left: 3px solid var(--accent); background: var(--accent-wash); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: var(--fs-body); line-height: 21px; color: var(--text); overflow-wrap: anywhere; }
+.fold-said.whole .fold-said-text { white-space: pre-line; }
+.fold-said-who { margin-right: 8px; color: var(--accent-text); font-size: var(--fs-meta); font-weight: 600; }
+.fold-said-more { margin-left: 6px; font-size: var(--fs-meta); }
+.fold-all > summary { color: var(--text-3); cursor: pointer; width: fit-content; }
+.fold-all > summary:hover { color: var(--text-2); }
+.fold-all[open] > summary { margin-bottom: 8px; }
+.fold-all > .history { margin: 0; padding: 0; border: 0; }
 
 @media (max-width: 640px) {
   /* 64 px holds "20 min ago" and the green behind it (VIEW-19). */

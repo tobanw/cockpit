@@ -66,7 +66,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:fresh-ages-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Fresh ages test", priority: "urgent", sessions: [SESSION_B] });
@@ -94,6 +94,8 @@ async function main() {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
+    // The history sits folded under the step (NEXT-52); open it.
+    await card.locator(".fold-all > summary").click();
     await card.locator("section.history .hist-entry.current").waitFor();
 
     for (const [width, look] of [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]]) {

@@ -563,6 +563,8 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     for fields, problem in [
         ({"ask": "x" * 121}, "ask is 121 characters"),
         ({"why": "y" * 161}, "why is 161 characters"),
+        ({"reply_hint": "h" * 81}, "reply_hint is 81 characters"),
+        ({"reply_hint": "> " + "h" * 79}, "reply_hint is 81 characters"),
         ({"body": "z" * 1801}, "body is 1801 characters"),
         ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
         ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
