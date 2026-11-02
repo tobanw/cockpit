@@ -103,7 +103,9 @@ async function main() {
       const clearOfLabel = () => mark.evaluate((el) => {
         const head = el.closest(".step-context");
         const box = head.getBoundingClientRect();
-        const first = [...head.children].find((child) => !child.matches(".context-marks") && child.getBoundingClientRect().width).getBoundingClientRect();
+        // A part laid out as its children (display: contents, as the title's line on a wide screen) counts by them.
+        const parts = [...head.children].flatMap((child) => getComputedStyle(child).display === "contents" ? [...child.children] : [child]);
+        const first = parts.find((child) => !child.matches(".context-marks") && child.getBoundingClientRect().width).getBoundingClientRect();
         const own = el.getBoundingClientRect();
         return own.right <= box.left || own.left >= first.left || own.bottom <= first.top || own.top >= first.bottom;
       });

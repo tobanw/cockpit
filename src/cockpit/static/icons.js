@@ -179,6 +179,9 @@
     const tag = document.createElement("span");
     tag.className = "chip cockpit";
     tag.title = "Cockpit";
+    // Named for screen readers also where a page shows the key alone and hides the word.
+    tag.setAttribute("role", "img");
+    tag.setAttribute("aria-label", "Cockpit");
     const mark = document.createElement("span");
     mark.className = "cockpit-mark";
     mark.setAttribute("aria-hidden", "true");
