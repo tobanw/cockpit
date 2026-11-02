@@ -258,6 +258,8 @@
       return;
     }
     if (picking && !event.isTrusted) return;
+    // The activity listener below comes after this one, so a press held back from the page counts here.
+    if (type === "pointerdown") activity();
     if (!touch) event.preventDefault();
     event.stopImmediatePropagation();
     const byKey = type === "click" && event.detail === 0;
