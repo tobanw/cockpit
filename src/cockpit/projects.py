@@ -8,9 +8,9 @@ project's own name.
 
 Now and then Cockpit asks one long-lived session, named "Cockpit projects", to tidy them (SWEEP-23): put each task,
 open or closed, without a project into the one it belongs to, merge projects that are the same thing under two names,
-and design a logo for each project without one. As with the briefing, a launch goes to the session the last one reached while
-that session exists, else to a new one. It is due TIDY_HOURS after the last, and sooner, though at most once every
-TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a project or a project has no logo.
+and design a logo for each project without one. As with the briefing, a launch goes to the session the last one
+reached while that session exists, else to a new one. It is due TIDY_HOURS after the last, and sooner, though at most
+once every TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a project or a project has no logo.
 """
 
 from __future__ import annotations
