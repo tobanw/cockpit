@@ -2413,7 +2413,7 @@ function forgetSentMarks(state) {
   if (changed) saveSent();
 }
 
-// On a closed row: the user wrote from this step (the open step shows the receipt instead).
+// On a closed row: the user wrote from this step.
 function sentMark(step) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
@@ -2468,7 +2468,6 @@ function sendMessage(key, context, where, label, step) {
           else ui.sentByKey.delete(key);
         });
       mark.id = answer.id;
-      mark.state = answer.state;
       if (step) saveSent();
     } catch (error) {
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
@@ -2653,7 +2652,6 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
         });
       answered(true);
       mark.id = message.id;
-      mark.state = message.state;
       saveSent();
     } catch (error) {
       answered(false);
@@ -4235,63 +4233,41 @@ function deliveryMark(delivery, detail) {
   return h("span", { class: `state-dot ${delivery}`, role: "img", "aria-label": words, title });
 }
 
-// One line under a box the user sent from: how the message is doing, to whom and when, and its first words.
-// A message that did not arrive also says why, on its own line (feedback 245).
-// `action`: Retry for a message that did not arrive, Interrupt and send for one that waits, or null.
-// The receipt's first words follow the delivery: on its way, waiting, failed, or sent.
+// Under a box the user sent from: one line only while the message did not arrive, saying to whom and why, with
+// Retry. A message on its way, waiting or delivered shows nothing here: Messages, the handed row and the step's
+// own hand-off already say how it is doing (to-do 453: "this whole line below the reply box seems pointless, I
+// won't read it remove it").
 // `to`: the target's name, or null for a box that writes only to its own session.
-const RECEIPT_WORDS = {
-  sending: (to) => (to ? `Sending to ${to}` : "Sending"),
-  waiting: (to) => `Waits for ${to || "the session"} to finish its turn`,
-  held: (to) => (to ? `In the queue of ${to}` : "In the session's queue"),
-  failed: (to) => `Did not reach ${to || "the session"}`,
-  sent: (to) => (to ? `Sent to ${to}` : "You sent"),
-};
-
-function receiptLine(delivery, detail, to, at, text, action) {
-  return h("div", { class: `receipt ${delivery}` },
-    deliveryMark(delivery, detail),
-    h("span", { class: "receipt-to", "data-time": at, text: (RECEIPT_WORDS[delivery] || RECEIPT_WORDS.sent)(to) }),
+function failedLine(message, to, text) {
+  return h("div", { class: "receipt failed" },
+    deliveryMark("failed", message.detail),
+    h("span", { class: "receipt-to", "data-time": message.created_at, text: `Did not reach ${to || "the session"}` }),
     h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
-    action,
-    delivery === "failed" && detail && h("span", { class: "receipt-why", text: detail }));
+    iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
+    message.detail && h("span", { class: "receipt-why", text: message.detail }));
 }
 
-// Under a step's composer: the user's last message from it, until an agent rewrites the step.
-// `bare`: the box writes only to its own session, so the receipt leaves out where the message went.
+// Under a step's composer: the user's last message from it, while it did not arrive.
+// `bare`: the box writes only to its own session, so the line leaves out where the message went.
 function sendReceipt(step, state, bare) {
   const mark = ui.sent.get(step.id);
   if (!mark || mark.version !== stepVersion(step)) return null;
   return receipt(mark, state, bare);
 }
 
-// A delivered message's receipt under a composer with no step stays this long; one on its way,
-// waiting or failed stays until it changes.
-const KEY_RECEIPT_MS = 5 * 60000;
-
-// Under a composer with no step, also while its box is closed: the user's last message from it (UX-9).
+// Under a composer with no step, also while its box is closed: the user's last message from it (UX-9), while it
+// did not arrive.
 function keyReceipt(key, state, bare) {
   const mark = ui.sentByKey.get(key);
   if (!mark) return null;
-  const message = state.messages.find((other) => other.id === mark.id);
-  const delivered = message ? message.state === "sent" : typeof mark.id !== "string";
-  const since = Date.parse((message && message.sent_at) || mark.at);
-  if (delivered && Date.now() - since > KEY_RECEIPT_MS) return null;
   return receipt(mark, state, bare);
 }
 
 function receipt(mark, state, bare) {
   const message = state.messages.find((other) => other.id === mark.id);
   // A failure the user set aside, as Take back does in any tab, needs nothing more from them.
-  if (message && message.state === "failed" && message.dismissed_at) return null;
-  // Before the next state names it: still on its way, or as the server answered; a message the
-  // list no longer holds went out earlier.
-  const delivery = message ? messageDelivery(message) : typeof mark.id === "string" ? "sending" : mark.state || "sent";
-  const action = !message ? null
-    : delivery === "failed" ? iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) })
-    : delivery === "waiting" ? interruptButton(message)
-    : null;
-  return receiptLine(delivery, message ? message.detail : "", bare ? null : mark.to || "the session", mark.at, mark.text, action);
+  if (!message || message.state !== "failed" || message.dismissed_at) return null;
+  return failedLine(message, bare ? null : mark.to || "the session", mark.text);
 }
 
 // Inline comments (NEXT-33): words the user selects in a step get a Comment button under them. It quotes

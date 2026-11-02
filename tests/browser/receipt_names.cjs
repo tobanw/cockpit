@@ -1,9 +1,10 @@
-// The receipt under a step's reply box shows the user's words, not the session's name (to-do 438: "very confused why
-// this text is here and how it can be assumed I will ever read such text", on a receipt that read "Sent to some agents
-// decided to stop until the 7th of november obviou"). Checks, at laptop and phone width:
-// - after Send on a step whose session has a long name, the receipt says "You sent" and the user's words show;
-// - the session's name is nowhere in the receipt;
-// - the words take most of the receipt's line.
+// Under a step's reply box, a message the user sent shows nothing once it is on its way or delivered (to-do 453: "this
+// whole line below the reply box seems pointless, I won't read it remove it, including the you sent"). Only a message
+// that did not arrive leaves a line there, with Retry, and that line leaves the session's name out (to-do 438). Checks,
+// at laptop and phone width:
+// - after Send on a step, while the message is delivered, no line shows under the box and "You sent" is nowhere;
+// - when the message did not arrive, the line says "Did not reach the session", holds the user's words and Retry;
+// - the session's long name is not in that line.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -71,25 +72,39 @@ async function main() {
       await page.goto(`${info.origin}/classic`, { timeout: 90000 });
       const card = page.locator(`#next article[data-step="${id}"]`).first();
       await card.waitFor({ timeout: 90000 });
-      // The receipt shows when the step is back with the user: a message sent from it, its session named at length.
+      // A message sent from the step, delivered: nothing under the box.
       const words = `Please also check the staging numbers before Friday ${width}`;
-      await page.evaluate(([id, words, name]) => {
+      const messageId = 987654321 + width;
+      await page.evaluate(([id, words, name, messageId]) => {
         const step = ui.state.queue.find((other) => other.id === id);
-        ui.sent.set(id, { text: words, at: new Date().toISOString(), version: stepVersion(step), to: name, id: 987654321, state: "sent" });
+        ui.state.messages = [{ id: messageId, author: "user", text: words, state: "sent", created_at: new Date().toISOString(),
+          detail: "", step_id: id, session_id: null }, ...ui.state.messages];
+        ui.sent.set(id, { text: words, at: new Date().toISOString(), version: stepVersion(step), to: name, id: messageId });
         render();
-      }, [id, words, LONG_NAME]);
-      const receipt = card.locator(".receipt").first();
+      }, [id, words, LONG_NAME, messageId]);
+      await sleep(300);
+      check(`${width}: a delivered message leaves no line under the box`, (await card.locator(".receipt").count()) === 0, "a line shows");
+      check(`${width}: "You sent" is nowhere on the card`, !(await card.textContent()).includes("You sent"), "found");
+      if (shots) await card.screenshot({ path: path.join(shots, `delivered-${width}.png`) });
+
+      // The same message did not arrive: one line with why and Retry.
+      await page.evaluate(([messageId]) => {
+        const message = ui.state.messages.find((other) => other.id === messageId);
+        message.state = "failed";
+        message.detail = "The session did not answer";
+        render();
+      }, [messageId]);
+      const receipt = card.locator(".receipt.failed").first();
       await receipt.waitFor();
-      const shown = await receipt.evaluate((el) => {
-        const to = el.querySelector(".receipt-to");
-        const text = el.querySelector(".receipt-text");
-        return { to: to.textContent, text: text.textContent, all: el.textContent, textWidth: text.getBoundingClientRect().width, width: el.getBoundingClientRect().width };
-      });
-      check(`${width}: the receipt says "You sent"`, shown.to === "You sent", shown.to);
-      check(`${width}: the receipt holds the user's words`, shown.text === words, shown.text);
-      check(`${width}: the session's name is not in the receipt`, !shown.all.includes("some agents"), shown.all);
-      check(`${width}: the words take most of the line`, shown.textWidth > shown.width * 0.5, `${shown.textWidth} of ${shown.width}`);
-      if (shots) await card.screenshot({ path: path.join(shots, `receipt-${width}.png`) });
+      const shown = await receipt.evaluate((el) => ({
+        to: el.querySelector(".receipt-to").textContent, text: el.querySelector(".receipt-text").textContent,
+        retry: Boolean(el.querySelector("button")), all: el.textContent,
+      }));
+      check(`${width}: a failed message says it did not reach the session`, shown.to === "Did not reach the session", shown.to);
+      check(`${width}: the failed line holds the user's words`, shown.text === words, shown.text);
+      check(`${width}: the failed line has Retry`, shown.retry, "no button");
+      check(`${width}: the session's name is not in the line`, !shown.all.includes("some agents"), shown.all);
+      if (shots) await card.screenshot({ path: path.join(shots, `failed-${width}.png`) });
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();
       // The next width's step takes Next up.

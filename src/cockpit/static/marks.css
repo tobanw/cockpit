@@ -157,7 +157,6 @@ a:is(.src-github, .src-linear)::before {
    does, 12 px in, on both lines when they wrap; the action key ends on the box's right edge. */
 .receipt { padding: 0 0 0 12px; }
 .receipt > :first-child { margin-left: -12px; }
-.receipt > .delivered { margin-right: -3px; }
 .receipt > .state-dot { margin-right: -2px; }
 /* Under a session's row in the list of work, the words start on the title's edge, 36 px in. */
 .session-row > .receipt { margin: 0 16px 10px 24px; }
