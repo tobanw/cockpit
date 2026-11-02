@@ -466,14 +466,17 @@ function renderSidebar(state) {
     row.classList.add("fresh");
     return row;
   });
+  // The tasks Finished this week lists, for its heading's Undo.
+  const doneIds = new Set();
   const byGroup = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
     const rows = state.items.filter((item) => sidebarGroup(item, state) === group && !item.archived && take(item.id))
-      .map((item) => ({ at: endedAt(item), row: sidebarRow(item, group, sessions) }));
+      .map((item) => ({ id: item.id, at: endedAt(item), row: sidebarRow(item, group, sessions) }));
     if (group === "done") {
       for (const entry of state.closed_recently.items) {
-        if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ at: endedAt(entry), row: sidebarRow(entry, "done", sessions) });
+        if (entry.action === "archived" && !shown.has(entry.id)) rows.push({ id: entry.id, at: endedAt(entry), row: sidebarRow(entry, "done", sessions) });
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
+      for (const entry of rows) doneIds.add(entry.id);
     }
     const all = [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
       ...rows.map((entry) => entry.row)];
@@ -493,18 +496,20 @@ function renderSidebar(state) {
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
   // While Busy is folded, a to-do held for its Undo time lights up Busy's heading: its count rolls up to take the
-  // to-do in, and its Undo sits at the heading's right (busyHolding).
-  const held = busyHeld(state);
+  // to-do in, and its Undo sits at the heading's right (headingUndo).
+  // Likewise, while Finished this week is folded, a close whose Undo is on offer lights up its heading, with that
+  // Undo at the heading's right (closeHeld).
+  const held = { busy: busyHeld(state), done: doneHeld(doneIds) };
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
-    const holding = key === "busy" && held;
+    const holding = held[key];
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
-      holding ? busyHolding(held.item, held.hold, count) : h("span", { class: "group-count", text: count })],
+      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count })],
       h("ul", { class: "sidebar-list" }, rows), open);
     const summary = group.querySelector(":scope > summary");
     summary.dataset.glide = `sidebar ${key}`;
     if (holding) {
       summary.classList.add("holding");
-      summary.style.setProperty("--since", `-${Date.now() - held.hold.at}ms`);
+      summary.style.setProperty("--since", `-${Date.now() - holding.at}ms`);
     }
     return group;
   })));
@@ -590,12 +595,37 @@ function arrivedPlace(id) {
   return folded ? folded.querySelector(":scope > summary") : row;
 }
 
-// The newest to-do held for its Undo time whose Undo is a row in Busy (`hold.row`), with its hold; null when none is.
+// The newest to-do held for its Undo time whose Undo is a row in Busy (`hold.row`), as Busy's heading shows it
+// (`headingUndo`); null when none is.
 function busyHeld(state) {
   const items = state.items.filter((item) => ui.addsHeld.get(item.id)?.row && sidebarGroup(item, state) === "busy");
   const item = items.sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  return item ? { item, hold: ui.addsHeld.get(item.id) } : null;
+  if (!item) return null;
+  const hold = ui.addsHeld.get(item.id);
+  return {
+    at: hold.at, ms: UNDO_ADD_MS, added: 1, undo: hold.undo,
+    title: `Undo: take “${item.title}” back into the Add box`, label: `Undo adding ${item.title}`,
+  };
 }
+
+// The newest close whose Undo is on offer (app.js `closedNotice`) and that ended the task; null when none is.
+function closeHeld(itemId) {
+  return [...ui.closesHeld].reverse().find((hold) => hold.itemIds.includes(itemId)) || null;
+}
+
+// The newest close with its Undo on offer, as Finished this week's heading shows it (`headingUndo`); null when none
+// is. Its count rolls up by the tasks of that close the group lists. `doneIds`: the tasks the group lists.
+function doneHeld(doneIds) {
+  const hold = [...ui.closesHeld].reverse().find((one) => one.itemIds.some((id) => doneIds.has(id)));
+  if (!hold) return null;
+  const added = hold.itemIds.filter((id) => doneIds.has(id)).length;
+  return {
+    at: hold.at, ms: UNDO_CLOSE_MS, added, undo: hold.undo,
+    title: added > 1 ? `Undo: reopen these ${added} tasks` : "Undo: reopen the task you just closed",
+    label: added > 1 ? `Undo closing ${added} tasks` : "Undo closing the task",
+  };
+}
+
 
 // The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
 // its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
@@ -686,6 +716,8 @@ function workingMark() {
 function sidebarRow(item, group, sessions) {
   const hold = ui.addsHeld.get(item.id);
   if (hold && hold.row) return heldRow(item, hold);
+  const closing = group === "done" ? closeHeld(item.id) : null;
+  if (closing) return closedHeldRow(item, closing);
   const selected = ui.shownItem === item.id;
   // A task closed as not needed lists no sessions.
   const linked = item.step_sessions ? itemSessions(item).map((id) => sessions.get(id) || { session_id: id }) : [];
@@ -737,7 +769,9 @@ function heldRow(item, hold) {
   return h("li", { "data-item": item.id, class: "side-item held" }, undoAddButton(item, hold, "side-row undo-add", hold.undo));
 }
 
-// While Busy is folded, the newest held to-do lights up Busy's heading (to-do 440, to-do 454): the whole line takes
+// While Busy is folded, the newest held to-do lights up Busy's heading (to-do 440, to-do 454), and while Finished
+// this week is folded, the newest close with its Undo on offer lights up that heading in the close's plum (to-do 468).
+// For Busy: the whole line takes
 // the accent's tint; Busy's name stays; its count rolls slowly from
 // the number before the Add to the new one, which then stays bold in the accent and pulses; and a small Undo with
 // the seconds left sits at the heading's right, the bar that runs down over the Undo time inside it, not across the
@@ -747,21 +781,39 @@ function heldRow(item, hold) {
 // 2 Nov (to-do 454): "the undo text should be on the right of the current busy witch should stay … it should have a
 // slow obvious animation to 5, then 5 should be hold and bright and colored and maybe pulse and there should be an
 // ondo on it's right".
-function busyHolding(item, hold, count) {
+// `held`: {at, ms, added, undo, title, label} from `busyHeld` or `doneHeld`; `added` is how far the count rolls up.
+function headingUndo(held, count) {
   const roll = h("span", { class: "group-count count-roll" },
-    h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - 1) }),
+    h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - held.added) }),
     h("span", { class: "count-now", text: count }));
-  const left = Math.max(0, hold.at + UNDO_ADD_MS - Date.now());
+  const left = Math.max(0, held.at + held.ms - Date.now());
   const fill = h("span", { class: "undo-add-fill busy-undo-fill", "aria-hidden": "true" });
-  fill.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
-  fill.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
-  const undo = h("button", { class: "busy-undo", type: "button", onclick: (event) => { event.preventDefault(); hold.undo(); },
-    title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
+  fill.style.setProperty("--undo-ms", `${held.ms}ms`);
+  fill.style.setProperty("--undo-delay", `-${held.ms - left}ms`);
+  const undo = h("button", { class: "busy-undo", type: "button", onclick: (event) => { event.preventDefault(); held.undo(); },
+    title: held.title, "aria-label": held.label },
     fill, icon("back"),
     h("span", { class: "undo-add-label", text: "Undo" }),
-    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) }));
+    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(held.at + held.ms), text: undoSeconds(left) }));
   tickUndo();
   return [roll, undo];
+}
+
+// The row of a task in Finished this week while its close's Undo is on offer (to-do 468): the whole row is an Undo
+// button in the close's plum, its bar running down over the Undo time, which reopens the task.
+function closedHeldRow(item, hold) {
+  const left = Math.max(0, hold.at + UNDO_CLOSE_MS - Date.now());
+  const button = h("button", { class: "side-row undo-add undo-close", type: "button", onclick: hold.undo,
+    title: `Undo: reopen “${item.title}”`, "aria-label": `Undo closing ${item.title}` },
+    h("span", { class: "undo-add-fill", "aria-hidden": "true" }),
+    h("span", { class: "sidebar-lead" }, icon("back")),
+    h("span", { class: "undo-add-label", text: "Undo" }),
+    h("span", { class: "sidebar-title", text: item.title }),
+    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_CLOSE_MS), text: undoSeconds(left) }));
+  button.style.setProperty("--undo-ms", `${UNDO_CLOSE_MS}ms`);
+  button.style.setProperty("--undo-delay", `-${UNDO_CLOSE_MS - left}ms`);
+  tickUndo();
+  return h("li", { "data-item": item.id, class: "side-item held-close" }, button);
 }
 
 // The Undo of a to-do whose Add waits for its Undo time: a tint fills it and runs down from right to left as the time

@@ -333,6 +333,8 @@ const ui = {
   addsSent: [],
   // Adds not sent yet, by the new to-do's local id, while their Undo is on offer (UNDO_ADD_MS): {at, send, undo}.
   addsHeld: new Map(),
+  // Closes whose Undo sits in Finished this week (`closedNotice`), while it is on offer: {at, itemIds, timer, undo, end}.
+  closesHeld: new Set(),
   // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
   undoTick: null,
   // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
@@ -1285,7 +1287,7 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   };
   // Task done with no words still carries the step's page comments and choices when it has some; the release
   // does nothing when the finish told no session.
-  const shown = closedToast(first, undo, said || how === "complete" ? () => releaseHandOff(finishing, mark) : null, tip);
+  const shown = closedNotice(first, [step.item_id], undo, said || how === "complete" ? () => releaseHandOff(finishing, mark) : null, tip);
   // What becomes of the session goes in the tooltip, so the notice stays its two words and Undo.
   finishing.then((done) => {
     if (!done || !outcome.answer) return;
@@ -1302,21 +1304,55 @@ function closedWords(count) {
   return `Closed! (${count} in the last 24h)`;
 }
 
-// `undo` runs on Undo; `gone`, when set, once the notice leaves without it (toast's `action.gone`).
+// `undo` runs on Undo; `gone`, when set, once the notice leaves without it (toast's `action.gone`). With no `undo`
+// the notice is its words alone.
 function closedToast(text, undo, gone, tip) {
-  const shown = toast(text, false, { label: "Undo", run: undo, gone }, tip);
+  const shown = toast(text, false, undo ? { label: "Undo", run: undo, gone } : null, tip);
   const el = document.getElementById("toast");
   el.classList.add("closed");
   el.prepend(icon("check"));
   return shown;
 }
 
+// How long a close's Undo stays in Finished this week: as long as the notice shows.
+const UNDO_CLOSE_MS = TOAST_MS;
+
+// The notice after a close, and its Undo. On the page with the list at the left, the closed tasks go to Finished this
+// week and the Undo sits there for UNDO_CLOSE_MS: on the group's heading while it is folded, as each task's row once it
+// is open (`closeHeld` in sidebar.js); the notice at the foot keeps only its words (to-do 468, 2 Nov: "Task done
+// should move it to finished this week, and there can be an undo there, no need for the undo at the very bottom").
+// The classic page draws no list, and a phone's item screen hides it: there the notice offers Undo. `itemIds`: the
+// tasks the close ended. `gone`, when set, runs once the Undo time ends without it, as the notice's would (MSG-8).
+function closedNotice(text, itemIds, undo, gone, tip) {
+  if (!SIDEBAR || (onPhone() && !phoneListShown())) return closedToast(text, undo, gone, tip);
+  const hold = { at: Date.now(), itemIds, timer: null };
+  const release = () => {
+    if (!ui.closesHeld.has(hold)) return false;
+    clearTimeout(hold.timer);
+    ui.closesHeld.delete(hold);
+    return true;
+  };
+  hold.undo = () => { if (!release()) return; undo(); render(false); };
+  hold.end = () => { if (!release()) return; if (gone) gone(); render(false); };
+  hold.timer = setTimeout(hold.end, UNDO_CLOSE_MS);
+  ui.closesHeld.add(hold);
+  render(false);
+  return closedToast(text, null, null, tip);
+}
+
+// A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
+// stop the page's timers in the background.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !ui.closesHeld.size) return;
+  for (const hold of [...ui.closesHeld]) hold.end();
+});
+
 // Close in an expanded All work row archives the item at once, with the same animation and notice as a close
 // from its step (CONTROL-17). Undo shows the row again at once; its request waits for the close's (`patchItem`).
 function closeItemRow(item, pressed) {
   closeAnimation(pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
-  closedToast(closedWords(closedCount(drawn(ui.state))), () => patchItem(item, { archived: false }, null), null,
+  closedNotice(closedWords(closedCount(drawn(ui.state))), [item.id], () => patchItem(item, { archived: false }, null), null,
     `Closed: ${item.title}. Finished this week, at the end of the list, keeps it with Unarchive.`);
 }
 
@@ -1380,7 +1416,8 @@ function withoutStep(state, stepId) {
 }
 
 // Completes the ticked tasks of the step's list with one press: the close plays on `card` from the key `pressed`,
-// the step closes with them, and the plum notice counts them and offers one Undo for all. A task that changed
+// the step closes with them, the plum notice counts them, and one Undo for all sits in Finished this week (or on the
+// notice where the list is not shown; `closedNotice`). A task that changed
 // since the session listed it stays open, and the notice says how many did; when none closed, the step stays.
 function closeListed(step, items, card, pressed) {
   const key = `close-tasks:${step.id}`;
@@ -1407,11 +1444,15 @@ function closeListed(step, items, card, pressed) {
     }
   });
   const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
-  const shown = closedToast(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`,
+  // The Undo in Finished this week covers the tasks this close ended; once the server answered, only those it closed.
+  const held = tasks.map((task) => task.item_id);
+  const shown = closedNotice(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`, held,
     () => reopenTasks(befores, own, finishing, result), null, tip);
   finishing.then((done) => {
     if (!done || !result.refused.length) return;
     const stayed = new Set(result.refused.map((entry) => entry.item_id));
+    held.splice(0, held.length, ...held.filter((id) => !stayed.has(id)));
+    render(false);
     for (const before of befores) if (stayed.has(before.itemId)) for (const id of beforeIds(before)) ui.removedByUser.delete(id);
     if (!result.finished.length) for (const id of beforeIds(own)) ui.removedByUser.delete(id);
     const open = items.filter((item) => stayed.has(item.id)).map((item) => `- ${item.title}: ${result.refused.find((entry) => entry.item_id === item.id).error}`);

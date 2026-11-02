@@ -587,6 +587,40 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .count-roll > .count-was { display: none; }
   .count-roll > .count-now { animation: none; }
 }
+/* A close's Undo in Finished this week (to-do 468): the same row and heading as an Add's Undo, in the close's plum. */
+.sidebar-list .side-row.undo-close { background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line); color: var(--complete-text); }
+.sidebar-list .side-row.undo-close:hover { background: color-mix(in oklab, var(--complete-bg), var(--complete) 10%); }
+.sidebar-list .side-row.undo-close:focus-visible { outline-color: var(--complete); }
+.undo-close > .undo-add-fill { background: color-mix(in oklab, var(--complete-bg), var(--complete) 24%); }
+.undo-close .sidebar-lead .icon { color: var(--complete); }
+.undo-close .undo-add-secs { color: var(--complete-text); }
+.sidebar-group.done:not([open]) > summary.holding {
+  background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line); color: var(--complete-text);
+  animation-name: hold-light-close;
+}
+.sidebar-group.done:not([open]) > summary.holding > .icon { color: var(--complete); }
+@keyframes hold-light-close { from { background: color-mix(in oklab, var(--complete-bg), var(--complete) 45%); } }
+.sidebar-group.done .count-roll > .count-now { color: var(--complete); animation-name: count-in, count-pulse-close; }
+@keyframes count-pulse-close {
+  from { transform: scale(1); text-shadow: none; }
+  to { transform: scale(1.22); text-shadow: 0 0 6px color-mix(in oklab, var(--complete), transparent 40%); }
+}
+.sidebar-group.done .busy-undo {
+  background: color-mix(in oklab, var(--complete-bg), var(--complete) 8%); color: var(--complete-text);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--complete-line), var(--complete) 30%);
+}
+.sidebar-group.done .busy-undo:hover { background: color-mix(in oklab, var(--complete-bg), var(--complete) 16%); }
+.sidebar-group.done .busy-undo > .busy-undo-fill { background: color-mix(in oklab, var(--complete-bg), var(--complete) 34%); }
+.sidebar-group.done .busy-undo:focus-visible { outline-color: var(--complete); }
+.sidebar-group.done .busy-undo > .icon { color: var(--complete); }
+.sidebar-group.done .busy-undo > .undo-add-secs { color: var(--complete-text); }
+/* The heading keeps one line in the list's width: the Undo keeps its words together, and the group's name gives up
+   its end first ("Finished this w…"). */
+.sidebar-group > summary.holding > .sidebar-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-group > summary.holding > .busy-undo { flex: none; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-group.done .count-roll > .count-now { animation: none; }
+}
 /* The row, or the heading's Undo, waits under the Add box's flight and shows once it lands. */
 .sidebar-list > li.landing > .side-row, .sidebar-group > summary.landing > .busy-undo { visibility: hidden; }
 /* The Add box on its way into the new row: a panel in the row's colours that shrinks onto it, then fades. */
