@@ -50,6 +50,21 @@ if (stepId) document.body.classList.add("pages-step-mode");
 const overlay = new URLSearchParams(location.search).get("overlay") === "1";
 if (overlay) document.body.classList.add("pages-overlay-mode");
 const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// Beside the step (to-do 452): the layer shows this view next to the step's card on Cockpit's page, whose reply box
+// sends the comments with the answer. The view leaves out its own reply box and the step's ask, and tells the card
+// when the user's comments here change.
+const beside = overlay && new URLSearchParams(location.search).get("beside") === "1";
+if (beside) document.body.classList.add("pages-beside-mode");
+let toldComments = "";
+function tellCard(comments) {
+  if (!beside) return;
+  const print = JSON.stringify(comments.map((comment) => [comment.id, comment.text]));
+  if (print === toldComments) return;
+  // The first list is what the card already shows; only a change after it is news.
+  const first = toldComments === "";
+  toldComments = print;
+  if (!first) parent.postMessage({ cockpitOverlay: "changed" }, location.origin);
+}
 // In the layer, a comment being written outlives the layer, which goes with its frame on the X, Escape or Back:
 // the layer asks this view to keep it as it closes (page-overlay.js), the tab's sessionStorage holds it, and the
 // next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
@@ -369,7 +384,7 @@ function placeColumn(frame, page, takes) {
   detachColumn();
   const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
   reader.querySelector(".pages-side")?.remove();
-  reader.append(h("div", { class: "pages-side" }, stepId && stepHead(theStep()), aside));
+  reader.append(h("div", { class: "pages-side" }, stepId && !beside && stepHead(theStep()), aside));
   // A comment this page's column held when it went comes back: placed as it was on the same version, else to
   // place again.
   const left = unfinished.get(page.id);
@@ -378,7 +393,7 @@ function placeColumn(frame, page, takes) {
   if (left && !kept && !carried) carried = left.writing.text;
   column = PageComments.attach({
     frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
-    onChange: renderReply, onStale: (text) => { carried = text; refresh(); }, carried, kept,
+    onChange: () => { renderReply(); tellCard(column ? column.mine() : []); }, onStale: (text) => { carried = text; refresh(); }, carried, kept,
     onUnsaved: (writing) => unfinished.set(page.id, { revision: page.revision, writing }),
   });
   carried = "";
@@ -441,8 +456,9 @@ function renderReply() {
       h("button", { class: "button small", type: "button", disabled: busy, onclick: takeBack }, icon("back"), "Take back")));
     return;
   }
-  // Without the comment column there is nothing to send from here: the page has the screen.
-  if (!column) {
+  // Without the comment column there is nothing to send from here: the page has the screen. Beside the step, the
+  // step's own reply box sends.
+  if (!column || beside) {
     box.replaceChildren(...(replyError ? [h("p", { class: "pc-error", role: "alert", text: replyError })] : []));
     return;
   }
@@ -727,6 +743,11 @@ if (overlay) {
     if (!frame || event.source !== frame.contentWindow || !message || message.type !== "key" || message.key !== "Escape") return;
     if (!column || column.quiet()) closeOverlay();
   });
+  // Cockpit's page says a comment was deleted from the step's card: the column lists the comments again.
+  addEventListener("message", (event) => {
+    if (event.origin !== location.origin || event.source !== parent || !event.data || event.data.cockpitOverlay !== "reload") return;
+    reload();
+  });
 }
 // A choice saved on the shown page: a short note by its buttons, and the reply box counts it.
 addEventListener("cockpit:choice", (event) => {
@@ -738,6 +759,7 @@ addEventListener("cockpit:choice", (event) => {
   clearTimeout(choiceTimer);
   if (ok) choiceTimer = setTimeout(() => { choiceNote = null; renderPreview(); }, 4000);
   loadState().then(renderPreview);
+  if (ok && beside) parent.postMessage({ cockpitOverlay: "changed" }, location.origin);
 });
 document.getElementById("pages-find").addEventListener("input", renderList);
 addEventListener("popstate", showChosen);

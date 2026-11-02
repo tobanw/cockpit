@@ -4210,11 +4210,15 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   return box;
 }
 
+// While a page shows beside the step's card (page-overlay.js, to-do 452), the comments and choices the user leaves on
+// it show open above the card's reply box, which sends them.
+const besidePage = (step) => window.PageOverlay?.besideStep() === step.id;
+
 // Above a step's reply box: the user's page comments that go with the answer (NEXT-38), each with what it is on
 // and a link to it on its page, and Delete.
 function pendingComments(step, comments) {
   const count = comments.length;
-  return h("details", { class: "page-comments-pending" },
+  return h("details", { class: "page-comments-pending", open: besidePage(step) },
     h("summary", null, h("b", { text: `${count} page comment${count === 1 ? "" : "s"}` }), " go with this answer"),
     h("ul", null, comments.map((comment) => h("li", null,
       h("a", { href: pageForStep(comment.page_id, step, true), target: "_blank", rel: "noopener", text: comment.page_title }),
@@ -4228,7 +4232,7 @@ function pendingComments(step, comments) {
 function pendingChoices(step, choices) {
   const count = choices.length;
   const shown = (choice) => choice.label || (Array.isArray(choice.chosen) ? choice.chosen.join(", ") : choice.chosen) || "cleared";
-  return h("details", { class: "page-comments-pending" },
+  return h("details", { class: "page-comments-pending", open: besidePage(step) },
     h("summary", null, h("b", { text: `${count} choice${count === 1 ? "" : "s"}` }), " on pages go with this answer"),
     h("ul", null, choices.map((choice) => h("li", null,
       h("a", { href: pageForStep(choice.page_id, step, false), text: choice.page_title }),
@@ -4241,6 +4245,7 @@ function deletePageComment(comment) {
     try {
       await optimistic((state) => ({ ...state, page_comments: state.page_comments.filter((entry) => entry.id !== comment.id) }),
         () => api("DELETE", `/api/page-comments/${comment.id}`), null);
+      dispatchEvent(new CustomEvent("cockpit:page-comments-changed"));
     } catch (error) {
       throw refused("Comment not deleted", error);
     }
@@ -10507,6 +10512,8 @@ function render(keepFocused) {
     // Inside the redraw: a clamp class that changes after it would start motion's
     // animations on the blocked cards on every poll.
     markClippedCalls();
+    // A page open beside a step's card keeps the new card in its column at the left (page-overlay.js).
+    window.PageOverlay?.redrawn();
   }, keepFocused ? "poll" : "action");
   holdFollowing(took, ui.next);
   keepPulses();
@@ -11294,13 +11301,15 @@ followFind();
 window.addEventListener("hashchange", followFind);
 // A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
 window.addEventListener("cockpit:page-closed", () => refresh());
+// A comment left on a page shown beside its step's card shows above the card's reply box at once (to-do 452).
+window.addEventListener("cockpit:page-changed", () => refresh());
 // A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
 // open, redraws the page when it closes.
 let choiceRefresh = null;
 window.addEventListener("cockpit:choice-saved", () => {
   clearTimeout(choiceRefresh);
   choiceRefresh = setTimeout(() => {
-    if (!document.querySelector("dialog.page-overlay[open]")) refresh();
+    if (!document.querySelector("dialog.page-overlay[open]:not(.page-overlay-beside)")) refresh();
   }, 1000);
 });
 refresh();

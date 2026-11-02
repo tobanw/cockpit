@@ -91,6 +91,7 @@ async function main() {
       });
       const stepId = answer.step.id;
       const touch = width <= 900;
+      const beside = width >= 1100;
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, hasTouch: touch, isMobile: touch });
       // A cookie the browser keeps, so a new tab is signed in too.
       await context.addCookies([{ name: info.name, value: info.value, domain: new URL(info.origin).hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
@@ -138,8 +139,13 @@ async function main() {
       }));
       check(`${at}: the page opens in a layer over the main page`, page.url() === before, page.url());
       check(`${at}: the layer shows the page alone`, bare.top === "none" && bare.list === "none", JSON.stringify(bare));
+      // The layer slides in; it is measured where it lands.
+      await page.waitForFunction(() => document.querySelector("dialog.page-overlay[open]").getAnimations().length === 0);
       const box = await page.locator("iframe.page-overlay-frame").boundingBox();
-      check(`${at}: the layer fills the window`, box && box.width >= width - 1 && box.height >= height - 1, JSON.stringify(box));
+      // At desktop width the page opens beside the step's card (to-do 452, page_beside.cjs): the window's right part.
+      const besideW = await page.evaluate(() => document.querySelector("main.layout").getBoundingClientRect().width);
+      if (beside) check(`${at}: the layer takes the window's right part, beside the card`, box && Math.abs(box.x - besideW) <= 2 && box.x + box.width >= width - 1 && box.height >= height - 1, JSON.stringify({ box, besideW }));
+      else check(`${at}: the layer fills the window`, box && box.width >= width - 1 && box.height >= height - 1, JSON.stringify(box));
       await shot("1-open");
 
       // A radio button is a choice for the step.
@@ -266,7 +272,9 @@ async function main() {
         && (await dialog.count()) === 0, await wait.textContent());
       await shot("4-opening");
       hiddenWidth = await page.locator("dialog.page-overlay-pending iframe").evaluate((frame) => frame.getBoundingClientRect().width).catch(() => 0);
-      check(`${at}: the hidden layer has its full width while it loads`, hiddenWidth >= page.viewportSize().width - 1, `width ${hiddenWidth}`);
+      // Beside the card, the hidden layer has the width it shows at: the window's width less the card's column.
+      const fullWidth = page.viewportSize().width - (beside ? await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("dialog.page-overlay-pending")).left)) : 0);
+      check(`${at}: the hidden layer has its full width while it loads`, hiddenWidth >= fullWidth - 1, `width ${hiddenWidth} of ${fullWidth}`);
       letFigure();
       await page.unroute(`**/pages/${options.id}/figure*`, heldFigure);
       await dialog.waitFor({ timeout: 30000 });

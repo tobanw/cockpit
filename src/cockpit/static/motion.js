@@ -416,6 +416,8 @@
   }, { capture: true, passive: true });
   window.addEventListener("resize", hideTip);
   window.addEventListener("blur", hideTip);
+  // A page opening beside its step moves the card, and the link's tip would stay where the link was (to-do 452).
+  window.addEventListener("cockpit:layout-moved", hideTip);
 
   new MutationObserver((records) => {
     for (const record of records) {
@@ -1593,6 +1595,9 @@
       logError("motion: reading the page before the redraw failed", error);
     }
     try {
+      // A step's card sliding to or from its column beside a page (page-overlay.js) lands first: measured
+      // mid-slide, it would hold the page's scroll to a place the card is only passing through.
+      for (const animation of document.getAnimations()) if (animation.id === "beside-slide") animation.finish();
       if (!first) anchor = pickAnchor();
       if (still) settle();
       else {
