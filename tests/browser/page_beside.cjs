@@ -343,15 +343,25 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   });
   await layer.locator(".pc-float:not([hidden])").click();
   await layer.locator(".pc-draft textarea").fill("Half a thought");
+  // The user goes on writing while the other page loads.
+  let releaseDraft;
+  const heldDraft = new Promise((resolve) => { releaseDraft = resolve; });
+  const holdDraft = async (route) => { await heldDraft; await route.continue().catch(() => {}); };
+  await page.route(`**/pages/${ids.other}/figure*`, holdDraft);
   await linkTo(ids.other).click();
+  await page.locator("iframe.page-overlay-next").waitFor({ state: "attached" });
+  await sleep(600);
+  await layer.locator(".pc-draft textarea").fill("Half a thought, finished");
+  releaseDraft();
+  await page.unroute(`**/pages/${ids.other}/figure*`, holdDraft);
   await waitFor(shownId, (id) => id === ids.other, 150);
   await page.locator(".page-overlay-close").click();
   await waitFor(state, allClosed, 60);
   await linkTo(ids.report).click();
   await layerShown.waitFor();
   layer = await openLayer(page);
-  const draft = await waitFor(() => layer.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text === "Half a thought", 100);
-  check(`${at}: a comment being written stays through a swap to another page`, draft === "Half a thought", JSON.stringify(draft));
+  const draft = await waitFor(() => layer.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text === "Half a thought, finished", 100);
+  check(`${at}: a comment being written stays through a swap to another page, with what was written while it loaded`, draft === "Half a thought, finished", JSON.stringify(draft));
   await layer.locator(".pc-draft textarea").fill("");
   await layer.locator(".pc-draft button", { hasText: "Cancel" }).click().catch(() => {});
 

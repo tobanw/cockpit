@@ -84,6 +84,19 @@ if (overlay) {
       // Storage blocked or full: the comment goes with the layer, as it did before.
     }
   };
+  // This view replaces another page's view beside the step, which kept its comments again as it went: what the
+  // user wrote there while this one loaded wins over what this view read at its start, except for its own page.
+  window.cockpitPagesTake = () => {
+    try {
+      const kept = new Map(JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]"));
+      sessionStorage.removeItem(UNFINISHED_KEY);
+      const own = framedPage?.id;
+      for (const id of [...unfinished.keys()]) if (id !== own) unfinished.delete(id);
+      for (const [id, left] of kept) if (id !== own) unfinished.set(id, left);
+    } catch {
+      // Storage blocked or its value broken: the view keeps what it read at its start.
+    }
+  };
 }
 // The layer stays hidden, with Cockpit's page showing, until this view says its page has drawn (or what stops it).
 let readySent = false;

@@ -184,6 +184,13 @@
 
   function swapped(frame) {
     const old = shownFrame();
+    // What the user wrote on the shown page while this one loaded goes over too.
+    keepComment(old);
+    try {
+      frame.contentWindow?.cockpitPagesTake?.();
+    } catch {
+      // A frame Cockpit cannot reach: it keeps the comments it read at its start.
+    }
     frame.classList.remove("page-overlay-next");
     old?.remove();
     dialog.setAttribute("aria-label", frame.title);
@@ -242,7 +249,8 @@
     cancel.type = "button";
     cancel.className = "button small ghost";
     cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => close(false));
+    // A page loading in place of a shown one keeps that one's history entry, which cancelling takes back too.
+    cancel.addEventListener("click", () => close(true));
     wait = document.createElement("div");
     wait.className = "page-overlay-wait";
     wait.setAttribute("role", "status");
@@ -257,7 +265,7 @@
         tab.rel = "noopener";
         tab.className = "page-overlay-tab";
         tab.textContent = "Open it in a new tab";
-        tab.addEventListener("click", () => close(false));
+        tab.addEventListener("click", () => close(true));
         words.textContent = `Cockpit did not open ${name}.`;
         cancel.before(tab);
         wait.classList.add("failed");
@@ -324,8 +332,8 @@
     beside = null;
     // The keyboard goes back to the link the page was opened from, while the main page still has it; a redraw may
     // have drawn that link anew on its card.
-    const link = opener && opener.isConnected ? opener : openerPlace && cardIn(openerPlace.home, openerPlace.stepId)
-      ?.querySelector(`a[href="${CSS.escape(openerPlace.href)}"]`);
+    const link = opener && opener.isConnected ? opener : openerPlace && [...(cardIn(openerPlace.home, openerPlace.stepId)
+      ?.querySelectorAll(`a[href="${CSS.escape(openerPlace.href)}"]`) || [])].find((each) => each.getClientRects().length > 0);
     if (link) link.focus({ preventScroll: true });
     opener = null;
     openerPlace = null;
@@ -380,9 +388,10 @@
     else if (event.data.cockpitOverlay === "changed") dispatchEvent(new CustomEvent("cockpit:page-changed"));
   });
 
-  // A comment deleted from the card's reply box leaves the page's comment column too.
+  // A comment deleted from the card's reply box leaves the page's comment column too, and that of a page loading
+  // in its place.
   addEventListener("cockpit:page-comments-changed", () => {
-    shownFrame()?.contentWindow?.postMessage({ cockpitOverlay: "reload" }, location.origin);
+    for (const frame of dialog ? dialog.querySelectorAll("iframe") : []) frame.contentWindow?.postMessage({ cockpitOverlay: "reload" }, location.origin);
   });
 
   // The column at the left keeps where the user scrolled it through redraws of the card (follow).
@@ -394,7 +403,7 @@
   document.addEventListener("keydown", (event) => {
     if (!wait || event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
-    close(false);
+    close(true);
   }, true);
 
   // Beside the step the layer is not modal, so Escape on the card closes it, unless the user is writing or a menu
