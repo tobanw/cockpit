@@ -68,7 +68,7 @@ async function main() {
 async function round({ browser, info, user, call, check, work, scheme }) {
   const named = (words) => `${scheme}: ${words}`;
   const copied = await call(user, "GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   // A blocked call copied from the live database would show on Next up above the queue.
   await Promise.all(copied.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));

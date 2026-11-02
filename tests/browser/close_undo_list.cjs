@@ -56,7 +56,7 @@ async function main() {
     };
     // The copied database's open steps are snoozed, so this run's step is the queue's first.
     const copied = await call("GET", "/api/state", user);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:close-undo-${Date.now()}`;
     const title = "Close undo test";
     const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
