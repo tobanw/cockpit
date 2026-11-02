@@ -91,9 +91,9 @@ async function main() {
       await card(id).locator(".answers .answer", { hasText: text }).click();
     };
     const unsent = () => page.locator("#unsent").evaluate((el) => (el.hidden ? "" : el.textContent));
-    // Whether the header note reads `text` within a few seconds: a loaded machine makes the page's tries late.
+    // Whether the note reads `text` within 25 s: it shows 15 s after the press, and a loaded machine makes tries late.
     const unsentReads = async (text) => {
-      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
+      for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
       return false;
     };
     const dialogs = [];
@@ -157,7 +157,7 @@ async function main() {
       return route.continue();
     });
     await press(steps.stalled, "Go ahead stalled");
-    check("a stalled try shows as waiting after a few seconds", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("a stalled try shows as waiting after 15 s", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     const recovered = await until(() => messagesFor(work, steps.stalled) === 1, 45e3);
     check("a stalled try is sent again and reaches Cockpit", recovered, `${messagesFor(work, steps.stalled)} messages`);
     check("no failure shows after a stall", (await failures()).length === 0, (await failures()).join(" | "));

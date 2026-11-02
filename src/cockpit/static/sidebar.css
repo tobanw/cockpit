@@ -82,11 +82,28 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
-/* "N waiting to send" floats just above the foot's right end, so its coming and going moves nothing (to-do 449: in
-   the line it wrapped below usage, made the foot taller and pushed the gauges and the light around). It sits over the
-   list's last rows, so clicks go through it to them. */
+/* Notices sit just above the foot, as wide as the list (to-do 449): "N waiting to send" lowest, the toast (an Undo,
+   a send's notice) above it. They cover the list's last rows; the waiting note lets clicks through. The rail keeps
+   the foot's height in --rail-foot-h (sidebar.js). */
 .rail-foot { position: relative; }
-.rail-foot #unsent { position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 4; box-shadow: var(--shadow-pop); pointer-events: none; }
+.rail-foot #unsent { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); z-index: 4; box-shadow: var(--shadow-pop); pointer-events: none; }
+/* The toast stands --notice-lift above the foot: higher while the waiting note shows. It stays there while the
+   feedback box is open, which on a wide screen is in the other corner. */
+body[data-layout="sidebar"] { --notice-lift: 8px; }
+body[data-layout="sidebar"]:has(.rail-foot #unsent:not([hidden])) { --notice-lift: 36px; }
+/* At the list's full width, the words fill the toast and its button keeps the right end. */
+body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
+@media (min-width: 1001px) {
+  body[data-layout="sidebar"] .toast, body[data-layout="sidebar"]:has(#pick-box:not([hidden])) .toast {
+    top: auto; left: 8px; right: auto; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: calc(var(--rail-w) - 16px); max-width: none;
+  }
+}
+/* On a phone the feedback box spans the screen's foot, so while it is open the toast keeps its place under the header. */
+@media (max-width: 1000px) {
+  body[data-layout="sidebar"].phone-list:not(:has(#pick-box:not([hidden]))) .toast {
+    top: auto; left: 8px; right: 8px; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: auto; max-width: none;
+  }
+}
 :root .rail-foot #usage .gcloud-word { display: none; }
 
 /* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the

@@ -65,6 +65,9 @@ function buildRail() {
     byId("pinned"), byId("sidebar"),
     div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
   document.querySelector("main.layout").prepend(rail);
+  // The notices above the foot stand on its height, which grows when its line wraps.
+  const foot = rail.querySelector(".rail-foot");
+  new ResizeObserver(() => document.body.style.setProperty("--rail-foot-h", `${foot.offsetHeight}px`)).observe(foot);
   // Warnings head the card's column, so the rail keeps the top of the page.
   document.querySelector(".layout > .primary").prepend(byId("banner"));
   // The header's Add stays hidden in the header: the rail's + opens the same box.

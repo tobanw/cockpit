@@ -48,9 +48,11 @@
   // A try with no answer by then meets a stalled connection (a train's wifi, a phone between masts): it is
   // dropped and tried again, rather than holding the page still for minutes.
   const TRY_MS = 30e3;
-  const SLOW_MS = 3000;
+  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting
+  // and shows in "N waiting to send" (to-do 449: a short wait needs no note).
+  const SLOW_MS = 15e3;
   // Actions on their way, by id: leaving the page asks first while any is. Those with no answer after
-  // SLOW_MS or a failed try wait for a connection, and the page shows their count.
+  // SLOW_MS wait for a connection, and the page shows their count.
   const sending = new Set();
   const unsent = new Set();
 
@@ -93,7 +95,7 @@
     // Whether any try went, and how long the tries waited for the page to be visible and online again.
     let tried = false;
     let away = 0;
-    // An action with no answer after a few seconds shows as waiting, also while its first try still hangs.
+    // An action with no answer after SLOW_MS shows as waiting, also while its first try still hangs.
     const slow = action === null ? null : setTimeout(() => markUnsent(action, true), SLOW_MS);
     if (action !== null) sending.add(action);
     try {
@@ -123,7 +125,6 @@
         } finally {
           attempt.end();
         }
-        if (action !== null) markUnsent(action, true);
         // An action is sent from a hidden page too: the user pressed it and may have moved to another tab.
         if (!navigator.onLine || (action === null && document.hidden)) {
           const left = performance.now();
