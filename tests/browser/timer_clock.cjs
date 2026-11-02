@@ -7,10 +7,10 @@
 //   beside play;
 // - the page has no sideways scroll;
 // - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or
-//   the keyboard does, all through selectItem) stops it on that step with "Paused: you left the step" (the shown
-//   item's step may start its own timer, on its own card, as opening a step does), and its Continue shows the
-//   timed item again with its timer running, so no timer runs out of sight; on a phone, the browser's back gesture
-//   from the item screen to the list stops it the same way, and Continue brings the item screen back; an ask for the
+//   the keyboard does, all through selectItem) stops it on that step with no notice (the shown item's step may
+//   start its own timer, on its own card, as opening a step does), and showing the timed item again runs its timer
+//   on its own, so no timer runs out of sight; on a phone, the browser's back gesture from the item screen to the
+//   list stops it the same way, and forward to the item screen runs it again; an ask for the
 //   list taken back before its slide lands leaves the item screen and its timer as they are; feedback that ends on
 //   the list leaves the step it held paused; Return on the question after a stretch without activity, asked while
 //   the list shows, brings the item screen back with the timer running; an opening that focuses shows the item screen at once during a slide,
@@ -162,14 +162,21 @@ async function main() {
         check(`${name}: showing another item stops the timer on the step left`, !away.timer || away.timer.step_id === second.step.id, JSON.stringify(away.timer));
         const shownClock = away.timer ? await page.locator(`#next [data-step="${second.step.id}"].on-clock`).count() : 1;
         check(`${name}: a running timer shows on the card in sight`, shownClock === 1, JSON.stringify(away.timer));
-        const toastText = await page.locator("#toast .toast-text").textContent();
-        check(`${name}: the toast says the step was left`, toastText === "Paused: you left the step", toastText);
-        await page.locator("#toast button", { hasText: "Continue" }).click();
-        await running.waitFor({ state: "attached" });
+        const toastText = await page.locator("#toast .toast-text").textContent().catch(() => "");
+        check(`${name}: showing another item shows no "left the step" notice (to-do 485)`, !/left the step/.test(toastText || ""), toastText);
+        // Back on the timed item, its step starts again on its own, as opening a step does: the stop was not the user's pause.
+        await page.evaluate((id) => selectItem(id), answer.step.item_id);
+        await running.waitFor({ state: "attached", timeout: 15000 });
         await sleep(800);
         const back = await user("GET", "/api/state");
-        check(`${name}: Continue shows the timed item with its timer running`,
+        check(`${name}: showing the timed item again runs its timer`,
           back.timer && back.timer.step_id === answer.step.id, JSON.stringify(back.timer));
+        // Away and back before the page's next check of the timer: the step still starts again (CODEX review, to-do 485).
+        await page.evaluate(([away, home]) => { selectItem(away); selectItem(home); }, [second.step.item_id, answer.step.item_id]);
+        await sleep(2500);
+        const quick = await user("GET", "/api/state");
+        check(`${name}: away and straight back runs the timer again`,
+          quick.timer && quick.timer.step_id === answer.step.id, JSON.stringify(quick.timer));
         if (width >= 600) {
           // A press on the list at the left that shows no other item leaves the card in sight and its timer running (to-do 469, the user on 2026-11-02: "just touching the side bar has a weird effect").
           await page.evaluate(() => { for (const el of document.querySelectorAll("#toast .toast-text")) el.textContent = ""; });
@@ -216,13 +223,13 @@ async function main() {
           await sleep(1200);
           const listed = await user("GET", "/api/state");
           check(`${name}: back to the list stops the timer`, !listed.timer, JSON.stringify(listed.timer));
-          const listToast = await page.locator("#toast .toast-text").textContent();
-          check(`${name}: back to the list says the step was left`, listToast === "Paused: you left the step", listToast);
-          await page.locator("#toast button", { hasText: "Continue" }).click();
-          await running.waitFor({ state: "attached" });
+          const listToast = await page.locator("#toast .toast-text").textContent().catch(() => "");
+          check(`${name}: back to the list shows no "left the step" notice`, !/left the step/.test(listToast || ""), listToast);
+          await page.goForward();
+          await running.waitFor({ state: "attached", timeout: 15000 });
           await sleep(800);
           const resumed = await user("GET", "/api/state");
-          check(`${name}: Continue from the list shows the item with its timer running`,
+          check(`${name}: forward to the item screen runs its timer again`,
             resumed.timer && resumed.timer.step_id === answer.step.id && !(await page.evaluate(() => document.body.classList.contains("phone-list"))),
             JSON.stringify(resumed.timer));
           // An ask for the list that a second ask takes back before its slide lands changes nothing: the item screen

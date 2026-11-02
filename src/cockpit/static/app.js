@@ -254,6 +254,9 @@ const ui = {
   refocusing: false,
   // The step the user last paused on this page, which the page then does not start again on its own (TRACK-6).
   pausedStepId: null,
+  // The step whose timer stopped because the user showed another item (leaveTimedStep), until the card stops
+  // showing it; it then starts on its own when it shows again (startOpened).
+  leftStepId: null,
   // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the last
   // second the page was on screen (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
@@ -5983,13 +5986,17 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // counting the user's own play, so a start Cockpit refused or the page gave up is not sent again each second.
 function startOpened(shown) {
+  const card = document.querySelector("#next .next-card[data-step]");
+  const onCard = card && card.checkVisibility() ? Number(card.dataset.step) : null;
+  // A step the user left (leaveTimedStep) may stay on the card for a moment while the next view comes in; it starts
+  // again once the card has stopped showing it, or the user's next move to a view (sidebar.js) ends the hold.
+  if (onCard !== ui.leftStepId) ui.leftStepId = null;
   // While Next up waits to be current (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= START_INPUT_MS) return;
-  const card = document.querySelector("#next .next-card[data-step]");
-  if (!card || !card.checkVisibility()) return;
-  const id = Number(card.dataset.step);
-  if (id === ui.pausedStepId || id === ui.autoStarted) return;
+  if (onCard === null) return;
+  const id = onCard;
+  if (id === ui.pausedStepId || id === ui.autoStarted || id === ui.leftStepId) return;
   const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === id);
   if (!step || step.left || step.handoff_message_id || heldForFeedback(step)) return;
   // A Take back on its way draws the step on the card while Cockpit may still have it with the agent, which refuses
@@ -11211,16 +11218,14 @@ for (const type of ["pointerdown", "focusin"]) {
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
-// Showing another item pauses the step on the clock, with Continue to go back to it (TRACK-8, feedback 370): the
-// page has no timer outside the step's own card, so with the list at the left Continue shows the timed item again
-// before it starts the timer, and a timer never runs on a step out of sight. A press elsewhere on the page leaves
-// the timer running (TRACK-6).
-function pauseLeftStep(timer) {
-  setTimer(timer.step_id, false);
-  toast("Paused: you left the step", false, { label: "Continue", run: () => {
-    if (SIDEBAR) selectItem(timer.item_id);
-    return setTimer(timer.step_id, true);
-  } });
+// Showing another item takes the timer along (TRACK-8, to-do 485): the step left stops without a notice, so no
+// timer runs on a step out of sight, and it is not the user's pause, so the step starts again on its own when it
+// shows once more (startOpened), as the shown item's step starts on its own card. A press elsewhere on the page
+// leaves the timer running (TRACK-6).
+function leaveTimedStep(timer) {
+  if (ui.autoStarted === timer.step_id) ui.autoStarted = null;
+  ui.leftStepId = timer.step_id;
+  return sendTimer(timer.step_id, false);
 }
 
 // Pressing, opening (Enter or Space) or typing in a step of the queue, Next up or an open row, or focusing its
