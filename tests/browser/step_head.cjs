@@ -1,43 +1,61 @@
-// A step's head (to-do 474). A plain to-do carries no tag of its own (SPEC CONTROL-16: "I don't really understand or
-// use the todo tag let's remove it"); one added with Fire and forget keeps its tag (CONTROL-24). Cockpit's own work
-// shows the Cockpit key alone at the end of the title (UI-43), and the priority sits in the step's menu (CONTROL-7:
-// "let's move it to the menu for now"). Checks, on the main page at 1280, 390 and 320 px and on /classic at 1280 and 390 px:
-// - a plain to-do the user added shows no "To-do" chip on its step, and no "To-do" chip shows anywhere;
-// - a Fire and forget to-do's step shows its "Fire and forget" chip;
-// - a Cockpit step's head has the key right after the title, without the word, and no priority icon;
-// - with a long title, the key follows its last word wherever it wraps, and the marks stay level with its first line;
-// - the menu's Priority opens the four levels, the current one checked, and choosing one sets the item's priority
-//   (on the main page and the phone);
-// - the page has no page errors.
-// Saves a screenshot per width in the work dir.
+// The step card's head and fold (NEXT-49 to NEXT-53, to-do 471). Checks, on the item's one step, which the user handed off
+// and its session rewrote and gave back:
+// - the heading is the task's name, with the ask under it as a short line: the part before the semicolon in a
+//   lighter colour than the next decision after it;
+// - above the content, the story's one-sentence summary and the user's last message, cut after its first words
+//   with a "N more words" button that opens the rest;
+// - the rest of the history sits in a closed fold that opens on a click;
+// - the reply box's placeholder is the step's reply hint;
+// - Task done stands among the answer buttons;
+// - at phone width nothing scrolls sideways, and the page logs no errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
 //
-// Usage, from the checkout: node tests/browser/step_head.cjs
+// Usage, from the checkout: node tests/browser/step_head.cjs [screenshot folder]
 
 "use strict";
 
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
+// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+// The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
-const TOKEN = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "step-head-test" };
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "step-head-test", "content-type": "application/json" };
+const TITLE = "Step head test";
+const ASK = "page rebuilt; check it and close";
+const HINT = "Tell what to change on the page";
+const SUMMARY = "The user asked for a calmer step card, and the session rebuilt its head.";
+// Longer than the 24 words the card shows of it.
+const MESSAGE = "Please make the head of each step much shorter and keep my last message in view, so that I still remember what I asked for when I come back to it later in the day after meetings.";
+// Runs one SQL statement on the copied database; `:now` is now, to the second.
+const RUN_SQL = `
+import sqlite3, sys
+from datetime import datetime, timezone
+now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+conn = sqlite3.connect(sys.argv[1])
+conn.execute(sys.argv[2], {"now": now, "a": sys.argv[3], "b": sys.argv[4]})
+conn.commit()
+`;
 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = workFolder("step-head-");
+  const shots = process.argv[2] || null;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const work = workFolder("cockpit-step-head-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -47,171 +65,110 @@ async function main() {
   };
   try {
     const info = await harnessUp(work, server);
-    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin };
-    const agent = (method, url, body) => call(info.origin, { ...TOKEN, "content-type": "application/json" }, method, url, JSON.stringify(body));
-    const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
-      body === undefined ? undefined : JSON.stringify(body));
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
+    const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
+    // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
+    if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
     await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-    const run = Date.now();
-    const add = async (title, fireAndForget, score) => {
-      const item = await user("POST", "/api/items/add", { text: `${title} ${run}`, part: null, pinned: false, fire_and_forget: fireAndForget });
-      const answer = await agent("POST", "/api/steps", {
-        item_id: item.id, need: `define-${run}`, ask: `${title}?`, score, session_id: SESSION_B, body: "Say what done looks like.",
-      });
-      return { item: item.id, step: answer.step.id };
-    };
-    const plain = await add("Renew the passport", false, 100);
-    const fire = await add("Fix the photo cropper", true, 95);
-    const toolKey = `note:step-head-${run}`;
-    const toolItem = await agent("PUT", "/api/items", { key: toolKey, title: "Tighter card spacing", project: "cockpit", priority: "normal" });
-    const tool = (await agent("POST", "/api/steps", {
-      item_key: toolKey, need: `look-${run}`, ask: "Keep the tighter spacing?", score: 90, session_id: SESSION_B, body: "Say yes or no.",
-    })).step.id;
-    // The longest title allowed (40 characters), which fills a phone's line: it wraps in its own column, ending in the key, and the marks stay on its first line.
-    const longKey = `note:step-head-long-${run}`;
-    const longItem = await agent("PUT", "/api/items", { key: longKey, title: "Review screenshot alignment improvements", project: "cockpit", priority: "normal" });
-    const long = (await agent("POST", "/api/steps", {
-      item_key: longKey, need: `look-${run}`, ask: "Keep the new alignment?", score: 85, session_id: SESSION_B, body: "Say yes or no.",
-    })).step.id;
+
+    const key = `note:step-head-${Date.now()}`;
+    const item = await agent("PUT", "/api/items", { key, title: TITLE, priority: "urgent", sessions: [SESSION_B] });
+    const step = { item_key: key, need: "decide:step-head", session_id: SESSION_B, score: 100, ask: "first build; check it" };
+    const put = await agent("POST", "/api/steps", { ...step, body: "The first build." });
+    const id = put.step.id;
+    // Two exchanges, so the story has something before the last to tell: each time the user hands the step off,
+    // and the session rewrites it in its own words and gives it back.
+    for (const [text, rewrite] of [
+      ["What would the new head look like?", { ask: "showed three looks; pick one", body: "Three looks for the head." }],
+      [MESSAGE, { ask: ASK, reply_hint: HINT, body: "The step card now opens with the task's name." }],
+    ]) {
+      const handed = await user("POST", `/api/steps/${id}/hand-off`, { text });
+      // The history counts the message once it went to the session; the harness's fake sessions never confirm one.
+      const sent = sql(work, "UPDATE messages SET state = 'sent', sent_at = :now, take_back_until = NULL WHERE id = :a", String(handed.id), "");
+      check("the hand-off message is marked sent", sent.status === 0, sent.stderr);
+      await agent("POST", "/api/steps", { ...step, ...rewrite });
+      await agent("POST", `/api/steps/${id}/return`, {});
+    }
+    // A story the summary model would write, newer than any other on the item.
+    const story = `Summary: ${SUMMARY}\n2026-11-02 13:24: The user asked for a calmer step card.`;
+    const stored = sql(work, "INSERT INTO summaries (ref, at, text, summary, asked_at, made_at) VALUES (:a, '2099-01-01T00:00:00Z', '', :b, :now, :now)", `story:${item.id}:test`, story);
+    check("the story went into the copied database", stored.status === 0, stored.stderr);
+    await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const [pagePath, width] of [["/", 1280], ["/", 390], ["/", 320], ["/classic", 1280], ["/classic", 390]]) {
-      const at = `${pagePath} at ${width} px`;
-      const context = await browser.newContext({ viewport: { width, height: 900 } });
-      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
-      const page = await context.newPage();
-      const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}${pagePath}`);
-      await page.waitForSelector(`[data-step="${plain.step}"]`, { state: "attached", timeout: 30e3 });
-      await sleep(1500);
-      // The main page opens a task by its row in the sidebar, which a phone folds away: the test picks it as the row
-      // does. /classic opens a step by a click on its row.
-      const open = async (step, item) => {
-        if (pagePath === "/") await page.evaluate((id) => selectItem(id), item);
-        else await page.locator(`[data-step="${step}"]`).first().click({ position: { x: 40, y: 12 } });
-        await sleep(800);
-      };
-      const chips = (selector) => page.$$eval(`${selector} .chip-words`, (nodes) => nodes.map((node) => node.textContent.trim()));
-      // Next up, the one open card, holds each step in turn.
-      for (const [step, item, want, label] of [[plain.step, plain.item, false, "plain to-do"], [fire.step, fire.item, true, "Fire and forget"]]) {
-        await open(step, item);
-        const words = await chips(`[data-step="${step}"]`);
-        check(`${at}: ${label} step ${want ? "keeps its tag" : "shows no To-do tag"}`,
-          want ? words.includes("Fire and forget") : !words.includes("To-do"), words.join(", ") || "no tags");
-        await page.screenshot({ path: path.join(work, `step-head-${pagePath === "/" ? "main" : "classic"}-${width}-${step}.png`) });
-      }
-      // Cockpit's own work: the key alone after the title, and no priority icon in the head.
-      await open(tool, toolItem.id);
-      const head = page.locator(`[data-step="${tool}"] .step-context:visible`).first();
-      await head.waitFor({ state: "visible", timeout: 10e3 });
-      await sleep(300);
-      const shape = await settled(head, (el) => {
-        const tag = el.querySelector(":scope > .title-line > .chip.cockpit");
-        const box = tag && tag.getBoundingClientRect();
-        if (tag && !tag.previousElementSibling.getClientRects().length) return null;
-        return {
-          after: Boolean(tag && tag.previousElementSibling && tag.previousElementSibling.classList.contains("item-title")),
-          wordless: Boolean(tag && getComputedStyle(tag.querySelector(".chip-words")).display === "none"),
-          seen: Boolean(box && box.width >= 14 && box.width <= 16),
-          prio: el.querySelectorAll(".prio").length,
-          // From the end of the title's last word to the key, in px.
-          gap: tag ? Math.round(box.left - (() => {
-            const range = document.createRange();
-            range.selectNodeContents(tag.previousElementSibling);
-            return [...range.getClientRects()].at(-1).right;
-          })()) : null,
-          named: tag ? tag.getAttribute("aria-label") : null,
-        };
-      });
-      check(`${at}: Cockpit key right after the title, without the word`,
-        shape.after && shape.wordless && shape.seen && shape.gap >= 0 && shape.gap <= 12, JSON.stringify(shape));
-      check(`${at}: the key is named Cockpit for screen readers`, shape.named === "Cockpit", JSON.stringify(shape));
-      check(`${at}: no priority icon in the head`, shape.prio === 0, `${shape.prio} found`);
-      if (!(width === 1280 && pagePath === "/classic")) {
-        const level = pagePath === "/" ? "high" : "low";
-        await head.locator(".step-menu > summary").click();
-        await head.locator(".step-menu .menu-opens[data-priority]").click();
-        const levels = await head.locator(".step-menu [role=menuitemradio]").evaluateAll((nodes) => nodes
-          .filter((node) => node.getClientRects().length)
-          .map((node) => `${node.textContent.trim()}:${node.getAttribute("aria-checked")}`));
-        check(`${at}: Priority opens four levels, the current checked`,
-          levels.length === 4 && levels.filter((line) => line.endsWith(":true")).length === 1, levels.join(", "));
-        await page.screenshot({ path: path.join(work, `step-head-${pagePath === "/" ? "main" : "classic"}-${width}-menu.png`) });
-        await head.locator(".step-menu [role=menuitemradio]", { hasText: level[0].toUpperCase() + level.slice(1) }).click();
-        let stored = null;
-        for (let tries = 0; tries < 20 && stored !== level; tries++) {
-          await sleep(250);
-          stored = (await user("GET", "/api/state")).items.find((entry) => entry.id === toolItem.id)?.priority;
-        }
-        check(`${at}: choosing ${level} sets the item's priority`, stored === level, `stored ${stored}`);
-      }
-      // A long title: the key right after its last word, on that word's line; the marks level with its first line.
-      await open(long, longItem.id);
-      const longHead = page.locator(`[data-step="${long}"] .step-context:visible`).first();
-      await longHead.waitFor({ state: "visible", timeout: 10e3 });
-      await sleep(300);
-      const lines = await settled(longHead, (el) => {
-        const title = el.querySelector(":scope > .title-line > .item-title");
-        const tag = el.querySelector(":scope > .title-line > .chip.cockpit");
-        const marks = el.querySelector(":scope > .context-marks");
-        const range = document.createRange();
-        range.selectNodeContents(title);
-        const rects = [...range.getClientRects()];
-        if (!rects.length) return null;
-        const first = Math.min(...rects.map((rect) => rect.top));
-        const last = rects.at(-1);
-        const key = tag.getBoundingClientRect();
-        const line = tag.parentElement.getBoundingClientRect();
-        return {
-          lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
-          // The key inside the title's line, not cut away by a clamp (its box is a wide screen's own).
-          clipped: getComputedStyle(tag.parentElement).display !== "contents" && key.bottom > line.bottom + 1,
-          // From the middle of the last word's line to the key's middle, in px.
-          keyLine: Math.round((key.top + key.bottom) / 2 - (last.top + last.bottom) / 2),
-          // Next up on a phone gives its marks a row of their own above the line (look.css), out of the title's line.
-          marksTop: !marks ? null : getComputedStyle(marks).order !== "0" ? 0 : Math.round(marks.getBoundingClientRect().top - first),
-          gap: Math.round(key.left - last.right),
-        };
-      });
-      check(`${at}: a long title ends in the key, and marks in its line stay on its first line`,
-        !lines.clipped && Math.abs(lines.keyLine) <= 4 && lines.marksTop !== null && lines.marksTop >= -8 && lines.marksTop <= 12
-          && lines.gap >= 0 && lines.gap <= 12, JSON.stringify(lines));
-      const anywhere = await page.$$eval(".chip-words", (nodes) => nodes.filter((node) => node.textContent.trim() === "To-do").length);
-      check(`${at}: no To-do tag anywhere on the page`, anywhere === 0, `${anywhere} found`);
-      await page.screenshot({ path: path.join(work, `step-head-${pagePath === "/" ? "main" : "classic"}-${width}.png`), fullPage: false });
-      check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
-      await context.close();
-    }
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+    await page.goto(`${info.origin}/classic`);
+    const card = page.locator(`[data-step="${id}"]`).first();
+    await card.locator(".hist-fold-card .fold-summary").waitFor();
+
+    const heading = (await card.locator("h1.task-heading .task-heading-text").innerText()).trim();
+    check("the heading is the task's name", heading === TITLE, heading);
+    const done = (await card.locator(".short-line .short-done").innerText()).trim();
+    const next = (await card.locator(".short-line .short-next").innerText()).trim();
+    check("the short line splits at its semicolon", done.startsWith("page rebuilt") && next.includes("check it and close"), `${done} | ${next}`);
+    const colours = await card.locator(".short-line").evaluate((line) => [".short-done", ".short-next"].map((part) => getComputedStyle(line.querySelector(part)).color));
+    check("what happened is lighter than the next decision", colours[0] !== colours[1], colours.join(" vs "));
+
+    const summary = (await card.locator(".fold-summary").innerText()).trim();
+    check("the story's summary sentence shows above the content", summary === SUMMARY, summary);
+    const said = card.locator(".fold-said");
+    const short = await said.innerText();
+    check("the user's last message shows cut, with how long ago", short.includes("Please make the head") && !short.includes("after meetings") && /ago|now/.test(short), short);
+    const more = said.locator(".fold-said-more");
+    check("a button says how many words are left", /\d+ more words/.test(await more.innerText()), await more.innerText());
+    await more.click();
+    check("the button opens the whole message", (await card.locator(".fold-said").innerText()).includes("after meetings"), await card.locator(".fold-said").innerText());
+
+    const history = card.locator(".fold-all > .history, .fold-all section.history").first();
+    check("the rest of the history starts closed", !(await history.isVisible().catch(() => false)), "it shows");
+    await card.locator(".fold-all > summary").click();
+    await history.waitFor();
+    check("the fold opens the history", await history.isVisible(), "still hidden");
+
+    const placeholder = await card.locator("textarea").first().getAttribute("placeholder");
+    check("the reply box's placeholder is the reply hint", placeholder === HINT, placeholder);
+    check("Task done stands among the answer buttons", await card.locator(".answers .task-done").count() === 1, "not in .answers");
+    if (shots) await card.screenshot({ path: path.join(shots, "step-head-1440.png") });
+
+    await page.setViewportSize({ width: 390, height: 900 });
+    await sleep(500);
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check("at 390 px nothing scrolls sideways", sideways <= 0, `${sideways}px wider`);
+    if (shots) await card.screenshot({ path: path.join(shots, "step-head-390.png") });
+
+    check("no page errors", errors.length === 0, errors.join(" | "));
+    await user("POST", `/api/steps/${id}/timer/pause`);
+    await context.close();
   } finally {
     if (browser) await browser.close();
-    server.kill("SIGTERM");
+    server.kill();
   }
-  const failed = results.filter((result) => !result.ok).length;
-  console.error(`${results.length - failed}/${results.length} passed; screenshots in ${work}`);
-  process.exitCode = failed ? 1 : 0;
+  const failedChecks = results.filter((result) => !result.ok);
+  console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failedChecks.length ? 1 : 0;
 }
 
-// The page redraws a step's card as it opens; a measurement taken mid-redraw finds the title without boxes and
-// returns null, so it is taken again, for up to 5 s.
-async function settled(locator, measure) {
-  for (let tries = 0; tries < 20; tries++) {
-    const result = await locator.evaluate(measure);
-    if (result !== null) return result;
-    await sleep(250);
-  }
-  return {};
+function sql(work, statement, a, b) {
+  return spawnSync(PYTHON, ["-c", RUN_SQL, path.join(work, "cockpit.db"), statement, a, b], { encoding: "utf8" });
 }
 
 async function call(origin, headers, method, url, body) {
-  const response = await fetch(`${origin}${url}`, { method, headers, body });
+  const response = await fetch(`${origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
   return text ? JSON.parse(text) : null;
 }
 
+// The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
   const end = Date.now() + 60e3;
@@ -224,7 +181,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("the harness did not come up within 60 s");
 }
 
 main().catch((error) => {

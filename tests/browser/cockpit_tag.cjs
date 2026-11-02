@@ -58,7 +58,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's steps are Next up and the queue's first.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const put = async (slug, title, project, score) => {
       const key = `note:${slug}-${run}`;
@@ -106,10 +106,10 @@ async function main() {
       await card.waitFor({ timeout: 30e3 });
       await page.screenshot({ path: path.join(work, `cockpit-tag-${width}-${scheme}.png`) });
 
-      // In a step's head the tag is the key alone, right after the item's title (to-do 474).
-      const headTag = card.locator(".step-context .chip.cockpit");
-      check(`${at}: Next up's head shows the Cockpit key after the title`, await shows(headTag, false)
-        && await headTag.evaluate((el) => el.previousElementSibling?.classList.contains("item-title") && el.parentElement.classList.contains("title-line")
+      // The tag is the key alone at the end of the task's title, Next up's heading (to-do 474).
+      const headTag = card.locator(".task-heading > .chip.cockpit");
+      check(`${at}: Next up's heading ends in the Cockpit key`, await shows(headTag, false)
+        && await headTag.evaluate((el) => el.previousElementSibling?.classList.contains("task-heading-text")
           && getComputedStyle(el.querySelector(".chip-words")).display === "none"), await describe(headTag));
       const toolRow = page.locator(`#queue .step-row[data-step="${toolQueued.step}"]`).first();
       const otherRow = page.locator(`#queue .step-row[data-step="${other.step}"]`).first();

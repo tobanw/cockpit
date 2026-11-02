@@ -125,6 +125,9 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed. At most 3, each body at most
               2,500 characters, counted like the body.
   draft       Markdown text to post
+  reply_hint  one line, at most 80 characters: the kind of answer you expect, shown greyed in the empty reply
+              box, such as "Tell how many raters to keep" or "Say which of the two fixes to try". Not a draft
+              of the answer.
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
   size        small | medium | large: how big ${user}'s part of the step is

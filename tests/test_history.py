@@ -292,7 +292,7 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
     found = history.item_history(conn, item["id"], NOW, set())
-    assert found["story"] == {"lines": None, "made_at": None, "current": False, "failed": None}
+    assert found["story"] == {"summary": None, "lines": None, "made_at": None, "current": False, "failed": None}
     asked = conn.execute("SELECT text FROM summaries WHERE ref LIKE 'story:%'").fetchone()["text"]
     assert "Task: PR 1" in asked and "Why is this needed?" in asked and "Merge it" in asked
 
@@ -300,11 +300,13 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
     def ask(kind: str, text: str) -> str:
         stories.append(kind)
-        return f"2026-10-14 09:00: You asked why\n2026-10-14 10:00 UTC: Story {len(stories)}"
+        return f"Summary: Task {len(stories)} so far.\n2026-10-14 09:00: You asked why\n2026-10-14 10:00 UTC: Story {len(stories)}"
 
     while history.summarize_next(conn, ask) is not None:
         pass
-    assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"] == [
+    written = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert written["summary"] == "Task 1 so far."
+    assert written["lines"] == [
         {"at": "2026-10-14T09:00:00Z", "text": "You asked why"}, {"at": "2026-10-14T10:00:00Z", "text": "Story 1"}]
 
     # The history changes twice before Claude gets to it: the last story shows meanwhile, and only the newest
@@ -373,6 +375,24 @@ def test_a_story_without_a_time_on_each_line_is_not_kept(world: World) -> None:
     story = history.item_history(conn, item["id"], NOW, set())["story"]
     assert story["lines"] is None
     assert story["failed"].startswith("a line of the story has no time first: 14 Oct")
+
+
+def test_a_story_without_its_summary_line_first_is_not_kept(world: World) -> None:
+    item = put_item(world)
+    step = put_step(world)["step"]
+    conn = connect(world)
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
+    history.item_history(conn, item["id"], NOW, set())
+
+    def lines_only(kind: str, text: str) -> str:
+        return "2026-10-14 09:00: You asked why it is needed.\n2026-10-14 10:00: You asked to merge it."
+
+    while history.summarize_next(conn, lines_only) is not None:
+        pass
+    story = history.item_history(conn, item["id"], NOW, set())["story"]
+    assert (story["summary"], story["lines"]) == (None, None)
+    assert story["failed"].startswith("the story has no summary line first")
 
 
 def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:

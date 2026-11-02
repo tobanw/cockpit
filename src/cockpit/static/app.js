@@ -180,6 +180,9 @@ const ui = {
   // Per queue step: its hold on the server, asked or granted, with the place time it is for (holdPlace); it goes
   // when the step leaves the queue or comes back with a new place time (placeSteps).
   holdAsks: new Map(),
+  // Steps the page placed in a place the server has not given them yet (a freed place `refilled` fills before the
+  // close's answer comes): id → whether this press placed it. Their hold is asked once the server queues them.
+  holdLater: new Map(),
   next: null,
   // On the sidebar page (SPEC UI-52): the warning the user opened on the card, the one the card shows, and the
   // queue step whose row the warnings' rows follow (renderSelected).
@@ -228,6 +231,8 @@ const ui = {
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
   // matches it needs no second redraw.
   drawnPrint: "",
+  // Since when the page has read the state without a long gap (`refresh`).
+  watchedSince: null,
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
@@ -322,6 +327,9 @@ const ui = {
   // Steps the user took out of the queue on the page (closed, snoozed, handed off, or their item
   // archived): these leave without a kept row. Step id → when (Date.now()).
   removedByUser: new Map(),
+  // The steps the user's press took out of the queue, each with the server's time of the state the press was made on
+  // (no later than the time Cockpit took it out): an Undo sends back only steps placed since (`givenBack`).
+  leftAt: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
@@ -350,6 +358,8 @@ const ui = {
   addsHeld: new Map(),
   // Closes whose Undo sits in Finished this week (`closedNotice`), while it is on offer: {at, itemIds, timer, undo, end}.
   closesHeld: new Set(),
+  // Hand-offs whose Undo sits in Busy (`handedNotice`), while it is on offer: {at, stepId, to, timer, undo, end, drop}.
+  handsHeld: new Set(),
   // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
   undoTick: null,
   // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
@@ -772,6 +782,7 @@ async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
   const okBefore = ui.lastOk;
+  const watchedBefore = ui.watchedSince;
   try {
     const asked = ++ui.tick;
     const askedAt = Date.now();
@@ -806,7 +817,11 @@ async function refresh() {
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
-    ui.lastOk = new Date();
+    const okAt = new Date();
+    // Since when the page has read every state with no gap longer than ARRIVED_MS between them: a change in that time
+    // happened at most one poll before the page saw it (sidebar.js `busyArrivals`).
+    if (!ui.lastOk || okAt - ui.lastOk > ARRIVED_MS) ui.watchedSince = okAt.getTime();
+    ui.lastOk = okAt;
     ui.error = "";
     ui.catchUpFailed = false;
     if (ui.version === null && state.version) ui.version = state.version;
@@ -835,6 +850,7 @@ async function refresh() {
     // failure reaches the banner.
     ui.fingerprint = "";
     ui.lastOk = okBefore;
+    ui.watchedSince = watchedBefore;
     // The banner says the cards are old; they show again under it.
     if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
     endCatchUp();
@@ -911,8 +927,54 @@ async function optimistic(apply, work, undo) {
 // The state as drawn: the server's, with the user's pending changes on top.
 function drawn(state) {
   let shown = state;
-  for (const change of ui.pending.values()) shown = change.apply(shown);
+  // Each change sees the places the ones before it freed already filled, as the server answers them one by one: a
+  // timer started on the step that took a freed place, then an Undo of the close, leave that step in the queue.
+  let order = 0;
+  for (const change of ui.pending.values()) shown = refilled(givenBack(shown, change.apply(shown)), order++);
   return shown;
+}
+
+// The state after a change that brought steps back to the queue (an Undo of a close or a snooze, a reopen), with
+// the queue as it was, as store._give_back_places leaves it: while the queue is over QUEUE_LIMIT, the steps placed
+// since the returning steps left (`ui.leftAt`), last placed first, such as one that took the place a close freed
+// (`refilled`), go back to Ready next. The steps coming back, the steps the user took to the top and the step whose
+// timer runs keep their places.
+function givenBack(before, after) {
+  const had = new Set(before.queue.map((step) => step.id));
+  const back = new Set(after.queue.filter((step) => !had.has(step.id)).map((step) => step.id));
+  if (!back.size || after.queue.length <= QUEUE_LIMIT) return after;
+  // A step closed before this page loaded left at a time the page does not know: any place may be newer.
+  const left = [...back].map((id) => ui.leftAt.get(id) || "").sort()[0];
+  const later = after.queue.filter((step) => !back.has(step.id) && !taken(step) && !timerRuns(step) && step.queued_at >= left)
+    .sort((a, b) => b.queued_at.localeCompare(a.queued_at) || placedOrder(b) - placedOrder(a) || b.id - a.id);
+  let shown = after;
+  for (const step of later.slice(0, after.queue.length - QUEUE_LIMIT)) shown = withStep(shown, step, { queued_at: null, placed_order: undefined });
+  return shown;
+}
+
+// The places the user's pending changes freed, given to the strongest ready-next steps, early looks last, as the
+// server fills them (store.fill_queue). Next up then shows after a close the step the server's answer leads with,
+// and holds that one (to-do 477, 2 Nov: "when a step is done sometimes it seems like after it doesn't go to the one
+// with the highest priority"). The server's own state never has a free place while a step waits in Ready next.
+// `order`: the pending change's place among the user's pending changes. Of two places given in the same second, one
+// this page gave counts as later than one Cockpit gave, and one it gave for a later change as later than one it gave
+// before (`givenBack`).
+function refilled(state, order) {
+  const free = QUEUE_LIMIT - state.queue.length;
+  if (free <= 0 || !state.ready_next.length) return state;
+  const joining = [...state.ready_next].sort(byRank).sort((a, b) => Boolean(a.early) - Boolean(b.early)).slice(0, free);
+  const ids = new Set(joining.map((step) => step.id));
+  // The server gives the place its own time; the state's own time keeps this drawing the same between redraws.
+  const placed = state.now;
+  return recount({
+    ...state,
+    queue: ranked([...state.queue, ...joining.map((step) => ({ ...step, queued_at: placed, taken_at: null, placed_order: order }))]),
+    ready_next: state.ready_next.filter((step) => !ids.has(step.id)),
+  });
+}
+
+function placedOrder(step) {
+  return step.placed_order ?? -1;
 }
 
 const STEP_LISTS = ["queue", "ready_next", "snoozed", "with_agents"];
@@ -1042,7 +1104,10 @@ function act(step, action, body = {}) {
   const before = ui.inFlight.get(step.id);
   if (before && before.undoing === undoing) return Promise.resolve(false);
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
-  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByUser.set(step.id, Date.now());
+  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) {
+    ui.removedByUser.set(step.id, Date.now());
+    ui.leftAt.set(step.id, ui.state.now);
+  }
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
@@ -1054,6 +1119,7 @@ function act(step, action, body = {}) {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body), async () => {
         const went = before ? await before.request : true;
         if (undoing && !went) return null;
+        if (undoing) await afterTimerPresses();
         const path = `/api/steps/${step.id}/${action}`;
         // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
         return action === "return" ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following, back: true }) : api("POST", path, body);
@@ -1235,6 +1301,15 @@ function unfinished(state, before) {
   return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
+// An Undo's request goes after the timer presses made before it: a start on the step that took the place the close
+// freed then reaches Cockpit first, and that step keeps its place (store._give_back_places keeps the running step),
+// as it does on the page (`givenBack`). It waits at most TIMER_FIRST_MS, so a start whose answer was lost does not
+// hold the Undo, and the closes sent after it, for the minute that start is tried again (`sendTimer`).
+const TIMER_FIRST_MS = 5000;
+function afterTimerPresses() {
+  return Promise.race([ui.timerSent, new Promise((resolve) => setTimeout(resolve, TIMER_FIRST_MS))]);
+}
+
 // Closes and their Undos, of one task or many, send their requests in the order the user pressed them: a close
 // pressed while an Undo's reopens are still on their way waits for them, so it does not reach the server first.
 let finishRequests = Promise.resolve();
@@ -1255,7 +1330,10 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
   closeAnimation(stepCard(step.id, pressed), pressed, how === "complete");
-  for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const id of beforeIds(before)) {
+    ui.removedByUser.set(id, Date.now());
+    ui.leftAt.set(id, ui.state.now);
+  }
   ui.finishing.add(step.item_id);
   const said = answer || note;
   // A last message goes back to the reply box it came from once: on Undo, or when Cockpit refuses the finish,
@@ -1293,7 +1371,7 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   track(step.id, sent, false);
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
-  const first = closedWords(closedCount(drawn(ui.state)));
+  const first = closedWords("Closed!");
   const tip = [`${verb}: ${title}${steps}.`, answer && `Your answer: ${answer}`, note && `Your last message: ${note}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n");
   // A closing answer or last message waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
   const mark = { id: null };
@@ -1309,15 +1387,22 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
     if (!done || !outcome.answer) return;
     if (outcome.answer.message) mark.id = outcome.answer.message.id;
     const end = sessionEndWords(outcome.answer.session_end);
-    if (end) retoast(shown, first, `${tip}\n${end}`);
+    if (end && shown !== null) retoast(shown, first, `${tip}\n${end}`);
   });
   return finishing;
 }
 
-// The notice after the user closes a task (CONTROL-17): plum like the close keys, with the count of tasks they
-// closed in the last day, this one included (`closedCount`), counted once the close's change is in.
-function closedWords(count) {
-  return `Closed! (${count} in the last 24h)`;
+// The words of the notice after the user closes a task where the list is not shown (CONTROL-17): `head` and the
+// count of tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change
+// is in.
+function closedWords(head) {
+  return `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
+}
+
+// Whether a close goes to Finished this week in the list at the left: not on the classic page, which draws no
+// list, nor on a phone's item screen, which hides it.
+function closeListShown() {
+  return SIDEBAR && !(onPhone() && !phoneListShown());
 }
 
 // `undo` runs on Undo; `gone`, when set, once the notice leaves without it (toast's `action.gone`). With no `undo`
@@ -1335,12 +1420,14 @@ const UNDO_CLOSE_MS = TOAST_MS;
 
 // The notice after a close, and its Undo. On the page with the list at the left, the closed tasks go to Finished this
 // week and the Undo sits there for UNDO_CLOSE_MS: on the group's heading while it is folded, as each task's row once it
-// is open (`closeHeld` in sidebar.js); the notice at the foot keeps only its words (to-do 468, 2 Nov: "Task done
-// should move it to finished this week, and there can be an undo there, no need for the undo at the very bottom").
-// The classic page draws no list, and a phone's item screen hides it: there the notice offers Undo. `itemIds`: the
-// tasks the close ended. `gone`, when set, runs once the Undo time ends without it, as the notice's would (MSG-8).
+// is open (`closeHeld` in sidebar.js), and no notice shows at the foot, as Finished this week's count rolls up with the
+// close (to-do 468, 2 Nov: "Task done should move it to finished this week, and there can be an undo there, no need
+// for the undo at the very bottom"; to-do 481: "closed is not needed we have the animation in the finished"); it
+// returns null then. The classic page draws no list, and a phone's item screen hides it: there the notice shows and
+// offers Undo, and it returns the notice's number. `itemIds`: the tasks the close ended. `gone`, when set, runs once
+// the Undo time ends without it, as the notice's would (MSG-8).
 function closedNotice(text, itemIds, undo, gone, tip) {
-  if (!SIDEBAR || (onPhone() && !phoneListShown())) return closedToast(text, undo, gone, tip);
+  if (!closeListShown()) return closedToast(text, undo, gone, tip);
   const hold = { at: Date.now(), itemIds, timer: null };
   const release = () => {
     if (!ui.closesHeld.has(hold)) return false;
@@ -1353,14 +1440,15 @@ function closedNotice(text, itemIds, undo, gone, tip) {
   hold.timer = setTimeout(hold.end, UNDO_CLOSE_MS);
   ui.closesHeld.add(hold);
   render(false);
-  return closedToast(text, null, null, tip);
+  return null;
 }
 
 // A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
 // stop the page's timers in the background.
+// A hand-off's Undo in Busy ends the same way, so its message goes out.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden || !ui.closesHeld.size) return;
-  for (const hold of [...ui.closesHeld]) hold.end();
+  if (!document.hidden) return;
+  for (const hold of [...ui.closesHeld, ...ui.handsHeld]) hold.end();
 });
 
 // Close in an expanded All work row archives the item at once, with the same animation and notice as a close
@@ -1368,7 +1456,7 @@ document.addEventListener("visibilitychange", () => {
 function closeItemRow(item, pressed) {
   closeAnimation(pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
-  closedNotice(closedWords(closedCount(drawn(ui.state))), [item.id], () => patchItem(item, { archived: false }, null), null,
+  closedNotice(closedWords("Closed!"), [item.id], () => patchItem(item, { archived: false }, null), null,
     `Closed: ${item.title}. Finished this week, at the end of the list, keeps it with Unarchive.`);
 }
 
@@ -1379,7 +1467,11 @@ function reopenItem(step, finishing, before) {
   for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
-      const sending = inTurn(async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
+      const sending = inTurn(async () => {
+        if (!(await finishing)) return null;
+        await afterTimerPresses();
+        return api("POST", `/api/items/${step.item_id}/reopen`);
+      });
       holdLeave(sending);
       await optimistic((state) => unfinished(state, before), () => sending);
     } catch (error) {
@@ -1444,7 +1536,12 @@ function closeListed(step, items, card, pressed) {
   const befores = tasks.map((task) => beforeFinish(now, task));
   const own = { lists: Object.fromEntries(STEP_LISTS.map((name) => [name, now[name].filter((other) => other.id === step.id)])), itemId: step.item_id, item: null };
   closeAnimation(card, pressed, true);
-  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const before of [...befores, own]) {
+    for (const id of beforeIds(before)) {
+      ui.removedByUser.set(id, Date.now());
+      ui.leftAt.set(id, ui.state.now);
+    }
+  }
   for (const task of tasks) ui.finishing.add(task.item_id);
   const result = { finished: [], refused: [], step: null };
   const finishing = run(key, async () => {
@@ -1462,7 +1559,7 @@ function closeListed(step, items, card, pressed) {
   const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
   // The Undo in Finished this week covers the tasks this close ended; once the server answered, only those it closed.
   const held = tasks.map((task) => task.item_id);
-  const shown = closedNotice(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`, held,
+  const shown = closedNotice(closedWords(`Closed ${tasks.length}!`), held,
     () => reopenTasks(befores, own, finishing, result), null, tip);
   finishing.then((done) => {
     if (!done || !result.refused.length) return;
@@ -1475,7 +1572,9 @@ function closeListed(step, items, card, pressed) {
     const words = result.finished.length
       ? `Closed ${result.finished.length} of ${tasks.length}! ${result.refused.length} changed and stay open`
       : `None closed: the ${plural(tasks.length, "task", "tasks")} changed and stay open`;
-    retoast(shown, words, `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`);
+    const why = `${tip}\nStayed open, since they changed after the session listed them:\n${open.join("\n")}`;
+    // With no notice shown (the list at the left), the tasks that stayed open still get one.
+    if (shown === null) toast(words, false, null, why); else retoast(shown, words, why);
   });
   return finishing;
 }
@@ -1492,6 +1591,7 @@ function reopenTasks(befores, own, finishing, result) {
     let stepFailed = false;
     const sending = inTurn(async () => {
       if (!(await finishing)) return;
+      await afterTimerPresses();
       for (const itemId of result.finished) {
         try {
           await api("POST", `/api/items/${itemId}/reopen`);
@@ -1763,10 +1863,34 @@ function closeEnd(animation, piece) {
   animation.finished.catch(() => {}).then(() => piece.remove());
 }
 
-// Where the closed notice counts the close: its check, once the notice shows. Read a frame after the press,
-// when the notice is in; without one, the corner it shows in. The notice is still lifting and growing into
-// place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
+// Where the close is counted. On the page with the list at the left, Finished this week: the closed task's row
+// while the group is open, its heading's count while it is folded (`closedNotice`); a group scrolled out of the
+// list's view, the list's edge on the way to it. Elsewhere the closed notice's check, once the notice shows; without
+// one, the corner it shows in. Read a frame after the press, when the notice is in: it is still lifting and growing
+// into place then, so the check's middle is mapped from the notice as drawn to the notice as laid out.
 function noticeMark() {
+  if (closeListShown()) {
+    const list = document.getElementById("sidebar");
+    const group = list && list.querySelector(".sidebar-group.done");
+    const row = group && group.open ? group.querySelector(".held-close .sidebar-lead") : null;
+    const el = row || (group && group.querySelector(":scope > summary .group-count"));
+    if (el) {
+      // Where it lands: motion.js may still be gliding the heading or row (`translate`) into place.
+      const at = el.getBoundingClientRect();
+      let dx = 0;
+      let dy = 0;
+      for (let up = el; up && up !== list; up = up.parentElement) {
+        const [x = 0, y = 0] = (getComputedStyle(up).translate || "").split(" ").map((part) => parseFloat(part) || 0);
+        dx += x;
+        dy += y;
+      }
+      const rect = new DOMRect(at.left - dx, at.top - dy, at.width, at.height);
+      const view = list.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      const inView = y >= view.top && y <= view.bottom;
+      return { x: rect.left + rect.width / 2, y: Math.min(Math.max(y, view.top + 8), view.bottom - 8), el: inView ? el : null };
+    }
+  }
   const toastEl = document.getElementById("toast");
   const mark = !toastEl.hidden && toastEl.classList.contains("closed") ? toastEl.querySelector(":scope > .icon") : null;
   if (!mark) return { x: innerWidth - 48, y: innerHeight - 40, el: null };
@@ -1866,8 +1990,8 @@ function closeStamp(close) {
   document.documentElement.style.setProperty("--close-grunge", `url(${canvas.toDataURL()})`);
 });
 
-// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks into the closed
-// notice, whose check swells as it lands.
+// Slingshot: the card pulls back as if on a band, stretches as it launches, and streaks to where the close is
+// counted (`noticeMark`: Finished this week, or the closed notice's check), which swells as it lands.
 function closeSlingshot(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
@@ -2002,7 +2126,8 @@ function drawConfetti(now) {
 }
 
 // Coin: the card collapses into the key, and three plum coins pop out of it, spin as they arc up and drop
-// into the closed notice, whose check swells at each catch.
+// where the close is counted (`noticeMark`: Finished this week, or the closed notice's check), which swells at
+// each catch.
 function closeCoin(close) {
   const { from, pressIn } = close;
   const sheet = closePiece(close, from, close.copy, { transformOrigin: `${close.kx}px ${close.ky}px` });
@@ -2397,7 +2522,8 @@ function priorityTag(item, about) {
     onclick: (event) => { event.stopPropagation(); step(1); },
     oncontextmenu: (event) => { event.preventDefault(); event.stopPropagation(); step(-1); },
     onkeydown: (event) => {
-      if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); event.stopPropagation(); step(-1); }
+      // While picking, Enter picks the tag (the picker takes its click) rather than lowering the priority.
+      if (event.key === "Enter" && event.shiftKey && !ui.picking) { event.preventDefault(); event.stopPropagation(); step(-1); }
     },
   }, icon(PRIORITY_ICONS[level]));
 }
@@ -2743,12 +2869,62 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
-  const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
-    "Your message goes once this notice is gone; until then Take back stops it for certain.");
-  offerFollowUp(shown, handing, mark, label, step.id);
+  const shown = handedNotice(step, label, sent, () => releaseHandOff(handing, mark));
+  if (shown !== null) offerFollowUp(shown, handing, mark, label, step.id);
   if (away) away(); else flyToAgents(step, fromRect);
   return handing;
+}
+
+// How long a hand-off's Undo stays in Busy: as long as the notice with Take back shows where there is no list.
+const UNDO_HAND_MS = TOAST_MS;
+
+// Where a sent step goes to wait for its Undo time (MSG-8). On the page with the list at the left, the step goes to
+// Busy, and its Undo sits there for UNDO_HAND_MS: on Busy's heading while Busy is folded, as the step's row once it is
+// open (`handHeld` in sidebar.js); no notice shows at the foot (to-do 482, 2 Nov: "we don't need black undo take back
+// at the bottom it's enough to have an undo in the busy where it should be going"). The message waits on the server
+// until the Undo time ends (`gone`), and Undo takes the step back as Take back does. The classic page draws no list,
+// and a phone's item screen hides it: there the notice with Take back and Add more (MSG-10) shows, and its number
+// comes back; on the list page this returns null. So it does when another step of the item stays in Inbox or
+// Waiting next, or is with an agent already: the list draws each item once, by that step, so it draws no row for the
+// sent step to hold the Undo.
+// `sent` settles with whether Cockpit took the hand-off.
+function handedNotice(step, label, sent, gone) {
+  const listed = [...ui.state.queue, ...ui.state.ready_next, ...ui.state.with_agents].some((other) => other.item_id === step.item_id && other.id !== step.id && !other.left);
+  if (!closeListShown() || listed) {
+    return toast(`Sent to ${label}; the step comes back only if it needs you`, false,
+      { label: "Take back", run: () => takeBack(step), gone },
+      "Your message goes once this notice is gone; until then Take back stops it for certain.");
+  }
+  const hold = { at: Date.now(), stepId: step.id, to: label, timer: null };
+  const release = () => {
+    if (!ui.handsHeld.has(hold)) return false;
+    clearTimeout(hold.timer);
+    ui.handsHeld.delete(hold);
+    return true;
+  };
+  hold.undo = () => takeBack(step);
+  hold.end = () => { if (hold.returning || !release()) return; gone(); render(false); };
+  // A refused hand-off, or a Take back Cockpit took, ends the Undo with nothing to release.
+  hold.drop = () => { if (release()) render(false); };
+  // A Take back on its way (`takeBack`) stops the Undo's time; should Cockpit refuse it, the message goes as it would
+  // have once the time ran out.
+  // A Take back pressed again after a refusal takes over: only the latest one settles the Undo.
+  hold.returning = false;
+  hold.takingBack = (acting) => {
+    hold.returning = true;
+    hold.acting = acting;
+    clearTimeout(hold.timer);
+    acting.then((done) => {
+      if (hold.acting !== acting) return;
+      hold.returning = false;
+      if (done) hold.drop(); else hold.end();
+    });
+  };
+  hold.timer = setTimeout(hold.end, UNDO_HAND_MS);
+  ui.handsHeld.add(hold);
+  sent.then((done) => { if (!done) hold.drop(); });
+  render(false);
+  return null;
 }
 
 // Add more (MSG-10): while the notice with Take back shows, the user writes a follow-up for the same session.
@@ -2934,6 +3110,8 @@ function sendAway(step) {
     // A poll's redraw may have replaced Busy while the copy flew, so the landing lights up the Busy drawn then.
     const land = () => {
       const now = busyPlace();
+      // A heading that holds the Undo lights up and rolls its count on its own (sidebar.js `headingUndo`).
+      if (now.target && now.target.classList.contains("holding")) return;
       if (now.count) now.count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT });
       if (now.target && !REDUCED.matches) {
         now.target.animate([{ backgroundColor: "var(--accent-bg)" }, { backgroundColor: "transparent" }], { duration: 700, easing: "ease-out" });
@@ -3090,7 +3268,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h1, h2, h3, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -3856,9 +4034,9 @@ const takesComments = (step) => !step.handoff && !step.left;
 const pageForStep = (pageId, step, comment) => `${location.origin}/pages?id=${pageId}&step=${step.id}${comment ? "&comment=1" : ""}`;
 
 // In a step's text that takes the user's answer, a link to a shared page opens it in the Pages view for the step,
-// and under each shared page drawn in the text is the way to comment on it there.
+// and under each shared page drawn in the text is the way to comment on it there. Returns `body`.
 function pageComments(body, step) {
-  if (!takesComments(step)) return;
+  if (!takesComments(step)) return body;
   for (const link of body.querySelectorAll("a[href]")) {
     const match = /^\/pages\/(\d+)$/.exec(link.origin === location.origin ? link.pathname : "");
     if (match && !link.search && !link.hash) link.href = pageForStep(Number(match[1]), step, false);
@@ -3873,6 +4051,7 @@ function pageComments(body, step) {
       title: "Your comments go with your answer to this step",
     }, icon("chat"), "Comment on this page"));
   }
+  return body;
 }
 
 // The user's page comments that go with their answer to a step (NEXT-38), from the state.
@@ -4219,7 +4398,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const saved = (context.item_id && state.items.find((item) => item.id === context.item_id)?.start_options) || null;
   const starting = startOptions(key, saved);
   const name = () => select.selectedOptions[0].dataset.name;
-  const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
+  // The step's reply hint says what kind of answer it expects (NEXT-51); it is a placeholder, never a draft.
+  const area = draftArea(key, step ? step.reply_hint || "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
   const box = h("div", { class: "composer inline-send" });
@@ -4473,7 +4653,7 @@ function draftBox(key, step) {
       class: "button small ghost draft-copy",
       onclick: (event) => copy(text, event.currentTarget, step.draft_html),
     }),
-    prose(`${key}:draft`, "prose", step.draft_html),
+    pageComments(prose(`${key}:draft`, "prose", step.draft_html), step),
     long && h("button", {
       class: "link-button draft-fold", type: "button", "aria-expanded": String(!folded),
       onclick: () => { if (folded) ui.open.add(openKey); else ui.open.delete(openKey); render(false); },
@@ -4510,7 +4690,18 @@ function stepBody(step, state, group) {
   // when the step was checked and why it ranks where it does are in the ⋯ menu (item 350, to-do 474).
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
-  const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
+  // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
+  const headed = isNext || (SIDEBAR && group === "snoozed");
+  // The task's title ends in its marks, each a small picture (to-do 474): Cockpit's key on Cockpit's own work, the
+  // pencil while the reply box holds an unsent draft. The title is the card's heading, or the head's line on a row.
+  const titleMarks = [cockpitChip(item.project), !step.left && draftMark(step, isNext)];
+  const ask = headed && [
+    // The heading carries no New dot: the card on top is the one to read either way (NEXT-49).
+    h("h1", { class: "task-heading" }, quickMark(step), h("span", { class: "task-heading-text", text: item.title }), titleMarks),
+    shortLine(step),
+  ];
+  // A page linked from the short line opens for the step too, beside its card (NEXT-38, NEXT-47).
+  if (ask) pageComments(ask[1], step);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
@@ -4530,20 +4721,23 @@ function stepBody(step, state, group) {
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
   const content = [
-    historyBlock(item, state, step.id, quoted),
+    historyFold(item, state, step.id, quoted, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []),
+    // Steps from before the short line carry a why; it opens the content rather than sitting in the head (NEXT-49).
+    step.why_html && pageComments(h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }), step),
     body && body.children.length > 0 && body,
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
   ].filter(Boolean);
   const links = shownLinks(full ? itemLinks(full, step) : item.links, linkHtml);
-  const doneKey = readAsksNext(step) ? null : completes
-    ? h("button", {
-      class: "button task-done", type: "button",
-      "data-key": isNext ? "E" : null, "data-done-step": step.id,
-      title: "Closes the task; your typed words go as a last message",
-      onclick: (event) => taskDone(step, replyKey, event.currentTarget),
-    }, icon("done"), h("span", { class: "label", text: taskDoneWords(replyKey) }))
+  // Task done stands with the step's answers, as one more answer that completes the task (NEXT-53).
+  const taskDoneKey = !readAsksNext(step) && completes && h("button", {
+    class: "button answer closes task-done", type: "button",
+    "data-key": isNext ? "E" : null, "data-done-step": step.id,
+    title: "Closes the task; your typed words go as a last message",
+    onclick: (event) => taskDone(step, replyKey, event.currentTarget),
+  }, icon("done"), h("span", { class: "answer-words label", text: taskDoneWords(replyKey) }));
+  const doneKey = readAsksNext(step) || completes ? null
     // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
     // Task done above, Archive session here.
     : ends
@@ -4554,18 +4748,13 @@ function stepBody(step, state, group) {
       : iconButton("check", "Done", { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
-      // The title ends in its marks, each a small picture: Cockpit's key on Cockpit's own work, the pencil while the
-      // reply box holds an unsent draft (to-do 474).
-      h("span", { class: "title-line" },
-        h("span", { class: "item-title", title: item.title, text: item.title }),
-        cockpitChip(item.project), !step.left && draftMark(step, isNext)),
+      !headed && h("span", { class: "title-line" }, h("span", { class: "item-title", title: item.title, text: item.title }), titleMarks),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
-    step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     // Run and Allow, with what the command does and its last run, come right under the ask, above the
     // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
@@ -4578,8 +4767,8 @@ function stepBody(step, state, group) {
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
     // screen's bottom carries them and never covers them. The done key makes the row under them; every other
     // control sits in the ⋯ menu at the head's right (VIEW-29).
-    !step.left && (step.answers.length > 0 || doneKey) && h("div", { class: "actions" },
-      step.answers.length > 0 && answerButtons(step, target),
+    !step.left && (step.answers.length > 0 || taskDoneKey || doneKey) && h("div", { class: "actions" },
+      (step.answers.length > 0 || taskDoneKey) && answerButtons(step, target, taskDoneKey),
       doneKey && h("div", { class: "step-tail" }, h("span", { class: "step-keys" }, doneKey))),
     !step.left && closeOpen && closeBox(step),
     // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
@@ -4851,7 +5040,8 @@ function taskDoneWords(replyKey) {
 // reply and completes the task, as Task done does.
 // An answer Cockpit wrote with an `action` (a move step's, SESSION-18) does that action on the page itself and
 // goes to no session.
-function answerButtons(step, target) {
+// `taskDone`: the Task done key, last among the answers, or null.
+function answerButtons(step, target, taskDone) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map(({ text, closes, action }) => h("button", {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !action && !step.target,
@@ -4862,7 +5052,7 @@ function answerButtons(step, target) {
         : closes
           ? finishItem(step, "complete", text, "", "", null, event.currentTarget)
           : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
-    }, closes && icon("done"), h("span", { class: "answer-words", text }))));
+    }, closes && icon("done"), h("span", { class: "answer-words", text }))), taskDone || null);
 }
 
 // A move Cockpit recommends (SESSION-18): the session stays where it is until the user answers "Yes, move it",
@@ -5547,11 +5737,12 @@ function timeCorrected(state, itemId, seconds, at) {
   return shown;
 }
 
-// Activity and the timer (TRACK-5, UI-19). Cockpit in front, on screen in the window that has focus, is activity
-// each second (`noteSeen`), touched or not: the timer never pauses then. The user, 2026-11-02 (to-do 469): "if the
-// page is fully visible it should definitely not be paused". A Cockpit page open beside the step (page-overlay.js)
-// is part of Cockpit's page here: focus inside it is Cockpit's focus. Otherwise activity is the user's input on a
-// page with focus (presence.js), and the mouse moving or the wheel over a page on screen behind another window.
+// Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a page with focus (presence.js), and the
+// mouse moving or the wheel over Cockpit on screen, in front or behind another window, a Cockpit page open beside
+// the step included (page-overlay.js passes on what the page's frame reports). Cockpit in front with the mouse
+// still is no activity: the user may be doing something else. The user, 2026-11-02 (to-do 469), on "whether it is
+// the window you're using and whether the mouse moves over it": "yes that should keep it awake, but if the mouse is
+// not moving anymore or another app being used assume something else is being done".
 // Activity counts from this page, from another Cockpit tab (ACTIVITY_KEY) and from another device (the state's
 // `input.last`, which pages report at most once a minute). While a timer runs and FADE_AFTER_MS pass without
 // activity, a veil fades in slowly over the whole page through FADE_MS, gentle at first, and a move of the mouse
@@ -5634,18 +5825,12 @@ function checkIdle() {
   // The stretch is measured before this second in front counts: a page that slept, or comes back to the front,
   // stops the timer at its last activity.
   if (timer && !ui.gap && Date.now() - lastActivity(shown) >= AWAY_MS) ui.gap = idleGap(shown, Date.now());
-  if (timer && !ui.gap && !ui.stopping && inFront()) noteSeen();
   if (early && !ui.gap) settle();
   const quiet = timer ? Date.now() - lastActivity(shown) : 0;
   if (ui.gap) askIdle();
   else if (quiet >= FADE_AFTER_MS) fadeIdle(quiet - FADE_AFTER_MS);
   else clearIdleVeil();
   if (!ui.feedbackHold) startOpened(shown);
-}
-
-// Cockpit on screen in the window that has focus, focus inside a page open over it included.
-function inFront() {
-  return document.visibilityState === "visible" && document.hasFocus();
 }
 
 // The veil fades in from where the time without activity has got to, so a page that comes back to the front late
@@ -5671,12 +5856,11 @@ function clearIdleVeil() {
   if (IDLE_VEIL.parentElement !== document.body) document.body.append(IDLE_VEIL);
 }
 
-// Cockpit in front, or the mouse over it, while the page's state has the timer running is activity (TRACK-5): for
-// other Cockpit tabs, which read it under ACTIVITY_KEY as they read input (presence.js), and, at most once a minute,
+// The mouse over Cockpit while the page's state has the timer running is activity (TRACK-5): for other Cockpit tabs, which read it under ACTIVITY_KEY as they read input (presence.js), and, at most once a minute,
 // for other devices through Cockpit (`/api/presence/seen`, the state's `input`). Cockpit keeps it apart from input,
-// so a page left in front keeps neither the sweeps (SWEEP-11) nor the time sheet going. A page whose state has no
-// timer notes nothing: one that comes back to the front with an old state would otherwise hide a stretch away from
-// the page that has the timer.
+// so the mouse passing over a page behind another window keeps neither the sweeps (SWEEP-11) nor the time sheet
+// going. A page whose state has no timer notes nothing: one that comes back to the front with an old state would
+// otherwise hide a stretch away from the page that has the timer.
 function noteSeen() {
   const now = Date.now();
   if (now - ui.lastSeen < SEEN_STORE_MS) return;
@@ -5689,7 +5873,7 @@ function noteSeen() {
   if (now - ui.seenReported < SEEN_REPORT_MS) return;
   ui.seenReported = now;
   // One try, never retried: Cockpit stamps the report with its own time, so a report retried after the laptop
-  // slept would cover the time away. The next second in front sends a new one instead. Unlike a failed answer,
+  // slept would cover the time away. The next move sends a new one instead. Unlike a failed answer,
   // Cockpit out of reach (a restart, the network) is no error here.
   fetch("/api/presence/seen", { method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(SEEN_TRY_MS) })
     .then((response) => {
@@ -5868,18 +6052,22 @@ addEventListener("cockpit:input", (event) => {
   else clearIdleVeil();
 });
 
-// The mouse moving, or the wheel, over a Cockpit page on screen behind another window is activity too (TRACK-5), and
-// clears the veil: the user can undo a fade without first clicking into the window. presence.js counts it as input
-// only on a page with focus. A stretch it ends is first measured and asked about by the next second's check.
+// The mouse moving, or the wheel, over Cockpit on screen is activity (TRACK-5), behind another window too, and clears
+// the veil: the user can undo a fade without first clicking into the window. presence.js counts it as input only on
+// a page with focus. A stretch it ends is first measured and asked about by the next second's check.
 let pointerX = null;
 let pointerY = null;
 function noteAside(event) {
-  if (!event.isTrusted || document.visibilityState !== "visible" || !ui.state) return;
+  if (!event.isTrusted) return;
   if (event.type === "pointermove") {
     if (event.screenX === pointerX && event.screenY === pointerY) return;
     pointerX = event.screenX;
     pointerY = event.screenY;
   }
+  noteMoved();
+}
+function noteMoved() {
+  if (document.visibilityState !== "visible" || !ui.state) return;
   const shown = drawn(ui.state);
   if (shown.away || !shown.timer || ui.gap || ui.stopping) return;
   if (Date.now() - lastActivity(shown) >= AWAY_MS) return;
@@ -5888,9 +6076,19 @@ function noteAside(event) {
 }
 addEventListener("pointermove", noteAside, { capture: true, passive: true });
 addEventListener("wheel", noteAside, { capture: true, passive: true });
-// Back to the window, by the keyboard too: the check runs at once, so a press before the next second does not land
-// on the veil.
-addEventListener("focus", () => checkIdle());
+// The same over a Cockpit page open beside the step or over the window: it counts as the step that opened it, or as
+// Cockpit's page when no step did, and not for another step's timer. The user, 2026-11-02 (to-do 469): "when a page
+// is open it should not behave differently it counts as the step that opened it".
+addEventListener("cockpit:page-activity", (event) => {
+  const timer = ui.state && drawn(ui.state).timer;
+  if (event.detail === null || (timer && timer.step_id === event.detail)) noteMoved();
+});
+// Back to the window, by the keyboard too, is activity: the check runs at once, so a press before the next second does
+// not land on the veil.
+addEventListener("focus", () => {
+  noteMoved();
+  checkIdle();
+});
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 
 // The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.
@@ -6038,15 +6236,27 @@ function keptOut(state) {
 // before the press arrived; the page then lets go of the place it gave it.
 function holdPlace(stepId) {
   if (!ui.state) return;
-  const step = ui.state.queue.find((one) => one.id === stepId);
+  const step = drawn(ui.state).queue.find((one) => one.id === stepId);
   const at = ui.order.indexOf(stepId);
   if (!step || at < 0) return;
   const placedHere = !ui.placed.has(stepId);
   if (placedHere) ui.placed.set(stepId, at);
   // Kept as "Left your queue" if an agent closes it before the next redraw (keepLeftSteps).
   if (!ui.held.has(stepId)) ui.held.set(stepId, { step, list: "queue", index: at });
+  askHold(stepId, placedHere);
+}
+
+// The server's hold for a step the page placed. A step that has its place only on this page so far waits in
+// `ui.holdLater` until the server queues it (`askLaterHolds`).
+function askHold(stepId, placedHere) {
   // The server's hold lasts while the step keeps this place, also after Resorted, so it is asked once per place.
   if (ui.holdAsks.has(stepId)) return;
+  const step = ui.state.queue.find((one) => one.id === stepId);
+  if (!step) {
+    if (!ui.holdLater.has(stepId)) ui.holdLater.set(stepId, placedHere);
+    return;
+  }
+  ui.holdLater.delete(stepId);
   const ask = { queuedAt: step.queued_at };
   ui.holdAsks.set(stepId, ask);
   const forget = () => {
@@ -6081,10 +6291,15 @@ function takeStep(step) {
 }
 
 // Take back leads the queue as a take does (CONTROL-3, MSG-8): no step the user read holds a place above it.
+// A hand-off whose Undo is on offer in Busy waits for the Take back's answer (`handedNotice`).
 function takeBack(step) {
   ui.placed.clear();
   ui.order = [];
-  act(step, "return");
+  // A second press while a Take back is on its way does nothing (`act`), so it leaves the Undo to the first.
+  const again = ui.inFlight.get(step.id)?.undoing === true;
+  const acting = act(step, "return");
+  if (!again) for (const hold of [...ui.handsHeld]) if (hold.stepId === step.id) hold.takingBack(acting);
+  render(false);
 }
 
 function reorder(step) {
@@ -6102,7 +6317,7 @@ function timerRuns(step) {
 
 // The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
-  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes]);
+  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes, step.reply_hint]);
 }
 
 // The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the
@@ -6461,19 +6676,19 @@ function renderUsage(state) {
 // work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
 // filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
 // they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
-function usagePill({ accounts, error, codex }) {
+function usagePill({ accounts, error, codex, machine }) {
   // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
   // is unreadable: …"); the Codex weeks, read apart from it, still show.
   if (error) {
     return [h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") })),
-    usageCaps([], codex)];
+    usageCaps([], codex, machine)];
   }
-  return usageCaps(accounts, codex);
+  return usageCaps(accounts, codex, machine);
 }
 
-function usageCaps(accounts, codex) {
-  if (!accounts.length && !codex.length) return null;
+function usageCaps(accounts, codex, machine) {
+  if (!accounts.length && !codex.length && !machine) return null;
   // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
@@ -6489,13 +6704,49 @@ function usageCaps(accounts, codex) {
     lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
     codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
   ].filter(Boolean).join("; ");
-  const pill = h("span", { class: "usage caps", role: "img", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
+  // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
+  const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
     lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
     codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
-    ending && h("span", { class: "acct-key" }, icon("key")));
+    ending && h("span", { class: "acct-key" }, icon("key")),
+    machineLamp(machine));
   pill.style.setProperty("--cap", `${width}px`);
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
+}
+
+// The devbox's load (SPEC UI-69, machine.py): one lamp after the capsules, inside their box so it stays beside them
+// where the box stretches, in the worst colour of processor, memory and disk. Its own hover card, which the
+// tooltip picks over the capsules' as the innermost, holds the numbers. A reading that failed shows a grey lamp.
+function machineLamp(machine) {
+  if (!machine) return null;
+  const rows = machine.error ? [] : machineRows(machine);
+  const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
+  const lamp = h("span", { class: `machine-lamp ${machine.error ? "fail" : machine.level}`, role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+    h("span", { class: "machine-dot" }));
+  lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
+    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
+    machine.error
+      ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
+      : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
+  return lamp;
+}
+
+// One line per reading, in its own colour: how far the processor is over or under its cores, memory, disk. The
+// processor's words follow the server's level, so they agree with the colour where the rounded load sits on a line.
+function machineRows(machine) {
+  const times = machine.load / machine.cores;
+  const cpu = machine.cpu === "busy"
+    ? `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`
+    : times >= 1 ? `Processor: all ${machine.cores} cores busy, some work waits`
+      : `Processor: about ${Math.round(times * 100)}% of ${machine.cores} cores busy`;
+  const swap = machine.swap_used_gb >= 0.5 ? `, ${machine.swap_used_gb} GB moved to swap` : "";
+  const diskUsed = Math.round(100 * (1 - machine.disk_free_gb / machine.disk_total_gb));
+  return [
+    [machine.cpu, cpu],
+    [machine.memory, `Memory: ${machine.memory_used_gb} of ${machine.memory_total_gb} GB in use${swap}`],
+    [machine.disk, `Disk: ${diskUsed}% full, ${machine.disk_free_gb} GB free`],
+  ];
 }
 
 // gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
@@ -7106,6 +7357,8 @@ function queueRow(step, state, group) {
   // The item's short title leads, so the ask can be the bare question (SPEC SESSION-3); an open row shows it above the step.
   const lead = !open && h("span", { class: "row-item", title: step.item.title, text: step.item.title });
   const title = opens(h("span", { class: "row-title", title: plainText(step.ask_html), html: step.ask_html }), key);
+  // An open row's ask is its step's ask, whose page links open beside the row (NEXT-47).
+  if (open) pageComments(title, step);
   const tag = step.left ? null : priorityTag(step.item, "");
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
@@ -8437,7 +8690,7 @@ function loadHistory(itemId, known, version, quiet) {
 // A history on the page refetches once HISTORY_STALE_MS old, also while nothing else redraws the page: a
 // session's reply can come in with no other change to the page's state (feedback 251).
 function refreshShownHistories() {
-  for (const section of document.querySelectorAll("section.history[data-item]")) {
+  for (const section of document.querySelectorAll("section:is(.history, .hist-fold-card)[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
     if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
@@ -8619,6 +8872,81 @@ function historyBlock(item, state, stepId, quoted) {
     return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-30|w-80|w-60", "Loading the history", "hist-ghost"));
   }
   return Loading.arrive(`history:${item.id}`, historyDrawn(item, known.data, stepId, key, quoted));
+}
+
+// A step card's history, folded (NEXT-50, NEXT-52): the story's one sentence on the whole task, when this is not
+// the task's first exchange; the user's own latest message, its first words and how long ago, a reminder of what
+// they last said, which opens to the whole message; and one line that opens the whole history as historyBlock
+// draws it. `quoted`: the user's message the step's body quotes in full ("You wrote …:"), or null; `quotes`: the
+// texts of the body's quoted blocks. A message the body already quotes stays out of the fold.
+function historyFold(item, state, stepId, quoted, quotes) {
+  const known = historyOf(item.id, historyVersion(item.id, state));
+  const key = `hist:${item.id}`;
+  if (!known || !known.data) {
+    if (known && known.error) return h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` });
+    return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-60|w-30", "Loading the history", "hist-ghost"));
+  }
+  const data = known.data;
+  const entries = data.entries;
+  if (!entries.length && !data.start) return Loading.arrive(`history:${item.id}`, null);
+  const summary = entries.length > 1 && data.story && data.story.summary;
+  const said = entries.filter((entry) => entry.you.kind === "message").at(-1);
+  const flat = (text) => text.split(/\s+/).join(" ").trim();
+  // Left out only when the body quotes the whole message: a quote cut short leaves the reminder, which opens the rest.
+  const message = said && flat(said.you.text);
+  const shownSaid = said && quoted !== message && !quotes.some((quote) => flat(quote).includes(message)) ? said : null;
+  const count = entries.length + (data.start ? 1 : 0);
+  const first = data.start ? data.start.at : entries[0].at;
+  const whole = historyDrawn(item, data, stepId, key, quoted);
+  return Loading.arrive(`history:${item.id}`, h("section", { class: "hist-fold-card", "aria-label": "History", "data-item": item.id },
+    summary && h("p", { class: "fold-summary", text: summary }),
+    // Keyed by the message's time, so a newer message opens cut again.
+    shownSaid && saidLine(`${key}:said:${shownSaid.at}`, shownSaid),
+    whole && disclosure(`${key}:all`, "fold-all",
+      h("span", {}, `History: ${count} ${count === 1 ? "exchange" : "exchanges"}, started `,
+        h("span", { "data-time": first, "data-ago": first, text: ago(first) })),
+      whole)));
+}
+
+// Words of the user's latest message shown before "N more words" opens the rest.
+const SAID_WORDS = 24;
+
+// The user's latest message on the task, as the fold keeps it in view: who and when, then its first words.
+function saidLine(key, entry) {
+  const words = entry.you.text.split(/\s+/).filter(Boolean);
+  const open = ui.expanded.has(key);
+  const more = words.length - SAID_WORDS;
+  return h("p", { class: `fold-said${open ? " whole" : ""}` },
+    h("span", { class: "fold-said-who" }, "You, ", h("span", { "data-time": entry.at, "data-ago": entry.at, text: ago(entry.at) })),
+    h("span", { class: "fold-said-text", text: open || more <= 0 ? entry.you.text : `${words.slice(0, SAID_WORDS).join(" ")}…` }),
+    more > 0 && h("button", {
+      class: "link-button fold-said-more", type: "button", "aria-expanded": String(open),
+      onclick: (event) => { event.stopPropagation(); toggle(key); },
+    }, open ? "Show less" : `${more} more ${more === 1 ? "word" : "words"}`));
+}
+
+// The short line under the task's name (NEXT-49): what happened, then after the first ";" the next decision, which
+// reads darker so the eye lands on what the user does. An ask with no ";" reads whole as the next decision.
+function shortLine(step) {
+  const line = h("p", { class: "ask short-line" });
+  const text = h("span", { class: "ask-text", html: step.ask_html });
+  line.append(text);
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.data.indexOf(";");
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(node, at + 1);
+    const done = h("span", { class: "short-done" });
+    done.append(range.extractContents());
+    const next = h("span", { class: "short-next" });
+    next.append(...text.childNodes);
+    text.append(done, next);
+    return line;
+  }
+  text.classList.add("short-next");
+  return line;
 }
 
 // historyBlock's history once it has loaded; null when there is nothing to tell.
@@ -9189,6 +9517,8 @@ function openAddMore(item) {
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
 // still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
+// How long a row that came into Busy stays lit at its top (to-do 479).
+const ARRIVED_MS = 60 * 1000;
 // How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
 const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {
@@ -10647,6 +10977,26 @@ function renderSteps(state) {
   renderQueue(queue.slice(1), ready, snoozed, state);
 }
 
+// The user's press took Next up's step away, so they have moved on from the steps they opened before it: those give
+// up the places they held on this page and Next up shows the queue's first step by rank, which `holdFollowing` then
+// holds. A step whose timer runs in `state` (the state as drawn, with the user's pending pauses) or that holds the
+// user's unsent draft keeps its place. Without this, a step the user once opened lower down climbed as the steps
+// above it closed and took Next up over a higher one (to-do 477: on 2 Nov at 14:17, after a hand-off, Next up showed
+// a step scored 78, opened at 13:56, while the list's first step scored 84).
+function releasePlaces(state) {
+  const steps = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, step]));
+  for (const id of ui.placed.keys()) if (!timerRuns(steps.get(id)) && !hasDraft(id)) ui.placed.delete(id);
+}
+
+// The holds that waited for the server to queue their steps: asked once it does, dropped once the page lets go of
+// the place.
+function askLaterHolds() {
+  for (const [id, placedHere] of ui.holdLater) {
+    if (!ui.placed.has(id)) ui.holdLater.delete(id);
+    else askHold(id, placedHere);
+  }
+}
+
 // When the user's press took Next up's step away (a close, Done, a hand-off, a snooze, an archive), the step shown
 // in its place holds its place at once (NEXT-16). The timer's start would hold it too, but that waits for the page's
 // focus and the next second's tick, and the press's answer may meanwhile put a newer, higher step over it (to-do 445).
@@ -10700,6 +11050,7 @@ function render(keepFocused) {
   ui.pendingRender = false;
   // Read before keepLeftSteps forgets the user's removal of a step that is gone from the drawn state.
   const took = ui.next && ui.removedByUser.has(ui.next.id) ? ui.next : null;
+  if (took) releasePlaces(state);
   keepLeftSteps(state);
   const focus = captureFocus();
   // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
@@ -10729,6 +11080,7 @@ function render(keepFocused) {
     window.PageOverlay?.redrawn();
   }, keepFocused ? "poll" : "action");
   holdFollowing(took, ui.next);
+  askLaterHolds();
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));
@@ -10907,7 +11259,8 @@ function pauseLeftStep(timer) {
 // Take it are the user asking for the rank's order instead.
 for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    if (ui.refocusing || !event.isTrusted || !event.target.closest || event.target.closest(".reorder, .take")) return;
+    // A pick (app.js's picker) only points at the step; it does not work on it.
+    if (ui.refocusing || ui.picking || !event.isTrusted || !event.target.closest || event.target.closest(".reorder, .take")) return;
     if (type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
     if (type === "focusin" && !event.target.matches("textarea, input, select, [contenteditable]")) return;
     const card = event.target.closest("#next [data-step], #queue [data-step]");
@@ -10918,7 +11271,7 @@ for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    const card = !ui.refocusing && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
+    const card = !ui.refocusing && !ui.picking && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }
@@ -10969,6 +11322,14 @@ document.addEventListener("click", (event) => {
   const el = ui.guess.parts[ui.guess.index];
   if (ui.picking === "add") attachPart(el, el);
   else choosePick(el, el);
+}, true);
+
+// While picking, a right click picks nothing and does nothing on the page: no menu of the page's own (the priority
+// tag lowers its level on one) and no browser menu.
+document.addEventListener("contextmenu", (event) => {
+  if (!ui.picking || event.target.closest(pickControls())) return;
+  event.preventDefault();
+  event.stopPropagation();
 }, true);
 
 // While picking, a press on the page neither moves the focus (an input box would take it) nor starts a
