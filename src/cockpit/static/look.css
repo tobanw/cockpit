@@ -61,10 +61,11 @@
 :root .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root .unsent { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--working-bg); color: var(--working); font: 600 12px/16px var(--sans); }
 :root .button.accent { box-shadow: none; }
-/* UI-13: a newer Cockpit's Reload is its arrow alone on a plain gold key, still, in the header, the sidebar's foot
+/* UI-13: a newer Cockpit's Reload is its arrow alone on a plain, opaque gold key, in the header, the sidebar's foot
    and the phone bar; its words stay for screen readers. The gold reads the same on the light and the dark page. */
 :root {
   --reload-gold: oklch(0.8 0.13 80);
+  --reload-gold-deep: oklch(0.7 0.15 68);
   --reload-mark: oklch(0.3 0.07 60);
 }
 :root :is(#reload, .phone-reload) {
@@ -77,6 +78,15 @@
 :root :is(#reload, .phone-reload) > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root :is(#reload, .phone-reload) .icon { color: var(--reload-mark); }
 @media (hover: hover) and (pointer: fine) { :root :is(#reload, .phone-reload):hover { filter: brightness(1.06); } }
+/* While the key shows, its gold slowly deepens and comes back every 2.4 s, so a new version is noticed. With
+   reduced motion it stays still. */
+@media (prefers-reduced-motion: no-preference) {
+  :root :is(#reload, .phone-reload):not([hidden]) { animation: reload-breathe 2.4s ease-in-out infinite; }
+}
+@keyframes reload-breathe {
+  0%, 100% { background-color: var(--reload-gold); }
+  50% { background-color: var(--reload-gold-deep); }
+}
 
 /* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
