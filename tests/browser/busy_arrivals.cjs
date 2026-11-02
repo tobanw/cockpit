@@ -67,7 +67,7 @@ async function main() {
     const row = page.locator(`${busy} li.side-item[data-item="${target.id}"]`);
 
     await page.goto(`${info.origin}/`);
-    await page.locator(busy).waitFor({ state: "attached" });
+    await page.locator(busy).waitFor({ state: "attached", timeout: 30e3 });
     await page.locator(`${busy} > summary`).click();
     const made = new Map(state.items.map((item) => [String(item.id), Date.parse(item.created_at)]));
     const litAtOpen = await lit();
@@ -86,9 +86,10 @@ async function main() {
     const others = (await lit()).filter((id) => id !== String(target.id));
     check("no other row is lit", others.length === 0, others.join(", "));
     await row.screenshot({ path: path.join(work, "busy-arrival.png") });
+    await page.locator(busy).screenshot({ path: path.join(work, "busy-group.png") });
 
     await page.reload();
-    await page.locator(busy).waitFor({ state: "attached" });
+    await page.locator(busy).waitFor({ state: "attached", timeout: 30e3 });
     if (!(await page.locator(busy).evaluate((el) => el.open))) await page.locator(`${busy} > summary`).click();
     await row.waitFor({ state: "attached", timeout: 15e3 });
     check("a reload within the minute keeps it lit", await row.evaluate((li) => li.classList.contains("fresh")), "plain after reload");
