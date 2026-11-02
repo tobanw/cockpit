@@ -4694,7 +4694,8 @@ function stepBody(step, state, group) {
   // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
   const headed = isNext || (SIDEBAR && group === "snoozed");
   const ask = headed && [
-    h("h1", { class: "task-heading" }, newDot(step), quickMark(step), h("span", { class: "task-heading-text", text: item.title })),
+    // The heading carries no New dot: the card on top is the one to read either way (NEXT-49).
+    h("h1", { class: "task-heading" }, quickMark(step), h("span", { class: "task-heading-text", text: item.title })),
     shortLine(step),
   ];
   // A page linked from the short line opens for the step too, beside its card (NEXT-38, NEXT-47).
