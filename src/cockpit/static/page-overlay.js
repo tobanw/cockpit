@@ -578,6 +578,12 @@
     else if (event.data.cockpitOverlay === "quote" && !next && beside && typeof event.data.text === "string") {
       dispatchEvent(new CustomEvent("cockpit:page-quote", { detail: { stepId: Number(beside.stepId), text: event.data.text } }));
     }
+    // The user's input over the layer: activity for the timer of the step that opened the page (app.js), named
+    // by the frame's own address, which Cockpit set.
+    else if (event.data.cockpitOverlay === "activity") {
+      const step = Number(new URL(frame.src).searchParams.get("step")) || null;
+      dispatchEvent(new CustomEvent("cockpit:page-activity", { detail: step }));
+    }
   });
 
   // A comment deleted from the card's reply box leaves the page's comment column too, and that of a page loading

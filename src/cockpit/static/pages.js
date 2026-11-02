@@ -808,6 +808,33 @@ if (overlay) {
     if (!frame || event.source !== frame.contentWindow || !message || message.type !== "key" || message.key !== "Escape") return;
     if (!column || column.quiet()) closeOverlay();
   });
+  // The user's input on the layer (the mouse moving, the wheel, a key or a press), the page in it included, is
+  // activity for the timer of the step that opened it (SPEC TRACK-5): Cockpit's page hears none of it, so the layer passes it on, at most twice a second.
+  let activitySent = 0;
+  const sendActivity = () => {
+    const now = Date.now();
+    if (now - activitySent < 500) return;
+    activitySent = now;
+    parent.postMessage({ cockpitOverlay: "activity" }, location.origin);
+  };
+  let pointerX = null;
+  let pointerY = null;
+  addEventListener("pointermove", (event) => {
+    if (!event.isTrusted || (event.screenX === pointerX && event.screenY === pointerY)) return;
+    pointerX = event.screenX;
+    pointerY = event.screenY;
+    sendActivity();
+  }, { capture: true, passive: true });
+  for (const type of ["wheel", "keydown", "pointerdown"]) {
+    addEventListener(type, (event) => {
+      if (event.isTrusted) sendActivity();
+    }, { capture: true, passive: true });
+  }
+  addEventListener("message", (event) => {
+    const frame = document.querySelector("#pages-preview iframe");
+    const message = event.data && event.data.cockpitPage;
+    if (frame && event.source === frame.contentWindow && message && message.type === "activity") sendActivity();
+  });
   // Cockpit's page says a comment was deleted from the step's card: the column lists the comments again.
   addEventListener("message", (event) => {
     if (event.origin !== location.origin || event.source !== parent || !event.data || event.data.cockpitOverlay !== "reload") return;
