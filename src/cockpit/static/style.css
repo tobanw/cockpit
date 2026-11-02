@@ -1227,7 +1227,7 @@ summary.button::-webkit-details-marker { display: none; }
 .step-full :is(.ask:not(.short-line), .task-heading) { font-size: 21px; line-height: 26px; }
 /* New since the user last looked: a still amber light before the ask. */
 .new-dot { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
-:is(.ask, .task-heading) .new-dot { vertical-align: .25em; }
+.ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 12px; height: 12px; }
 /* Before the ask's words, centred in the line from its top. */
