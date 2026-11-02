@@ -8,7 +8,7 @@
 // - once the Undo time ends the heading and the row are plain again, and a last message typed before Task done goes
 //   to the session then (its release request), not before;
 // - no page errors.
-// Saves screenshots of the heading and the row, light and dark, in the work dir.
+// Saves screenshots of the page with the notice, and of the heading and the row, light and dark, in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -113,6 +113,7 @@ async function main() {
     check("the notice reads Closed! without the day's count", words === "Closed!", words);
     check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
     await headingUndo.waitFor();
+    await page.screenshot({ path: path.join(work, "notice-1440.png") });
     check("Finished this week's heading lights up", await heading.evaluate((el) => el.classList.contains("holding")), await heading.getAttribute("class"));
     check("its Undo is plum", (await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color)) === await plum(),
       await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color));
