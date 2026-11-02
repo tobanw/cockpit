@@ -5524,11 +5524,12 @@ function timeCorrected(state, itemId, seconds, at) {
   return shown;
 }
 
-// Activity and the timer (TRACK-5, UI-19). Cockpit in front, on screen in the window that has focus, is activity
-// each second (`noteSeen`), touched or not: the timer never pauses then. The user, 2026-11-02 (to-do 469): "if the
-// page is fully visible it should definitely not be paused". A Cockpit page open beside the step (page-overlay.js)
-// is part of Cockpit's page here: focus inside it is Cockpit's focus. Otherwise activity is the user's input on a
-// page with focus (presence.js), and the mouse moving or the wheel over a page on screen behind another window.
+// Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a page with focus (presence.js), and the
+// mouse moving or the wheel over Cockpit on screen, in front or behind another window, a Cockpit page open beside
+// the step included (page-overlay.js passes on what the page's frame reports). Cockpit in front with the mouse
+// still is no activity: the user may be doing something else. The user, 2026-11-02 (to-do 469), on "whether it is
+// the window you're using and whether the mouse moves over it": "yes that should keep it awake, but if the mouse is
+// not moving anymore or another app being used assume something else is being done".
 // Activity counts from this page, from another Cockpit tab (ACTIVITY_KEY) and from another device (the state's
 // `input.last`, which pages report at most once a minute). While a timer runs and FADE_AFTER_MS pass without
 // activity, a veil fades in slowly over the whole page through FADE_MS, gentle at first, and a move of the mouse
@@ -5611,18 +5612,12 @@ function checkIdle() {
   // The stretch is measured before this second in front counts: a page that slept, or comes back to the front,
   // stops the timer at its last activity.
   if (timer && !ui.gap && Date.now() - lastActivity(shown) >= AWAY_MS) ui.gap = idleGap(shown, Date.now());
-  if (timer && !ui.gap && !ui.stopping && inFront()) noteSeen();
   if (early && !ui.gap) settle();
   const quiet = timer ? Date.now() - lastActivity(shown) : 0;
   if (ui.gap) askIdle();
   else if (quiet >= FADE_AFTER_MS) fadeIdle(quiet - FADE_AFTER_MS);
   else clearIdleVeil();
   if (!ui.feedbackHold) startOpened(shown);
-}
-
-// Cockpit on screen in the window that has focus, focus inside a page open over it included.
-function inFront() {
-  return document.visibilityState === "visible" && document.hasFocus();
 }
 
 // The veil fades in from where the time without activity has got to, so a page that comes back to the front late
@@ -5648,12 +5643,11 @@ function clearIdleVeil() {
   if (IDLE_VEIL.parentElement !== document.body) document.body.append(IDLE_VEIL);
 }
 
-// Cockpit in front, or the mouse over it, while the page's state has the timer running is activity (TRACK-5): for
-// other Cockpit tabs, which read it under ACTIVITY_KEY as they read input (presence.js), and, at most once a minute,
+// The mouse over Cockpit while the page's state has the timer running is activity (TRACK-5): for other Cockpit tabs, which read it under ACTIVITY_KEY as they read input (presence.js), and, at most once a minute,
 // for other devices through Cockpit (`/api/presence/seen`, the state's `input`). Cockpit keeps it apart from input,
-// so a page left in front keeps neither the sweeps (SWEEP-11) nor the time sheet going. A page whose state has no
-// timer notes nothing: one that comes back to the front with an old state would otherwise hide a stretch away from
-// the page that has the timer.
+// so the mouse passing over a page behind another window keeps neither the sweeps (SWEEP-11) nor the time sheet
+// going. A page whose state has no timer notes nothing: one that comes back to the front with an old state would
+// otherwise hide a stretch away from the page that has the timer.
 function noteSeen() {
   const now = Date.now();
   if (now - ui.lastSeen < SEEN_STORE_MS) return;
@@ -5666,7 +5660,7 @@ function noteSeen() {
   if (now - ui.seenReported < SEEN_REPORT_MS) return;
   ui.seenReported = now;
   // One try, never retried: Cockpit stamps the report with its own time, so a report retried after the laptop
-  // slept would cover the time away. The next second in front sends a new one instead. Unlike a failed answer,
+  // slept would cover the time away. The next move sends a new one instead. Unlike a failed answer,
   // Cockpit out of reach (a restart, the network) is no error here.
   fetch("/api/presence/seen", { method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(SEEN_TRY_MS) })
     .then((response) => {
@@ -5845,18 +5839,22 @@ addEventListener("cockpit:input", (event) => {
   else clearIdleVeil();
 });
 
-// The mouse moving, or the wheel, over a Cockpit page on screen behind another window is activity too (TRACK-5), and
-// clears the veil: the user can undo a fade without first clicking into the window. presence.js counts it as input
-// only on a page with focus. A stretch it ends is first measured and asked about by the next second's check.
+// The mouse moving, or the wheel, over Cockpit on screen is activity (TRACK-5), behind another window too, and clears
+// the veil: the user can undo a fade without first clicking into the window. presence.js counts it as input only on
+// a page with focus. A stretch it ends is first measured and asked about by the next second's check.
 let pointerX = null;
 let pointerY = null;
 function noteAside(event) {
-  if (!event.isTrusted || document.visibilityState !== "visible" || !ui.state) return;
+  if (!event.isTrusted) return;
   if (event.type === "pointermove") {
     if (event.screenX === pointerX && event.screenY === pointerY) return;
     pointerX = event.screenX;
     pointerY = event.screenY;
   }
+  noteMoved();
+}
+function noteMoved() {
+  if (document.visibilityState !== "visible" || !ui.state) return;
   const shown = drawn(ui.state);
   if (shown.away || !shown.timer || ui.gap || ui.stopping) return;
   if (Date.now() - lastActivity(shown) >= AWAY_MS) return;
@@ -5865,9 +5863,19 @@ function noteAside(event) {
 }
 addEventListener("pointermove", noteAside, { capture: true, passive: true });
 addEventListener("wheel", noteAside, { capture: true, passive: true });
-// Back to the window, by the keyboard too: the check runs at once, so a press before the next second does not land
-// on the veil.
-addEventListener("focus", () => checkIdle());
+// The same over a Cockpit page open beside the step or over the window: it counts as the step that opened it, or as
+// Cockpit's page when no step did, and not for another step's timer. The user, 2026-11-02 (to-do 469): "when a page
+// is open it should not behave differently it counts as the step that opened it".
+addEventListener("cockpit:page-activity", (event) => {
+  const timer = ui.state && drawn(ui.state).timer;
+  if (event.detail === null || (timer && timer.step_id === event.detail)) noteMoved();
+});
+// Back to the window, by the keyboard too, is activity: the check runs at once, so a press before the next second does
+// not land on the veil.
+addEventListener("focus", () => {
+  noteMoved();
+  checkIdle();
+});
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 
 // The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.

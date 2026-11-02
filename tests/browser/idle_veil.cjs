@@ -143,14 +143,22 @@ async function main() {
       const started = await timerUntil((timer) => timer && timer.step_id === id);
       check(`${width}: the first move on the page starts the step's timer`, started && started.step_id === id, JSON.stringify(started));
 
-      // Each second of the five minutes runs, with no input: the page is in front all along.
-      await page.clock.runFor("05:00");
+      // Five minutes in front with the mouse moving every 50 seconds, and no other input.
+      for (let n = 0; n < 6; n += 1) {
+        await page.clock.runFor("00:50");
+        await page.mouse.move(200 + n * 10, 400);
+      }
       await sleep(1500);
       const inFront = await user("GET", "/api/state");
-      check(`${width}: five minutes in front without input leave the timer running`,
+      check(`${width}: five minutes in front with the mouse moving now and then leave the timer running`,
         inFront.timer && inFront.timer.step_id === id && inFront.timer.started_at === started.started_at, JSON.stringify(inFront.timer));
-      check(`${width}: five minutes in front without input show no veil and ask nothing`,
-        !(await veiled(page)) && !(await box(page).count()), "veil or box shown");
+      check(`${width}: and show no veil and ask nothing`, !(await veiled(page)) && !(await box(page).count()), "veil or box shown");
+
+      // In front with the mouse still: the user may be doing something else.
+      await page.clock.runFor("01:10");
+      check(`${width}: in front, a minute with the mouse still starts the veil`, await veiled(page), "no veil");
+      await page.mouse.move(260, 380);
+      check(`${width}: a move clears it`, !(await veiled(page)), "veil stays");
 
       await setFocus(page, false);
       await page.clock.runFor("01:10");
@@ -244,32 +252,43 @@ async function main() {
         const focused = await page.evaluate(() => document.hasFocus() && document.activeElement.matches("dialog.page-overlay iframe"));
         check(`${width}: the focus is in the page`, focused, "focus elsewhere");
         // In steps with real time between them: the page in the layer reads Cockpit's state as it goes, and a jump of
-        // minutes would time its requests out.
+        // minutes would time its requests out. The mouse moves over the page every 45 seconds, and the wheel turns
+        // over it once.
         for (let n = 0; n < 100; n += 1) {
           await page.clock.runFor("00:03");
           await sleep(300);
+          if (n % 15 === 14) await page.mouse.move(frame.x + frame.width / 2 + (n % 30), frame.y + frame.height / 3);
+          if (n === 50) await page.mouse.wheel(0, 200);
         }
         await sleep(1500);
         const reading = await user("GET", "/api/state");
-        check(`${width}: five minutes in the page leave the timer running, with no veil`,
+        check(`${width}: five minutes reading the page, the mouse moving now and then, leave the timer running, with no veil`,
           reading.timer && reading.timer.started_at === back.started_at && !(await veiled(page)) && !(await box(page).count()),
           JSON.stringify(reading.timer));
         if (shots) await page.screenshot({ path: path.join(shots, `page-${width}.png`) });
 
-        // Behind another window with the page open: the veil comes over the page too, and a move over the page
-        // clears it.
-        await setFocus(page, false);
+        // The mouse still over the page: the veil comes over the page too, and a move over the page clears it.
         for (let n = 0; n < 24; n += 1) {
           await page.clock.runFor("00:03");
           await sleep(300);
         }
-        check(`${width}: with the page open behind another window, a minute without the mouse starts the veil`, await veiled(page), "no veil");
+        check(`${width}: with the mouse still over the page, a minute starts the veil`, await veiled(page), "no veil");
         if (shots) await page.screenshot({ path: path.join(shots, `page-veil-${width}.png`) });
         await page.mouse.move(frame.x + frame.width / 2 + 10, frame.y + frame.height / 2 + 10);
         await page.mouse.move(frame.x + frame.width / 2 + 30, frame.y + frame.height / 2 + 30);
         check(`${width}: a move of the mouse over the page clears the veil`, !(await veiled(page)), "veil stays");
 
+        // A key pressed in the page, the mouse still, counts as well: 45 s, a key, 45 s more show no veil.
+        for (let n = 0; n < 30; n += 1) {
+          await page.clock.runFor("00:03");
+          await sleep(300);
+          if (n === 14) await page.keyboard.press("ArrowDown");
+        }
+        check(`${width}: a key pressed in the page keeps the veil away`, !(await veiled(page)), "veil shown");
+
         // Back to the window by the keyboard, with no move: the veil goes at once, before the next second's check.
+        await page.mouse.move(frame.x + frame.width / 2 - 20, frame.y + frame.height / 2);
+        await setFocus(page, false);
         for (let n = 0; n < 24; n += 1) {
           await page.clock.runFor("00:03");
           await sleep(300);
