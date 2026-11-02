@@ -4689,20 +4689,22 @@ function stepBody(step, state, group) {
   const quoted = quoteLabel ? quoteLabel.parentElement.textContent.slice(quoteLabel.textContent.length).trim() : null;
   const tags = [
     earlyChip(step),
-    cockpitChip(item.project),
     fireAndForgetChip(item),
     goalChip(item, state),
     blocksChip(item),
   ].filter(Boolean);
-  // The header keeps the title, the priority and the timer; when the step was checked and why it ranks where it
-  // does are lines at the top of More (item 350).
+  // The header keeps the title, with the Cockpit mark at its end for Cockpit's own work, and the timer; the priority,
+  // when the step was checked and why it ranks where it does are in the ⋯ menu (item 350, to-do 474).
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
   const headed = isNext || (SIDEBAR && group === "snoozed");
+  // The task's title ends in its marks, each a small picture (to-do 474): Cockpit's key on Cockpit's own work, the
+  // pencil while the reply box holds an unsent draft. The title is the card's heading, or the head's line on a row.
+  const titleMarks = [cockpitChip(item.project), !step.left && draftMark(step, isNext)];
   const ask = headed && [
     // The heading carries no New dot: the card on top is the one to read either way (NEXT-49).
-    h("h1", { class: "task-heading" }, quickMark(step), h("span", { class: "task-heading-text", text: item.title })),
+    h("h1", { class: "task-heading" }, quickMark(step), h("span", { class: "task-heading-text", text: item.title }), titleMarks),
     shortLine(step),
   ];
   // A page linked from the short line opens for the step too, beside its card (NEXT-38, NEXT-47).
@@ -4753,10 +4755,9 @@ function stepBody(step, state, group) {
       : iconButton("check", "Done", { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
-      isNext && !step.left && priorityTag(item, ""),
-      !headed && h("span", { class: "item-title", title: item.title, text: item.title }),
+      !headed && h("span", { class: "title-line" }, h("span", { class: "item-title", title: item.title, text: item.title }), titleMarks),
       stepOf(step, state),
-      h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
+      h("span", { class: "context-tags" }, tags),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
@@ -4808,7 +4809,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   const isNext = group === "next";
   const el = h("details", { class: "menu step-menu" });
   el.open = ui.open.has(key);
-  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); };
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); ui.open.delete(`${key}:priority`); };
   rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
   const close = () => {
     forget();
@@ -4820,10 +4821,11 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   el.addEventListener("toggle", () => {
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
-    // A menu closed without a redraw opens again with Snooze's choices folded, as `forget` dropped their key.
+    // A menu closed without a redraw opens again with Snooze's and Priority's choices folded, as `forget` dropped
+    // their keys.
     if (!el.open) {
-      el.querySelector(".menu-choices")?.setAttribute("hidden", "");
-      el.querySelector(".menu-opens")?.setAttribute("aria-expanded", "false");
+      for (const choices of el.querySelectorAll(".menu-choices")) choices.setAttribute("hidden", "");
+      for (const opener of el.querySelectorAll(".menu-opens")) opener.setAttribute("aria-expanded", "false");
       stepMenuScroll.delete(key);
     }
     if (!el.open || !list.offsetParent || getComputedStyle(list).position === "fixed") return;
@@ -4891,6 +4893,34 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
     snooze = [opener, choices];
   }
 
+  // The item's priority (CONTROL-7), moved here from the head (to-do 474: "let's move it to the menu for now"):
+  // it opens its four levels inside the menu, as Snooze does, the current one checked.
+  const item = step.item;
+  const priorityKey = `${key}:priority`;
+  let priority = [];
+  if (item && !step.left) {
+    const shown = ui.open.has(priorityKey);
+    const levels = h("div", { class: "menu-choices", role: "group", "aria-label": "Priority", hidden: !shown },
+      ["urgent", "high", "normal", "low"].map((level) => {
+        const on = item.priority === level;
+        return h("button", {
+          type: "button", role: "menuitemradio", "aria-checked": String(on),
+          onclick: () => { close(); if (!on) setPriority(item, level); },
+        }, h("span", { class: "menu-label" }, icon(PRIORITY_ICONS[level]), capitalize(level)), on && h("span", { class: "when" }, icon("check")));
+      }));
+    const opener = h("button", {
+      type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown), "data-priority": item.priority,
+      onclick: () => {
+        const open = levels.hidden;
+        levels.hidden = !open;
+        opener.setAttribute("aria-expanded", String(open));
+        if (open) ui.open.add(priorityKey); else ui.open.delete(priorityKey);
+      },
+    }, h("span", { class: "menu-label" }, icon(PRIORITY_ICONS[item.priority]), "Priority"),
+    h("span", { class: "when" }, capitalize(item.priority), icon("chevron-right")));
+    priority = [opener, levels];
+  }
+
   // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
   // clears it (feedback 366).
   const mark = (verdict, iconName, words, tip) => {
@@ -4916,7 +4946,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   });
 
   const groups = [
-    [...sessions, ...snooze],
+    [...sessions, ...snooze, ...priority],
     timeEntries(step, full, group === "snoozed", close),
     [mark("good", "writing-good", "Good writing", null),
       mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
@@ -5362,7 +5392,7 @@ function hasDraft(stepId) {
 // It is drawn on every step, hidden while there is no draft, so typing shows and hides it without a redraw.
 function draftMark(step, isNext) {
   return h("span", {
-    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
+    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-tip": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
   }, icon("pencil"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 

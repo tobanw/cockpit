@@ -410,10 +410,15 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await page.evaluate((id) => setTimer(id, false), steps.timer);
   await settle();
 
-  await control("Priority tag (raise)", async () => {
+  // The priority sits in the step's ⋯ menu (to-do 474).
+  await control("Priority (menu)", async () => {
     const el = await card(steps.timer);
-    await press("Priority tag (raise)", el.locator("button.prio").first(),
-      `window.__live('[data-step="${steps.timer}"] button.prio.prio-low').length > 0`, {});
+    await el.locator(".step-menu > summary").first().click();
+    const opener = el.locator(".step-menu .menu-opens[data-priority]").first();
+    const before = await opener.getAttribute("data-priority");
+    await opener.click();
+    await press("Priority (menu)", el.locator(".step-menu [role=menuitemradio][aria-checked=false]").first(),
+      `window.__live('[data-step="${steps.timer}"] .step-menu [data-priority]:not([data-priority="${before}"])').length > 0`, {});
   });
   await settle();
 

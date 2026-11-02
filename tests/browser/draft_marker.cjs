@@ -2,7 +2,9 @@
 // wait in its box. Checks, at phone and desktop width in the light theme and at desktop width in the dark, on a
 // step in Next up and one in the queue:
 // - no mark and no triangle while the box is empty;
-// - typing shows "Unsent draft" in the card's head at once, a chip in the box's amber (feedback 354; to-do 389: the user's amber, not blue); the box has
+// - typing shows the draft's mark in the card's head at once: a chip in the box's amber (feedback 354; to-do 389: the
+//   user's amber, not blue), its pencil alone at the end of the item's title, "Unsent draft" in its tooltip and
+//   accessible name (to-do 474); the box has
 //   no "Not sent yet" line (feedback 352) and, as the step has a session, no picker of where the words go, Send
 //   going to that session (feedback 353);
 // - beside Updated and a running timer the mark overlaps nothing and stays in the card;
@@ -89,7 +91,8 @@ async function main() {
       const card = page.locator(`#next [data-step="${first}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
-      const mark = card.locator(".step-context .draft-mark");
+      // The mark ends the task's title: Next up's heading (to-do 474).
+      const mark = card.locator(".task-heading > .draft-mark");
       const box = card.locator(`textarea[data-key="msg:step:${first}"]`);
 
       check(`${at}: no mark and no triangle while the box is empty`,
@@ -97,13 +100,19 @@ async function main() {
       const empty = await boxLook(box);
       await box.click();
       await page.keyboard.type("A call per pair would be 2 M calls");
-      check(`${at}: typing shows Unsent draft in the head at once`,
-        await mark.isVisible() && (await mark.textContent()).includes("Unsent draft"), "hidden");
-      // Clear of the head's left edge up to the item's line's first part, where a label before it would be.
+      const shape = await mark.evaluate((el) => ({
+        seen: el.checkVisibility(),
+        endsTitle: el.previousElementSibling?.matches(".task-heading-text, .chip.cockpit") === true,
+        pencilAlone: getComputedStyle(el.querySelector(".label")).display === "none" && Boolean(el.querySelector(".icon")),
+        named: el.dataset.tip === "Unsent draft" && el.getAttribute("aria-label") === "Unsent draft",
+      }));
+      check(`${at}: typing shows the draft's pencil at the end of the title at once, named Unsent draft`,
+        shape.seen && shape.endsTitle && shape.pencilAlone && shape.named, JSON.stringify(shape));
+      // Clear of the heading's left edge up to its first part, where a label before it would be.
       const clearOfLabel = () => mark.evaluate((el) => {
-        const head = el.closest(".step-context");
+        const head = el.closest(".task-heading");
         const box = head.getBoundingClientRect();
-        const first = [...head.children].find((child) => !child.matches(".context-marks") && child.getBoundingClientRect().width).getBoundingClientRect();
+        const first = [...head.children].find((child) => child.getBoundingClientRect().width).getBoundingClientRect();
         const own = el.getBoundingClientRect();
         return own.right <= box.left || own.left >= first.left || own.bottom <= first.top || own.top >= first.bottom;
       });
@@ -118,7 +127,7 @@ async function main() {
       const crowded = await mark.evaluate((el) => {
         const own = el.getBoundingClientRect();
         const card = el.closest(".next-card").getBoundingClientRect();
-        const others = [...el.closest(".step-context").querySelectorAll(".context-marks > *, .item-title, .prio")]
+        const others = [...el.closest(".next-card").querySelectorAll(".step-context .context-marks > *, .task-heading-text, .prio")]
           .filter((other) => !other.hidden).map((other) => other.getBoundingClientRect())
           .filter((rect) => rect.width && own.left < rect.right && rect.left < own.right && own.top < rect.bottom && rect.top < own.bottom);
         return { overlaps: others.length, inside: own.left >= card.left && own.right <= card.right };
