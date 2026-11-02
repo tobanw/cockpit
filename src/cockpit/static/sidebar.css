@@ -154,11 +154,20 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }
 
 .sidebar-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-/* The queue's rows while the page catches up after the tab comes back (SPEC UI-60; style.css has the cards). */
+/* The queue's rows while the page catches up after the tab comes back (SPEC UI-60; style.css has the cards and the
+   line's motion): inert (app.js), then blurred and faded under a thin moving line. */
 body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list { position: relative; }
-body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li { visibility: hidden; }
-body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list::before {
-  content: "Updating…"; position: absolute; inset: 6px 0 auto 40px; color: var(--text-2);
+body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li {
+  transition: filter .25s ease, opacity .25s ease;
+}
+body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list > li {
+  filter: blur(4px) saturate(.6); opacity: .45; user-select: none;
+}
+body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .sidebar-list:not(:empty)::before {
+  content: ""; position: absolute; inset: 0 16px auto 18px; z-index: 1; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%) 0 0 / 40% 100% no-repeat,
+    var(--line);
+  animation: catch-up-line 1.1s ease-in-out infinite;
 }
 .sidebar-list .side-row {
   display: grid; grid-template-columns: 14px minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; column-gap: 8px; align-items: center;

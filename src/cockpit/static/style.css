@@ -1399,19 +1399,33 @@ summary.button::-webkit-details-marker { display: none; }
 .next-card .prose.body p, .next-card .prose.body ul, .next-card .prose.body ol { margin-bottom: 12px; }
 .next-card .prose.body li { margin: 4px 0; }
 #next { position: relative; }
-/* Back from the background, until the page is current (SPEC UI-60): the cards keep their room, out of sight, and
-   "Updating…" stands at the top of each part that has some. */
-body.catching-up:not([data-catch-up-kept~="next"]) #next,
-body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked,
-body.catching-up:not([data-catch-up-kept~="queue"]) #queue { position: relative; }
+/* Back from the background, until the page is current (SPEC UI-60): the parts are inert (app.js). Once the quick
+   check has said no, or not answered within a moment, their cards keep their place but blur and fade, so a card that
+   left cannot be read, and a thin line moves along the top of each part that has some. They come back into focus when
+   the page is current. A card with a menu open stays sharp: a filter would move the menu's sheet, fixed to the
+   screen's foot on a phone, into the card. */
 body.catching-up:not([data-catch-up-kept~="next"]) #next > *,
 body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked > *,
-body.catching-up:not([data-catch-up-kept~="queue"]) #queue > * { visibility: hidden; }
-body.catching-up:not([data-catch-up-kept~="next"]) #next:not(:empty)::before,
-body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked:not(:empty)::before,
-body.catching-up:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::before {
-  content: "Updating…"; position: absolute; inset: 24px 0 auto; text-align: center;
-  font-size: var(--fs-read); color: var(--text-2);
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue > * { transition: filter .25s ease, opacity .25s ease; }
+body.catching-up:not([data-catch-up-kept~="blocked"]) #blocked,
+body.catching-up:not([data-catch-up-kept~="queue"]) #queue { position: relative; }
+body.catch-up-veiled:not([data-catch-up-kept~="next"]) #next > :not(:has(details[open])),
+body.catch-up-veiled:not([data-catch-up-kept~="blocked"]) #blocked > :not(:has(details[open])),
+body.catch-up-veiled:not([data-catch-up-kept~="queue"]) #queue > :not(:has(details[open])) {
+  filter: blur(6px) saturate(.6); opacity: .45; user-select: none;
+}
+body.catch-up-veiled:not([data-catch-up-kept~="next"]) #next:not(:empty)::before,
+body.catch-up-veiled:not([data-catch-up-kept~="blocked"]) #blocked:not(:empty)::before,
+body.catch-up-veiled:not([data-catch-up-kept~="queue"]) #queue:not(:empty)::before {
+  content: ""; position: absolute; inset: 0 0 auto; z-index: 1; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%) 0 0 / 40% 100% no-repeat,
+    var(--line);
+  animation: catch-up-line 1.1s ease-in-out infinite;
+}
+@keyframes catch-up-line { from { background-position: -70% 0, 0 0; } to { background-position: 170% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(#next, #blocked, #queue)::before, .sidebar-group.queue .sidebar-list::before { animation: none !important; }
+  body.catching-up :is(#next, #blocked, #queue) > *, body.catching-up .sidebar-group.queue .sidebar-list > li { transition: none !important; }
 }
 /* Running text in a step keeps one measure, about 70 characters of 15px Inter; the toggles under it end
    on the same right edge. Tables and code keep the full width. */

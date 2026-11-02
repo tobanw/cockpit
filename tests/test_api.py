@@ -732,6 +732,15 @@ def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
     assert sorted(listed["items"]) == sorted(item["id"] for item in state["items"])
 
 
+def test_a_background_tab_state_is_no_sign_the_user_is_here(world: World) -> None:
+    # A hidden tab keeps its cards current (SPEC UI-60) without counting as the user at the page (SWEEP-11).
+    conn = db.connect(world.db_path)
+    assert world.client.get("/api/state?background=1").status_code == 200
+    assert db.kv_get(conn, "user_seen") is None
+    assert world.client.get("/api/state").status_code == 200
+    assert db.kv_get(conn, "user_seen") is not None
+
+
 def test_sessions_working_counts_only_sessions_doing_work_now(world: World) -> None:
     sweep_id = "33333333-3333-4333-8333-333333333333"
     world.cache.sessions = [

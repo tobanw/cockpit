@@ -5,6 +5,11 @@
 // HTML, links allowlisted) use innerHTML.
 
 const POLL_MS = 5000;
+// Back from the background, the cards stay as drawn this long while the quick check asks whether they still stand
+// (SPEC UI-60): too short a time to read a card that has gone, long enough for the check's round trip from afar.
+const CATCH_UP_GRACE_MS = 600;
+// A tab in the background asks the quick list this often, and the whole state only when a card it draws has gone.
+const HIDDEN_CHECK_MS = 30000;
 // The page with the list of items at its left (VIEW-26), served at /; /classic serves the page without it (sidebar.js).
 const SIDEBAR = document.body.dataset.layout === "sidebar";
 // One try of an image upload may take this long on a slow connection before it is sent again.
@@ -154,6 +159,12 @@ const ui = {
   catchUpFrom: null,
   // The parts that stay in view meanwhile because the user types in them.
   catchUpKept: [],
+  // The timer that veils the parts once the grace (CATCH_UP_GRACE_MS) passed without the quick check's yes.
+  catchUpVeil: null,
+  // Set while a tab in the background asks the quick list.
+  hiddenCheck: false,
+  // The quick list a background check last fetched the whole state for.
+  hiddenListed: "",
   // Set when a catch-up ended on a failed state: the cards it showed again are old, so the banner says so at once.
   catchUpFailed: false,
   // The server's clock less the browser's, in ms, as of the last state.
@@ -760,7 +771,8 @@ async function refresh() {
   try {
     const asked = ++ui.tick;
     const askedAt = Date.now();
-    const state = await bootOr("state", "/api/state");
+    // A tab in the background is no sign the user is at the page (sweeper.user_seen, SWEEP-11).
+    const state = await bootOr("state", document.hidden ? "/api/state?background=1" : "/api/state");
     // A pending change that adds to what the state holds (time added, TRACK-7) may already be in a state
     // asked before the server confirmed it, and would then count twice: such a state is skipped. The
     // refresh after the confirmation is asked later and shows it. A change whose answer takes longer than
@@ -5682,7 +5694,7 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // counting the user's own play, so a start Cockpit refused or the page gave up is not sent again each second.
 function startOpened(shown) {
-  // While Next up stands "Updating…" (UI-60), its card may be a step that already went.
+  // While Next up waits to be current (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
   const card = document.querySelector("#next .next-card[data-step]");
@@ -10898,38 +10910,102 @@ document.addEventListener("pointercancel", () => releasePress(0), true);
 document.addEventListener("click", () => releasePress(0), true);
 
 // Back from the background, the cards the page shows may have left meanwhile: the state takes seconds to come, and
-// they would show until it does. When the state the page holds is older than a poll, "Updating…" stands in place of
-// the open card, Blocked and waiting and the queue until a state asked after the return is drawn (SPEC UI-60).
-// A part with a box the user types in stays in view; a state that fails to come shows the cards under the banner.
-// The sidebar part is its queue group (sidebar.css). The page's redraws meanwhile are still (motion.js), so no
-// card that left plays its exit, and Next up's keys wait.
+// they would show until it does. When the state the page holds is older than a poll, the open card, Blocked and
+// waiting and the queue wait for a state asked after the return (SPEC UI-60). For the first CATCH_UP_GRACE_MS they
+// stay as drawn while the quick check asks whether they still stand; a yes in that time ends the wait unseen. Past it,
+// or on a no, they are veiled: blurred and faded under a moving line, so a card that left cannot be read before it
+// goes. A part with a box the user types in stays in view; a state that fails to come shows the cards under the banner.
+// The sidebar part is its queue group's list (sidebar.css). Throughout, the parts are inert (no clicks, focus or
+// keyboard rows, keyboard.js), the page's redraws are still (motion.js), so no card that left plays its exit, and
+// Next up's keys wait. The grace leaves a card that left in view for at most CATCH_UP_GRACE_MS, too short to read.
 const CATCH_UP_SECTIONS = ["next", "blocked", "queue", "sidebar"];
 
 function startCatchUp() {
   if (!ui.state || Date.now() - ui.stateAskedAt < POLL_MS) return;
+  // A return during a catch-up starts it again, with its own grace and parts.
+  clearCatchUpMarks();
   ui.catchUpFrom = Date.now();
   // A box keeps every part its section redraws with (SECTIONS): Next up's box keeps the queue on the classic page.
   ui.catchUpKept = SECTIONS.map(([ids]) => ids).filter((ids) => ids.some((id) => CATCH_UP_SECTIONS.includes(id))
     && ids.every((id) => document.getElementById(id)) && holdsField(ids)).flat();
   document.body.dataset.catchUpKept = ui.catchUpKept.join(" ");
   document.body.classList.add("catching-up");
+  markCatchUp();
+  ui.catchUpVeil = setTimeout(veilCatchUp, CATCH_UP_GRACE_MS);
   checkListed(ui.catchUpFrom, ui.state);
 }
 
+function veilCatchUp() {
+  if (ui.catchUpFrom !== null) document.body.classList.add("catch-up-veiled");
+}
+
+// The element that holds a catch-up part's cards: the section, or the sidebar's queue list.
+function catchUpPart(id) {
+  return id === "sidebar" ? document.querySelector("#sidebar .sidebar-group.queue .sidebar-list") : document.getElementById(id);
+}
+
+// Marks the parts that wait busy and inert. A redraw may draw the sidebar's list anew, so each redraw marks again.
+function markCatchUp() {
+  for (const id of CATCH_UP_SECTIONS) {
+    const part = catchUpPart(id);
+    if (!part || !catchingUp(id)) continue;
+    part.setAttribute("aria-busy", "true");
+    part.inert = true;
+  }
+}
+
+function clearCatchUpMarks() {
+  clearTimeout(ui.catchUpVeil);
+  document.body.classList.remove("catching-up", "catch-up-veiled");
+  for (const id of CATCH_UP_SECTIONS) {
+    const part = catchUpPart(id);
+    if (!part) continue;
+    part.removeAttribute("aria-busy");
+    part.inert = false;
+  }
+}
+document.addEventListener("cockpit:redraw", () => { if (ui.catchUpFrom !== null) markCatchUp(); });
+
 // The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
 // seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
-// at once; the state follows and draws what is new. Otherwise "Updating…" stays until the state came.
+// at once; the state follows and draws what is new. Otherwise they stay veiled until the state came.
 async function checkListed(from, shown) {
   let listed;
   try {
     listed = await api("GET", "/api/listed");
   } catch {
+    if (ui.catchUpFrom === from) veilCatchUp();
     return;
   }
-  if (ui.catchUpFrom === from && stillListed(shown, listed)) endCatchUp();
+  if (ui.catchUpFrom !== from) return;
+  if (stillListed(shown, listed)) endCatchUp();
+  else veilCatchUp();
 }
 
-// Whether every card the page draws in the parts that stand "Updating…" still stands as drawn, by the quick answer
+// A tab in the background keeps what it draws current, so that coming back finds nothing gone: every HIDDEN_CHECK_MS
+// it asks the quick list, and the whole state only when a card it draws has gone or moved. A list the same as at the
+// last such refresh asks nothing more, so a card the quick list does not cover (a sign-in warning) costs one state, not
+// one a check. A redraw held for the user's selection waits for the user. The browser may run the check less often in
+// a tab hidden for long (Chrome: once a minute after five minutes).
+async function checkHidden() {
+  if (!document.hidden || !ui.state || ui.refreshing || ui.hiddenCheck || ui.pendingRender) return;
+  ui.hiddenCheck = true;
+  try {
+    const listed = await api("GET", "/api/listed");
+    const print = JSON.stringify(listed);
+    if (document.hidden && print !== ui.hiddenListed && !stillListed(ui.state, listed)) {
+      ui.hiddenListed = print;
+      refresh();
+    }
+  } catch (error) {
+    // The return asks again and shows the cards only once they are current.
+    console.warn("Cockpit's background check of the cards failed:", error);
+  } finally {
+    ui.hiddenCheck = false;
+  }
+}
+
+// Whether every card the page draws in the parts that wait still stands as drawn, by the quick answer
 // `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
 // says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
 // work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
@@ -10972,7 +11048,7 @@ function stillListed(shown, listed) {
     && (SIDEBAR || ids(shown.moved_past).every((id) => requestIs.get(id) === "moved_past"));
 }
 
-// Whether the section with this id stands "Updating…".
+// Whether the section with this id waits for the page to be current.
 function catchingUp(id) {
   return ui.catchUpFrom !== null && CATCH_UP_SECTIONS.includes(id) && !ui.catchUpKept.includes(id);
 }
@@ -10986,7 +11062,7 @@ function endCatchUp() {
   ui.catchUpFrom = null;
   ui.catchUpKept = [];
   delete document.body.dataset.catchUpKept;
-  document.body.classList.remove("catching-up");
+  clearCatchUpMarks();
   // flashes.js counts the cards from here.
   document.dispatchEvent(new Event("cockpit:caught-up"));
 }
@@ -11355,4 +11431,5 @@ window.addEventListener("cockpit:choice-saved", () => {
 });
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+setInterval(checkHidden, HIDDEN_CHECK_MS);
 setInterval(() => { if (!document.hidden) refreshShownHistories(); }, 5000);

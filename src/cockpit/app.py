@@ -1356,7 +1356,8 @@ def create_app(
     @app.get("/api/state")
     def state(request: Request, conn: Conn) -> dict[str, Any]:
         now = datetime.now(UTC)
-        if request.state.me == "user":
+        # A tab in the background asks with ?background=1: it keeps its cards current, but the user is not looking.
+        if request.state.me == "user" and "background" not in request.query_params:
             sweeper.user_seen(conn, now)
         listing = session_cache.snapshot(wait=False)
         sessions = listing.sessions

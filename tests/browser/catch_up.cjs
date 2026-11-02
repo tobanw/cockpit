@@ -4,11 +4,13 @@
 // UI-60 (item 379, cards that closed while the tab was away showed for seconds on return): on the sidebar page and
 // the classic page,
 // - a tab back after less than a poll (5 s) away shows its cards as they are;
-// - a tab back after longer shows "Updating…" in place of the open card, Blocked and waiting and the queue, with the
-//   cards out of sight, until the state it asked for comes; then a step that left meanwhile is gone, unseen and
-//   not noted as a flash (PERM-24);
-// - a tab back after longer, while nothing it shows has left, shows its cards as soon as the quick list of what the
-//   page lists answers, before the full state comes (item 429: the page stood blank for seconds on every return);
+// - a tab back after longer, while a step it shows left, veils the open card, Blocked and waiting and the queue
+//   (blurred and faded under a moving line, to-do 470) until the state it asked for comes; then the step that left
+//   is gone, unread and not noted as a flash (PERM-24);
+// - a tab back after longer, while nothing it shows has left, never veils its cards: the quick list of what the page
+//   lists answers within the grace, before the full state comes (item 429, to-do 470);
+// - a tab in the background for over half a minute, while a step it shows left, draws the state meanwhile, so its
+//   return veils nothing (to-do 470);
 // - Next up's keys wait meanwhile, as they would act on a card the user cannot see;
 // - a state that fails to come shows the cards again, under the banner that says they are old;
 // - a box the user types in keeps its part in view while the other parts catch up;
@@ -129,13 +131,36 @@ function shown(id) {
     }
     const catching = () => page.evaluate(() => document.body.classList.contains("catching-up"));
     const seen = (locator) => locator.evaluate((el) => el.checkVisibility({ visibilityProperty: true }));
-    // The redraw that follows may still be moving the card into place (motion.js), or draw it anew: it shows within
-    // a few seconds.
+    // The redraw that follows may still be moving the card into place (motion.js), or draw it anew: it shows, in
+    // focus, within a few seconds.
     const comesBack = (selector, why) => page.waitForFunction((one) => {
       const el = document.querySelector(one);
-      return el && el.checkVisibility({ visibilityProperty: true });
+      if (!el || !el.checkVisibility({ visibilityProperty: true })) return false;
+      for (let at = el; at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return false;
+      return true;
     }, selector, { timeout: 3000 }).catch(() => assert.fail(why));
-    const label = (id) => page.evaluate((one) => getComputedStyle(document.getElementById(one), "::before").content, id);
+    // A card is veiled when it or a part around it is blurred (style.css, sidebar.css).
+    const veiled = (locator) => locator.evaluate((el) => {
+      for (let at = el; at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return true;
+      return false;
+    });
+    const waitVeiled = (selector, why) => page.waitForFunction((one) => {
+      for (let at = document.querySelector(one); at; at = at.parentElement) if (getComputedStyle(at).filter.includes("blur")) return true;
+      return false;
+    }, selector, { timeout: 3000 }).catch(() => assert.fail(why));
+    // The moving line over a veiled part.
+    const line = (selector) => page.evaluate((one) => getComputedStyle(document.querySelector(one), "::before").animationName, selector);
+    // Whether the page veiled anything since the last call.
+    const everVeiled = () => page.evaluate(() => {
+      const was = window.veiledSeen;
+      window.veiledSeen = false;
+      return was;
+    });
+    await page.evaluate(() => {
+      window.veiledSeen = false;
+      new MutationObserver(() => { if (document.body.classList.contains("catch-up-veiled")) window.veiledSeen = true; })
+        .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    });
 
     // A tab away for less than a poll is as current as one in view: no "Updating…".
     await page.evaluate(() => window.setShown(false));
@@ -143,7 +168,7 @@ function shown(id) {
     await page.evaluate(() => window.setShown(true));
     assert.equal(await catching(), false, "a page away for a second showed Updating…");
 
-    // Away for longer, while the step left: back, the page stands "Updating…" in place of its cards until the state comes.
+    // Away for longer, while the step left: back, the page veils its cards until the state comes.
     const flashesBefore = (await noted()).length;
     let open;
     const gate = new Promise((resolve) => { open = resolve; });
@@ -153,13 +178,21 @@ function shown(id) {
     await withdrawStep(gone.id);
     await page.evaluate(() => window.setShown(true));
     assert.equal(await catching(), true, "a page back after six seconds away did not catch up");
-    assert.equal(await goneCard.count(), 1, "the withdrawn step should still be drawn, out of sight, until the state comes");
-    assert.equal(await seen(goneCard), false, "the step that left showed while the page caught up");
-    assert.equal(await seen(blockedCard), false, "the card in Blocked and waiting showed while the page caught up");
-    assert.equal(await label("next"), "\"Updating…\"");
+    assert.equal(await goneCard.count(), 1, "the withdrawn step should still be drawn, veiled, until the state comes");
+    // The quick list says the step left: the veil comes at once, without waiting out the grace.
+    await waitVeiled(address === "/" ? `#sidebar .sidebar-group.queue li[data-step="${gone.id}"]` : `[data-step="${gone.id}"]`,
+      "the step that left was not veiled while the page caught up");
+    assert.equal(await veiled(blockedCard), true, "the card in Blocked and waiting was not veiled while the page caught up");
+    assert.equal(await line("#next"), "catch-up-line", "Next up showed no moving line while veiled");
     if (address === "/") {
-      const side = await page.evaluate(() => getComputedStyle(document.querySelector("#sidebar .sidebar-group.queue .sidebar-list"), "::before").content);
-      assert.equal(side, "\"Updating…\"");
+      assert.equal(await line("#sidebar .sidebar-group.queue .sidebar-list"), "catch-up-line", "the sidebar's queue showed no moving line");
+    }
+    assert.equal(await page.evaluate(() => document.getElementById("next").getAttribute("aria-busy")), "true");
+    // The parts take no clicks, focus or keyboard rows meanwhile.
+    assert.equal(await page.evaluate(() => document.getElementById("next").inert), true, "Next up was not inert while veiled");
+    if (address === "/") {
+      assert.equal(await page.evaluate(() => document.querySelector("#sidebar .sidebar-group.queue .sidebar-list").inert), true,
+        "the sidebar's queue was not inert while veiled");
     }
     await page.locator("body").press("e");
     await page.locator("#toast", { hasText: "Updating" }).waitFor();
@@ -169,11 +202,14 @@ function shown(id) {
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
     await goneCard.waitFor({ state: "detached" });
     await comesBack(blockedShown, "the card in Blocked and waiting did not come back");
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll("[inert]")].length), 0, "a part stayed inert after the page was current");
     await page.unroute("**/api/state**");
     await delay(1500);
     assert.equal((await noted()).length, flashesBefore, "the step that left while the tab was away was noted as a flash");
 
-    // Away for longer while nothing shown left: the quick list says so, and the cards show before the state comes.
+    // Away for longer while nothing shown left: the quick list says so, and the cards show before the state comes,
+    // never veiled.
+    await everVeiled();
     let openQuiet;
     const quietGate = new Promise((resolve) => { openQuiet = resolve; });
     await page.route("**/api/state**", async (route) => { await quietGate; await route.continue(); });
@@ -183,6 +219,8 @@ function shown(id) {
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 })
       .catch(() => assert.fail("a page back with nothing gone waited for the full state"));
     assert.equal(await seen(blockedCard), true, "the card in Blocked and waiting stayed out of sight with nothing gone");
+    assert.equal(await everVeiled(), false, "a page back with nothing gone veiled its cards");
+    assert.equal(await page.evaluate(() => document.getElementById("next").hasAttribute("aria-busy")), false);
     const stateCame = page.waitForResponse((response) => response.url().includes("/api/state"));
     openQuiet();
     await stateCame;
@@ -214,16 +252,35 @@ function shown(id) {
     await page.evaluate(() => window.setShown(true));
     assert.equal(await catching(), true, "the parts without the box did not catch up");
     assert.equal(await seen(box), true, "the box in use went out of sight");
-    assert.equal(await seen(blockedCard), false, "Blocked and waiting showed while the page caught up beside a box in use");
+    // The quick list is held, so the veil comes once the grace passes.
+    await waitVeiled(blockedShown, "Blocked and waiting was not veiled while the page caught up beside a box in use");
+    assert.equal(await veiled(box), false, "the box in use was veiled");
     openTyped();
     await page.waitForFunction(() => !document.body.classList.contains("catching-up"));
     await page.unroute("**/api/state**");
     await page.unroute("**/api/listed**");
     assert.equal(await box.inputValue(), "half a reply");
     await box.fill("");
+    await page.evaluate(() => document.activeElement?.blur());
+
+    // A tab in the background for over half a minute while a step left draws the state meanwhile: back, nothing is
+    // veiled and the step is gone.
+    const later = await queued(`${name}-later`);
+    await stepRow(later.id).waitFor();
+    await everVeiled();
+    await page.evaluate(() => window.setShown(false));
+    await delay(2000);
+    await withdrawStep(later.id);
+    const drawnHidden = page.waitForResponse((response) => response.url().includes("/api/state"), { timeout: 40000 });
+    await drawnHidden;
+    await delay(1000);
+    await page.evaluate(() => window.setShown(true));
+    await page.waitForFunction(() => !document.body.classList.contains("catching-up"), null, { timeout: 5000 });
+    assert.equal(await stepRow(later.id).count(), 0, "the step that left while the tab was hidden was still drawn on its return");
+    assert.equal(await everVeiled(), false, "a page kept current in the background veiled its cards on return");
 
     assert.deepEqual(errors, []);
-    console.log(`PASS ${address}: back after a poll's time away, "Updating…" stands in place of the cards until the state comes; not after a second away; Next up's keys wait; nothing gone shows the cards before the state; a box in use stays; a failed state shows the cards under the banner`);
+    console.log(`PASS ${address}: back after a poll's time away with a step gone, the cards are veiled until the state comes; not after a second away; Next up's keys wait; nothing gone shows the cards before the state, never veiled; a box in use stays; a failed state shows the cards under the banner; a tab hidden for half a minute is drawn current and veils nothing on return`);
     await context.close();
     await fetch(`${origin}/api/permissions/requests/${refusal}/withdraw`, { method: "POST", headers: AGENT, body: JSON.stringify({ session_id: SESSION_A }) });
   }

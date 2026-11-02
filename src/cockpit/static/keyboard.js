@@ -47,7 +47,8 @@
   };
   const keycap = (key) => el("kbd", {}, key);
   // A row inside a folded group keeps its box in Chrome; checkVisibility sees the fold.
-  const visible = (node) => Boolean(node?.isConnected && node.checkVisibility({ visibilityProperty: true }));
+  // A part that waits for the page to be current is inert (app.js, UI-60): its rows take no keys.
+  const visible = (node) => Boolean(node?.isConnected && node.checkVisibility({ visibilityProperty: true }) && !node.closest("[inert]"));
   const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
