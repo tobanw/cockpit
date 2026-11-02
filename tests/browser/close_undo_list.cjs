@@ -1,0 +1,209 @@
+// A close's Undo sits in Finished this week (to-do 468, 2 Nov: "Task done should move it to finished this week, and
+// there can be an undo there, no need for the undo at the very bottom"). On a copy of the live data, on the page with
+// the list at its left, at 1440 px:
+// - after Task done the notice at the foot reads "Closed! (N in the last 24h)" in plum, with no Undo;
+// - Finished this week, folded, lights up in plum, its count rolls up, and an Undo sits at its heading's right;
+// - that Undo reopens the task and its step, and Finished this week stays folded;
+// - with Finished this week open, the task's row is the Undo, in plum, and it reopens the task;
+// - once the Undo time ends the heading and the row are plain again, and a last message typed before Task done goes
+//   to the session then (its release request), not before;
+// - no page errors.
+// Saves screenshots of the heading and the row, light and dark, in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/close_undo_list.cjs
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { workFolder } = require("./work.cjs");
+
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The harness's agent token (tests/conftest.py TOKEN) and its second fake session, which a last message goes to.
+const AGENT_TOKEN = "t".repeat(40);
+const SESSION = "22222222-2222-4222-8222-222222222222";
+
+async function main() {
+  const work = workFolder("cockpit-close-undo-");
+  const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
+    { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const user = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
+    const agent = { authorization: `Bearer ${AGENT_TOKEN}`, "x-cockpit-as": "close-undo-test", "content-type": "application/json" };
+    const call = async (method, url, headers, body) => {
+      const response = await fetch(`${info.origin}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await response.text();
+      if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${text}`);
+      return JSON.parse(text);
+    };
+    // The copied database's open steps are snoozed, so this run's step is the queue's first.
+    const copied = await call("GET", "/api/state", user);
+    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    const key = `note:close-undo-${Date.now()}`;
+    const title = "Close undo test";
+    const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
+    const step = (await call("POST", "/api/steps", agent, { item_key: key, need: "complete", ask: "Confirm the close undo test is done", score: 100, session_id: SESSION })).step;
+    const itemNow = () => call("GET", `/api/items?key=${encodeURIComponent(key)}`, agent);
+    const settle = async (want) => {
+      let item = null;
+      for (let tries = 0; tries < 40; tries += 1) {
+        item = await itemNow();
+        if (want(item)) break;
+        await sleep(250);
+      }
+      return item;
+    };
+    const reopened = (item) => item.stage === "building" && item.steps.some((one) => one.id === step.id && one.status === "open");
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
+    await context.setExtraHTTPHeaders({ cookie: user.cookie });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const releases = [];
+    page.on("request", (request) => { if (/\/api\/messages\/\d+\/release$/.test(request.url())) releases.push(Date.now()); });
+    await page.goto(`${info.origin}/`);
+    await page.locator("#sidebar .sidebar-groups").waitFor({ timeout: 60000 });
+    await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.id = "plum-probe";
+      probe.style.color = "var(--complete)";
+      document.body.append(probe);
+    });
+    const plum = () => page.evaluate(() => getComputedStyle(document.getElementById("plum-probe")).color);
+
+    const doneGroup = page.locator("#sidebar .sidebar-group.done");
+    const heading = doneGroup.locator(":scope > summary");
+    const headingUndo = heading.locator("button.busy-undo");
+    const press = async () => {
+      await page.waitForFunction((id) => ui.state && ui.state.queue.some((one) => one.id === id), step.id, { timeout: 20000 });
+      await page.evaluate((id) => selectItem(id), itemId);
+      const done = page.locator(`#next [data-step="${step.id}"] .button.task-done`).first();
+      await done.waitFor();
+      await done.click();
+    };
+    const setOpen = (open) => doneGroup.evaluate((el, want) => { el.open = want; }, open);
+
+    // 1. Task done with Finished this week folded: the notice has no Undo; the heading lights up with one.
+    await setOpen(false);
+    await press();
+    const toast = page.locator("#toast.closed");
+    await toast.waitFor();
+    const words = (await toast.locator(".toast-text").textContent()).trim();
+    check("the notice reads Closed! with the day's count", /^Closed! \(\d+ in the last 24h\)$/.test(words), words);
+    check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
+    await headingUndo.waitFor();
+    check("Finished this week's heading lights up", await heading.evaluate((el) => el.classList.contains("holding")), await heading.getAttribute("class"));
+    check("its Undo is plum", (await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color)) === await plum(),
+      await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color));
+    const counts = await heading.locator(".count-roll").evaluate((el) => [el.querySelector(".count-was").textContent, el.querySelector(".count-now").textContent]);
+    check("its count rolls up by one", Number(counts[1]) === Number(counts[0]) + 1, JSON.stringify(counts));
+    await settle((item) => item.stage === "done");
+    await sleep(1800);
+    await heading.screenshot({ path: path.join(work, "heading-light.png") });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(200);
+    await heading.screenshot({ path: path.join(work, "heading-dark.png") });
+    await page.emulateMedia({ colorScheme: "light" });
+    await headingUndo.click();
+    let item = await settle(reopened);
+    check("the heading's Undo reopens the task and its step", reopened(item), JSON.stringify({ stage: item.stage }));
+    check("Finished this week stays folded", !(await doneGroup.evaluate((el) => el.open)), "it opened");
+    check("the heading's Undo is gone", (await headingUndo.count()) === 0, "still shown");
+
+    // 2. With Finished this week open, the task's row is the Undo.
+    await setOpen(true);
+    await press();
+    const row = doneGroup.locator(`li.held-close[data-item="${itemId}"] > button.undo-close`);
+    await row.waitFor();
+    check("the open group's heading shows no Undo", !(await headingUndo.isVisible().catch(() => false)), "visible");
+    check("the row's Undo is plum", (await row.locator(".sidebar-lead .icon").evaluate((el) => getComputedStyle(el).color)) === await plum(), "not plum");
+    check("the row names the task", (await row.locator(".sidebar-title").textContent()) === title, await row.textContent());
+    // A redraw can replace the row while it is shot; the Undo time is short, so shoot at once and retry a replaced row.
+    const shot = async (file) => {
+      for (let tries = 0; ; tries += 1) {
+        try { return await row.screenshot({ path: path.join(work, file), timeout: 2000 }); } catch (error) { if (tries >= 3) throw error; }
+      }
+    };
+    await shot("row-light.png");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await sleep(200);
+    await shot("row-dark.png");
+    await page.emulateMedia({ colorScheme: "light" });
+    await settle((one) => one.stage === "done");
+    await row.click();
+    item = await settle(reopened);
+    check("the row's Undo reopens the task and its step", reopened(item), JSON.stringify({ stage: item.stage }));
+
+    // 3. The Undo time ends: plain heading and row; a last message goes only then.
+    await setOpen(false);
+    await page.waitForFunction((id) => ui.state && ui.state.queue.some((one) => one.id === id), step.id, { timeout: 20000 });
+    await page.evaluate((id) => selectItem(id), itemId);
+    const box = page.locator(`#next [data-step="${step.id}"] textarea`).first();
+    await box.waitFor();
+    await box.fill("Thanks, all good");
+    const pressedAt = Date.now();
+    await page.locator(`#next [data-step="${step.id}"] .button.task-done`).first().click();
+    await headingUndo.waitFor();
+    await sleep(4000);
+    check("the last message waits while the Undo is on offer", releases.length === 0, `released after ${releases[0] - pressedAt} ms`);
+    await headingUndo.waitFor({ state: "detached", timeout: 12000 });
+    const plain = await heading.evaluate((el) => !el.classList.contains("holding"));
+    check("after the Undo time the heading is plain", plain, await heading.getAttribute("class"));
+    for (let tries = 0; tries < 20 && !releases.length; tries += 1) await sleep(250);
+    check("then the last message goes to the session", releases.length === 1 && releases[0] - pressedAt >= 7000, JSON.stringify(releases.map((at) => at - pressedAt)));
+    await setOpen(true);
+    const normal = doneGroup.locator(`li[data-item="${itemId}"]`);
+    await normal.waitFor();
+    check("the task stays in Finished this week as a plain row", !(await normal.evaluate((el) => el.classList.contains("held-close"))), await normal.getAttribute("class"));
+    check("no page errors", errors.length === 0, errors.join(" | "));
+    console.error(`  screenshots in ${work}`);
+    await context.close();
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failedChecks = results.filter((result) => !result.ok);
+  console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failedChecks.length ? 1 : 0;
+}
+
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 120e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 120 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

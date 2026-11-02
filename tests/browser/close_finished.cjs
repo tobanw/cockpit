@@ -3,7 +3,8 @@
 // - a session's step that lists tasks to close shows each with the session's why, all ticked;
 // - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
 // - one press on the plum key with the stack icon closes the ticked tasks and the step, with the plum notice;
-// - Undo on the notice reopens the tasks and the step, also when pressed before the close answered;
+// - the notice has no Undo: it sits on Finished this week's heading (to-do 468), and reopens the tasks and the step,
+//   also when pressed before the close answered;
 // - no page errors.
 // Saves screenshots of the step at 1440 and 390 px in the work dir.
 //
@@ -115,6 +116,10 @@ async function main() {
     await toast.waitFor();
     check("the plum notice counts the closed tasks", /^Closed 2! \(\d+ in the last 24h\)/.test((await toast.locator(".toast-text").textContent()).trim()),
       await toast.locator(".toast-text").textContent());
+    check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
+    // Finished this week starts folded, so the close's Undo sits on its heading.
+    const undo = page.locator("#sidebar .sidebar-group.done > summary button.busy-undo");
+    check("Finished this week's heading offers Undo", await undo.waitFor().then(() => true, () => false), "no Undo on the heading");
     const settle = async (want) => {
       let stages = [];
       for (let tries = 0; tries < 40; tries += 1) {
@@ -131,7 +136,7 @@ async function main() {
     check("the press closes the step", (await stepOf(listing)).status === "done", (await stepOf(listing)).status);
     check("the step leaves the page", (await page.locator(`#next [data-step="${listing.id}"]`).count()) === 0, "still shown");
 
-    await toast.getByRole("button", { name: "Undo" }).click();
+    await undo.click();
     stages = await settle("building");
     check("Undo reopens both", stages.every((stage) => stage === "building"), JSON.stringify(stages));
     let back = null;
@@ -139,12 +144,12 @@ async function main() {
     check("Undo reopens the step", back.status === "open", back.status);
 
     // Undo pressed before the close answered: the close goes through, then the tasks and the step reopen.
-    await toast.waitFor({ state: "hidden", timeout: 20000 }).catch(() => {});
+    await undo.waitFor({ state: "detached", timeout: 20000 }).catch(() => {});
     await page.route("**/close-tasks", async (route) => { await sleep(1500); await route.continue(); });
     card = await open(listing);
     await card.locator(".close-list-row").filter({ hasText: titles.c }).locator("input[type=checkbox]").uncheck();
     await card.locator(".close-list-go").click({ timeout: 20000 });
-    await toast.getByRole("button", { name: "Undo" }).click();
+    await undo.click();
     await sleep(1500);
     stages = await settle("building");
     check("an Undo pressed before the close answered reopens both", stages.every((stage) => stage === "building"), JSON.stringify(stages));
