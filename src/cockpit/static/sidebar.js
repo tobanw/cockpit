@@ -203,7 +203,7 @@ function buildPhoneBar() {
   const count = h("span", { class: "phone-count" });
   const back = h("button", { class: "button ghost phone-back", type: "button", "aria-label": "Your items", title: "Your items", onclick: showPhoneList },
     icon("back"), h("span", { class: "label", text: "Your items" }), count);
-  const reload = h("button", { class: "button small accent phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
+  const reload = h("button", { class: "button small accent icon-only phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
     onclick: () => document.getElementById("reload").click() }, icon("retry"), h("span", { class: "label", text: "Reload" }));
   const add = h("button", { class: "button small ghost icon-only phone-add", type: "button", "aria-label": "Add to your work",
     title: "Add a to-do; a session starts on it", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));

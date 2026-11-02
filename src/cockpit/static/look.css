@@ -61,16 +61,17 @@
 :root .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root .unsent { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--working-bg); color: var(--working); font: 600 12px/16px var(--sans); }
 :root .button.accent { box-shadow: none; }
-/* UI-13: a newer Cockpit's Reload is a soft amber key with no line round it; on a phone it says only
-   "Reload", and under 360 px only its arrow shows, so it stays on the header's first line. */
+/* UI-13: a newer Cockpit's Reload is its arrow alone, on a key with no line round it, in the header, the sidebar's foot
+   and the phone bar; its words stay for screen readers. */
 :root {
   --reload-bg: var(--accent-bg);
   --reload-text: var(--accent-text);
   --reload-mark: var(--accent);
   --reload-ring: var(--reload-mark);
 }
-:root #reload { gap: 6px; padding: 0 10px; background: var(--reload-bg); box-shadow: none; color: var(--reload-text); font-weight: 600; }
-:root .phone-reload { background: var(--reload-bg); color: var(--reload-text); }
+:root #reload { width: 32px; padding: 0; justify-content: center; background: var(--reload-bg); box-shadow: none; color: var(--reload-text); }
+:root .phone-reload { justify-content: center; background: var(--reload-bg); color: var(--reload-text); }
+:root :is(#reload, .phone-reload) > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root :is(#reload, .phone-reload) .icon { color: var(--reload-mark); }
 @media (hover: hover) and (pointer: fine) { :root :is(#reload, .phone-reload):hover { background: color-mix(in oklab, var(--reload-bg), var(--reload-mark) 12%); } }
 /* The key pulses while it shows, so a new version is noticed: a soft ring grows out of it and
@@ -329,8 +330,6 @@
 
 /* Phone */
 @media (max-width: 640px) {
-  :root #reload { padding: 0 8px; font-size: 13px; }
-  :root #reload :is(.icon, .reload-news) { display: none; }
   /* Next up's marks (Updated and the timer) have the card's first row to themselves, at its right, never
      wrapping, so the row is 24 px whatever they show, and the ask stays put on play, pause, hold and when
      Updated comes or goes (UI-16). Below 360 px Updated is its pencil alone, as on a row. Every mark stands
@@ -448,9 +447,6 @@
 
 @media (max-width: 359px) {
   :root body:has(#reload:not([hidden])) .top-inner { padding: 0 12px; column-gap: 4px; }
-  :root #reload { width: 32px; padding: 0; justify-content: center; }
-  :root #reload .icon { display: block; }
-  :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* Next up's Updated is its pencil alone (see the phone block). */
   :root .next-card > .step-context > .context-marks > .updated-mark > .label { display: none; }
   /* The pencil's tap area reaches 16 px past it and the ⋯ key's 10 px past its own: ⋯ stands 26 px off the
