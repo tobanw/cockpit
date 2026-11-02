@@ -6692,11 +6692,10 @@ function machineLamp(machine) {
 // processor's words follow the server's level, so they agree with the colour where the rounded load sits on a line.
 function machineRows(machine) {
   const times = machine.load / machine.cores;
-  const cpu = {
-    over: `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`,
-    near: `Processor: all ${machine.cores} cores busy, some work waits`,
-    under: `Processor: about ${Math.min(99, Math.round(times * 100))}% of ${machine.cores} cores busy`,
-  }[machine.cpu];
+  const cpu = machine.cpu === "busy"
+    ? `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`
+    : times >= 1 ? `Processor: all ${machine.cores} cores busy, some work waits`
+      : `Processor: about ${Math.round(times * 100)}% of ${machine.cores} cores busy`;
   const swap = machine.swap_used_gb >= 0.5 ? `, ${machine.swap_used_gb} GB moved to swap` : "";
   const diskUsed = Math.round(100 * (1 - machine.disk_free_gb / machine.disk_total_gb));
   return [

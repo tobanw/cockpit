@@ -1,11 +1,12 @@
 """How loaded the devbox is, for the header's lamp beside the weekly limits (SPEC UI-69).
 
-Three readings, each green, orange or red in the pace words the capsules use (`under`, `near`, `over`), and the
-lamp shows the worst of them:
+Three readings, each green, orange or red in the pace words the capsules use (`under`, `near`, `over`), or dark
+yellow (`busy`) for the processor, and the lamp shows the worst of them:
 
 - Processor: the 1-minute load average (jobs running or waiting for a core) against the machine's cores. Below
-  one job per core it is green; from one to below two it is orange, as every core is busy and work starts to wait;
-  from two red, as each job waits about as long as it runs.
+  two jobs per core it is green; from two dark yellow, as each job waits about as long as it runs. A busy
+  processor only slows work down, and the devbox runs that busy most of the day, so it stops at dark yellow;
+  orange and red are left for memory and disk, which stop work when they run out.
 - Memory: the share in use, from the kernel's estimate of what new work can still get (`MemAvailable`). Orange
   from 80 %, red from 90 %.
 - Disk: the share of the root disk in use. Orange from 85 %, red from 95 %.
@@ -23,6 +24,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 GB = 1024**3
+# From best to worst: the lamp shows the worst of its readings.
+LEVELS = ("under", "busy", "near", "over")
 
 
 def level(share: float, near: float, over: float) -> str:
@@ -41,7 +44,7 @@ def measure(loadavg: str, meminfo: str, cores: int, disk_total: int, disk_free: 
     memory_used = memory_total - kib["MemAvailable"] * 1024
     swap_used = (kib["SwapTotal"] - kib["SwapFree"]) * 1024
     readings = {
-        "cpu": level(load / cores, 1.0, 2.0),
+        "cpu": "busy" if load / cores >= 2 else "under",
         "memory": level(memory_used / memory_total, 0.8, 0.9),
         "disk": level((disk_total - disk_free) / disk_total, 0.85, 0.95),
     }
@@ -54,7 +57,7 @@ def measure(loadavg: str, meminfo: str, cores: int, disk_total: int, disk_free: 
         "disk_free_gb": round(disk_free / GB),
         "disk_total_gb": round(disk_total / GB),
         **readings,
-        "level": max(readings.values(), key=("under", "near", "over").index),
+        "level": max(readings.values(), key=LEVELS.index),
     }
 
 

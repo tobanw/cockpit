@@ -1,4 +1,4 @@
-// The devbox's lamp in the header (SPEC UI-69): one square after the weekly-limit capsules, level with them, in
+// The devbox's lamp in the header (SPEC UI-69): one dot after the weekly-limit capsules, level with them, in
 // the colour of the worst of processor, memory and disk as the server reads them; its hover card names the three
 // readings, each in its own colour. Checked in both themes on the main page, the classic page and a phone, with
 // screenshots of the header and the card.
@@ -59,7 +59,7 @@ async function main() {
           const box = dot.getBoundingClientRect();
           return {
             classes: el.className,
-            dot: getComputedStyle(dot, "::after").backgroundColor,
+            dot: getComputedStyle(dot).backgroundColor,
             pace: getComputedStyle(el).getPropertyValue("--pace").trim(),
             top: box.top, height: box.height,
             capTop: cap ? cap.getBoundingClientRect().top : null,

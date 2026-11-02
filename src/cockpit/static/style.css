@@ -150,7 +150,8 @@
      each pace colour meets 3:1 on it. */
   --cap-claude: oklch(0.92 0.045 68);
   --cap-codex: oklch(0.92 0 0);
-  --cap-machine: oklch(0.92 0.035 245);
+  /* The devbox lamp's dark yellow (UI-69): the processor's top colour, below orange and red. */
+  --lamp-busy: oklch(0.63 0.13 95);
   /* A shell command's words on a blocked card (PERM-22): the command in the text's own colour, the joins in the
      Blocked panel's clay, the rest quieter. */
   --sh-keyword: oklch(0.5 0.15 300);
@@ -226,7 +227,7 @@
     --lamp-orange-fill: var(--lamp-orange);
     --cap-claude: oklch(0.4 0.045 60);
     --cap-codex: oklch(0.41 0 0);
-    --cap-machine: oklch(0.41 0.04 245);
+    --lamp-busy: oklch(0.78 0.14 95);
     --lamp-slate: oklch(0.66 0.035 250);
     --sh-keyword: oklch(0.76 0.11 300);
     --sh-string: oklch(0.78 0.1 150);
@@ -491,18 +492,19 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square on a blue-grey track, as tall as the two capsule bars and level
-   with them, holding a dot in the worst of its three readings' colours; grey when they could not be read. */
+/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel dot, as tall as the two capsule bars and level
+   with them, in the worst of its three readings' colours; grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
-.machine-dot { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: var(--cap-machine); }
-.machine-dot::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--pace, var(--text-3)); }
+.machine-dot { width: 15px; height: 15px; border-radius: 50%; background: var(--pace, var(--text-3)); }
 .machine-lamp.under { --pace: var(--lamp-green); }
+.machine-lamp.busy { --pace: var(--lamp-busy); }
 .machine-lamp.near { --pace: var(--lamp-orange-fill); }
 .machine-lamp.over { --pace: var(--lamp-red); }
 .mc-rows { display: grid; gap: 2px; }
 .mc-row { display: flex; align-items: baseline; gap: 6px; }
 .mc-row::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pace); transform: translateY(-1px); }
 .mc-row.under { --pace: oklch(0.76 0.14 150); }
+.mc-row.busy { --pace: oklch(0.84 0.14 95); }
 .mc-row.near { --pace: oklch(0.76 0.16 60); }
 .mc-row.over { --pace: oklch(0.72 0.16 25); }
 /* A report that cannot be read: a red alert and the error's words, cut to fit; the tooltip has them all. */
