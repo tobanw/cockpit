@@ -164,7 +164,13 @@ async function main() {
       const moved = await user("GET", "/api/state");
       check(`${width}: after the move the timer runs on`,
         moved.timer && moved.timer.started_at === started.started_at && !(await box(page).count()), JSON.stringify(moved.timer));
-      await page.clock.runFor("00:40");
+      await page.clock.runFor("00:20");
+      if (shots) {
+        // The fade runs on the real clock, not the test's; show it as it looks 50 s in.
+        await page.evaluate(() => { document.getElementById("idle-veil").style.animationDelay = "-50000ms"; });
+        await page.screenshot({ path: path.join(shots, `veil-late-${width}.png`) });
+      }
+      await page.clock.runFor("00:20");
       const aside = await box(page).waitFor().then(() => true, () => false);
       check(`${width}: behind another window, two minutes without the mouse ask "Back after …"`, aside, "no box");
       check(`${width}: the question takes the veil away`, !(await veiled(page)), "veil stays");
