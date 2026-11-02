@@ -177,6 +177,12 @@ async function main() {
       check(`${at}: the page stays beside the card`, (await layerShown.count()) === 1, "closed");
       const ownNow = await layer.evaluate(() => ({ step: document.querySelectorAll(".pages-step").length, reply: (document.getElementById("pages-reply")?.textContent || "").trim() }));
       check(`${at}: the page leaves out its own reply box and the step's ask`, own.step === 0 && ownNow.step === 0 && ownNow.reply === "", JSON.stringify({ own, ownNow }));
+      // The pointer resting on the page shows no hover label over it.
+      await page.mouse.move(900, 500);
+      await page.mouse.move(960, 600, { steps: 4 });
+      await sleep(1200);
+      const tipOver = await page.evaluate(() => [...document.querySelectorAll(".tip")].some((tip) => !tip.hidden));
+      check(`${at}: the pointer on the page shows no hover label`, !tipOver, "a hover label shows over the page");
       await shot("2-comment");
 
       // A second comment, deleted from the card, leaves the page's comment column.

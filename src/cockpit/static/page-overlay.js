@@ -166,7 +166,8 @@
     const frame = document.createElement("iframe");
     frame.className = "page-overlay-frame";
     frame.src = `/pages?${params}`;
-    frame.title = title || "Shared page";
+    // The frame's name for screen readers; a title would show as a hover label over the whole page (motion.js).
+    frame.setAttribute("aria-label", title || "Shared page");
     return frame;
   }
 
@@ -193,7 +194,7 @@
     }
     frame.classList.remove("page-overlay-next");
     old?.remove();
-    dialog.setAttribute("aria-label", frame.title);
+    dialog.setAttribute("aria-label", frame.getAttribute("aria-label"));
     frame.focus();
     animate(frame, [{ opacity: 0 }, { opacity: 1 }], OUT_MS);
   }
