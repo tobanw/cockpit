@@ -52,7 +52,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is the only one to wake.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {

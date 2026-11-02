@@ -3,7 +3,8 @@
 // the list at its left, at 1440 px:
 // - after Task done no notice shows at the foot (to-do 481: "closed is not needed we have the animation in the
 //   finished"), and the closes that fly to a target (Slingshot, Coin) aim at Finished this week's heading;
-// - Finished this week, folded, lights up in plum, its count rolls up, and an Undo sits at its heading's right;
+// - Finished this week, folded, lights up in plum, its count rolls up and pulses once, and an Undo sits at its
+//   heading's right;
 // - that Undo reopens the task and its step, and Finished this week stays folded;
 // - with Finished this week open, the task's row is the Undo, in plum, and it reopens the task;
 // - once the Undo time ends the heading and the row are plain again, and a last message typed before Task done goes
@@ -57,7 +58,7 @@ async function main() {
     };
     // The copied database's open steps are snoozed, so this run's step is the queue's first.
     const copied = await call("GET", "/api/state", user);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:close-undo-${Date.now()}`;
     const title = "Close undo test";
     const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
@@ -127,6 +128,10 @@ async function main() {
       await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color));
     const counts = await heading.locator(".count-roll").evaluate((el) => [el.querySelector(".count-was").textContent, el.querySelector(".count-now").textContent]);
     check("its count rolls up by one", Number(counts[1]) === Number(counts[0]) + 1, JSON.stringify(counts));
+    // to-do 483: "when a task is done the number increase should pulse just once": up and back, then still.
+    const pulse = await heading.locator(".count-now").evaluate((el) => el.getAnimations()
+      .filter((one) => one.animationName === "count-pulse-close").map((one) => one.effect.getTiming().iterations));
+    check("its count pulses once, up and back", pulse.length === 1 && pulse[0] === 2, JSON.stringify(pulse));
     await settle((item) => item.stage === "done");
     await sleep(1800);
     // A redraw can replace the heading while it is shot: retry a replaced one.

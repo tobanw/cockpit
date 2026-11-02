@@ -432,7 +432,8 @@ function renderSidebar(state) {
   // Each row names its step, which flashes.js reads (SPEC PERM-24).
   const stepRows = (steps, mark) => steps.filter((step) => !step.left && take(step.item_id))
     .map((step) => {
-      const row = sidebarRow(items.get(step.item_id), mark, sessions);
+      const hand = handHeld(step.id);
+      const row = hand ? handHeldRow(items.get(step.item_id), hand) : sidebarRow(items.get(step.item_id), mark, sessions);
       row.dataset.step = step.id;
       return row;
     });
@@ -455,6 +456,8 @@ function renderSidebar(state) {
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
   const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
+  // The steps each group lists as handed, for its heading's Undo after a Send (`handsHeading`).
+  const handedIds = (group) => new Set(handed[group].map((row) => Number(row.dataset.step)));
   const snoozed = [...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
     .filter((step) => !step.left && take(step.item_id))
     .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
@@ -495,8 +498,14 @@ function renderSidebar(state) {
   // While Busy is folded, a to-do held for its Undo time lights up Busy's heading: its count rolls up to take the
   // to-do in, and its Undo sits at the heading's right (headingUndo).
   // Likewise, while Finished this week is folded, a close whose Undo is on offer lights up its heading, with that
-  // Undo at the heading's right (closeHeld).
-  const held = { busy: busyHeld(state), done: doneHeld(doneIds) };
+  // Undo at the heading's right (closeHeld). And while the group a sent step went to is folded, the hand-off's Undo
+  // sits on that heading (handsHeading); Busy shows the newer of an Add's and a Send's.
+  const newer = (a, b) => (!a || (b && b.at > a.at) ? b : a);
+  const held = {
+    busy: newer(busyHeld(state), handsHeading(handedIds("busy"))),
+    waiting: handsHeading(handedIds("waiting")),
+    done: doneHeld(doneIds),
+  };
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
     const holding = held[key];
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
@@ -682,6 +691,23 @@ function doneHeld(doneIds) {
   };
 }
 
+
+// The newest hand-off of this step whose Undo is on offer (app.js `handedNotice`); null when none is.
+function handHeld(stepId) {
+  return [...ui.handsHeld].reverse().find((hold) => hold.stepId === stepId) || null;
+}
+
+// The newest hand-off with its Undo on offer among the steps a group lists, as its heading shows it (`headingUndo`);
+// null when none is. The sent step's item leaves Inbox for this group, so the count rolls up by one.
+function handsHeading(stepIds) {
+  const hold = [...ui.handsHeld].reverse().find((one) => stepIds.has(one.stepId));
+  if (!hold) return null;
+  return {
+    at: hold.at, ms: UNDO_HAND_MS, added: 1, undo: hold.undo,
+    title: `Undo: take back your message to ${hold.to}; it goes once this time ends`,
+    label: `Take back your message to ${hold.to}`,
+  };
+}
 
 // The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
 // its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
@@ -870,6 +896,23 @@ function closedHeldRow(item, hold) {
   button.style.setProperty("--undo-delay", `-${UNDO_CLOSE_MS - left}ms`);
   tickUndo();
   return h("li", { "data-item": item.id, class: "side-item held-close" }, button);
+}
+
+// The row of a step the user just sent while its hand-off's Undo is on offer (to-do 482): the whole row is an Undo
+// button, its bar running down over the time the message waits, which takes the step back as Take back does.
+function handHeldRow(item, hold) {
+  const left = Math.max(0, hold.at + UNDO_HAND_MS - Date.now());
+  const button = h("button", { class: "side-row undo-add", type: "button", onclick: hold.undo,
+    title: `Undo: take back your message to ${hold.to}; it goes once this time ends`, "aria-label": `Take back your message to ${hold.to}` },
+    h("span", { class: "undo-add-fill", "aria-hidden": "true" }),
+    h("span", { class: "sidebar-lead" }, icon("back")),
+    h("span", { class: "undo-add-label", text: "Undo" }),
+    h("span", { class: "sidebar-title", text: item.title }),
+    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_HAND_MS), text: undoSeconds(left) }));
+  button.style.setProperty("--undo-ms", `${UNDO_HAND_MS}ms`);
+  button.style.setProperty("--undo-delay", `-${UNDO_HAND_MS - left}ms`);
+  tickUndo();
+  return h("li", { "data-item": item.id, class: "side-item held-hand" }, button);
 }
 
 // The Undo of a to-do whose Add waits for its Undo time: a tint fills it and runs down from right to left as the time

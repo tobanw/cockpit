@@ -180,6 +180,9 @@ const ui = {
   // Per queue step: its hold on the server, asked or granted, with the place time it is for (holdPlace); it goes
   // when the step leaves the queue or comes back with a new place time (placeSteps).
   holdAsks: new Map(),
+  // Steps the page placed in a place the server has not given them yet (a freed place `refilled` fills before the
+  // close's answer comes): id → whether this press placed it. Their hold is asked once the server queues them.
+  holdLater: new Map(),
   next: null,
   // On the sidebar page (SPEC UI-52): the warning the user opened on the card, the one the card shows, and the
   // queue step whose row the warnings' rows follow (renderSelected).
@@ -324,6 +327,9 @@ const ui = {
   // Steps the user took out of the queue on the page (closed, snoozed, handed off, or their item
   // archived): these leave without a kept row. Step id → when (Date.now()).
   removedByUser: new Map(),
+  // The steps the user's press took out of the queue, each with the server's time of the state the press was made on
+  // (no later than the time Cockpit took it out): an Undo sends back only steps placed since (`givenBack`).
+  leftAt: new Map(),
   // Per step id: the words the page first drew for it, so an agent's rewrite shows as an update.
   seenText: new Map(),
   // Permission cards whose rule editor the user closed: the top card's editor stays closed for them.
@@ -352,6 +358,8 @@ const ui = {
   addsHeld: new Map(),
   // Closes whose Undo sits in Finished this week (`closedNotice`), while it is on offer: {at, itemIds, timer, undo, end}.
   closesHeld: new Set(),
+  // Hand-offs whose Undo sits in Busy (`handedNotice`), while it is on offer: {at, stepId, to, timer, undo, end, drop}.
+  handsHeld: new Set(),
   // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
   undoTick: null,
   // The to-do just added, whose row the list at the left scrolls into view once (sidebar.js `showArrived`), or null:
@@ -919,8 +927,54 @@ async function optimistic(apply, work, undo) {
 // The state as drawn: the server's, with the user's pending changes on top.
 function drawn(state) {
   let shown = state;
-  for (const change of ui.pending.values()) shown = change.apply(shown);
+  // Each change sees the places the ones before it freed already filled, as the server answers them one by one: a
+  // timer started on the step that took a freed place, then an Undo of the close, leave that step in the queue.
+  let order = 0;
+  for (const change of ui.pending.values()) shown = refilled(givenBack(shown, change.apply(shown)), order++);
   return shown;
+}
+
+// The state after a change that brought steps back to the queue (an Undo of a close or a snooze, a reopen), with
+// the queue as it was, as store._give_back_places leaves it: while the queue is over QUEUE_LIMIT, the steps placed
+// since the returning steps left (`ui.leftAt`), last placed first, such as one that took the place a close freed
+// (`refilled`), go back to Ready next. The steps coming back, the steps the user took to the top and the step whose
+// timer runs keep their places.
+function givenBack(before, after) {
+  const had = new Set(before.queue.map((step) => step.id));
+  const back = new Set(after.queue.filter((step) => !had.has(step.id)).map((step) => step.id));
+  if (!back.size || after.queue.length <= QUEUE_LIMIT) return after;
+  // A step closed before this page loaded left at a time the page does not know: any place may be newer.
+  const left = [...back].map((id) => ui.leftAt.get(id) || "").sort()[0];
+  const later = after.queue.filter((step) => !back.has(step.id) && !taken(step) && !timerRuns(step) && step.queued_at >= left)
+    .sort((a, b) => b.queued_at.localeCompare(a.queued_at) || placedOrder(b) - placedOrder(a) || b.id - a.id);
+  let shown = after;
+  for (const step of later.slice(0, after.queue.length - QUEUE_LIMIT)) shown = withStep(shown, step, { queued_at: null, placed_order: undefined });
+  return shown;
+}
+
+// The places the user's pending changes freed, given to the strongest ready-next steps, early looks last, as the
+// server fills them (store.fill_queue). Next up then shows after a close the step the server's answer leads with,
+// and holds that one (to-do 477, 2 Nov: "when a step is done sometimes it seems like after it doesn't go to the one
+// with the highest priority"). The server's own state never has a free place while a step waits in Ready next.
+// `order`: the pending change's place among the user's pending changes. Of two places given in the same second, one
+// this page gave counts as later than one Cockpit gave, and one it gave for a later change as later than one it gave
+// before (`givenBack`).
+function refilled(state, order) {
+  const free = QUEUE_LIMIT - state.queue.length;
+  if (free <= 0 || !state.ready_next.length) return state;
+  const joining = [...state.ready_next].sort(byRank).sort((a, b) => Boolean(a.early) - Boolean(b.early)).slice(0, free);
+  const ids = new Set(joining.map((step) => step.id));
+  // The server gives the place its own time; the state's own time keeps this drawing the same between redraws.
+  const placed = state.now;
+  return recount({
+    ...state,
+    queue: ranked([...state.queue, ...joining.map((step) => ({ ...step, queued_at: placed, taken_at: null, placed_order: order }))]),
+    ready_next: state.ready_next.filter((step) => !ids.has(step.id)),
+  });
+}
+
+function placedOrder(step) {
+  return step.placed_order ?? -1;
 }
 
 const STEP_LISTS = ["queue", "ready_next", "snoozed", "with_agents"];
@@ -1050,7 +1104,10 @@ function act(step, action, body = {}) {
   const before = ui.inFlight.get(step.id);
   if (before && before.undoing === undoing) return Promise.resolve(false);
   // A step the user takes out of the queue on the page leaves without a kept "Left your queue" row.
-  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) ui.removedByUser.set(step.id, Date.now());
+  if (action === "done" || action === "dismiss" || (action === "snooze" && body.until !== null)) {
+    ui.removedByUser.set(step.id, Date.now());
+    ui.leftAt.set(step.id, ui.state.now);
+  }
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
@@ -1062,6 +1119,7 @@ function act(step, action, body = {}) {
       outcome.answer = await optimistic((state) => applyAction(state, step, action, body), async () => {
         const went = before ? await before.request : true;
         if (undoing && !went) return null;
+        if (undoing) await afterTimerPresses();
         const path = `/api/steps/${step.id}/${action}`;
         // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
         return action === "return" ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following, back: true }) : api("POST", path, body);
@@ -1243,6 +1301,15 @@ function unfinished(state, before) {
   return closedAs(closedAs(recount(shown), "finished", before.itemId, false), "archived", before.itemId, false);
 }
 
+// An Undo's request goes after the timer presses made before it: a start on the step that took the place the close
+// freed then reaches Cockpit first, and that step keeps its place (store._give_back_places keeps the running step),
+// as it does on the page (`givenBack`). It waits at most TIMER_FIRST_MS, so a start whose answer was lost does not
+// hold the Undo, and the closes sent after it, for the minute that start is tried again (`sendTimer`).
+const TIMER_FIRST_MS = 5000;
+function afterTimerPresses() {
+  return Promise.race([ui.timerSent, new Promise((resolve) => setTimeout(resolve, TIMER_FIRST_MS))]);
+}
+
 // Closes and their Undos, of one task or many, send their requests in the order the user pressed them: a close
 // pressed while an Undo's reopens are still on their way waits for them, so it does not reach the server first.
 let finishRequests = Promise.resolve();
@@ -1263,7 +1330,10 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   const others = itemOthers(step, now);
   const before = beforeFinish(now, step);
   closeAnimation(stepCard(step.id, pressed), pressed, how === "complete");
-  for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const id of beforeIds(before)) {
+    ui.removedByUser.set(id, Date.now());
+    ui.leftAt.set(id, ui.state.now);
+  }
   ui.finishing.add(step.item_id);
   const said = answer || note;
   // A last message goes back to the reply box it came from once: on Undo, or when Cockpit refuses the finish,
@@ -1375,9 +1445,10 @@ function closedNotice(text, itemIds, undo, gone, tip) {
 
 // A page hidden while a close's Undo is on offer ends it now, so a last message held for it goes out: a phone may
 // stop the page's timers in the background.
+// A hand-off's Undo in Busy ends the same way, so its message goes out.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden || !ui.closesHeld.size) return;
-  for (const hold of [...ui.closesHeld]) hold.end();
+  if (!document.hidden) return;
+  for (const hold of [...ui.closesHeld, ...ui.handsHeld]) hold.end();
 });
 
 // Close in an expanded All work row archives the item at once, with the same animation and notice as a close
@@ -1396,7 +1467,11 @@ function reopenItem(step, finishing, before) {
   for (const id of beforeIds(before)) ui.removedByUser.delete(id);
   return run(`reopen:${step.item_id}`, async () => {
     try {
-      const sending = inTurn(async () => ((await finishing) ? api("POST", `/api/items/${step.item_id}/reopen`) : null));
+      const sending = inTurn(async () => {
+        if (!(await finishing)) return null;
+        await afterTimerPresses();
+        return api("POST", `/api/items/${step.item_id}/reopen`);
+      });
       holdLeave(sending);
       await optimistic((state) => unfinished(state, before), () => sending);
     } catch (error) {
@@ -1461,7 +1536,12 @@ function closeListed(step, items, card, pressed) {
   const befores = tasks.map((task) => beforeFinish(now, task));
   const own = { lists: Object.fromEntries(STEP_LISTS.map((name) => [name, now[name].filter((other) => other.id === step.id)])), itemId: step.item_id, item: null };
   closeAnimation(card, pressed, true);
-  for (const before of [...befores, own]) for (const id of beforeIds(before)) ui.removedByUser.set(id, Date.now());
+  for (const before of [...befores, own]) {
+    for (const id of beforeIds(before)) {
+      ui.removedByUser.set(id, Date.now());
+      ui.leftAt.set(id, ui.state.now);
+    }
+  }
   for (const task of tasks) ui.finishing.add(task.item_id);
   const result = { finished: [], refused: [], step: null };
   const finishing = run(key, async () => {
@@ -1511,6 +1591,7 @@ function reopenTasks(befores, own, finishing, result) {
     let stepFailed = false;
     const sending = inTurn(async () => {
       if (!(await finishing)) return;
+      await afterTimerPresses();
       for (const itemId of result.finished) {
         try {
           await api("POST", `/api/items/${itemId}/reopen`);
@@ -2788,12 +2869,62 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
-  const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
-    { label: "Take back", run: () => takeBack(step), gone: () => releaseHandOff(handing, mark) },
-    "Your message goes once this notice is gone; until then Take back stops it for certain.");
-  offerFollowUp(shown, handing, mark, label, step.id);
+  const shown = handedNotice(step, label, sent, () => releaseHandOff(handing, mark));
+  if (shown !== null) offerFollowUp(shown, handing, mark, label, step.id);
   if (away) away(); else flyToAgents(step, fromRect);
   return handing;
+}
+
+// How long a hand-off's Undo stays in Busy: as long as the notice with Take back shows where there is no list.
+const UNDO_HAND_MS = TOAST_MS;
+
+// Where a sent step goes to wait for its Undo time (MSG-8). On the page with the list at the left, the step goes to
+// Busy, and its Undo sits there for UNDO_HAND_MS: on Busy's heading while Busy is folded, as the step's row once it is
+// open (`handHeld` in sidebar.js); no notice shows at the foot (to-do 482, 2 Nov: "we don't need black undo take back
+// at the bottom it's enough to have an undo in the busy where it should be going"). The message waits on the server
+// until the Undo time ends (`gone`), and Undo takes the step back as Take back does. The classic page draws no list,
+// and a phone's item screen hides it: there the notice with Take back and Add more (MSG-10) shows, and its number
+// comes back; on the list page this returns null. So it does when another step of the item stays in Inbox or
+// Waiting next, or is with an agent already: the list draws each item once, by that step, so it draws no row for the
+// sent step to hold the Undo.
+// `sent` settles with whether Cockpit took the hand-off.
+function handedNotice(step, label, sent, gone) {
+  const listed = [...ui.state.queue, ...ui.state.ready_next, ...ui.state.with_agents].some((other) => other.item_id === step.item_id && other.id !== step.id && !other.left);
+  if (!closeListShown() || listed) {
+    return toast(`Sent to ${label}; the step comes back only if it needs you`, false,
+      { label: "Take back", run: () => takeBack(step), gone },
+      "Your message goes once this notice is gone; until then Take back stops it for certain.");
+  }
+  const hold = { at: Date.now(), stepId: step.id, to: label, timer: null };
+  const release = () => {
+    if (!ui.handsHeld.has(hold)) return false;
+    clearTimeout(hold.timer);
+    ui.handsHeld.delete(hold);
+    return true;
+  };
+  hold.undo = () => takeBack(step);
+  hold.end = () => { if (hold.returning || !release()) return; gone(); render(false); };
+  // A refused hand-off, or a Take back Cockpit took, ends the Undo with nothing to release.
+  hold.drop = () => { if (release()) render(false); };
+  // A Take back on its way (`takeBack`) stops the Undo's time; should Cockpit refuse it, the message goes as it would
+  // have once the time ran out.
+  // A Take back pressed again after a refusal takes over: only the latest one settles the Undo.
+  hold.returning = false;
+  hold.takingBack = (acting) => {
+    hold.returning = true;
+    hold.acting = acting;
+    clearTimeout(hold.timer);
+    acting.then((done) => {
+      if (hold.acting !== acting) return;
+      hold.returning = false;
+      if (done) hold.drop(); else hold.end();
+    });
+  };
+  hold.timer = setTimeout(hold.end, UNDO_HAND_MS);
+  ui.handsHeld.add(hold);
+  sent.then((done) => { if (!done) hold.drop(); });
+  render(false);
+  return null;
 }
 
 // Add more (MSG-10): while the notice with Take back shows, the user writes a follow-up for the same session.
@@ -2979,6 +3110,8 @@ function sendAway(step) {
     // A poll's redraw may have replaced Busy while the copy flew, so the landing lights up the Busy drawn then.
     const land = () => {
       const now = busyPlace();
+      // A heading that holds the Undo lights up and rolls its count on its own (sidebar.js `headingUndo`).
+      if (now.target && now.target.classList.contains("holding")) return;
       if (now.count) now.count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT });
       if (now.target && !REDUCED.matches) {
         now.target.animate([{ backgroundColor: "var(--accent-bg)" }, { backgroundColor: "transparent" }], { duration: 700, easing: "ease-out" });
@@ -6064,15 +6197,27 @@ function keptOut(state) {
 // before the press arrived; the page then lets go of the place it gave it.
 function holdPlace(stepId) {
   if (!ui.state) return;
-  const step = ui.state.queue.find((one) => one.id === stepId);
+  const step = drawn(ui.state).queue.find((one) => one.id === stepId);
   const at = ui.order.indexOf(stepId);
   if (!step || at < 0) return;
   const placedHere = !ui.placed.has(stepId);
   if (placedHere) ui.placed.set(stepId, at);
   // Kept as "Left your queue" if an agent closes it before the next redraw (keepLeftSteps).
   if (!ui.held.has(stepId)) ui.held.set(stepId, { step, list: "queue", index: at });
+  askHold(stepId, placedHere);
+}
+
+// The server's hold for a step the page placed. A step that has its place only on this page so far waits in
+// `ui.holdLater` until the server queues it (`askLaterHolds`).
+function askHold(stepId, placedHere) {
   // The server's hold lasts while the step keeps this place, also after Resorted, so it is asked once per place.
   if (ui.holdAsks.has(stepId)) return;
+  const step = ui.state.queue.find((one) => one.id === stepId);
+  if (!step) {
+    if (!ui.holdLater.has(stepId)) ui.holdLater.set(stepId, placedHere);
+    return;
+  }
+  ui.holdLater.delete(stepId);
   const ask = { queuedAt: step.queued_at };
   ui.holdAsks.set(stepId, ask);
   const forget = () => {
@@ -6107,10 +6252,15 @@ function takeStep(step) {
 }
 
 // Take back leads the queue as a take does (CONTROL-3, MSG-8): no step the user read holds a place above it.
+// A hand-off whose Undo is on offer in Busy waits for the Take back's answer (`handedNotice`).
 function takeBack(step) {
   ui.placed.clear();
   ui.order = [];
-  act(step, "return");
+  // A second press while a Take back is on its way does nothing (`act`), so it leaves the Undo to the first.
+  const again = ui.inFlight.get(step.id)?.undoing === true;
+  const acting = act(step, "return");
+  if (!again) for (const hold of [...ui.handsHeld]) if (hold.stepId === step.id) hold.takingBack(acting);
+  render(false);
 }
 
 function reorder(step) {
@@ -6487,19 +6637,19 @@ function renderUsage(state) {
 // work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
 // filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
 // they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
-function usagePill({ accounts, error, codex }) {
+function usagePill({ accounts, error, codex, machine }) {
   // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
   // is unreadable: …"); the Codex weeks, read apart from it, still show.
   if (error) {
     return [h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") })),
-    usageCaps([], codex)];
+    usageCaps([], codex, machine)];
   }
-  return usageCaps(accounts, codex);
+  return usageCaps(accounts, codex, machine);
 }
 
-function usageCaps(accounts, codex) {
-  if (!accounts.length && !codex.length) return null;
+function usageCaps(accounts, codex, machine) {
+  if (!accounts.length && !codex.length && !machine) return null;
   // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
@@ -6515,13 +6665,49 @@ function usageCaps(accounts, codex) {
     lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
     codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
   ].filter(Boolean).join("; ");
-  const pill = h("span", { class: "usage caps", role: "img", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
+  // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
+  const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
     lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
     codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
-    ending && h("span", { class: "acct-key" }, icon("key")));
+    ending && h("span", { class: "acct-key" }, icon("key")),
+    machineLamp(machine));
   pill.style.setProperty("--cap", `${width}px`);
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
+}
+
+// The devbox's load (SPEC UI-69, machine.py): one lamp after the capsules, inside their box so it stays beside them
+// where the box stretches, in the worst colour of processor, memory and disk. Its own hover card, which the
+// tooltip picks over the capsules' as the innermost, holds the numbers. A reading that failed shows a grey lamp.
+function machineLamp(machine) {
+  if (!machine) return null;
+  const rows = machine.error ? [] : machineRows(machine);
+  const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
+  const lamp = h("span", { class: `machine-lamp ${machine.error ? "fail" : machine.level}`, role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+    h("span", { class: "machine-dot" }));
+  lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
+    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
+    machine.error
+      ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
+      : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
+  return lamp;
+}
+
+// One line per reading, in its own colour: how far the processor is over or under its cores, memory, disk. The
+// processor's words follow the server's level, so they agree with the colour where the rounded load sits on a line.
+function machineRows(machine) {
+  const times = machine.load / machine.cores;
+  const cpu = machine.cpu === "busy"
+    ? `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`
+    : times >= 1 ? `Processor: all ${machine.cores} cores busy, some work waits`
+      : `Processor: about ${Math.round(times * 100)}% of ${machine.cores} cores busy`;
+  const swap = machine.swap_used_gb >= 0.5 ? `, ${machine.swap_used_gb} GB moved to swap` : "";
+  const diskUsed = Math.round(100 * (1 - machine.disk_free_gb / machine.disk_total_gb));
+  return [
+    [machine.cpu, cpu],
+    [machine.memory, `Memory: ${machine.memory_used_gb} of ${machine.memory_total_gb} GB in use${swap}`],
+    [machine.disk, `Disk: ${diskUsed}% full, ${machine.disk_free_gb} GB free`],
+  ];
 }
 
 // gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
@@ -10677,6 +10863,26 @@ function renderSteps(state) {
   renderQueue(queue.slice(1), ready, snoozed, state);
 }
 
+// The user's press took Next up's step away, so they have moved on from the steps they opened before it: those give
+// up the places they held on this page and Next up shows the queue's first step by rank, which `holdFollowing` then
+// holds. A step whose timer runs in `state` (the state as drawn, with the user's pending pauses) or that holds the
+// user's unsent draft keeps its place. Without this, a step the user once opened lower down climbed as the steps
+// above it closed and took Next up over a higher one (to-do 477: on 2 Nov at 14:17, after a hand-off, Next up showed
+// a step scored 78, opened at 13:56, while the list's first step scored 84).
+function releasePlaces(state) {
+  const steps = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, step]));
+  for (const id of ui.placed.keys()) if (!timerRuns(steps.get(id)) && !hasDraft(id)) ui.placed.delete(id);
+}
+
+// The holds that waited for the server to queue their steps: asked once it does, dropped once the page lets go of
+// the place.
+function askLaterHolds() {
+  for (const [id, placedHere] of ui.holdLater) {
+    if (!ui.placed.has(id)) ui.holdLater.delete(id);
+    else askHold(id, placedHere);
+  }
+}
+
 // When the user's press took Next up's step away (a close, Done, a hand-off, a snooze, an archive), the step shown
 // in its place holds its place at once (NEXT-16). The timer's start would hold it too, but that waits for the page's
 // focus and the next second's tick, and the press's answer may meanwhile put a newer, higher step over it (to-do 445).
@@ -10730,6 +10936,7 @@ function render(keepFocused) {
   ui.pendingRender = false;
   // Read before keepLeftSteps forgets the user's removal of a step that is gone from the drawn state.
   const took = ui.next && ui.removedByUser.has(ui.next.id) ? ui.next : null;
+  if (took) releasePlaces(state);
   keepLeftSteps(state);
   const focus = captureFocus();
   // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
@@ -10759,6 +10966,7 @@ function render(keepFocused) {
     window.PageOverlay?.redrawn();
   }, keepFocused ? "poll" : "action");
   holdFollowing(took, ui.next);
+  askLaterHolds();
   keepPulses();
   // views.js redraws the overview's lights on it.
   document.dispatchEvent(new Event("cockpit:redraw"));

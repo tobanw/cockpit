@@ -1,15 +1,20 @@
-// The step Next up shows after a close keeps its place, also while the server is slow to answer (SPEC NEXT-16;
-// to-do 445, 1 Nov 2026: after Looks good on a finish step, Next up showed the next step for 7 s, then a newer,
-// higher-scored step that took the freed place replaced it). On a copy of the live database, each round snoozes the
-// steps there, puts four queued steps, the first a finish step on an item of its own, and a fifth, higher-scored step
-// that waits in Ready next because no queued step is more than 10 below it. It starts the first step's timer, presses
-// Task done and checks:
-// - Next up shows the next queued step and no other until the close's answer came and the page polled;
-// - the page asks the server to hold that step before the close's answer comes;
-// - the step that waited took the freed place, and Next up shows Resorted naming it.
+// After a close, Next up shows the queue's first step by rank and keeps it, also while the server is slow to answer
+// (SPEC NEXT-16; to-do 445, 1 Nov 2026: after Looks good on a finish step, Next up showed the next step for 7 s, then
+// a newer, higher-scored step that took the freed place replaced it; to-do 477, 2 Nov: "when a step is done
+// sometimes it seems like after it doesn't go to the one with the highest priority"). On a copy of the live
+// database, each round snoozes the steps there, puts four queued steps, the first a finish step on an item of its
+// own, and a fifth, higher-scored step that waits in Ready next because no queued step is more than 10 below it. It
+// starts the first step's timer, presses Task done and checks:
+// - Next up shows the step that ranks first once the freed place is filled, and no other, until the close's answer
+//   came and the page polled: the step that waited, which takes the freed place;
+// - the page asks the server to hold that step: before the close's answer comes when the step had a place already
+//   (round three), and within a few seconds after it when the step takes the freed place, which it has only then;
+// - Next up shows no Resorted key, since nothing ranks above it.
 // Each round also withdraws the blocked calls the copy holds, which Next up would show first.
 // Round one keeps the page focused, so the next step's timer starts too, also before the close's answer, and runs on
-// the server after it. Round two takes the page's focus away right after the press, so no timer starts.
+// the server after it. Round two takes the page's focus away right after the press, so no timer starts. Round three,
+// focused, has the user open the second queued step before a higher step joins the queue below it (live, 2 Nov 14:17:
+// a step opened earlier took Next up after a hand-off over the list's first step); Next up then shows the higher step.
 //
 // Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held
 // 2 s; README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per
@@ -54,8 +59,8 @@ async function main() {
       return response.json();
     };
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const [round, focused] of [["focused", true], ["unfocused", false]]) {
-      await closeRound({ browser, info, user, call, check, work, round, focused });
+    for (const [round, focused, opened] of [["focused", true, false], ["unfocused", false, false], ["opened", true, true]]) {
+      await closeRound({ browser, info, user, call, check, work, round, focused, opened });
     }
   } finally {
     if (browser) await browser.close();
@@ -66,27 +71,37 @@ async function main() {
   process.exitCode = failed ? 1 : 0;
 }
 
-async function closeRound({ browser, info, user, call, check, work, round, focused }) {
+async function closeRound({ browser, info, user, call, check, work, round, focused, opened }) {
   const named = (words) => `${round}: ${words}`;
   const copied = await call(user, "GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  // Steps the copy has snoozed already are snoozed for longer too, so none wakes during the round.
+  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   // A blocked call copied from the live database would show on Next up above the queue.
   await Promise.all(copied.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${round}-${Date.now()}`;
-  const keys = { finish: `note:close-next-finish-${stamp}`, work: `note:close-next-work-${stamp}`, late: `note:close-next-late-${stamp}` };
+  const keys = { finish: `note:close-next-finish-${stamp}`, work: `note:close-next-work-${stamp}`, late: `note:close-next-late-${stamp}`,
+    jump: `note:close-next-jump-${stamp}` };
   await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Priorities box above Search", stage: "prod", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.late, title: "Reply to Michał", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Prod scorer timeout", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
   const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90 });
   const second = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70 });
   await put({ item_key: keys.work, need: "n2", ask: "Keep the folder short?", score: 69 });
-  await put({ item_key: keys.work, need: "n3", ask: "Name the folder in the tooltip?", score: 68 });
-  const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Michał?", score: 75 });
-  const before = await call(user, "GET", "/api/state");
-  check(named("the fifth step waits in Ready next"), before.ready_next.some((step) => step.id === late.id) && !before.queue.some((step) => step.id === late.id),
-    JSON.stringify(before.queue.map((step) => [step.id, step.score])));
+  // Round three puts the rest once the user opened the second step.
+  const rest = async () => {
+    const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Restart the prod scorer?", score: 85 }) : null;
+    await put({ item_key: keys.work, need: "n3", ask: "Name the folder in the tooltip?", score: 68 });
+    const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Michał?", score: 75 });
+    const before = await call(user, "GET", "/api/state");
+    check(named("the fifth step waits in Ready next"), before.ready_next.some((step) => step.id === late.id) && !before.queue.some((step) => step.id === late.id),
+      JSON.stringify(before.queue.map((step) => [step.id, step.score])));
+    if (jump) check(named("the higher step joined the queue"), before.queue.some((step) => step.id === jump.id), JSON.stringify(before.queue.map((step) => step.id)));
+    return { late, jump };
+  };
+  let placed = opened ? null : await rest();
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
   await context.setExtraHTTPHeaders({ cookie: user.cookie });
@@ -96,8 +111,10 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
   page.on("pageerror", (error) => errors.push(error.message));
   // When the close's answer comes and when the page asks to hold the next step, on the test's clock (the page's is the same).
   const times = { closeAnswered: null, holdAsked: null };
+  // The step Next up should show after the close: the one that waited, or in round three the higher step.
+  let expected = null;
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith(`/api/steps/${second.id}/hold`) && !times.holdAsked) times.holdAsked = Date.now();
+    if (expected && request.method() === "POST" && request.url().endsWith(`/api/steps/${expected.id}/hold`) && !times.holdAsked) times.holdAsked = Date.now();
   });
   page.on("response", (response) => {
     // Task done on an item's last step finishes the item (CONTROL-15).
@@ -107,6 +124,19 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     // The copy of the live data takes a while to draw on a loaded devbox.
     await page.goto(`${info.origin}/`, { timeout: 60000 });
     await page.locator(`#next [data-step="${finish.id}"]`).waitFor({ timeout: 30000 });
+    if (opened) {
+      // The user opens the second step from the list, then comes back to the first; the higher step arrives after.
+      await page.locator(`#sidebar li[data-item="${second.item_id}"]`).first().click();
+      await page.waitForFunction((id) => ui.placed.has(id), second.id, { timeout: 10000 });
+      await page.locator(`#sidebar li[data-item="${finish.item_id}"]`).first().click();
+      await page.locator(`#next [data-step="${finish.id}"]`).waitFor({ timeout: 10000 });
+      placed = await rest();
+      // The page polled the higher step into its queue, below the step the user opened.
+      await page.waitForFunction((id) => ui.order.includes(id), placed.jump.id, { polling: 500, timeout: 30000 });
+      const order = await page.evaluate(() => ui.order);
+      check(named("before the close, the opened step sits above the higher step"), order.indexOf(second.id) < order.indexOf(placed.jump.id), JSON.stringify(order));
+    }
+    expected = placed.jump || placed.late;
     // The user works on the finish step: its timer runs, on the page at once and on the server 2 s later.
     await page.evaluate((id) => setTimer(id, true), finish.id);
     await page.waitForFunction(async (id) => {
@@ -134,27 +164,34 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     // The close and the hold are through, and the page polled after them.
     await sleep(15000);
     const seen = await page.evaluate(() => { clearInterval(window.__looking); return { steps: window.__seen, started: window.__started }; });
-    check(named("Next up shows the next queued step and nothing else after the close"), seen.steps.length === 1 && seen.steps[0] === second.id,
-      `Next up showed ${JSON.stringify(seen.steps)}; the next queued step is ${second.id}`);
+    check(named("Next up shows the first step by rank and nothing else after the close"), seen.steps.length === 1 && seen.steps[0] === expected.id,
+      `Next up showed ${JSON.stringify(seen.steps)}; the first step by rank is ${expected.id}`);
     check(named("the close's answer came"), Boolean(times.closeAnswered), "no answer seen");
-    check(named("the page asks to hold that step before the close's answer comes"),
-      Boolean(times.holdAsked) && Boolean(times.closeAnswered) && times.holdAsked < times.closeAnswered, JSON.stringify(times));
+    if (opened) {
+      check(named("the page asks to hold that step before the close's answer comes"),
+        Boolean(times.holdAsked) && Boolean(times.closeAnswered) && times.holdAsked < times.closeAnswered, JSON.stringify(times));
+    } else {
+      check(named("the page asks to hold that step once the server gives it the freed place"),
+        Boolean(times.holdAsked) && Boolean(times.closeAnswered) && times.holdAsked >= times.closeAnswered && times.holdAsked - times.closeAnswered < 6000,
+        JSON.stringify(times));
+    }
     const after = await call(user, "GET", "/api/state");
     if (focused) {
       check(named("its timer starts on the page before the close's answer comes"),
-        Boolean(seen.started) && seen.started.step === second.id && Boolean(times.closeAnswered) && seen.started.at < times.closeAnswered,
+        Boolean(seen.started) && seen.started.step === expected.id && Boolean(times.closeAnswered) && seen.started.at < times.closeAnswered,
         JSON.stringify({ ...seen.started, ...times }));
-      check(named("its timer runs on the server"), Boolean(after.timer) && after.timer.step_id === second.id, JSON.stringify(after.timer));
+      check(named("its timer runs on the server"), Boolean(after.timer) && after.timer.step_id === expected.id, JSON.stringify(after.timer));
     } else {
       check(named("no timer starts while the page has no focus"), !seen.started && !after.timer, JSON.stringify({ page: seen.started, server: after.timer }));
     }
-    check(named("the step that waited took the freed place"), after.queue.some((step) => step.id === late.id), JSON.stringify(after.queue.map((step) => step.id)));
+    check(named("the step that waited took the freed place"), after.queue.some((step) => step.id === placed.late.id), JSON.stringify(after.queue.map((step) => step.id)));
+    check(named("the server's queue leads with the step Next up shows"), Boolean(after.queue[0]) && after.queue[0].id === expected.id, JSON.stringify(after.queue.map((step) => step.id)));
     const resorted = await page.evaluate(() => {
       const key = document.querySelector("#next .reorder.resorted");
       return key ? key.getAttribute("title") || key.getAttribute("aria-label") || key.textContent : null;
     });
-    check(named("Next up shows Resorted, naming the step that took the place"), Boolean(resorted) && resorted.includes("Michał"), String(resorted));
-    await page.locator("#next").screenshot({ path: path.join(work, `close-next-holds-${round}.png`) });
+    check(named("Next up shows no Resorted key"), !resorted, String(resorted));
+    await page.screenshot({ path: path.join(work, `close-next-holds-${round}.png`) });
     check(named("the page threw no errors"), errors.length === 0, errors.join(" | "));
     // The next round starts with no timer running.
     if (after.timer) await page.evaluate((id) => setTimer(id, false), after.timer.step_id);
