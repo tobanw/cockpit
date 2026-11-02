@@ -6430,19 +6430,19 @@ function renderUsage(state) {
 // work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
 // filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
 // they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
-function usagePill({ accounts, error, codex }) {
+function usagePill({ accounts, error, codex, machine }) {
   // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
   // is unreadable: …"); the Codex weeks, read apart from it, still show.
   if (error) {
     return [h("span", { class: "usage fail", role: "img", "aria-label": `Claude usage failed: ${error}`, title: `Claude usage: ${error}` },
       icon("alert"), h("span", { class: "usage-error", text: error.replace(/(^|\s)\/\S*\//g, "$1") })),
-    usageCaps([], codex)];
+    usageCaps([], codex, machine)];
   }
-  return usageCaps(accounts, codex);
+  return usageCaps(accounts, codex, machine);
 }
 
-function usageCaps(accounts, codex) {
-  if (!accounts.length && !codex.length) return null;
+function usageCaps(accounts, codex, machine) {
+  if (!accounts.length && !codex.length && !machine) return null;
   // The signed-in accounts by folder name, so no line moves when another account becomes the pick. With
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
@@ -6458,13 +6458,50 @@ function usageCaps(accounts, codex) {
     lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
     codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
   ].filter(Boolean).join("; ");
-  const pill = h("span", { class: "usage caps", role: "img", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
+  // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
+  const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
     lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
     codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
-    ending && h("span", { class: "acct-key" }, icon("key")));
+    ending && h("span", { class: "acct-key" }, icon("key")),
+    machineLamp(machine));
   pill.style.setProperty("--cap", `${width}px`);
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
+}
+
+// The devbox's load (SPEC UI-69, machine.py): one lamp after the capsules, inside their box so it stays beside them
+// where the box stretches, in the worst colour of processor, memory and disk. Its own hover card, which the
+// tooltip picks over the capsules' as the innermost, holds the numbers. A reading that failed shows a grey lamp.
+function machineLamp(machine) {
+  if (!machine) return null;
+  const rows = machine.error ? [] : machineRows(machine);
+  const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
+  const lamp = h("span", { class: `machine-lamp ${machine.error ? "fail" : machine.level}`, role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+    h("span", { class: "machine-dot" }));
+  lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
+    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
+    machine.error
+      ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
+      : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
+  return lamp;
+}
+
+// One line per reading, in its own colour: how far the processor is over or under its cores, memory, disk. The
+// processor's words follow the server's level, so they agree with the colour where the rounded load sits on a line.
+function machineRows(machine) {
+  const times = machine.load / machine.cores;
+  const cpu = {
+    over: `Processor: ${times < 10 ? times.toFixed(1) : Math.round(times)}× more work than its ${machine.cores} cores`,
+    near: `Processor: all ${machine.cores} cores busy, some work waits`,
+    under: `Processor: about ${Math.min(99, Math.round(times * 100))}% of ${machine.cores} cores busy`,
+  }[machine.cpu];
+  const swap = machine.swap_used_gb >= 0.5 ? `, ${machine.swap_used_gb} GB moved to swap` : "";
+  const diskUsed = Math.round(100 * (1 - machine.disk_free_gb / machine.disk_total_gb));
+  return [
+    [machine.cpu, cpu],
+    [machine.memory, `Memory: ${machine.memory_used_gb} of ${machine.memory_total_gb} GB in use${swap}`],
+    [machine.disk, `Disk: ${diskUsed}% full, ${machine.disk_free_gb} GB free`],
+  ];
 }
 
 // gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
