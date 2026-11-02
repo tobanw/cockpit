@@ -1,7 +1,7 @@
 // A close's Undo sits in Finished this week (to-do 468, 2 Nov: "Task done should move it to finished this week, and
 // there can be an undo there, no need for the undo at the very bottom"). On a copy of the live data, on the page with
 // the list at its left, at 1440 px:
-// - after Task done the notice at the foot reads "Closed! (N in the last 24h)" in plum, with no Undo;
+// - after Task done the notice at the foot reads "Closed!" in plum, without the day's count (to-do 478) or Undo;
 // - Finished this week, folded, lights up in plum, its count rolls up, and an Undo sits at its heading's right;
 // - that Undo reopens the task and its step, and Finished this week stays folded;
 // - with Finished this week open, the task's row is the Undo, in plum, and it reopens the task;
@@ -110,7 +110,7 @@ async function main() {
     const toast = page.locator("#toast.closed");
     await toast.waitFor();
     const words = (await toast.locator(".toast-text").textContent()).trim();
-    check("the notice reads Closed! with the day's count", /^Closed! \(\d+ in the last 24h\)$/.test(words), words);
+    check("the notice reads Closed! without the day's count", words === "Closed!", words);
     check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
     await headingUndo.waitFor();
     check("Finished this week's heading lights up", await heading.evaluate((el) => el.classList.contains("holding")), await heading.getAttribute("class"));

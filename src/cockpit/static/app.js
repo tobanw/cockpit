@@ -1293,7 +1293,7 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   track(step.id, sent, false);
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
-  const first = closedWords(closedCount(drawn(ui.state)));
+  const first = closedWords("Closed!");
   const tip = [`${verb}: ${title}${steps}.`, answer && `Your answer: ${answer}`, note && `Your last message: ${note}`, how === "close" && `Why: ${reason}`].filter(Boolean).join("\n");
   // A closing answer or last message waits for this notice like a hand-off (MSG-8): it goes once the notice is gone.
   const mark = { id: null };
@@ -1314,10 +1314,18 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
   return finishing;
 }
 
-// The notice after the user closes a task (CONTROL-17): plum like the close keys, with the count of tasks they
-// closed in the last day, this one included (`closedCount`), counted once the close's change is in.
-function closedWords(count) {
-  return `Closed! (${count} in the last 24h)`;
+// The notice after the user closes a task (CONTROL-17): plum like the close keys. On the page with the list at the
+// left it reads `head` alone, as Finished this week's count rolls up with the close (to-do 478, 2 Nov: "this is not
+// needed we already have the animation in finished this week"). Where the list is not shown it adds the count of
+// tasks the user closed in the last day, this one included (`closedCount`), counted once the close's change is in.
+function closedWords(head) {
+  return closeListShown() ? head : `${head} (${closedCount(drawn(ui.state))} in the last 24h)`;
+}
+
+// Whether a close goes to Finished this week in the list at the left: not on the classic page, which draws no
+// list, nor on a phone's item screen, which hides it.
+function closeListShown() {
+  return SIDEBAR && !(onPhone() && !phoneListShown());
 }
 
 // `undo` runs on Undo; `gone`, when set, once the notice leaves without it (toast's `action.gone`). With no `undo`
@@ -1340,7 +1348,7 @@ const UNDO_CLOSE_MS = TOAST_MS;
 // The classic page draws no list, and a phone's item screen hides it: there the notice offers Undo. `itemIds`: the
 // tasks the close ended. `gone`, when set, runs once the Undo time ends without it, as the notice's would (MSG-8).
 function closedNotice(text, itemIds, undo, gone, tip) {
-  if (!SIDEBAR || (onPhone() && !phoneListShown())) return closedToast(text, undo, gone, tip);
+  if (!closeListShown()) return closedToast(text, undo, gone, tip);
   const hold = { at: Date.now(), itemIds, timer: null };
   const release = () => {
     if (!ui.closesHeld.has(hold)) return false;
@@ -1368,7 +1376,7 @@ document.addEventListener("visibilitychange", () => {
 function closeItemRow(item, pressed) {
   closeAnimation(pressed.closest(".row") || pressed, pressed, false);
   patchItem(item, { archived: true }, null);
-  closedNotice(closedWords(closedCount(drawn(ui.state))), [item.id], () => patchItem(item, { archived: false }, null), null,
+  closedNotice(closedWords("Closed!"), [item.id], () => patchItem(item, { archived: false }, null), null,
     `Closed: ${item.title}. Finished this week, at the end of the list, keeps it with Unarchive.`);
 }
 
@@ -1462,7 +1470,7 @@ function closeListed(step, items, card, pressed) {
   const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
   // The Undo in Finished this week covers the tasks this close ended; once the server answered, only those it closed.
   const held = tasks.map((task) => task.item_id);
-  const shown = closedNotice(`Closed ${tasks.length}! (${closedCount(drawn(ui.state))} in the last 24h)`, held,
+  const shown = closedNotice(closedWords(`Closed ${tasks.length}!`), held,
     () => reopenTasks(befores, own, finishing, result), null, tip);
   finishing.then((done) => {
     if (!done || !result.refused.length) return;

@@ -114,7 +114,7 @@ async function main() {
     await go.click({ timeout: 20000 });
     const toast = page.locator("#toast.closed");
     await toast.waitFor();
-    check("the plum notice counts the closed tasks", /^Closed 2! \(\d+ in the last 24h\)/.test((await toast.locator(".toast-text").textContent()).trim()),
+    check("the plum notice counts the closed tasks, without the day's count", (await toast.locator(".toast-text").textContent()).trim() === "Closed 2!",
       await toast.locator(".toast-text").textContent());
     check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
     // Finished this week starts folded, so the close's Undo sits on its heading.
