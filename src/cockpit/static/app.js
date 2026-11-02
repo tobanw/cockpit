@@ -11479,6 +11479,9 @@ window.addEventListener("hashchange", followFind);
 window.addEventListener("cockpit:page-closed", () => refresh());
 // A comment left on a page shown beside its step's card shows above the card's reply box at once (to-do 452).
 window.addEventListener("cockpit:page-changed", () => refresh());
+// Words selected or a part picked on a page beside its step's card go into the card's reply box as a quote, with the
+// cursor under it, as words selected in the card's own text do (to-do 452).
+window.addEventListener("cockpit:page-quote", (event) => quoteIntoReply({ text: event.detail.text, key: `msg:step:${event.detail.stepId}` }));
 // A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
 // open, redraws the page when it closes.
 let choiceRefresh = null;
