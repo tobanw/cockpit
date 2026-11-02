@@ -337,7 +337,7 @@ async function main() {
       if (label === "wide") {
         await clearQueue();
         await swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check });
-        await askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue });
+        await askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue, shot });
       }
 
       check(`${at}: no page or policy errors`, errors.length === 0, errors.join(" | "));
@@ -508,7 +508,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
 
 // A page linked from the step's ask opens beside the card like one in its body (to-do 473); and while the user picks
 // a part of Cockpit's page for a to-do, a click on that link picks the link and opens no page.
-async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue }) {
+async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue, shot }) {
   await clearQueue();
   const key = `note:beside-${run}-ask`;
   const item = await agent("PUT", "/api/items", { key, title: "Beside test ask", priority: "urgent", sessions: [SESSION_B] });
@@ -529,6 +529,7 @@ async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, c
   await openLayer(page);
   const beside = await page.evaluate(() => document.documentElement.classList.contains("page-beside"));
   check(`${at}: a page link in the ask opens beside the card`, beside, "opened over the whole window");
+  await shot("6-ask-link-beside");
   await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
 
@@ -547,6 +548,7 @@ async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, c
   check(`${at}: picking a page link picks the link and opens no page`,
     picked.layers === 0 && picked.part.includes("Attached") && !picked.target.includes("page-overlay"), JSON.stringify(picked));
   check(`${at}: a pick on a step's card does not hold its place in the queue`, !picked.held, JSON.stringify(picked));
+  await shot("7-link-picked");
   await page.keyboard.press("Escape");
   await page.evaluate(() => { if (ui.adding) closeAddBox(); });
 }
