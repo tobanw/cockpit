@@ -61,18 +61,15 @@
 :root .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root .unsent { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--working-bg); color: var(--working); font: 600 12px/16px var(--sans); }
 :root .button.accent { box-shadow: none; }
-/* UI-13: a newer Cockpit's Reload is its arrow alone on a gold key, in the header, the sidebar's foot and the phone
-   bar; its words stay for screen readers. The gold reads the same on the light and the dark page. */
+/* UI-13: a newer Cockpit's Reload is its arrow alone on a plain gold key, still, in the header, the sidebar's foot
+   and the phone bar; its words stay for screen readers. The gold reads the same on the light and the dark page. */
 :root {
-  --reload-gold-hi: oklch(0.87 0.14 95);
-  --reload-gold: oklch(0.74 0.16 72);
+  --reload-gold: oklch(0.8 0.13 80);
   --reload-mark: oklch(0.3 0.07 60);
 }
 :root :is(#reload, .phone-reload) {
   justify-content: center;
-  /* The streak of light first, parked off the key's left edge, over the gold. */
-  background: linear-gradient(105deg, transparent 38%, oklch(1 0 0 / .85) 50%, transparent 62%) 120% 0 / 300% 100% no-repeat,
-    linear-gradient(160deg, var(--reload-gold-hi), var(--reload-gold));
+  background: var(--reload-gold);
   box-shadow: none;
   color: var(--reload-mark);
 }
@@ -80,15 +77,6 @@
 :root :is(#reload, .phone-reload) > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root :is(#reload, .phone-reload) .icon { color: var(--reload-mark); }
 @media (hover: hover) and (pointer: fine) { :root :is(#reload, .phone-reload):hover { filter: brightness(1.06); } }
-/* While the key shows, the streak sweeps across it every 3 s, so a new version is noticed. With reduced motion
-   it stays still. */
-@media (prefers-reduced-motion: no-preference) {
-  :root :is(#reload, .phone-reload):not([hidden]) { animation: reload-gleam 3s ease-in-out infinite; }
-}
-@keyframes reload-gleam {
-  0% { background-position: 120% 0, 0 0; }
-  45%, 100% { background-position: -20% 0, 0 0; }
-}
 
 /* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
