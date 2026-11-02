@@ -1807,6 +1807,8 @@ details.menu:not([open]) > .menu-list { display: none; }
 .menu-two > .menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .menu-two > small { color: var(--text-3); font-size: var(--fs-meta); white-space: normal; }
 /* Snooze opens its choices in place: its chevron points down while they show, and they sit indented under it. */
+/* The opener's right side: the current choice's word, if any, then the chevron, centred on one line. */
+.menu-opens > .when { display: inline-flex; align-items: center; gap: 4px; }
 .menu-opens > .when > .icon { transition: transform 120ms ease; }
 .menu-opens[aria-expanded="true"] > .when > .icon { transform: rotate(90deg); }
 .menu-choices { display: flex; flex-direction: column; }
