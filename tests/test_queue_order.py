@@ -288,3 +288,70 @@ def test_add_leaves_the_priority_alone_for_a_mention_or_a_negation(world: World)
     assert priority("This is very urgent. Check the DAG.") == "urgent"
     assert priority("It’s urgent: the DAG fails.") == "urgent"
     assert priority("Investigate the DAG." + "\n" * 100_000 + "Could you check?") == "normal"
+
+
+def test_the_user_s_close_lets_a_higher_waiting_step_replace_a_lower_one_whatever_the_gap(world: World) -> None:
+    # SPEC RANK-19 (to-do 477): between presses a waiting step needs PLACE_MARGIN to take a place; the user's close
+    # re-sorts the queue once, so every waiting step scored above a movable queued one takes its place.
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 80, 79, 70))]
+    first = put_step(world, need="w1", ask="Waiting one", score=76)["step"]
+    second = put_step(world, need="w2", ask="Waiting two", score=74)["step"]
+    assert queue_ids(world)[1] == [first["id"], second["id"]]  # within PLACE_MARGIN of the 70
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert queue == [steps[1]["id"], steps[2]["id"], first["id"], second["id"]] and ready == [steps[3]["id"]]
+
+
+def test_a_hand_off_re_sorts_but_an_agent_s_close_does_not(world: World) -> None:
+    put_item(world, sessions=[SESSION_A])
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 85, 80, 70))]
+    first = put_step(world, need="w1", ask="Waiting one", score=78)["step"]
+    second = put_step(world, need="w2", ask="Waiting two", score=75)["step"]
+    third = put_step(world, need="w3", ask="Waiting three", score=74)["step"]
+    closed = agent_client(world).post(f"/api/steps/{steps[0]['id']}/done", json={"note": "Merged."}, headers=world.agent())
+    assert closed.status_code == 200, closed.text
+    queue, ready = queue_ids(world)
+    assert first["id"] in queue and steps[3]["id"] in queue and ready == [second["id"], third["id"]]
+    handed = world.client.post(f"/api/steps/{steps[1]['id']}/hand-off", json={"text": "Check it"}, headers=world.user())
+    assert handed.status_code == 200, handed.text
+    queue, ready = queue_ids(world)
+    assert {second["id"], third["id"]} <= set(queue) and ready == [steps[3]["id"]]
+
+
+def test_a_close_leaves_a_step_the_user_started_in_its_place(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 80, 79, 70))]
+    start_timer(world, steps[3]["id"])
+    assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
+    first = put_step(world, need="w1", ask="Waiting one", score=76)["step"]
+    second = put_step(world, need="w2", ask="Waiting two", score=74)["step"]
+    world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert steps[3]["id"] in queue and first["id"] in queue and ready == [second["id"]]
+
+
+def test_closing_a_waiting_step_leaves_the_queue_as_it_is(world: World) -> None:
+    # The press frees no place, and the page draws no move (`resorted` in app.js), so the server makes none either.
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 80, 79, 70))]
+    first = put_step(world, need="w1", ask="Waiting one", score=76)["step"]
+    second = put_step(world, need="w2", ask="Waiting two", score=72)["step"]
+    world.client.post(f"/api/steps/{second['id']}/dismiss", json={}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert queue == [step["id"] for step in steps] and ready == [first["id"]]
+
+
+def test_closing_a_snoozed_step_leaves_the_queue_as_it_is(world: World) -> None:
+    # A snoozed step keeps its place time while it sleeps, but shows in no queue place, so its close frees none.
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 80, 79, 70))]
+    slept = world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    assert slept.status_code == 200, slept.text
+    filler = put_step(world, need="n4", ask="Step 4", score=69)["step"]
+    first = put_step(world, need="w1", ask="Waiting one", score=76)["step"]
+    second = put_step(world, need="w2", ask="Waiting two", score=74)["step"]
+    before = queue_ids(world)
+    assert filler["id"] in before[0] and before[1] == [first["id"], second["id"]]
+    world.client.post(f"/api/steps/{steps[0]['id']}/dismiss", json={}, headers=world.user())
+    assert queue_ids(world) == before

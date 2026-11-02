@@ -930,7 +930,33 @@ function drawn(state) {
   // Each change sees the places the ones before it freed already filled, as the server answers them one by one: a
   // timer started on the step that took a freed place, then an Undo of the close, leave that step in the queue.
   let order = 0;
-  for (const change of ui.pending.values()) shown = refilled(givenBack(shown, change.apply(shown)), order++);
+  for (const change of ui.pending.values()) {
+    const after = change.apply(shown);
+    shown = resorted(shown, refilled(givenBack(shown, after), order), order);
+    order++;
+  }
+  return shown;
+}
+
+// After a change that took steps from the user's queue (Done, Dismiss, Snooze, a hand-off, Task done, Close item),
+// each waiting step scored above a queued step the user has not worked on in its place takes that place, whatever
+// the gap, as store._resort_after_close does with the press: the queue moves once, with the close (to-do 477).
+// The highest waiting step meets the lowest movable step first; an early look takes only an early look's place.
+function resorted(before, after, order) {
+  const still = new Set([...after.queue, ...after.ready_next].map((step) => step.id));
+  if (!before.queue.some((step) => !still.has(step.id))) return after;
+  const movable = after.queue.filter((step) => !step.started_in_place && !ui.holdAsks.has(step.id) && !taken(step)
+    && !step.snoozed_until && !timerRuns(step)).sort((a, b) => a.score - b.score);
+  const waiting = [...after.ready_next].sort(byRank);
+  let shown = after;
+  for (const early of [false, true]) {
+    const strong = waiting.filter((step) => Boolean(step.early) === early);
+    const weak = movable.filter((step) => Boolean(step.early) === early);
+    for (let at = 0; at < Math.min(strong.length, weak.length) && strong[at].score > weak[at].score; at++) {
+      shown = withStep(shown, weak[at], { queued_at: null, placed_order: undefined });
+      shown = withStep(shown, strong[at], { queued_at: after.now, taken_at: null, placed_order: order });
+    }
+  }
   return shown;
 }
 
@@ -1003,9 +1029,9 @@ function ranked(queue) {
   return [...queue].sort((a, b) => takenAt(b).localeCompare(takenAt(a)) || byRank(a, b));
 }
 
-// The highest score first, then the oldest, as rank.order sorts.
+// The highest score first, then the oldest, then the lowest id, as rank.order sorts.
 function byRank(a, b) {
-  return b.score - a.score || a.created_at.localeCompare(b.created_at);
+  return b.score - a.score || a.created_at.localeCompare(b.created_at) || a.id - b.id;
 }
 
 // Whether the user took the step to the top of their queue and it still holds that place (NEXT-36, rank.taken).

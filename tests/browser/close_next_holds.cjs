@@ -9,7 +9,10 @@
 //   came and the page polled: the step that waited, which takes the freed place;
 // - the page asks the server to hold that step: before the close's answer comes when the step had a place already
 //   (round three), and within a few seconds after it when the step takes the freed place, which it has only then;
-// - Next up shows no Resorted key, since nothing ranks above it.
+// - Next up shows no Resorted key, since nothing ranks above it;
+// - the close re-sorts the queue (SPEC RANK-19; to-do 477, 2 Nov: "re sort sounds good but should be a single swift
+//   move"): a sixth step, scored 72, waits within 10 of the lowest queued step it can replace and takes that step's
+//   place with the close, and the list at the left changes once from the press to the server's answer and after.
 // Each round also withdraws the blocked calls the copy holds, which Next up would show first.
 // Round one keeps the page focused, so the next step's timer starts too, also before the close's answer, and runs on
 // the server after it. Round two takes the page's focus away right after the press, so no timer starts. Round three,
@@ -95,11 +98,14 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Restart the prod scorer?", score: 85 }) : null;
     await put({ item_key: keys.work, need: "n3", ask: "Name the folder in the tooltip?", score: 68 });
     const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Michał?", score: 75 });
+    const resort = await put({ item_key: keys.late, need: "thanks", ask: "Thank Michał for the review?", score: 72 });
     const before = await call(user, "GET", "/api/state");
+    check(named("the sixth step waits in Ready next"), before.ready_next.some((step) => step.id === resort.id),
+      JSON.stringify(before.queue.map((step) => [step.id, step.score])));
     check(named("the fifth step waits in Ready next"), before.ready_next.some((step) => step.id === late.id) && !before.queue.some((step) => step.id === late.id),
       JSON.stringify(before.queue.map((step) => [step.id, step.score])));
     if (jump) check(named("the higher step joined the queue"), before.queue.some((step) => step.id === jump.id), JSON.stringify(before.queue.map((step) => step.id)));
-    return { late, jump };
+    return { late, jump, resort };
   };
   let placed = opened ? null : await rest();
 
@@ -149,10 +155,13 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     await page.mouse.move(400, 300);
     await page.evaluate((id) => {
       window.__seen = [];
+      window.__orders = [JSON.stringify(ui.order)];
       window.__started = null;
       window.__looking = setInterval(() => {
         const shown = ui.next && ui.next.id;
         if (shown && shown !== id && window.__seen.at(-1) !== shown) window.__seen.push(shown);
+        const order = JSON.stringify(ui.order);
+        if (window.__orders.at(-1) !== order) window.__orders.push(order);
         const timer = drawn(ui.state).timer;
         if (!window.__started && timer && timer.step_id !== id) window.__started = { step: timer.step_id, at: Date.now() };
       }, 50);
@@ -163,7 +172,10 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     await page.locator(`#next [data-step="${finish.id}"] .actions button.task-done`).first().click();
     // The close and the hold are through, and the page polled after them.
     await sleep(15000);
-    const seen = await page.evaluate(() => { clearInterval(window.__looking); return { steps: window.__seen, started: window.__started }; });
+    const seen = await page.evaluate(() => {
+      clearInterval(window.__looking);
+      return { steps: window.__seen, started: window.__started, orders: window.__orders.map((order) => JSON.parse(order)) };
+    });
     check(named("Next up shows the first step by rank and nothing else after the close"), seen.steps.length === 1 && seen.steps[0] === expected.id,
       `Next up showed ${JSON.stringify(seen.steps)}; the first step by rank is ${expected.id}`);
     check(named("the close's answer came"), Boolean(times.closeAnswered), "no answer seen");
@@ -186,6 +198,12 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     }
     check(named("the step that waited took the freed place"), after.queue.some((step) => step.id === placed.late.id), JSON.stringify(after.queue.map((step) => step.id)));
     check(named("the server's queue leads with the step Next up shows"), Boolean(after.queue[0]) && after.queue[0].id === expected.id, JSON.stringify(after.queue.map((step) => step.id)));
+    const lowest = after.ready_next.find((step) => step.score < placed.resort.score);
+    check(named("the close let the sixth step take a lower step's place"), after.queue.some((step) => step.id === placed.resort.id) && Boolean(lowest)
+      && after.queue.length === 4, JSON.stringify({ queue: after.queue.map((step) => [step.id, step.score]), ready: after.ready_next.map((step) => [step.id, step.score]) }));
+    const queued = after.queue.map((step) => step.id);
+    check(named("the list at the left changes once, to the server's queue"), seen.orders.length === 2
+      && JSON.stringify([...seen.orders[1]].sort()) === JSON.stringify([...queued].sort()), JSON.stringify({ orders: seen.orders, server: queued }));
     const resorted = await page.evaluate(() => {
       const key = document.querySelector("#next .reorder.resorted");
       return key ? key.getAttribute("title") || key.getAttribute("aria-label") || key.textContent : null;

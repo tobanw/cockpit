@@ -59,7 +59,7 @@ def order(steps: list[dict[str, Any]], items: dict[int, dict[str, Any]], now: da
         shown = step | {"item": items[step["item_id"]]}
         until = parse_time(step.get("snoozed_until"))
         (snoozed if until is not None and until > now else queue).append(shown)
-    queue.sort(key=lambda step: (-step["score"], step["created_at"]))
+    queue.sort(key=lambda step: (-step["score"], step["created_at"], step["id"]))
     # The sort is stable, so the steps the user did not take keep their score order.
     queue.sort(key=lambda step: step["taken_at"] if taken(step) else "", reverse=True)
     snoozed.sort(key=lambda step: step["snoozed_until"])

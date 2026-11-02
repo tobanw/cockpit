@@ -462,7 +462,13 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if archived_now:
             _drop_away(conn, item_id)  # ty: ignore[invalid-argument-type]
         # Archiving or restoring an item changes which steps count for the queue.
-        fill_queue(conn, datetime.now(UTC))
+        if archived_now and actor == "user":
+            # Archiving leaves the steps' fields as they were, so they say which ones showed in the queue.
+            steps = db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? AND status = 'open'", (item_id,)).fetchall())
+            moment = datetime.now(UTC)
+            _resort_after_close(conn, moment, any(_in_queue(other, moment) for other in steps))
+        else:
+            fill_queue(conn, datetime.now(UTC))
         if finish_step:  # a new or returned finish step takes a place by its score, as a step put does
             _swap_places(conn, datetime.now(UTC))
     if stopped:
@@ -2245,21 +2251,40 @@ def _started_in_place(conn: sqlite3.Connection) -> set[int]:
 PLACE_MARGIN = 10
 
 
+def _in_queue(step: dict[str, Any], now: datetime) -> bool:
+    """Whether the step shows in the user's queue: it has a place, is not asleep and is not with an agent. A
+    snoozed step keeps its place time while it sleeps, so `queued_at` alone does not say."""
+    return step["queued_at"] is not None and not _snoozed(step, now) and step["handoff_message_id"] is None
+
+
+def _resort_after_close(conn: sqlite3.Connection, now: datetime, took_place: bool) -> None:
+    """`fill_queue` after the user's press took steps away (Done, Dismiss, Snooze, a hand-off, Task done, Close
+    item, an archive); then, when one of them showed in the queue (`took_place`, from `_in_queue` before the
+    press), each waiting step scored
+    above a movable queued step takes its place, whatever the gap (SPEC RANK-19; to-do 477). The places move once,
+    with the press, while the user's eyes are on the queue anyway, so the margin that keeps places still between
+    presses is not needed. The page draws the same move with the press (`resorted` in app.js)."""
+    fill_queue(conn, now)
+    if took_place:
+        _stronger_first(conn, now, 0)
+
+
 def _swap_places(conn: sqlite3.Connection, now: datetime) -> None:
     """`_stronger_first` after a put or return, unless a sweep runs: it scores the steps one put at a time, so a swap
     then would weigh a new score against one not yet rescored (live, 2026-10-27 18:13: the sweep put 86 on a waiting
     step while a queued one still had 75, rescored 82 two seconds later). The sweep's finish swaps once
     (`finish_sweep`); a sweep that goes silent stops counting as running (`sweep_running`), and the next put swaps."""
     if sweep_running(conn, now) is None:
-        _stronger_first(conn, now)
+        _stronger_first(conn, now, PLACE_MARGIN)
 
 
-def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
-    """A ready-next step whose score passes a queued step's by more than PLACE_MARGIN takes its place, and the
+def _stronger_first(conn: sqlite3.Connection, now: datetime, margin: int) -> None:
+    """A ready-next step whose score passes a queued step's by more than `margin` takes its place, and the
     other step waits as ready next (SPEC RANK-16, RANK-18): a place someone took while scores were lower does not
     keep a stronger step out. Only movable steps (`_movable`) give up their places. The highest waiting step meets
-    the lowest movable step first. Runs when a step is put or returned (`_swap_places`) and when a sweep finishes, not on every
-    fill, so the user's Undo (`_give_back_places`) leaves the queue as it was."""
+    the lowest movable step first. Runs with PLACE_MARGIN when a step is put or returned (`_swap_places`) and when a
+    sweep finishes, and with no margin after the user's close (`_resort_after_close`); not on every fill, so the
+    user's Undo (`_give_back_places`) leaves the queue as it was."""
     ranked = _ranked_open(conn, _unarchived_items(conn), now)
     held = _started_in_place(conn)
     movable = sorted((step for step in ranked["queue"] if _movable(step, held)), key=lambda step: step["score"])
@@ -2270,7 +2295,7 @@ def _stronger_first(conn: sqlite3.Connection, now: datetime) -> None:
         strong_steps = [step for step in ranked["ready_next"] if bool(step["early"]) is early]
         weak_steps = [step for step in movable if bool(step["early"]) is early]
         for strong, weak in zip(strong_steps, weak_steps):
-            if strong["score"] - weak["score"] <= PLACE_MARGIN:
+            if strong["score"] - weak["score"] <= margin:
                 break
             pairs.append((strong, weak))
     _swap(conn, pairs, now)
@@ -2513,7 +2538,10 @@ def step_action(
             item = get_item(conn, step["item_id"])
             if _shipped_untended(conn, item):
                 finish_step = _ask_to_finish(conn, item, "shipped", actor, "", now)
-        fill_queue(conn, now_moment)
+        if actor == "user" and (action in ("done", "dismiss") or (action == "snooze" and body["until"] is not None)):
+            _resort_after_close(conn, now_moment, _in_queue(step, now_moment))
+        else:
+            fill_queue(conn, now_moment)
         if (action == "return" and actor != "user") or finish_step is not None:
             _swap_places(conn, now_moment)
         step = get_step(conn, step_id)
@@ -2695,7 +2723,7 @@ def hand_off(
     )
     _stop_timer(conn, step_id, action, _iso(now))
     patterns.record_step(conn, action, "user", get_step(conn, step_id))
-    fill_queue(conn, now)
+    _resort_after_close(conn, now, _in_queue(step, now))
     return get_message(conn, message["id"])
 
 
@@ -2951,7 +2979,8 @@ def finish_item(
         check_seen_target(step_id, target_session(conn, item_id, step_id), seen_session)
         closing = db.rows(
             conn.execute(
-                "SELECT id, queued_at, withdrawn_at, handoff_message_id FROM steps WHERE item_id = ? AND status = 'open'"
+                "SELECT id, queued_at, withdrawn_at, handoff_message_id, snoozed_until FROM steps"
+                " WHERE item_id = ? AND status = 'open'"
                 " ORDER BY id",
                 (item_id,),
             ).fetchall()
@@ -3026,7 +3055,7 @@ def finish_item(
             conn, "item.completed" if how == "complete" else "item.closed", "user", item_id, step_id, step["need"],
             {"reason": reason.strip(), "answer": answer, "note": note.strip(), "steps": closed_ids},
         )
-        fill_queue(conn, now_moment)
+        _resort_after_close(conn, now_moment, any(_in_queue(other, now_moment) for other in closing))
     release_held(conn)
     return {
         "item": get_item(conn, item_id), "steps": closed_ids, "message": message, "send": send, "session_end": session_end,
@@ -4060,7 +4089,7 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
             raise Conflict(f"sweep {sweep_id} already finished")
         sweep |= {"finished_at": db.now_iso(), "summary": summary, "error": error}
         db.kv_set(conn, "last_sweep", sweep)
-        _stronger_first(conn, datetime.now(UTC))  # the sweep's scores, all in (`_swap_places`)
+        _stronger_first(conn, datetime.now(UTC), PLACE_MARGIN)  # the sweep's scores, all in (`_swap_places`)
         patterns.record(
             conn, "sweep.finished", actor, None, None, None, {"sweep_id": sweep_id, "summary": summary, "error": error}
         )
