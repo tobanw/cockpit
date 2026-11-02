@@ -2907,6 +2907,10 @@ function outputTail(run) {
 // step after it already stands where it was. Simpler than a close: one glide of transform and opacity. Called before
 // the redraw, it copies the card and asks motion.js to draw the next card in place (Motion.coverNext); the function
 // it returns starts the flight once the redraw drew Busy with the step in it. Null when the step is not on Next up.
+// The copy narrows to the card's top, the ask, and lands as a strip on the step's row in Busy, or on Busy's heading
+// while Busy is folded, which then lights up (to-do 475, 2 Nov: "anymation when sending still seems to go here, send
+// to busy instead", on the notice at the bottom left: the whole card shrank towards the empty list under Busy and faded
+// before it got there).
 function sendAway(step) {
   const card = document.querySelector(`#next > [data-step="${step.id}"]:not(.motion-ghost)`);
   const from = card && card.getBoundingClientRect();
@@ -2916,32 +2920,69 @@ function sendAway(step) {
   Object.assign(sheet.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   document.body.append(sheet);
   Motion.coverNext();
-  return () => {
+  // Busy's place for the step: its row while Busy is open, else its heading. A folded Busy still draws the row while
+  // it glides there from Inbox, so only an open Busy's row is a place.
+  const busyPlace = () => {
     const group = document.querySelector("#sidebar .sidebar-group.busy");
-    const row = group && group.querySelector(`li[data-step="${step.id}"]`);
+    const row = group && group.open && group.querySelector(`li[data-step="${step.id}"]`);
     const target = row && row.getBoundingClientRect().height ? row : group && group.querySelector(":scope > summary");
-    const to = target && target.getBoundingClientRect();
-    const count = group && group.querySelector(".group-count");
-    const bump = () => { if (count) count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT }); };
-    const done = () => { sheet.remove(); bump(); };
+    return { target, count: group && group.querySelector(".group-count") };
+  };
+  return () => {
+    const { target } = busyPlace();
+    const to = target && settledRect(target);
+    // A poll's redraw may have replaced Busy while the copy flew, so the landing lights up the Busy drawn then.
+    const land = () => {
+      const now = busyPlace();
+      if (now.count) now.count.animate([{ scale: "1" }, { scale: "1.25" }, { scale: "1" }], { duration: 200, easing: EASE_OUT });
+      if (now.target && !REDUCED.matches) {
+        now.target.animate([{ backgroundColor: "var(--accent-bg)" }, { backgroundColor: "transparent" }], { duration: 700, easing: "ease-out" });
+      }
+    };
+    const done = () => { sheet.remove(); land(); };
     if (REDUCED.matches) {
       sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "both" }).finished.catch(() => {}).then(done);
       return;
     }
-    // The card's top, the part the user reads, heads for Busy; without the list on the left it lifts up and away.
-    const toBusy = Boolean(to && to.width);
-    const scale = toBusy ? Math.max(0.12, Math.min(0.5, to.width / from.width)) : 0.9;
-    const dx = toBusy ? to.left + to.width / 2 - (from.left + (from.width * scale) / 2) : (from.width * (1 - scale)) / 2;
-    const dy = toBusy ? to.top + to.height / 2 - (from.top + (Math.min(from.height, 120) * scale) / 2) : -48;
     sheet.style.transformOrigin = "0 0";
+    // Busy on screen: the copy narrows to its top strip, the ask, and that strip lands on Busy at Busy's width.
+    // Without the list on the left, or with Busy scrolled out of its sight, the card lifts up and away.
+    const list = document.getElementById("sidebar");
+    const sight = list && list.getBoundingClientRect();
+    const shown = to && to.width && sight && to.bottom > Math.max(0, sight.top) && to.top < Math.min(innerHeight, sight.bottom);
+    if (!shown) {
+      sheet.animate([
+        { transform: "translate(0, 0) scale(1)", opacity: 1 },
+        { transform: `translate(${from.width * 0.05}px, -48px) scale(0.9)`, opacity: 0 },
+      ], { duration: SEND_AWAY_MS, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(done);
+      return;
+    }
+    const strip = Math.min(from.height, SEND_STRIP_PX);
+    const scale = Math.max(0.12, Math.min(0.5, to.width / from.width));
+    const dx = to.left + to.width / 2 - (from.left + (from.width * scale) / 2);
+    const dy = to.top + to.height / 2 - (from.top + (strip * scale) / 2);
+    const cut = `inset(0px 0px ${from.height - strip}px 0px round 12px)`;
+    // Each leg eases on its own: a lift, the glide to Busy that slows as it lands, and a short fade there.
     sheet.animate([
-      { transform: "translate(0, 0) scale(1)", opacity: 1 },
-      { transform: "translate(0, -10px) scale(0.98)", opacity: 1, offset: 0.22, easing: CLOSE_IN },
-      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0 },
-    ], { duration: SEND_AWAY_MS, easing: EASE_OUT, fill: "both" }).finished.catch(() => {}).then(done);
+      { transform: "translate(0, 0) scale(1)", clipPath: "inset(0px 0px 0px 0px round 12px)", opacity: 1, easing: EASE_OUT },
+      { transform: "translate(0, -10px) scale(0.98)", clipPath: cut, opacity: 1, offset: 0.2, easing: SEND_GLIDE },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, clipPath: cut, opacity: 1, offset: 0.8, easing: "ease-in" },
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, clipPath: cut, opacity: 0 },
+    ], { duration: SEND_AWAY_MS, fill: "both" }).finished.catch(() => {}).then(done);
   };
 }
-const SEND_AWAY_MS = 420;
+const SEND_AWAY_MS = 520;
+const SEND_GLIDE = "cubic-bezier(0.5, 0, 0.2, 1)";
+// The height of the card's top that lands on Busy: its title and ask.
+const SEND_STRIP_PX = 140;
+
+// Where an element of the list on the left stands once motion.js's glide (a `translate` from where it was) ends: the
+// redraw a Send brings moves Busy up by the row that left Inbox.
+function settledRect(el) {
+  const rect = el.getBoundingClientRect();
+  const [x = 0, y = 0] = (getComputedStyle(el).translate || "").split(" ").map((part) => parseFloat(part) || 0);
+  return new DOMRect(rect.left - x, rect.top - y, rect.width, rect.height);
+}
 
 function flyToAgents(step, from) {
   const group = document.querySelector("#work .group.busy");
