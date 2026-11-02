@@ -10,7 +10,7 @@
 // - no Just added group shows; the new row is in Busy, which stays folded, and Busy's heading is in view;
 // - for its first seconds Busy's heading lights up and keeps its name; its count rolls from the number before to the
 //   new one, which is bold in the accent and pulses (no roll or pulse with reduced motion at 390); an Undo at its right
-//   counts its seconds down over a bar that runs down; and the Add has not gone to the server; at 1280 the Add box flies onto the heading (none with reduced motion
+//   counts its seconds down over a bar that runs down inside the Undo only; and the Add has not gone to the server; at 1280 the Add box flies onto the heading (none with reduced motion
 //   at 390); afterwards the heading shows Busy and its count again, and Busy is still folded;
 // - after the Undo time the Add goes out once, and the row turns into the to-do's own row, first in Busy and pulsing,
 //   still so after a few seconds (a still tint with reduced motion);
@@ -141,7 +141,7 @@ async function up(work, server) {
           const button = [...document.querySelectorAll("#sidebar .sidebar-group > summary > button.busy-undo")].find((one) => one.getAttribute("aria-label").includes(title));
           if (!button) return { gone: true };
           const summary = button.parentElement;
-          const fill = summary.querySelector(".busy-hold-fill");
+          const fill = button.querySelector(".busy-undo-fill");
           const transform = getComputedStyle(fill).transform;
           const box = button.getBoundingClientRect(); const head = summary.getBoundingClientRect();
           const name = summary.querySelector(".sidebar-group-name"); const was = summary.querySelector(".count-was"); const now = summary.querySelector(".count-now");
@@ -151,8 +151,12 @@ async function up(work, server) {
             name: name && name.getBoundingClientRect().width > 0 ? name.textContent : "", lit: getComputedStyle(summary).backgroundColor,
             was: was.textContent, now: now.textContent, nowWeight: nowStyle.fontWeight, nowAnim: nowStyle.animationName,
             wasOpacity: getComputedStyle(was).display === "none" ? 0 : Number(getComputedStyle(was).opacity),
-            // The Undo sits at the heading's right, after the count.
-            right: getComputedStyle(button).display !== "none" && box.right >= head.right - 12 && box.left > now.getBoundingClientRect().right };
+            // The Undo sits at the heading's right (inside its 18 px padding), after the count, with the bar inside it.
+            right: getComputedStyle(button).display !== "none" && box.right >= head.right - 20 && box.left > now.getBoundingClientRect().right,
+            // ...and visible there: opaque, in a tint other than the button's own.
+            barInUndo: Boolean(fill) && fill.parentElement === button && !summary.querySelector(":scope > .undo-add-fill")
+              && getComputedStyle(fill).opacity === "1"
+              && getComputedStyle(fill).backgroundColor !== getComputedStyle(button).backgroundColor };
         };
         const first = { ...sample(), at: Date.now() - pressed };
         await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -160,8 +164,8 @@ async function up(work, server) {
       }, [title, pressed]).catch((error) => [{ error: error.message }, {}]);
       await page.screenshot({ path: path.join(work, `add-held-${width}.png`) });
       const secs = (one) => Number((/^(\d) s$/.exec(one.secs || "") || [])[1]);
-      check(`${width}: Busy's heading is lit, keeps its name and has the Undo at its right, Busy folded`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "")
-        && !heldNow.open && heldNow.right && heldNow.name === "Busy" && !/rgba\(0, 0, 0, 0\)|transparent/.test(heldNow.lit), JSON.stringify(heldNow));
+      check(`${width}: Busy's heading is lit, keeps its name and has the Undo at its right with the bar inside it, Busy folded`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "")
+        && !heldNow.open && heldNow.right && heldNow.barInUndo && heldNow.name === "Busy" && !/rgba\(0, 0, 0, 0\)|transparent/.test(heldNow.lit), JSON.stringify(heldNow));
       check(`${width}: the count goes up by one and the new number is bold${width === 390 ? "" : ", rolls in and pulses"}`,
         Number(heldNow.now) === Number(heldNow.was) + 1 && Number(heldNow.nowWeight) >= 700
           // The old number rises out over 1.3 s from 0.45 s after the Add; with reduced motion it does not show.

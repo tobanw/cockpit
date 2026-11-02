@@ -704,9 +704,10 @@ function heldRow(item, hold) {
 }
 
 // While Busy is folded, the newest held to-do lights up Busy's heading (to-do 440, to-do 454): the whole line takes
-// the accent's tint, with the bar that runs down over the Undo time; Busy's name stays; its count rolls slowly from
+// the accent's tint; Busy's name stays; its count rolls slowly from
 // the number before the Add to the new one, which then stays bold in the accent and pulses; and a small Undo with
-// the seconds left sits at the heading's right. The roll, the light and the bar are timed from the Add (`hold.at`, `--since` on the heading), so a redraw
+// the seconds left sits at the heading's right, the bar that runs down over the Undo time inside it, not across the
+// line (to-do 464, 2 Nov: "the timer thing should be on the undo part only"). The roll, the light and the bar are timed from the Add (`hold.at`, `--since` on the heading), so a redraw
 // picks them up where they were rather than playing them again. A press on Undo undoes and leaves Busy folded. Once
 // the user opens Busy, the heading is plain again (sidebar.css) and the row in the list is the Undo.
 // 2 Nov (to-do 454): "the undo text should be on the right of the current busy witch should stay … it should have a
@@ -717,16 +718,16 @@ function busyHolding(item, hold, count) {
     h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - 1) }),
     h("span", { class: "count-now", text: count }));
   const left = Math.max(0, hold.at + UNDO_ADD_MS - Date.now());
-  const fill = h("span", { class: "undo-add-fill busy-hold-fill", "aria-hidden": "true" });
+  const fill = h("span", { class: "undo-add-fill busy-undo-fill", "aria-hidden": "true" });
   fill.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
   fill.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
   const undo = h("button", { class: "busy-undo", type: "button", onclick: (event) => { event.preventDefault(); hold.undo(); },
     title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
-    icon("back"),
+    fill, icon("back"),
     h("span", { class: "undo-add-label", text: "Undo" }),
     h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) }));
   tickUndo();
-  return [fill, roll, undo];
+  return [roll, undo];
 }
 
 // The Undo of a to-do whose Add waits for its Undo time: a tint fills it and runs down from right to left as the time
