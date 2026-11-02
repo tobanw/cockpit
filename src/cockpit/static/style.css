@@ -492,10 +492,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel dot, as tall as the two capsule bars and level
+/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square with the capsules' rounded corners, as tall as the two capsule bars and level
    with them, in the worst of its three readings' colours; grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
-.machine-dot { width: 15px; height: 15px; border-radius: 50%; background: var(--pace, var(--text-3)); }
+.machine-dot { width: 15px; height: 15px; border-radius: 4px; background: var(--pace, var(--text-3)); }
 .machine-lamp.under { --pace: var(--lamp-green); }
 .machine-lamp.busy { --pace: var(--lamp-busy); }
 .machine-lamp.near { --pace: var(--lamp-orange-fill); }
@@ -3179,6 +3179,55 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
+/* Inbox settings (SPEC UI-70): the instrument panel of the time dialogs, taller and scrolling, with a lamp switch per
+   section, lit amber while the sweeper follows it. */
+.inbox-settings-dialog { width: min(680px, calc(100vw - 32px)); }
+.inbox-panel { max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; }
+.inbox-part { margin-top: 20px; }
+.inbox-part h3 { margin: 0; color: var(--shield-lit); font: 600 15px/22px var(--sans); }
+.inbox-part-note { margin: 2px 0 0; color: var(--shield-label); font-size: 13px; }
+.inbox-sections { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 0; padding: 0; list-style: none; }
+.inbox-section {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: start;
+  padding: 7px 10px; border-radius: var(--radius-sm); background: var(--shield-well); box-shadow: var(--shield-well-in);
+}
+.inbox-switch {
+  appearance: none; position: relative; width: 30px; height: 16px; margin: 3px 0 0; border-radius: 8px; cursor: pointer;
+  background: var(--shield-key); box-shadow: inset 0 0 0 1px var(--shield-edge);
+}
+.inbox-switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--shield-label); transition: transform .14s ease-out, background-color .14s ease-out, box-shadow .14s ease-out;
+}
+.inbox-switch:checked::after {
+  transform: translateX(14px); background: var(--lamp-amber);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--lamp-amber), transparent 35%);
+}
+.inbox-switch:checked { background: color-mix(in oklab, var(--shield-key), var(--lamp-amber) 22%); }
+.inbox-switch:focus-visible { outline: 2px solid var(--shield-text); outline-offset: 2px; }
+.inbox-body > summary {
+  display: flex; align-items: baseline; gap: 8px; list-style: none; cursor: pointer;
+  color: var(--shield-text); font: 500 14px/22px var(--sans);
+}
+.inbox-body > summary::-webkit-details-marker { display: none; }
+.inbox-body > summary::after { content: "▸"; margin-left: auto; color: var(--shield-label); font-size: 9px; transition: transform .12s; }
+.inbox-body[open] > summary::after { transform: rotate(90deg); }
+.inbox-body > summary:hover .inbox-title { color: var(--shield-lit); }
+.inbox-section.off .inbox-title { color: var(--shield-label); }
+.inbox-changed { color: var(--lamp-amber); font-size: 12px; }
+.inbox-changed[hidden], .inbox-reset[hidden] { display: none; }
+.time-panel .inbox-text, .time-panel .inbox-own-title {
+  width: 100%; margin-top: 6px; padding: 7px 10px; border-radius: var(--radius-xs);
+  background: var(--shield); box-shadow: inset 0 0 0 1px var(--shield-edge);
+  color: var(--shield-text); caret-color: var(--shield-text); font: 400 14px/21px var(--sans);
+}
+.time-panel .inbox-text { min-height: 66px; max-height: 40vh; field-sizing: content; resize: vertical; }
+.inbox-section-keys { display: flex; gap: 6px; margin-top: 4px; }
+.inbox-section-keys:not(:has(button:not([hidden]))) { display: none; }
+.inbox-add { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .inbox-switch::after, .inbox-body > summary::after { transition: none; }
+}
 /* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }

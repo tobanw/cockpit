@@ -40,6 +40,7 @@ def test_messages_found_due_go_out_when_a_later_part_of_the_poll_fails(
     monkeypatch.setattr(config, "DB_PATH", world.db_path)
     monkeypatch.setattr(server, "expire_permissions_once", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
+    monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
     monkeypatch.setattr(delivery, "take_back_due", lambda conn, now: [42])
 
     def broken(conn: Any) -> None:
@@ -62,6 +63,7 @@ def test_a_waiting_move_counts_as_a_delivery_under_way(world: World, monkeypatch
     monkeypatch.setattr(config, "DB_PATH", world.db_path)
     monkeypatch.setattr(server, "expire_permissions_once", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
+    monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
     waiting = {"session_id": "s-1", "account": "work", "actor": "user", "asked_at": "2026-10-30T16:00:00Z"}
     monkeypatch.setattr(moves, "waits_due", lambda listed, db_path: [waiting])
     moved: list[dict[str, Any]] = []

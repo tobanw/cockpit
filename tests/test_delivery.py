@@ -826,7 +826,10 @@ def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
         f"Cockpit context: you are the session for item {added['id']}, Fill in the form (todo-{added['id']}).\n\n"
         f"Images on this item: {image['id']}. Read one with `cockpit image get ID --out FILE`.\n\n"
         f"When you need Sam, put a step on item {added['id']} with `cockpit step put`. A step is a card that asks Sam to"
-        " act; the sweeper ranks it in their queue."
+        " act; the sweeper ranks it in their queue.\n\n"
+        "Put this item in a project first: `cockpit project list` shows the projects. Set the one it belongs to with"
+        ' `cockpit item put` and "project", or, when none fits, create a new one with `cockpit project put` and then'
+        " set it."
     )
     item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
@@ -1185,6 +1188,7 @@ FORKED = "5f0e4d3c-2b1a-4c9d-8e7f-6a5b4c3d2e1f"
 def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_path: Path) -> None:
     # SPEC MSG-11: a writable fork of the session's conversation, on a new item of its own; nothing goes back.
     agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.put("/api/projects", json={"name": "algo"}, headers=world.agent()).status_code == 200
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "algo", "sessions": [SESSION_A]},
                      headers=world.agent()).json()
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},

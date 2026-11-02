@@ -115,6 +115,7 @@
     github: `<g transform="translate(1 1) scale(.5833)">${filled("M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12")}</g>`,
     linear: `<g transform="translate(1 1) scale(.5833)">${filled("M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z")}</g>`,
     log: `<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/>${dot(3, 4)}${dot(3, 8)}${dot(3, 12)}`,
+    tune: `<path d="M2 5h6.2M11.8 5H14"/><circle cx="10" cy="5" r="1.8"/><path d="M2 11h2.2M7.8 11H14"/><circle cx="6" cy="11" r="1.8"/>`,
     meter: `<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="M8 11.5l2.8-3.4"/>${dot(8, 11.5, 1.1)}<path d="M2 14h12"/>`,
     doc: `${soft("M4.5 1.75h5l3 3v8.75a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V2.75a1 1 0 0 1 1-1z")}<path d="M9.5 1.75v3h3M6 8.5h4M6 11h4"/>`,
     pick: `<circle cx="8" cy="8" r="4.5"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/>${dot(8, 8, 0.85)}`,
@@ -192,5 +193,37 @@
     return tag;
   }
 
-  window.Icons = Object.freeze({ icon, cockpitTag });
+  // Projects (SPEC VIEW-34): every task is in one, and each has a logo Cockpit designs. The page hands over the list
+  // with each state it draws (setProjects); projectMark then gives the small logo that leads a task's row: Cockpit's
+  // own tag for Cockpit's work, the project's logo as an image once it has one, until then the project's first letter
+  // on a grey square, and nothing for a task in no project yet. The logo's address carries the time it was stored, so
+  // a new logo shows at once and an old one comes from the browser's cache.
+  let projects = new Map();
+  function setProjects(list) {
+    projects = new Map(list.map((project) => [project.name.toLowerCase(), project]));
+  }
+  function projectMark(name) {
+    if (!name) return null;
+    if (name === "cockpit") return cockpitTag(name);
+    const project = projects.get(name.toLowerCase());
+    if (project && project.has_logo) {
+      const logo = document.createElement("img");
+      logo.className = "project-logo";
+      logo.src = `/api/projects/${encodeURIComponent(project.name)}/logo.svg?v=${encodeURIComponent(project.logo_at)}`;
+      logo.alt = "";
+      logo.width = 14;
+      logo.height = 14;
+      logo.decoding = "async";
+      logo.title = project.name;
+      return logo;
+    }
+    const letter = document.createElement("span");
+    letter.className = "project-logo project-letter";
+    letter.setAttribute("aria-hidden", "true");
+    letter.title = name;
+    letter.textContent = [...name.trim()][0]?.toUpperCase() || "";
+    return letter;
+  }
+
+  window.Icons = Object.freeze({ icon, cockpitTag, setProjects, projectMark });
 })();
