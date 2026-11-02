@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import os
 import shutil
 import socket
 import sqlite3
@@ -104,6 +105,17 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
     return tuple(accounts)
 
 
+# `git bisect run` and git hooks export these, and they outrank `git -C`: under them the spec repo's setup wrote the
+# test identity into the outer checkout's .git/config, so the checkout's commits were authored "Test" (2026-11-01
+# and 11-02). tests/conftest.py drops them for pytest the same way.
+OUTER_GIT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+
+def own_git_env() -> dict[str, str]:
+    """This process's environment without the variables that point git at another repo."""
+    return {name: value for name, value in os.environ.items() if name not in OUTER_GIT}
+
+
 def spec_repo(work: Path) -> Path:
     """A git repo of its own in the work folder holding this checkout's spec, so a spec edit through the harness
     commits there and never into the checkout."""
@@ -117,7 +129,7 @@ def spec_repo(work: Path) -> Path:
         ["add", "docs/SPEC.md"],
         ["commit", "-q", "-m", "spec"],
     ):
-        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True, env=own_git_env())
     return repo
 
 
@@ -128,6 +140,9 @@ def remove_copy(work: Path) -> None:
 
 
 def main(work: Path) -> None:
+    # The server's own git, such as a spec edit's commit, stays in the harness's repos too.
+    for name in OUTER_GIT:
+        os.environ.pop(name, None)
     parent = stop_with_parent(work)
     try:
         serve(work)
