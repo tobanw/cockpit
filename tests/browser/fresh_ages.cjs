@@ -94,6 +94,8 @@ async function main() {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
+    // The history sits folded under the step (NEXT-52); open it.
+    await card.locator(".fold-all > summary").click();
     await card.locator("section.history .hist-entry.current").waitFor();
 
     for (const [width, look] of [[1440, "light"], [1440, "dark"], [390, "light"], [390, "dark"]]) {

@@ -4181,7 +4181,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const saved = (context.item_id && state.items.find((item) => item.id === context.item_id)?.start_options) || null;
   const starting = startOptions(key, saved);
   const name = () => select.selectedOptions[0].dataset.name;
-  const area = draftArea(key, step ? "Reply…" : "Message…", 1, "");
+  // The step's reply hint says what kind of answer it expects (NEXT-51); it is a placeholder, never a draft.
+  const area = draftArea(key, step ? step.reply_hint || "Reply…" : "Message…", 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
   const box = h("div", { class: "composer inline-send" });
@@ -4473,7 +4474,12 @@ function stepBody(step, state, group) {
   // does are lines at the top of More (item 350).
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
-  const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
+  // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
+  const headed = isNext || (SIDEBAR && group === "snoozed");
+  const ask = headed && [
+    h("h1", { class: "task-heading" }, newDot(step), quickMark(step), h("span", { class: "task-heading-text", text: item.title })),
+    shortLine(step),
+  ];
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
@@ -4493,20 +4499,23 @@ function stepBody(step, state, group) {
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
   const content = [
-    historyBlock(item, state, step.id, quoted),
+    historyFold(item, state, step.id, quoted, body ? [...body.querySelectorAll("blockquote")].filter((quote) => !quote.closest("details")).map((quote) => quote.textContent) : []),
+    // Steps from before the short line carry a why; it opens the content rather than sitting in the head (NEXT-49).
+    step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     body && body.children.length > 0 && body,
     strip,
     detailList(key, step.details, step, otherImages),
     step.draft && draftBox(key, step),
   ].filter(Boolean);
   const links = shownLinks(full ? itemLinks(full, step) : item.links, linkHtml);
-  const doneKey = readAsksNext(step) ? null : completes
-    ? h("button", {
-      class: "button task-done", type: "button",
-      "data-key": isNext ? "E" : null, "data-done-step": step.id,
-      title: "Closes the task; your typed words go as a last message",
-      onclick: (event) => taskDone(step, replyKey, event.currentTarget),
-    }, icon("done"), h("span", { class: "label", text: taskDoneWords(replyKey) }))
+  // Task done stands with the step's answers, as one more answer that completes the task (NEXT-53).
+  const taskDoneKey = !readAsksNext(step) && completes && h("button", {
+    class: "button answer closes task-done", type: "button",
+    "data-key": isNext ? "E" : null, "data-done-step": step.id,
+    title: "Closes the task; your typed words go as a last message",
+    onclick: (event) => taskDone(step, replyKey, event.currentTarget),
+  }, icon("done"), h("span", { class: "answer-words label", text: taskDoneWords(replyKey) }));
+  const doneKey = readAsksNext(step) || completes ? null
     // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
     // Task done above, Archive session here.
     : ends
@@ -4518,14 +4527,13 @@ function stepBody(step, state, group) {
   return [
     h("div", { class: "step-context" },
       isNext && !step.left && priorityTag(item, ""),
-      h("span", { class: "item-title", title: item.title, text: item.title }),
+      !headed && h("span", { class: "item-title", title: item.title, text: item.title }),
       stepOf(step, state),
       h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
-    step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     // Run and Allow, with what the command does and its last run, come right under the ask, above the
     // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
@@ -4538,8 +4546,8 @@ function stepBody(step, state, group) {
     // one-press answers lead the action bar on a row of their own, so on Next up the bar that rides the
     // screen's bottom carries them and never covers them. The done key makes the row under them; every other
     // control sits in the ⋯ menu at the head's right (VIEW-29).
-    !step.left && (step.answers.length > 0 || doneKey) && h("div", { class: "actions" },
-      step.answers.length > 0 && answerButtons(step, target),
+    !step.left && (step.answers.length > 0 || taskDoneKey || doneKey) && h("div", { class: "actions" },
+      (step.answers.length > 0 || taskDoneKey) && answerButtons(step, target, taskDoneKey),
       doneKey && h("div", { class: "step-tail" }, h("span", { class: "step-keys" }, doneKey))),
     !step.left && closeOpen && closeBox(step),
     // The task's details show once the user asks for them from the menu, and the fold's own summary hides them again.
@@ -4782,7 +4790,8 @@ function taskDoneWords(replyKey) {
 // reply and completes the task, as Task done does.
 // An answer Cockpit wrote with an `action` (a move step's, SESSION-18) does that action on the page itself and
 // goes to no session.
-function answerButtons(step, target) {
+// `taskDone`: the Task done key, last among the answers, or null.
+function answerButtons(step, target, taskDone) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map(({ text, closes, action }) => h("button", {
       class: `button answer${closes ? " closes" : ""}`, type: "button", disabled: !action && !step.target,
@@ -4793,7 +4802,7 @@ function answerButtons(step, target) {
         : closes
           ? finishItem(step, "complete", text, "", "", null, event.currentTarget)
           : handOffStep(step, text, { session_id: step.target.session_id }, target, flightStart(step, event.currentTarget), null, null)),
-    }, closes && icon("done"), h("span", { class: "answer-words", text }))));
+    }, closes && icon("done"), h("span", { class: "answer-words", text }))), taskDone || null);
 }
 
 // A move Cockpit recommends (SESSION-18): the session stays where it is until the user answers "Yes, move it",
@@ -6033,7 +6042,7 @@ function timerRuns(step) {
 
 // The words of a step that the user reads. An agent's rewrite changes them; a check or a new score does not.
 function stepWords(step) {
-  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes]);
+  return JSON.stringify([step.ask_html, step.why, step.body_html, step.details, step.draft, step.answers, step.command, step.permission, step.closes, step.reply_hint]);
 }
 
 // The words of each step as the user last saw them. A step the user reads (placed, or Next up) keeps the
@@ -8368,7 +8377,7 @@ function loadHistory(itemId, known, version, quiet) {
 // A history on the page refetches once HISTORY_STALE_MS old, also while nothing else redraws the page: a
 // session's reply can come in with no other change to the page's state (feedback 251).
 function refreshShownHistories() {
-  for (const section of document.querySelectorAll("section.history[data-item]")) {
+  for (const section of document.querySelectorAll("section:is(.history, .hist-fold-card)[data-item]")) {
     const itemId = Number(section.dataset.item);
     const known = ui.histories.get(itemId);
     if (known && !known.loading && Date.now() - known.at >= HISTORY_STALE_MS) loadHistory(itemId, known, known.version, false);
@@ -8550,6 +8559,81 @@ function historyBlock(item, state, stepId, quoted) {
     return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-30|w-80|w-60", "Loading the history", "hist-ghost"));
   }
   return Loading.arrive(`history:${item.id}`, historyDrawn(item, known.data, stepId, key, quoted));
+}
+
+// A step card's history, folded (NEXT-50, NEXT-52): the story's one sentence on the whole task, when this is not
+// the task's first exchange; the user's own latest message, its first words and how long ago, a reminder of what
+// they last said, which opens to the whole message; and one line that opens the whole history as historyBlock
+// draws it. `quoted`: the user's message the step's body quotes in full ("You wrote …:"), or null; `quotes`: the
+// texts of the body's quoted blocks. A message the body already quotes stays out of the fold.
+function historyFold(item, state, stepId, quoted, quotes) {
+  const known = historyOf(item.id, historyVersion(item.id, state));
+  const key = `hist:${item.id}`;
+  if (!known || !known.data) {
+    if (known && known.error) return h("p", { class: "hist-error fail-text", text: `History did not load: ${known.error}` });
+    return Loading.waiting(`history:${item.id}`, Loading.ghost("small w-60|w-30", "Loading the history", "hist-ghost"));
+  }
+  const data = known.data;
+  const entries = data.entries;
+  if (!entries.length && !data.start) return Loading.arrive(`history:${item.id}`, null);
+  const summary = entries.length > 1 && data.story && data.story.summary;
+  const said = entries.filter((entry) => entry.you.kind === "message").at(-1);
+  const flat = (text) => text.split(/\s+/).join(" ").trim();
+  // Left out only when the body quotes the whole message: a quote cut short leaves the reminder, which opens the rest.
+  const message = said && flat(said.you.text);
+  const shownSaid = said && quoted !== message && !quotes.some((quote) => flat(quote).includes(message)) ? said : null;
+  const count = entries.length + (data.start ? 1 : 0);
+  const first = data.start ? data.start.at : entries[0].at;
+  const whole = historyDrawn(item, data, stepId, key, quoted);
+  return Loading.arrive(`history:${item.id}`, h("section", { class: "hist-fold-card", "aria-label": "History", "data-item": item.id },
+    summary && h("p", { class: "fold-summary", text: summary }),
+    // Keyed by the message's time, so a newer message opens cut again.
+    shownSaid && saidLine(`${key}:said:${shownSaid.at}`, shownSaid),
+    whole && disclosure(`${key}:all`, "fold-all",
+      h("span", {}, `History: ${count} ${count === 1 ? "exchange" : "exchanges"}, started `,
+        h("span", { "data-time": first, "data-ago": first, text: ago(first) })),
+      whole)));
+}
+
+// Words of the user's latest message shown before "N more words" opens the rest.
+const SAID_WORDS = 24;
+
+// The user's latest message on the task, as the fold keeps it in view: who and when, then its first words.
+function saidLine(key, entry) {
+  const words = entry.you.text.split(/\s+/).filter(Boolean);
+  const open = ui.expanded.has(key);
+  const more = words.length - SAID_WORDS;
+  return h("p", { class: `fold-said${open ? " whole" : ""}` },
+    h("span", { class: "fold-said-who" }, "You, ", h("span", { "data-time": entry.at, "data-ago": entry.at, text: ago(entry.at) })),
+    h("span", { class: "fold-said-text", text: open || more <= 0 ? entry.you.text : `${words.slice(0, SAID_WORDS).join(" ")}…` }),
+    more > 0 && h("button", {
+      class: "link-button fold-said-more", type: "button", "aria-expanded": String(open),
+      onclick: (event) => { event.stopPropagation(); toggle(key); },
+    }, open ? "Show less" : `${more} more ${more === 1 ? "word" : "words"}`));
+}
+
+// The short line under the task's name (NEXT-49): what happened, then after the first ";" the next decision, which
+// reads darker so the eye lands on what the user does. An ask with no ";" reads whole as the next decision.
+function shortLine(step) {
+  const line = h("p", { class: "ask short-line" });
+  const text = h("span", { class: "ask-text", html: step.ask_html });
+  line.append(text);
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.data.indexOf(";");
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(node, at + 1);
+    const done = h("span", { class: "short-done" });
+    done.append(range.extractContents());
+    const next = h("span", { class: "short-next" });
+    next.append(...text.childNodes);
+    text.append(done, next);
+    return line;
+  }
+  text.classList.add("short-next");
+  return line;
 }
 
 // historyBlock's history once it has loaded; null when there is nothing to tell.

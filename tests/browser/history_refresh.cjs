@@ -96,6 +96,8 @@ async function main() {
     page.on("request", (request) => { if (request.url().endsWith(`/history`)) fetches.push(Date.now()); });
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
+    // The history sits folded under the step (NEXT-52); open it.
+    await card.locator(".fold-all > summary").click();
     const history = card.locator("section.history");
     await history.waitFor();
     check("the step card shows its history", await history.count() === 1, "no history on the card");

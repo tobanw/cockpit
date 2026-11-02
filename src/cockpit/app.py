@@ -350,6 +350,8 @@ class StepPut(Body):
     body: Text | None = None
     details: list[Detail] | None = None
     draft: Text | None = None
+    # What kind of answer the step expects, shown as the reply box's placeholder (SPEC NEXT-51); "" for "Reply…".
+    reply_hint: Annotated[str, StringConstraints(max_length=200)] | None = None
     score: Annotated[int, Field(ge=0, le=100)] | None = None
     reasons: list[Annotated[str, StringConstraints(max_length=60)]] | None = None
     # How big the user's part is and how much of the user's time on the item is behind them, 0 to 100 (SPEC NEXT-35);

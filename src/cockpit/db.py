@@ -1233,6 +1233,15 @@ MIGRATIONS: list[str] = [
     CREATE INDEX page_choices_message ON page_choices(message_id);
     ALTER TABLE messages ADD COLUMN page_answers TEXT;
     """,
+    # What kind of answer the step expects, in a few words, which the reply box shows as its placeholder (SPEC
+    # NEXT-51, 2026-11-02, to-do 471), such as "Tell how many raters to keep". Steps from before show "Reply…".
+    # Each story starts with a one-sentence summary of the whole task now (NEXT-52): the stories of tasks with an
+    # open step are written again; a closed task keeps its last story, which has none.
+    """
+    ALTER TABLE steps ADD COLUMN reply_hint TEXT NOT NULL DEFAULT '';
+    DELETE FROM summaries WHERE ref LIKE 'story:%' AND CAST(substr(ref, 7, instr(substr(ref, 7), ':') - 1) AS INTEGER)
+        IN (SELECT item_id FROM steps WHERE status = 'open' AND withdrawn_at IS NULL);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
