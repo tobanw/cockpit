@@ -1,14 +1,16 @@
 // A close's Undo sits in Finished this week (to-do 468, 2 Nov: "Task done should move it to finished this week, and
 // there can be an undo there, no need for the undo at the very bottom"). On a copy of the live data, on the page with
 // the list at its left, at 1440 px:
-// - after Task done the notice at the foot reads "Closed! (N in the last 24h)" in plum, with no Undo;
-// - Finished this week, folded, lights up in plum, its count rolls up, and an Undo sits at its heading's right;
+// - after Task done no notice shows at the foot (to-do 481: "closed is not needed we have the animation in the
+//   finished"), and the closes that fly to a target (Slingshot, Coin) aim at Finished this week's heading;
+// - Finished this week, folded, lights up in plum, its count rolls up and pulses once, and an Undo sits at its
+//   heading's right;
 // - that Undo reopens the task and its step, and Finished this week stays folded;
 // - with Finished this week open, the task's row is the Undo, in plum, and it reopens the task;
 // - once the Undo time ends the heading and the row are plain again, and a last message typed before Task done goes
 //   to the session then (its release request), not before;
 // - no page errors.
-// Saves screenshots of the heading and the row, light and dark, in the work dir.
+// Saves screenshots of the page after the close, and of the heading and the row, light and dark, in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -56,7 +58,7 @@ async function main() {
     };
     // The copied database's open steps are snoozed, so this run's step is the queue's first.
     const copied = await call("GET", "/api/state", user);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:close-undo-${Date.now()}`;
     const title = "Close undo test";
     const itemId = (await call("PUT", "/api/items", agent, { key, title, stage: "building", priority: "urgent", sessions: [SESSION] })).id;
@@ -104,26 +106,44 @@ async function main() {
     };
     const setOpen = (open) => doneGroup.evaluate((el, want) => { el.open = want; }, open);
 
-    // 1. Task done with Finished this week folded: the notice has no Undo; the heading lights up with one.
+    // 1. Task done with Finished this week folded: no notice at the foot; the heading lights up with an Undo.
     await setOpen(false);
     await press();
-    const toast = page.locator("#toast.closed");
-    await toast.waitFor();
-    const words = (await toast.locator(".toast-text").textContent()).trim();
-    check("the notice reads Closed! with the day's count", /^Closed! \(\d+ in the last 24h\)$/.test(words), words);
-    check("the notice has no Undo", (await toast.locator("button").count()) === 0, await toast.innerHTML());
     await headingUndo.waitFor();
+    await sleep(600);
+    check("no Closed! notice shows at the foot", await page.evaluate(() => {
+      const el = document.getElementById("toast");
+      return el.hidden || !el.classList.contains("closed");
+    }), await page.locator("#toast").innerHTML());
+    const aim = await page.evaluate(() => {
+      const mark = noticeMark();
+      const count = document.querySelector("#sidebar .sidebar-group.done > summary .group-count").getBoundingClientRect();
+      return { x: mark.x, y: mark.y, el: mark.el && mark.el.className, count: { left: count.left, right: count.right, top: count.top, bottom: count.bottom } };
+    });
+    check("Slingshot and Coin aim at Finished this week's count",
+      aim.x >= aim.count.left && aim.x <= aim.count.right && aim.y >= aim.count.top && aim.y <= aim.count.bottom, JSON.stringify(aim));
+    await page.screenshot({ path: path.join(work, "closed-1440.png") });
     check("Finished this week's heading lights up", await heading.evaluate((el) => el.classList.contains("holding")), await heading.getAttribute("class"));
     check("its Undo is plum", (await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color)) === await plum(),
       await headingUndo.locator(".icon").evaluate((el) => getComputedStyle(el).color));
     const counts = await heading.locator(".count-roll").evaluate((el) => [el.querySelector(".count-was").textContent, el.querySelector(".count-now").textContent]);
     check("its count rolls up by one", Number(counts[1]) === Number(counts[0]) + 1, JSON.stringify(counts));
+    // to-do 483: "when a task is done the number increase should pulse just once": up and back, then still.
+    const pulse = await heading.locator(".count-now").evaluate((el) => el.getAnimations()
+      .filter((one) => one.animationName === "count-pulse-close").map((one) => one.effect.getTiming().iterations));
+    check("its count pulses once, up and back", pulse.length === 1 && pulse[0] === 2, JSON.stringify(pulse));
     await settle((item) => item.stage === "done");
     await sleep(1800);
-    await heading.screenshot({ path: path.join(work, "heading-light.png") });
+    // A redraw can replace the heading while it is shot: retry a replaced one.
+    const shotHeading = async (file) => {
+      for (let tries = 0; ; tries += 1) {
+        try { return await heading.screenshot({ path: path.join(work, file), timeout: 2000 }); } catch (error) { if (tries >= 3) throw error; }
+      }
+    };
+    await shotHeading("heading-light.png");
     await page.emulateMedia({ colorScheme: "dark" });
     await sleep(200);
-    await heading.screenshot({ path: path.join(work, "heading-dark.png") });
+    await shotHeading("heading-dark.png");
     await page.emulateMedia({ colorScheme: "light" });
     await headingUndo.click();
     let item = await settle(reopened);

@@ -152,7 +152,7 @@ async function seed(info, work) {
     "complete", "redo", "closing", "close"];
   // The copied database's open steps are snoozed, so this run's steps take the user's places.
   const copied = await user("GET", "/api/state");
-  await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+  await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
   await Promise.all(names.map((name) => agent("PUT", "/api/items", { key: `note:instant-${run}-${name}`, title: `Instant test: ${name}`, priority: "urgent" })));
   const extra = {
     timer: { body: "Instant test body: its card's clock has the timer's play." },

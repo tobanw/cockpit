@@ -2,7 +2,7 @@
 
 // Which controls the user presses, and which hover texts they stop on (SPEC UI-45), so a control used rarely
 // can move out of the way and one never used can go. A control is named by the part of the page it sits in and
-// what it says: `work/row chip "To-do"`. Words that differ per item (an answer, a title, a session's name) are
+// what it says: `work/row chip "Fire and forget"`. Words that differ per item (an answer, a title, a session's name) are
 // left out of the name and never sent, so every step's answer button counts as one control. A key pressed
 // outside a text field counts as `key "a"`. Once a day, each control the page shows counts as seen, so the
 // report can name those never pressed. Counts go to Cockpit in batches every 15 s and when the page is

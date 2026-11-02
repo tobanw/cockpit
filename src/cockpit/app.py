@@ -45,6 +45,7 @@ from cockpit import (
     history,
     ideas,
     logins,
+    machine,
     page_errors,
     patterns,
     permissions,
@@ -144,6 +145,28 @@ PAGE_CHOICES_SCRIPT = f"<script>{(STATIC_DIR / 'page-choices-frame.js').read_tex
 # Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
 # the marks. The page's policy allows no script from Cockpit's own address, so it goes inline.
 PAGE_FRAME_SCRIPT = f"<script>{(STATIC_DIR / 'page-frame.js').read_text()}</script>"
+# The first press listeners on a page shown for comments: they hand each press to page-frame.js's picker, which
+# then runs before any listener the page's own scripts add, so a pick stops the page acting on the press. The
+# picker registers once through `window.__cockpitPress`, which the page's scripts can neither replace nor reuse.
+PAGE_PICK_GUARD_SCRIPT = (
+    "<script>(()=>{let call=null;"
+    'Object.defineProperty(window,"__cockpitPress",{value:(picker)=>{call=call||picker;}});'
+    'for(const type of ["pointerdown","mousedown","pointerup","mouseup","click","dblclick","touchstart","touchend"])'
+    "addEventListener(type,(event)=>{if(call)call(type,event);},true);})()</script>"
+)
+# What may come before a page's own content: a byte order mark, comments, white space, the doctype, and the html
+# and head tags, whose quoted attribute values may hold a `>`.
+_TAG_REST = r"""(?:[^>"']|"[^"]*"|'[^']*')*>"""
+_PREAMBLE = re.compile(rf"\A﻿?(?:\s|<!--.*?-->)*(?:<!doctype{_TAG_REST})?(?:\s|<!--.*?-->)*"
+                       rf"(?:<html\b{_TAG_REST})?(?:\s|<!--.*?-->)*(?:<head\b{_TAG_REST})?", re.IGNORECASE | re.DOTALL)
+
+
+def with_pick_guard(page_html: str) -> str:
+    """The page with PAGE_PICK_GUARD_SCRIPT at the start of its head: after the doctype, so the page keeps its mode,
+    and after the html and head tags, so they keep their attributes."""
+    at = _PREAMBLE.match(page_html).end()
+    return page_html[:at] + PAGE_PICK_GUARD_SCRIPT + page_html[at:]
+
 
 Exchange = Callable[[auth.GoogleClient, str, str, str], dict[str, Any]]
 
@@ -1407,7 +1430,7 @@ def create_app(
         result["usage"] = usage.read(
             settings.claude_rate_limits, now, accounts.in_use(settings.claude_accounts, []), accounts.preference(conn, now),
             running(sessions),
-        ) | {"codex": codex_index.weeks(now)}
+        ) | {"codex": codex_index.weeks(now), "machine": machine.read()}
         spent = spend_index.per_session(now)
         for row in result["sessions"]:
             row["spend"] = spent.get(row["session_id"])
@@ -1544,7 +1567,8 @@ def create_app(
     def show_item_figure(page_id: int, conn: Conn, comments: bool = False) -> HTMLResponse:
         page = store.item_page(conn, page_id)
         return HTMLResponse(
-            page["html"] + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + PAGE_CHOICES_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
+            (with_pick_guard(page["html"]) if comments else page["html"])
+            + FIGURE_SIZE_SCRIPT + FIGURE_LINK_SCRIPT + PAGE_CHOICES_SCRIPT + (PAGE_FRAME_SCRIPT if comments else ""),
             headers={"Content-Security-Policy": FIGURE_CSP, "Cache-Control": "no-cache"},
         )
 

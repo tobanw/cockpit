@@ -55,7 +55,7 @@ async function main() {
     };
     // The copied database's open steps are snoozed, so this run's step takes Next up.
     const copied = await call("GET", "/api/state", headers);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:bare-links-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key, title: "Bare links test" });
     const { step } = await call("POST", "/api/steps", AGENT, { item_key: key, need: "read:links", ask: "Bare links test", body: BODY, score: 100, session_id: SESSION_B });

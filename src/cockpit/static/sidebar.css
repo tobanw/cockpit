@@ -436,8 +436,8 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
 }
 
-/* A to-do the user added in the last half hour, at the top of Busy (to-do 425): its row breathes slowly between the
-   accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
+/* A row that came into Busy in the last minute, at the top of Busy (to-do 425, to-do 479; sidebar.js `leadArrivals`):
+   it breathes slowly between the accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
    the page's clock across redraws (app.js `keepPulses`). The picked row keeps its picked colours instead (UI-58);
    with reduced motion the tint holds still. */
 .sidebar-list > li.fresh:not(.sel) > .side-row {
@@ -609,7 +609,10 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 }
 .sidebar-group.done:not([open]) > summary.holding > .icon { color: var(--complete); }
 @keyframes hold-light-close { from { background: color-mix(in oklab, var(--complete-bg), var(--complete) 45%); } }
-.sidebar-group.done .count-roll > .count-now { color: var(--complete); animation-name: count-in, count-pulse-close; }
+/* After a close the new count pulses once, up and back (to-do 483), then stays bold in plum while the Undo lasts. */
+.sidebar-group.done .count-roll > .count-now {
+  color: var(--complete); animation-name: count-in, count-pulse-close; animation-iteration-count: 1, 2;
+}
 @keyframes count-pulse-close {
   from { transform: scale(1); text-shadow: none; }
   to { transform: scale(1.22); text-shadow: 0 0 6px color-mix(in oklab, var(--complete), transparent 40%); }
