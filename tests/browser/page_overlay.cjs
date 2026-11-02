@@ -199,7 +199,13 @@ async function main() {
         getSelection().addRange(range);
       });
       await layer.locator(".pc-float:not([hidden])").click();
-      await layer.locator(".pc-draft textarea").fill("Say when April starts");
+      // Beside the card the words go into its reply box as a quote; on the whole window a box on the page takes the comment.
+      const reply = card.locator(".composer textarea").first();
+      if (beside) {
+        const quoted = await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.includes("> "));
+        check(`${at}: beside the card, Comment quotes the words into the card's reply box`, /^> On the page “.+” \(page \d+\):\n> \S/.test(quoted), JSON.stringify(quoted));
+        await page.keyboard.type("Say when April starts");
+      } else await layer.locator(".pc-draft textarea").fill("Say when April starts");
 
       // X closes; the step card lists the choice.
       await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
@@ -218,9 +224,15 @@ async function main() {
       const restored = await waitFor(() => figure2.locator("input[value=b]").isChecked().catch(() => false), (on) => on);
       check(`${at}: the page shows the saved choice`, restored, "Plan B not checked");
       const layer2 = await openLayer(page);
-      const kept = await waitFor(() => layer2.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text !== "");
-      check(`${at}: the comment being written as the X closed the layer is back`, kept === "Say when April starts", JSON.stringify(kept));
-      await layer2.locator(".pc-draft button", { hasText: "Cancel" }).click();
+      if (beside) {
+        const kept = await reply.inputValue();
+        check(`${at}: the comment written in the card's reply box stays there through the X`, kept.endsWith("Say when April starts"), JSON.stringify(kept));
+        await reply.fill("");
+      } else {
+        const kept = await waitFor(() => layer2.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text !== "");
+        check(`${at}: the comment being written as the X closed the layer is back`, kept === "Say when April starts", JSON.stringify(kept));
+        await layer2.locator(".pc-draft button", { hasText: "Cancel" }).click();
+      }
       // Clearing the checkbox the page checked to start with is a choice too.
       await figure2.locator("input[name=notify]").uncheck();
       const cleared = await waitFor(() => user("GET", `/api/item-pages/${options.id}/choices`), (data) => data.choices.some((c) => c.name === "notify"));

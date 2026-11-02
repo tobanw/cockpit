@@ -1,7 +1,7 @@
 "use strict";
 
-// Comments on a shared page (SPEC NEXT-38): the column beside a page framed with `?comments=1`, or, beside a step,
-// only the box for the comment being written. The script in the frame (page-frame.js) proposes what the user
+// Comments on a shared page (SPEC NEXT-38): the column beside a page framed with `?comments=1`. Beside a step there
+// is no column: what the user selects or picks goes to the step's reply box as a quote, and only errors show. The script in the frame (page-frame.js) proposes what the user
 // selected or picked; this column checks each proposal, takes the comment, saves it on the page at once, and sends
 // the frame the marks to draw. A comment saved with a step waits to go with the user's answer to that step (the
 // server adds it to the hand-off); one saved without a step (the Pages tab) goes only with Add as new item.
@@ -81,10 +81,11 @@ window.PageComments = (() => {
   // page has a new version, which the host then loads; `carried` is the refused comment's text, which the new
   // column shows so the user can comment again, or "". `kept`: the placed comment the user was writing when they
   // hid the column ({anchor, text}, from `writing()`), which comes back as it was, or null. `onUnsaved` gets that
-  // comment back when its save fails after the column went. `list`: whether the column lists the comments and holds
-  // Pick a part; without it (a page beside its step, whose card lists them) it shows only the comment being written
-  // and its errors, and hides while there are none. `onPick(on)`: after picking starts or stops.
-  function attach({ frame, page, stepId, column, list, onChange, onStale, onUnsaved, onPick, carried, kept }) {
+  // comment back when its save fails after the column went. `onPlace(anchor)`: for a page beside its step, takes
+  // what the user selected or picked in place of a comment box here, and the column shows only errors, hiding while
+  // there are none; null for the column that lists the comments, holds Pick a part and writes them. `onPick(on)`:
+  // after picking starts or stops.
+  function attach({ frame, page, stepId, column, onPlace, onChange, onStale, onUnsaved, onPick, carried, kept }) {
     let comments = [];
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
     // `looked`, the ones it looked for. A comment it has not looked for yet (just loaded or saved) counts as found.
@@ -133,6 +134,13 @@ window.PageComments = (() => {
 
     function startDraft() {
       if (!selection) return;
+      if (onPlace) {
+        onPlace(selection.anchor);
+        selection = null;
+        tell({ type: "unselect" });
+        draw(false);
+        return;
+      }
       draft = { anchor: selection.anchor, text: waiting };
       waiting = "";
       selection = null;
@@ -256,9 +264,9 @@ window.PageComments = (() => {
       const typing = column.querySelector(".pc-draft textarea");
       const kept = typing && document.activeElement === typing
         ? { start: typing.selectionStart, end: typing.selectionEnd, direction: typing.selectionDirection, scroll: typing.scrollTop } : null;
-      if (!list) {
-        column.hidden = !draft && !error;
-        column.replaceChildren(...[draft && draftCard(), error && h("p", { class: "pc-error", role: "alert", text: error })].filter(Boolean));
+      if (onPlace) {
+        column.hidden = !error;
+        column.replaceChildren(...[error && h("p", { class: "pc-error", role: "alert", text: error })].filter(Boolean));
       } else column.replaceChildren(...[
         h("header", { class: "pc-head" }, h("h2", { text: "Comments" }), pick),
         empty && h("p", { class: "pc-hint", text: "Select words or pick a part to comment" }),
@@ -301,6 +309,11 @@ window.PageComments = (() => {
         const anchor = validAnchor(message.anchor);
         picking = false;
         onPick(false);
+        if (onPlace) {
+          if (anchor && anchor.kind === "part") onPlace(anchor);
+          draw(false);
+          return;
+        }
         if (anchor && anchor.kind === "part" && !(draft && draft.text.trim())) {
           draft = { anchor, text: waiting };
           waiting = "";
@@ -312,7 +325,9 @@ window.PageComments = (() => {
           draw(false);
         }
       } else if (message.type === "key") {
-        if (message.key === "p") setPicking(!picking);
+        // The page's own scripts can post this key too. Beside a step a picked part goes into the reply box as it is,
+        // with no box where the user types first, so there only Pick a part on Cockpit's side starts picking.
+        if (message.key === "p" && !onPlace) setPicking(!picking);
         // Escape in the page stops picking; a draft is the comment box's, which its own Escape and Cancel close.
         else if (message.key === "Escape" && picking) setPicking(false);
       }

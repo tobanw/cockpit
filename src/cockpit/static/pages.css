@@ -134,8 +134,8 @@
   .pages-overlay-mode .pages-side { padding-top: 12px; border-left: 0; border-top: 1px solid var(--line); }
 }
 
-/* Beside its step (to-do 452): the step's card lists the comments, so the page keeps its whole width. The comment
-   being written shows in a box over the page's bottom right corner, and goes while there is none. */
+/* Beside its step (to-do 452): the step's card lists the comments and takes new ones in its reply box, so the page
+   keeps its whole width. An error loading the comments shows in a box over the page's bottom right corner. */
 .pages-beside-mode .pages-reader { position: relative; }
 .pages-beside-mode .pc-column { position: absolute; z-index: 10; right: 16px; bottom: 16px; width: min(380px, calc(100% - 32px)); max-height: 60%; box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--margin-line); }
 .pages-beside-mode .pc-column[hidden] { display: none; }

@@ -228,11 +228,11 @@ let page;
   await press("Enter");
   await page.locator(`#queue [data-step="${selected}"].open`).waitFor();
   await press("r");
-  // Writing in another step's reply box leaves the step on the clock, which pauses its timer (TRACK-6). That pause,
-  // after at most one start, is all /classic wrote so far; the checks below count what typing and IME input write.
-  await wrote("/api/steps/1/timer/pause");
+  // Writing in another step's reply box leaves the step's timer running (TRACK-6): at most one start is all /classic
+  // wrote so far; the checks below count what typing and IME input write.
+  await delay(500);
   const timerWrites = writes.map((url) => new URL(url).pathname);
-  assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), ["/api/steps/1/timer/pause"]);
+  assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), []);
   assert.ok(timerWrites.filter((pathname) => pathname === "/api/steps/1/timer/start").length <= 1, JSON.stringify(timerWrites));
   writes.length = 0;
   // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
