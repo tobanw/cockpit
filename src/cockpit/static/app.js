@@ -1641,13 +1641,45 @@ function closeAnimation(torn, pressed, sparks) {
     if (torn.closest("#next")) Motion.coverNext();
     const sheet = closePiece(close, from, copy);
     sheet.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: "both" }).finished.catch(() => {}).then(() => sheet.remove());
+    if (torn.closest("#next")) Motion.arrive(() => sheet.isConnected ? cardLeft(sheet) : 0);
     return;
   }
   // On Next up the step after this one is drawn under the copy at once, so the card burns, tears or flies off
-  // the page with the next step already there (to-do 406).
-  if (torn.closest("#next")) Motion.coverNext();
+  // the page with the next step already there (to-do 406). That step starts a shade darker and lightens as the
+  // card leaves (to-do 455).
+  const onNext = Boolean(torn.closest("#next"));
+  if (onNext) Motion.coverNext();
+  const had = new Set(document.querySelectorAll(".close-fx, .tear-piece"));
   CLOSES[name](close);
+  if (onNext) Motion.arrive(() => cardGone(had));
   if (key) pressKey(copy.hasAttribute("data-pressed") ? copy : copy.querySelector("[data-pressed]"), key, corners, down, close.pressIn, sparks);
+}
+
+// How long from now until the card a close just tore, stamped or flung is out of sight: the end of the longest
+// animation on the boxes it added (those not in `had`) that hold a copy of the card. NaN while there are none or
+// none of them moves yet (Tear and Portal build their pieces a frame or more later), and on the GPU closes, which
+// draw the card on a canvas.
+function cardGone(had) {
+  let end = NaN;
+  for (const piece of document.querySelectorAll(".close-fx, .tear-piece")) {
+    if (had.has(piece) || !piece.querySelector(".close-copy")) continue;
+    const left = cardLeft(piece);
+    if (!Number.isNaN(left)) end = Number.isNaN(end) ? left : Math.max(end, left);
+  }
+  return end;
+}
+
+// The ms until the last finite animation on `piece` itself ends: those inside it are the card's own (a pulse on a
+// copied key runs for ever) and end with it. NaN when none.
+function cardLeft(piece) {
+  let end = NaN;
+  for (const animation of piece.getAnimations()) {
+    const { endTime } = animation.effect.getComputedTiming();
+    if (!Number.isFinite(endTime) || animation.playState === "finished") continue;
+    const left = endTime - (animation.currentTime || 0);
+    end = Number.isNaN(end) ? left : Math.max(end, left);
+  }
+  return end;
 }
 
 // A copy of `el` at its size (`from`), out of the page's reach: no ids, no step, no pointer. A row is

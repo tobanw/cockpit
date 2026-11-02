@@ -1626,6 +1626,102 @@
   // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
   function coverNext() {
     coveredAt = performance.now();
+    dimNext();
+  }
+
+  // The step that comes next starts a shade darker under the leaving card and lightens into place, so the close or
+  // the Send stands out against it (to-do 455). The shade is #next's ::after (motion.css), on the section rather than
+  // the card, since the redraws that follow replace the card. It holds while the leaving card covers most of the
+  // step, starts to lift ARRIVE_LEAD_MS before the card is out of sight and is gone ARRIVE_TAIL_MS after. The card is
+  // taken to be out of sight ARRIVE_GONE_MS after the press (a Send, the GPU closes), unless the close says how to
+  // measure it (arrive): then every frame until the shade starts to lift, since some closes build their pieces a
+  // frame or more later. The shade lifts at once when the section shows no card (the Inbox is empty) or the user
+  // presses anything (Undo, another item, the next step itself), since the section may then show another thing.
+  const ARRIVE_GONE_MS = 600;
+  const ARRIVE_LEAD_MS = 200;
+  const ARRIVE_TAIL_MS = 500;
+  const ARRIVE_MAX_MS = 2000;
+  const ARRIVE_LIFT_MS = 150;
+  let arriving = null;
+
+  function arriveTiming(gone) {
+    const duration = gone + ARRIVE_TAIL_MS;
+    const hold = Math.max(0, gone - ARRIVE_LEAD_MS);
+    return {
+      keyframes: [{ opacity: 1 }, { opacity: 1, offset: hold / duration, easing: "cubic-bezier(0.45, 0, 0.55, 1)" }, { opacity: 0 }],
+      duration,
+      gone,
+      hold,
+    };
+  }
+
+  function dimNext() {
+    const next = document.getElementById("next");
+    const card = next && next.querySelector(":scope > .next-card");
+    if (!card) return;
+    if (arriving) arriving.stop();
+    next.style.setProperty("--arrive-top", `${card.offsetTop}px`);
+    next.style.setProperty("--arrive-radius", getComputedStyle(card).borderTopLeftRadius);
+    next.dataset.arriving = "";
+    let timing = arriveTiming(ARRIVE_GONE_MS);
+    let animation = null;
+    let measure = null;
+    let frame = 0;
+    const pressed = () => lift();
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      removeEventListener("pointerdown", pressed, true);
+      removeEventListener("keydown", pressed, true);
+      if (animation) animation.cancel();
+    };
+    const arrival = { measure: (how) => { measure = how; }, stop };
+    arriving = arrival;
+    const play = (keyframes, options) => {
+      const old = animation;
+      animation = next.animate(keyframes, { ...options, pseudoElement: "::after" });
+      if (old) old.cancel();
+      const mine = animation;
+      mine.finished.then(() => {
+        if (mine !== animation || arriving !== arrival) return;
+        stop();
+        arriving = null;
+        delete next.dataset.arriving;
+      }, () => {});
+    };
+    // From where the shade stands, out in ARRIVE_LIFT_MS.
+    const lift = () => {
+      if (arriving !== arrival) return;
+      cancelAnimationFrame(frame);
+      timing = { hold: 0 };
+      play([{ opacity: Number(getComputedStyle(next, "::after").opacity) || 0 }, { opacity: 0 }], { duration: ARRIVE_LIFT_MS, easing: "ease-out" });
+    };
+    // Lifts the shade when the section lost its card, and until the shade starts to lift, retimes it to the close's
+    // measure.
+    const follow = () => {
+      if (arriving !== arrival) return;
+      if (!next.querySelector(":scope > .next-card")) { lift(); return; }
+      const now = animation.currentTime || 0;
+      const left = measure && now < timing.hold ? measure() : NaN;
+      if (Number.isFinite(left)) {
+        const gone = Math.min(Math.max(now + left, now + ARRIVE_LEAD_MS), ARRIVE_MAX_MS);
+        if (Math.abs(gone - timing.gone) > 8) {
+          timing = arriveTiming(gone);
+          animation.effect.setKeyframes(timing.keyframes);
+          animation.effect.updateTiming({ duration: timing.duration });
+        }
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    play(timing.keyframes, { duration: timing.duration });
+    addEventListener("pointerdown", pressed, true);
+    addEventListener("keydown", pressed, true);
+    frame = requestAnimationFrame(follow);
+  }
+
+  // The close that coverNext() announced says how long until its card is out of sight: `left()` gives the ms from
+  // now, or NaN while it cannot tell. The shade asks every frame until it starts to lift.
+  function arrive(left) {
+    if (arriving) arriving.measure(left);
   }
 
   // The height of the bar that stays at the window's top over the page: the header, or on a phone the phone bar.
@@ -1654,5 +1750,5 @@
     return true;
   }
 
-  window.Motion = Object.freeze({ redraw, coverNext });
+  window.Motion = Object.freeze({ redraw, coverNext, arrive });
 })();
