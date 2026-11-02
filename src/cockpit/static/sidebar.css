@@ -79,6 +79,8 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
 .rail-line > #usage > .usage { flex: 1 1 0; }
+/* The capsules and the devbox lamp keep their own width, so gcloud follows the lamp at the gap it has in the top bar. */
+.rail-line > #usage > .usage.caps { flex: none; }
 .rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
