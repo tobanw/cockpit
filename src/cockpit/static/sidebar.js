@@ -359,7 +359,7 @@ function itemCard(item, state, handed) {
     h("div", { class: "step-context" },
       item.project && h("span", { class: "item-title", title: item.key, text: item.project }),
       // Waiting names go with the tags, which wrap, so the age stays in view on a phone.
-      h("span", { class: "context-tags" }, cockpitChip(item.project), stalledChip(item), todoChip(item), goalChip(item, state), blocksChip(item),
+      h("span", { class: "context-tags" }, cockpitChip(item.project), stalledChip(item), fireAndForgetChip(item), goalChip(item, state), blocksChip(item),
         item.stage === "review" ? [] : waitingChips(item)),
       h("span", { class: "context-marks" }, itemStageChip(item, sessions),
         h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) }))),
