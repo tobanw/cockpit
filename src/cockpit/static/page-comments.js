@@ -1,10 +1,10 @@
 "use strict";
 
-// Comments on a shared page (SPEC NEXT-38): the column beside a page framed with `?comments=1`. The script in the
-// frame (page-frame.js) proposes what the user selected or picked; this column checks each proposal, takes the
-// comment, saves it on the page at once, and sends the frame the marks to draw. A comment saved with a step waits
-// to go with the user's answer to that step (the server adds it to the hand-off); one saved without a step (the
-// Pages tab) goes only with Add as new item.
+// Comments on a shared page (SPEC NEXT-38): the column beside a page framed with `?comments=1`, or, beside a step,
+// only the box for the comment being written. The script in the frame (page-frame.js) proposes what the user
+// selected or picked; this column checks each proposal, takes the comment, saves it on the page at once, and sends
+// the frame the marks to draw. A comment saved with a step waits to go with the user's answer to that step (the
+// server adds it to the hand-off); one saved without a step (the Pages tab) goes only with Add as new item.
 //
 // The frame's page runs scripts Cockpit does not know, which can post the same messages as the frame script, so
 // a message counts only from this frame, and only in the shapes below. A forged proposal can at most offer a
@@ -81,8 +81,10 @@ window.PageComments = (() => {
   // page has a new version, which the host then loads; `carried` is the refused comment's text, which the new
   // column shows so the user can comment again, or "". `kept`: the placed comment the user was writing when they
   // hid the column ({anchor, text}, from `writing()`), which comes back as it was, or null. `onUnsaved` gets that
-  // comment back when its save fails after the column went.
-  function attach({ frame, page, stepId, column, onChange, onStale, onUnsaved, carried, kept }) {
+  // comment back when its save fails after the column went. `list`: whether the column lists the comments and holds
+  // Pick a part; without it (a page beside its step, whose card lists them) it shows only the comment being written
+  // and its errors, and hides while there are none. `onPick(on)`: after picking starts or stops.
+  function attach({ frame, page, stepId, column, list, onChange, onStale, onUnsaved, onPick, carried, kept }) {
     let comments = [];
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
     // `looked`, the ones it looked for. A comment it has not looked for yet (just loaded or saved) counts as found.
@@ -141,6 +143,7 @@ window.PageComments = (() => {
     function setPicking(on) {
       picking = on;
       tell({ type: "pick", on });
+      onPick(on);
       draw(false);
     }
 
@@ -253,7 +256,10 @@ window.PageComments = (() => {
       const typing = column.querySelector(".pc-draft textarea");
       const kept = typing && document.activeElement === typing
         ? { start: typing.selectionStart, end: typing.selectionEnd, direction: typing.selectionDirection, scroll: typing.scrollTop } : null;
-      column.replaceChildren(...[
+      if (!list) {
+        column.hidden = !draft && !error;
+        column.replaceChildren(...[draft && draftCard(), error && h("p", { class: "pc-error", role: "alert", text: error })].filter(Boolean));
+      } else column.replaceChildren(...[
         h("header", { class: "pc-head" }, h("h2", { text: "Comments" }), pick),
         empty && h("p", { class: "pc-hint", text: "Select words or pick a part to comment" }),
         draft && draftCard(),
@@ -276,6 +282,8 @@ window.PageComments = (() => {
       if (event.source !== frame.contentWindow || !event.data || typeof event.data.cockpitPage !== "object") return;
       const message = event.data.cockpitPage;
       if (message.type === "ready") {
+        // A frame that loaded after the user started picking picks too.
+        if (picking) tell({ type: "pick", on: true });
         draw(false);
       } else if (message.type === "found" && Array.isArray(message.ids) && Array.isArray(message.looked)) {
         const next = { ids: message.ids.filter(Number.isInteger), looked: new Set(message.looked.filter(Number.isInteger)) };
@@ -292,6 +300,7 @@ window.PageComments = (() => {
         if (!picking) return;
         const anchor = validAnchor(message.anchor);
         picking = false;
+        onPick(false);
         if (anchor && anchor.kind === "part" && !(draft && draft.text.trim())) {
           draft = { anchor, text: waiting };
           waiting = "";
@@ -325,11 +334,14 @@ window.PageComments = (() => {
     addEventListener("message", onMessage);
     addEventListener("scroll", reposition, { passive: true, capture: true });
     addEventListener("resize", reposition);
+    // A comment brought back shows at once, before the comments load.
+    draw(false);
     refresh();
 
     return {
       refresh,
       togglePick: () => setPicking(!picking),
+      picking: () => picking,
       cancel: () => {
         if (picking) setPicking(false);
         else if (draft) cancelDraft();

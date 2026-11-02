@@ -167,17 +167,29 @@ async function main() {
       check(`${at}: the choice is saved for the step`, saved.choices.length === 1 && saved.choices[0].chosen === "b"
         && saved.choices[0].step_id === stepId && saved.choices[0].label === "Plan B: ship in April", JSON.stringify(saved.choices));
       await shot("2-chosen");
-      // The page's buttons sit left of the layer's X (the layer's frame starts at the window's corner).
-      const head = await layer.locator(".pages-overlay-head").evaluate((el) => [...el.querySelectorAll(".button, .pages-choice-note")].map((part) => {
+      // The page's buttons sit left of the layer's X, in the window's terms (beside the card, the frame starts right
+      // of the card's column).
+      const at0 = await page.locator("dialog.page-overlay[open] iframe.page-overlay-frame:not(.page-overlay-next)").boundingBox();
+      const head = await layer.locator(".pages-overlay-head").evaluate((el, origin) => [...el.querySelectorAll(".button, .pages-choice-note")].map((part) => {
         const box = part.getBoundingClientRect();
-        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
-      }));
+        return { left: box.left + origin.x, right: box.right + origin.x, top: box.top + origin.y, bottom: box.bottom + origin.y };
+      }), { x: at0.x, y: at0.y });
       const shut = await page.locator("dialog.page-overlay[open] .page-overlay-close").boundingBox();
-      const clear = head.every((part) => part.right <= shut.x || part.bottom <= shut.y || part.top >= shut.y + shut.height) && head.every((part) => part.left >= 0);
+      const clear = head.every((part) => part.right <= shut.x || part.bottom <= shut.y || part.top >= shut.y + shut.height) && head.every((part) => part.left >= at0.x);
       check(`${at}: the page's buttons leave the X clear`, clear, JSON.stringify({ head, shut }));
-      await layer.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
-      await layer.locator(".pc-column").waitFor();
-      check(`${at}: Comment opens the comment column in the layer`, (await layer.locator(".pc-column").count()) === 1, "no column");
+      if (beside) {
+        // Beside the card, which lists the comments, the page has no comment column: commenting is on from the start.
+        await layer.locator('.pages-overlay-head [data-head="pick"]:not([disabled])').waitFor();
+        const parts = await layer.evaluate(() => ({
+          comment: document.querySelectorAll('.pages-overlay-head [data-head="comment"]').length,
+          column: [...document.querySelectorAll(".pc-column, .pages-side")].filter((el) => el.getClientRects().length > 0).length,
+        }));
+        check(`${at}: beside the card the page has Pick a part and no comment column`, parts.comment === 0 && parts.column === 0, JSON.stringify(parts));
+      } else {
+        await layer.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
+        await layer.locator(".pc-column").waitFor();
+        check(`${at}: Comment opens the comment column in the layer`, (await layer.locator(".pc-column").count()) === 1, "no column");
+      }
       await shot("3-commenting");
       // A comment being written as the X closes the layer.
       await figure.evaluate(() => {
