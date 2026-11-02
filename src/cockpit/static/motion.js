@@ -685,14 +685,19 @@
   const OWN_CLASS = /^(motion-|changed$)/;
 
   // One key per element: the section it is in, what it is (a card or a row) and its id.
+  // A data-glide name is the element's whole identity, so its classes stay out of the key: Busy's heading that
+  // lights up during an Add's Undo (`holding`) is the same heading, and stays in place rather than fading out
+  // while a copy slides in from below.
   function keyOf(el) {
     const section = el.closest("section");
+    const glide = el.dataset.step === undefined && el.dataset.item === undefined && el.dataset.request === undefined
+      && el.dataset.session === undefined;
     const id = el.dataset.step !== undefined ? `step ${el.dataset.step}`
       : el.dataset.item !== undefined ? `item ${el.dataset.item}`
       : el.dataset.request !== undefined ? `request ${el.dataset.request}`
       : el.dataset.session !== undefined ? `session ${el.dataset.session}`
       : `glide ${el.dataset.glide}`;
-    const kind = [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
+    const kind = glide ? "" : [...el.classList].find((name) => !OWN_CLASS.test(name)) || "";
     return `${section ? section.id : ""} ${el.tagName}.${kind} ${id}`;
   }
 
