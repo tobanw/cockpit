@@ -85,15 +85,61 @@ def test_a_shipped_finish_step_says_what_the_task_was(world: World) -> None:
     assert done.status_code == 200, done.text
     put = _put(world, stage="prod", waiting_on=[], summary="Merged and live on prod")
     finish = _step_state(world, put["finish_step"])
+    # The ask names the change from the session's status, which the body then does not repeat (to-do 490).
     assert (finish["ask"], finish["why"]) == (
-        "On prod and waiting on no one", "sweep reports this is on prod and waiting on no one. Press Task done to close it."
+        "Merged and live on prod; check it and close",
+        "sweep reports this is on prod and waiting on no one. Press Task done to close it.",
     )
     closed = rank.parse_time(finish["created_at"])
     today = f"{closed.day} {closed:%b}"
     assert finish["body"].split("\n\n") == [
-        "**Where it stands:** Merged and live on prod",
         f"**Last step:** Is the reply out?\n- Status: closed as done\n- Closed by: sweep on {today}\n- Last note: posted in the thread",
     ]
+
+
+@pytest.mark.parametrize(
+    ("summary", "last_ask", "ask", "stands"),
+    [
+        # The first sentence of a longer status; the body keeps the whole status.
+        (
+            "Live since 2 Nov: after a close, the count pulses once. Spec CONTROL-17 updated.", None,
+            "Live since 2 Nov: after a close, the count pulses once; check it and close", True,
+        ),
+        # A semicolon in the status becomes a comma, so only the next move shows dark on the page; a link shows as
+        # its label. The body keeps the status as written.
+        (
+            "[algo#1540](https://github.com/Keeper-Dating/algo/pull/1540?a=1;b=2) merged; live on prod", None,
+            "algo#1540 merged, live on prod; check it and close", True,
+        ),
+        # A status too long for the ask is cut, and the body keeps it whole.
+        ("Busy lights " + "only new rows " * 12, None, None, True),
+        # Without a status, the last closed step's ask up to its semicolon.
+        ("", "Busy lights only new rows; close this to-do?", "Busy lights only new rows; check it and close", False),
+        # Without either, or when the last ask names nothing before its semicolon, the task's title.
+        ("", None, "PR 9 is live; check it and close", False),
+        ("", "; check it", "PR 9 is live; check it and close", False),
+    ],
+)
+def test_a_shipped_finish_step_names_the_change(
+    world: World, summary: str, last_ask: str | None, ask: str | None, stands: bool
+) -> None:
+    """SPEC STATE-5, to-do 490: the ask of the finish step Cockpit writes names what changed, never "On prod and
+    waiting on no one"."""
+    _item(world)
+    if last_ask is not None:
+        body = {"item_key": ITEM, "need": "try", "ask": last_ask}
+        step = _agent(world).post("/api/steps", json=body, headers=world.agent()).json()["step"]
+        done = _agent(world).post(f"/api/steps/{step['id']}/done", json={"note": "tried"}, headers=world.agent())
+        assert done.status_code == 200, done.text
+    put = _put(world, stage="prod", waiting_on=[], summary=summary)
+    finish = _step_state(world, put["finish_step"])
+    assert len(finish["ask"]) <= store.TEXT_LIMITS["ask"] and finish["ask"].endswith("; check it and close")
+    assert finish["ask"].count(";") == 1
+    if ask is not None:
+        assert finish["ask"] == ask
+    else:
+        assert finish["ask"].startswith("Busy lights only new rows") and "…; check it and close" in finish["ask"]
+    assert ("**Where it stands:**" in finish["body"]) == stands
 
 
 def test_a_shipped_finish_step_names_the_user_s_close_that_followed_an_agent_s(world: World) -> None:
@@ -389,9 +435,8 @@ def test_shipped_work_with_no_next_move_gets_its_finish_step(world: World) -> No
     assert put["finish_how"] == "shipped" and put["stage"] == "prod"
     finish = _step_state(world, put["finish_step"])
     assert (finish["need"], finish["ask"], finish["size"], finish["updated_by"]) == (
-        "complete", "On prod and waiting on no one", "small", "agent:sweep"
+        "complete", "On prod since 20 Oct, nothing left to ship; check it and close", "small", "agent:sweep"
     )
-    assert "**Where it stands:** On prod since 20 Oct; nothing left to ship" in finish["body"]
     assert put["finish_step"] in queue_ids(world)[0]
     # The next put finds the item held by its finish step and asks nothing more.
     assert _put(world, summary="Still on prod")["finish_step"] is None

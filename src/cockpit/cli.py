@@ -1388,8 +1388,10 @@ def _held(result: dict[str, Any]) -> Any:
     if result.get("finish_how") == "shipped":
         return (
             f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"
-            f" so {user_name()} finishes it on step {result['finish_step']}. When work is left, withdraw that step,"
-            " and put a step or waiting_on that holds the work."
+            f" so {user_name()} finishes it on step {result['finish_step']}. Cockpit wrote its ask from your summary."
+            f" Write it as yours with a step put on the same need: the change in plain words, where {user_name()} sees"
+            " it and how you checked it. When work is left, withdraw that step, and put a step or waiting_on that"
+            " holds the work."
         )
     if result.get("finish_step"):
         return (

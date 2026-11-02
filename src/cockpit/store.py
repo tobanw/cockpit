@@ -641,9 +641,11 @@ def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
     return conn.execute(f"SELECT 1 FROM steps s WHERE s.item_id = ? AND {OPEN}", (item["id"],)).fetchone() is None
 
 
-# The ask and why of the finish step Cockpit puts for shipped work left with no next move (`_shipped_untended`).
-# Every other finish step is written by the session that closes the task (SPEC CONTROL-19).
-SHIPPED_ASK = "On prod and waiting on no one"
+# The ask and why of the finish step Cockpit puts for shipped work left with no next move (`_shipped_untended`):
+# the ask names the change, then the next move (SPEC STATE-5). Every other finish step is written by the session
+# that closes the task (SPEC CONTROL-19).
+SHIPPED_NEXT = "; check it and close"
+SHIPPED_LIVE = "{title} is live"
 SHIPPED_WHY = "{who} reports this is on prod and waiting on no one. Press Task done to close it."
 # The why of a returned finish step whose reply is one sentence.
 REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
@@ -660,17 +662,45 @@ def _clip(text: str, limit: int) -> str:
 def _task_lines(item: dict[str, Any]) -> list[str]:
     """Where the task stands, the line a finish step Cockpit writes opens with, so the user recalls the task without
     opening its history (SPEC CONTROL-15, feedback 290). The task's title heads every step already."""
+    stands = _stands(item)
+    return [f"**Where it stands:** {_clip(stands, 300)}"] if stands else []
+
+
+def _stands(item: dict[str, Any]) -> str:
+    """Where the task stands in the session's words, or "" when that only repeats the title."""
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
-    stands = item["agent_summary"] if _asked_by_user(item) else item["summary"]
-    if stands and stands != item["title"]:
-        return [f"**Where it stands:** {_clip(stands, 300)}"]
-    return []
+    stands = ((item["agent_summary"] if _asked_by_user(item) else item["summary"]) or "").strip()
+    return "" if stands == item["title"] else stands
+
+
+def _shipped_ask(item: dict[str, Any], last: dict[str, Any] | None) -> tuple[str, bool]:
+    """The ask of the finish step for shipped work (SPEC STATE-5): what changed, then "check it and close". The
+    change is the first sentence of the session's status; without a status, the part before the semicolon of the
+    last closed step's ask; without that, the task's title. A semicolon inside the change becomes a comma, as the
+    page greys the ask up to its first semicolon, and a link shows as its label, since an ask is a plain line.
+    Also returns whether the ask holds the whole status, so the body
+    need not repeat it. The user, 2026-11-02 (to-do 490), on steps 1000 and 1003, whose ask was "On prod and waiting
+    on no one": "Make Cockpit's automatic shipped step name the change ... it gave a card that does not say what to
+    look at"."""
+    def plain(text: str) -> str:
+        return " ".join(_visible_text(text).replace(";", ",").split()).removesuffix(".")
+
+    stands = _stands(item)
+    what = ""
+    if stands:
+        what = plain(SENTENCE_END.split(stands, maxsplit=1)[0])
+    elif last is not None:
+        what = plain(last["ask"].split(";", 1)[0])
+    what = what or SHIPPED_LIVE.format(title=item["title"])
+    ask = _clip(what, TEXT_LIMITS["ask"] - len(SHIPPED_NEXT)) + SHIPPED_NEXT
+    # The body may drop the status only when the ask shows it word for word: no cut, no link, no semicolon changed.
+    return ask, bool(stands) and ask == " ".join(stands.split()).removesuffix(".") + SHIPPED_NEXT
 
 
 def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> dict[str, str]:
     """The ask, why and body of the finish step Cockpit puts for shipped work left with no next move (SPEC STATE-5):
-    where it stands and the item's last closed step, its status, closer and note each on a line."""
-    lines = _task_lines(item)
+    the ask names the change (`_shipped_ask`); the body gives where the task stands, when the ask could not hold all
+    of it, and the item's last closed step, its status, closer and note each on a line."""
     # Who closed a step last is its latest close event; only an agent's close records a closure with a note.
     closed = conn.execute(
         "SELECT s.need, s.ask, s.status, s.closed_at, s.updated_by, e.actor AS closed_by,"
@@ -682,6 +712,8 @@ def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> d
         (item["id"],),
     ).fetchall()
     last = next((step for step in closed if not rank.finishing(step)), None)
+    ask, whole = _shipped_ask(item, last)
+    lines = [] if whole else _task_lines(item)
     if last is not None:
         closer = last["closed_by"] or last["updated_by"]
         by = "you" if closer == "user" else closer.removeprefix("agent:")
@@ -692,7 +724,7 @@ def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> d
         if last["note"]:
             parts.append(f"- Last note: {_clip(last['note'], 250)}")
         lines.append("\n".join(parts))
-    return {"ask": SHIPPED_ASK, "why": SHIPPED_WHY.format(who=who), "body": "\n\n".join(lines)}
+    return {"ask": ask, "why": SHIPPED_WHY.format(who=who), "body": "\n\n".join(lines)}
 
 
 def _returned_finish_text(item: dict[str, Any], who: str, note: str, asked: dict[str, Any]) -> dict[str, str]:

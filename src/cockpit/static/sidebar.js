@@ -118,8 +118,9 @@ function setPhoneScreen(list, slide) {
     document.body.classList.toggle("phone-list", list);
     window.scrollTo({ top: 0 });
     if (list) pauseHiddenTimer();
-    // A command drawn on the card while the list hid it measured nothing; it is measured again now it shows.
-    else markClippedCalls();
+    // A command drawn on the card while the list hid it measured nothing; it is measured again now it shows. A step
+    // the list left starts again now its card shows (leaveTimedStep).
+    else { ui.leftStepId = null; markClippedCalls(); }
     // The cards of the screen left go by the user's own move, which flashes.js does not report.
     document.dispatchEvent(new Event("cockpit:screen"));
   };
@@ -128,7 +129,7 @@ function setPhoneScreen(list, slide) {
   else change();
 }
 
-// The list hides the item's card, so a timer on it pauses as showing another item does (TRACK-8): when the list
+// The list hides the item's card, so a timer on it stops as showing another item does (TRACK-8): when the list
 // shows, also by the browser's back gesture, which presses nothing on the page (CODEX-171), and when narrowing the
 // window to phone width hides the card under a list shown before. A step that waits for the feedback being written
 // stays paused when the feedback ends.
@@ -136,7 +137,7 @@ function pauseHiddenTimer() {
   if (!onPhone() || !document.body.classList.contains("phone-list")) return;
   leaveFeedbackHoldStep(null);
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer) pauseLeftStep(timer);
+  if (timer) leaveTimedStep(timer);
 }
 
 // From the item screen to the list: back through history when the list screen is the entry before, so the phone's
@@ -187,6 +188,8 @@ if (document.body.dataset.layout === "sidebar") {
   window.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
   // Narrowing the window to phone width hides one screen's cards, and widening it shows them, by the user's move.
   ONE_COLUMN.addEventListener("change", () => {
+    // Widening shows the card again, so a step the list left starts again (leaveTimedStep).
+    if (!onPhone()) ui.leftStepId = null;
     pauseHiddenTimer();
     document.dispatchEvent(new Event("cockpit:screen"));
   });
@@ -236,10 +239,12 @@ function openWarning(key) {
 }
 
 function showOnCard(itemId, warningKey) {
-  // Showing another item leaves the step on the clock, however the user got there (a row, Search, the keyboard): it
-  // pauses, as a click outside it does, since only the step's own card shows its timer (TRACK-8).
+  // Showing another item takes the timer along, however the user got there (a row, Search, the keyboard): the step
+  // left stops without a notice and starts again when it shows once more (TRACK-8, leaveTimedStep). Each showing
+  // ends the hold on the step left before, so coming back to it starts it, however quickly.
+  ui.leftStepId = null;
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  if (timer && timer.item_id !== itemId) leaveTimedStep(timer);
   leaveFeedbackHoldStep(itemId);
   phoneOpen(false);
   closeSessionView(false);
@@ -1069,7 +1074,7 @@ function openSessionView(sessionId, itemId) {
   // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
   // that item does (selectItem, TRACK-8), however the user opened it (a line, Search, the keyboard).
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  if (timer && timer.item_id !== itemId) leaveTimedStep(timer);
   leaveFeedbackHoldStep(itemId);
   return slideView("in", () => {
     if (fromList) showPhoneItem(false);
@@ -1092,6 +1097,8 @@ function closeSessionView(redraw) {
   clearTimeout(sessionView.timer);
   Object.assign(sessionView, { id: null, item: null, turn: sessionView.turn + 1 });
   document.body.classList.remove("viewing-session");
+  // The card shows again, so a step the conversation left starts again (leaveTimedStep).
+  ui.leftStepId = null;
   fill("session-view");
   if (!redraw) return;
   render(false);

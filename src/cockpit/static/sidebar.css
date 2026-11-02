@@ -242,11 +242,15 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
 
 /* The main column: the card fills the page's height beside the rail, and the reply box stays at the bottom of the
    screen while the step scrolls above it (feedback on step 758: "Reply textbox always at the bottom"). The card
-   sets its parts apart by space rather than lines, with little padding. */
+   sets its parts apart by space rather than lines, with little padding. The column is as wide as the step's text
+   (--measure) plus the column's and the card's side padding, and stands centred in the space beside the rail, so
+   the header chips, the boxes and the reply box line up with the text and the page has no wide empty band on the
+   right (to-do 486). */
 body[data-layout="sidebar"] .layout > .primary {
   --section-gap: 12px;
   width: 100%;
-  max-width: 1200px;
+  max-width: calc(var(--measure) + 88px);
+  margin-inline: auto;
   min-height: 100vh;
   min-height: 100dvh;
   padding: 12px 20px;
