@@ -63,8 +63,10 @@ try {
 window.cockpitHold = held ? [] : null;
 // Beside the step (to-do 452): the layer shows this view next to the step's card on Cockpit's page, whose reply box
 // lists the comments and sends them with the answer. The view leaves out its own reply box, the step's ask and the
-// comment list: commenting is always on, Pick a part takes Comment's place in the head, and the comment being
-// written shows in a box over the page's corner. It tells the card when the user's comments here change.
+// comment list: commenting is always on, Pick a part takes Comment's place in the head, and the words the user
+// selects or the part they pick go into the card's reply box as a quote, with the cursor under it for the comment
+// (to-do 452: "it may as well focus the answer box on the left instead of crating a new one"). It tells the card when
+// the user's comments here change.
 const beside = overlay && new URLSearchParams(location.search).get("beside") === "1";
 if (beside) document.body.classList.add("pages-beside-mode");
 let toldComments = "";
@@ -425,18 +427,19 @@ function placeColumn(frame, page, takes) {
   }
   if (column && column.draftText()) carried = column.draftText();
   detachColumn();
-  const aside = h("aside", { class: "pc-column", "aria-label": beside ? "Your comment on the page" : "Comments on the page", hidden: beside });
+  const aside = h("aside", { class: "pc-column", "aria-label": beside ? "Comments on the page not loaded" : "Comments on the page", hidden: beside });
   reader.querySelector(".pages-side")?.remove();
   reader.querySelector(".pc-column")?.remove();
   reader.append(beside ? aside : h("div", { class: "pages-side" }, stepId && stepHead(theStep()), aside));
   // A comment this page's column held when it went comes back: placed as it was on the same version, else to
-  // place again.
-  const left = unfinished.get(page.id);
-  unfinished.delete(page.id);
+  // place again. Beside a step the reply box takes comments, so one left from the page on the whole window waits
+  // for the page shown that way again.
+  const left = beside ? null : unfinished.get(page.id);
+  if (!beside) unfinished.delete(page.id);
   const kept = left && left.revision === page.revision && left.writing.anchor ? left.writing : null;
   if (left && !kept && !carried) carried = left.writing.text;
   column = PageComments.attach({
-    frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside, list: !beside,
+    frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside, onPlace: beside ? (anchor) => quoteOnCard(page, anchor) : null,
     onChange: () => { renderReply(); tellCard(column ? column.mine() : []); }, onStale: (text) => { carried = text; refresh(); }, carried, kept,
     onUnsaved: (writing) => unfinished.set(page.id, { revision: page.revision, writing, unsaved: true }),
     onPick: () => { if (beside) redrawHead(page); },
@@ -446,12 +449,22 @@ function placeColumn(frame, page, takes) {
   renderReply();
 }
 
+// What the user selected or picked on a page beside its step, as a quote for the card's reply box: the page's name
+// and number, as the session reads page comments, then the words.
+function quoteOnCard(page, anchor) {
+  const words = anchor.kind === "text" ? anchor.quote : anchor.text || "(a chart or image with no text)";
+  const on = `the page “${page.title}” (page ${page.id})`;
+  const head = anchor.kind === "text" ? `On ${on}:` : `On a part of ${on}:`;
+  parent.postMessage({ cockpitOverlay: "quote", text: `${head}\n${words}` }, location.origin);
+}
+
 // A comment being written when the column goes (Hide comments, All pages, another page) waits for the comments
 // to show again on that page.
+// Beside a step no comment is written here, so what an earlier keep held stays for the page on the whole window.
 // A column with no comment being written drops what an earlier keep from it held for its page, which the user has
 // since saved or cancelled; a comment whose save failed after its column went (`unsaved`) stays.
 function keepWriting() {
-  if (!column || !framedPage) return;
+  if (!column || !framedPage || beside) return;
   const writing = column.writing();
   if (writing) unfinished.set(framedPage.id, { revision: framedPage.revision, writing });
   else if (!unfinished.get(framedPage.id)?.unsaved) unfinished.delete(framedPage.id);
@@ -794,6 +807,33 @@ if (overlay) {
     const message = event.data && event.data.cockpitPage;
     if (!frame || event.source !== frame.contentWindow || !message || message.type !== "key" || message.key !== "Escape") return;
     if (!column || column.quiet()) closeOverlay();
+  });
+  // The user's input on the layer (the mouse moving, the wheel, a key or a press), the page in it included, is
+  // activity for the timer of the step that opened it (SPEC TRACK-5): Cockpit's page hears none of it, so the layer passes it on, at most twice a second.
+  let activitySent = 0;
+  const sendActivity = () => {
+    const now = Date.now();
+    if (now - activitySent < 500) return;
+    activitySent = now;
+    parent.postMessage({ cockpitOverlay: "activity" }, location.origin);
+  };
+  let pointerX = null;
+  let pointerY = null;
+  addEventListener("pointermove", (event) => {
+    if (!event.isTrusted || (event.screenX === pointerX && event.screenY === pointerY)) return;
+    pointerX = event.screenX;
+    pointerY = event.screenY;
+    sendActivity();
+  }, { capture: true, passive: true });
+  for (const type of ["wheel", "keydown", "pointerdown"]) {
+    addEventListener(type, (event) => {
+      if (event.isTrusted) sendActivity();
+    }, { capture: true, passive: true });
+  }
+  addEventListener("message", (event) => {
+    const frame = document.querySelector("#pages-preview iframe");
+    const message = event.data && event.data.cockpitPage;
+    if (frame && event.source === frame.contentWindow && message && message.type === "activity") sendActivity();
   });
   // Cockpit's page says a comment was deleted from the step's card: the column lists the comments again.
   addEventListener("message", (event) => {

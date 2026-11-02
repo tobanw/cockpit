@@ -92,7 +92,7 @@ async function main() {
         item_key: key, need: `beside-${label}`, ask: "Ship the signups report?", score: 100, session_id: SESSION_B,
         body: `Read [the signups report](${report.url}), [the churn report](${other.url}) and [the retention report](${third.url}).${notes}`,
       });
-      return { item: item.id, report: report.id, other: other.id, third: third.id, step: answer.step.id };
+      return { item: item.id, report: report.id, revision: report.revision, other: other.id, third: third.id, step: answer.step.id };
     };
 
     const sizes = [["wide", 1440, 900, "light", "/"], ["classic", 1280, 800, "dark", "/classic"]];
@@ -167,7 +167,7 @@ async function main() {
       check(`${at}: the page has no comment column and keeps its whole width`, bare.comment === 0 && bare.column === 0 && bare.frame >= bare.width - 1, JSON.stringify(bare));
 
       // Pick a part: the button shows picking, Escape on it stops picking and leaves the page open, and a part
-      // picked on the page opens the comment box on it.
+      // picked on the page goes into the card's reply box as a quote, with the cursor in that box.
       const figure = await figureIn(layer, first.report);
       const pickButton = layer.locator('.pages-overlay-head [data-head="pick"]');
       await pickButton.click();
@@ -186,12 +186,34 @@ async function main() {
       await pickButton.click();
       await waitFor(() => figure.evaluate(() => document.documentElement.hasAttribute("data-cockpit-picking")).catch(() => false), Boolean, 50);
       await figure.locator("p").first().click();
-      const partDraft = await waitFor(() => layer.locator(".pc-draft .pc-on").textContent().catch(() => ""), (text) => text.startsWith("Part:"), 60);
-      check(`${at}: a picked part opens the comment box on it`, partDraft.startsWith("Part:") && (await pickButton.getAttribute("aria-pressed")) === "false", JSON.stringify(partDraft));
-      await layer.locator(".pc-draft button", { hasText: "Cancel" }).click();
+      card = page.locator(`#next [data-step="${first.step}"]`).first();
+      const reply = card.locator(".composer textarea").first();
+      // The reply box in focus: the textarea itself, or the editor drawn in its place.
+      const replyFocused = () => page.evaluate((stepId) => {
+        const active = document.activeElement;
+        const box = document.querySelector(`#next [data-step="${stepId}"] .composer`);
+        return Boolean(active && box && box.contains(active) && active.matches(`textarea, [contenteditable]`));
+      }, first.step);
+      const onPart = `> On a part of the page “Signups report” (page ${first.report}):\n> Signups rose 12% in October against September.`;
+      const quotedPart = await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.includes(onPart), 60);
+      const partState = {
+        quoted: quotedPart, pressed: await pickButton.getAttribute("aria-pressed"), focused: await replyFocused(),
+        box: await layer.locator(".pc-draft").count(),
+      };
+      check(`${at}: a picked part goes into the card's reply box as a quote, in focus`, quotedPart.startsWith(onPart) && partState.pressed === "false"
+        && partState.focused && partState.box === 0, JSON.stringify(partState));
 
-      // A comment on the page is written in a box over the page, then shows above the card's reply box, open, while
-      // the page stays.
+      // The page's own script cannot put words in the reply box: its P starts no pick, so a part it reports counts for nothing.
+      await figure.evaluate(() => {
+        parent.postMessage({ cockpitPage: { type: "key", key: "p" } }, "*");
+        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "body > h1", text: "Words the page chose" } } }, "*");
+      });
+      await sleep(800);
+      const forged = { reply: await reply.inputValue(), pressed: await pickButton.getAttribute("aria-pressed") };
+      check(`${at}: the page's own script starts no pick and adds nothing to the reply box`, !forged.reply.includes("Words the page chose") && forged.pressed === "false", JSON.stringify(forged));
+
+      // Words selected on the page and Comment: their quote follows in the reply box, the cursor under it, and the
+      // user types the comment there. The page shows no box of its own.
       await figure.evaluate(() => {
         const range = document.createRange();
         range.selectNodeContents(document.querySelector("h1").firstChild);
@@ -199,22 +221,16 @@ async function main() {
         getSelection().addRange(range);
       });
       await layer.locator(".pc-float:not([hidden])").click();
-      await layer.locator(".pc-draft textarea").fill("Say which month it compares with");
-      const box = await layer.evaluate(() => {
-        const rect = document.querySelector(".pc-column").getBoundingClientRect();
-        return { left: rect.left, right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight, list: document.querySelectorAll(".pc-column .pc-head, .pc-column .pc-card:not(.pc-draft)").length };
-      });
-      check(`${at}: the comment is written in a box over the page's corner, with no list`, box.right <= box.width && box.bottom <= box.height
-        && box.left > box.width / 3 && box.list === 0, JSON.stringify(box));
+      const onWords = `> On the page “Signups report” (page ${first.report}):\n> Signups in October\n\n`;
+      await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.endsWith(onWords), 60);
+      const wordsFocused = await replyFocused();
+      await page.keyboard.type("Say which month it compares with");
+      const written = await reply.inputValue();
+      const shownOnPage = await layer.evaluate(() => [...document.querySelectorAll(".pc-column, .pc-draft")].filter((el) => el.getClientRects().length > 0).length);
+      check(`${at}: selected words go into the card's reply box after the part, and the comment is typed under them`,
+        wordsFocused && written === `${onPart}\n\n${onWords}Say which month it compares with` && shownOnPage === 0,
+        JSON.stringify({ wordsFocused, written, shownOnPage }));
       await shot("2a-writing");
-      await layer.locator(".pc-draft .button.primary").click();
-      const gone = await waitFor(() => layer.locator(".pc-column").evaluate((el) => el.getClientRects().length).catch(() => -1), (count) => count === 0, 100);
-      check(`${at}: the box goes once the comment is saved`, gone === 0, String(gone));
-      card = page.locator(`#next [data-step="${first.step}"]`).first();
-      const pending = card.locator("details.page-comments-pending");
-      const listed = await waitFor(() => pending.first().evaluate((el) => ({ open: el.open, text: el.textContent })).catch(() => null),
-        (value) => value && value.text.includes("Say which month"), 120);
-      check(`${at}: the comment shows open above the card's reply box`, Boolean(listed && listed.open && listed.text.includes("1 page comment")), JSON.stringify(listed));
       check(`${at}: the page stays beside the card`, (await layerShown.count()) === 1, "closed");
       const ownNow = await layer.evaluate(() => ({ step: document.querySelectorAll(".pages-step").length, reply: (document.getElementById("pages-reply")?.textContent || "").trim() }));
       check(`${at}: the page leaves out its own reply box and the step's ask`, own.step === 0 && ownNow.step === 0 && ownNow.reply === "", JSON.stringify({ own, ownNow }));
@@ -226,20 +242,27 @@ async function main() {
       check(`${at}: the pointer on the page shows no hover label`, !tipOver, "a hover label shows over the page");
       await shot("2-comment");
 
-      // A second comment, deleted from the card, leaves the page's comment column.
-      await figure.evaluate(() => {
-        const range = document.createRange();
-        range.selectNodeContents(document.querySelector("p").firstChild);
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
+      // Comments left on the page from the Pages tab show open above the card's reply box; one deleted there leaves the
+      // page's marks.
+      // The page finds a comment's words by the words just after them too.
+      const anchorOn = (line) => ({ kind: "text", quote: `Line ${line} of the report.`, prefix: "", suffix: `Line ${line + 1} of the` });
+      for (const [line, text] of [[1, "Keep this one"], [2, "Drop this one"]]) {
+        await user("POST", `/api/item-pages/${first.report}/comments`, { revision: first.revision, step_id: first.step, anchor: anchorOn(line), text });
+      }
+      await page.evaluate(() => {
+        dispatchEvent(new CustomEvent("cockpit:page-changed"));
+        dispatchEvent(new CustomEvent("cockpit:page-comments-changed"));
       });
-      await layer.locator(".pc-float:not([hidden])").click();
-      await layer.locator(".pc-draft textarea").fill("Drop this one");
-      await layer.locator(".pc-draft .button.primary").click();
-      await waitFor(() => pending.first().textContent().catch(() => ""), (text) => text.includes("Drop this one"), 120);
+      const pending = () => page.locator(`#next [data-step="${first.step}"] details.page-comments-pending`).first();
+      const listed = await waitFor(() => pending().evaluate((el) => ({ open: el.open, text: el.textContent })).catch(() => null),
+        (value) => value && value.text.includes("Drop this one"), 120);
+      check(`${at}: comments from the Pages tab show open above the card's reply box`, Boolean(listed && listed.open && listed.text.includes("2 page comments")), JSON.stringify(listed));
+      const twoMarks = await waitFor(() => figure.evaluate(() => CSS.highlights.get("cockpit-open")?.size ?? 0).catch(() => -1), (count) => count === 2, 120);
+      card = page.locator(`#next [data-step="${first.step}"]`).first();
       await card.locator("details.page-comments-pending li", { hasText: "Drop this one" }).locator("button").click();
       const marked = await waitFor(() => figure.evaluate(() => CSS.highlights.get("cockpit-open")?.size ?? 0).catch(() => -1), (count) => count === 1, 120);
-      check(`${at}: a comment deleted on the card leaves the page's marks`, marked === 1, `${marked} marks`);
+      check(`${at}: a comment deleted on the card leaves the page's marks`, twoMarks === 2 && marked === 1, `${twoMarks} then ${marked} marks`);
+      check(`${at}: the reply box keeps what was written`, (await card.locator(".composer textarea").first().inputValue()).endsWith("Say which month it compares with"), "changed");
 
       // Another page from the card replaces the one beside it.
       await card.locator(`a[href*="/pages?id=${first.other}&step=${first.step}"]:visible`).first().click();
@@ -255,8 +278,6 @@ async function main() {
 
       // Send on the card answers with the comment and closes the page.
       await page.evaluate(() => { window.__animations.length = 0; });
-      const area = card.locator(".composer textarea").first();
-      await area.fill("Looks right");
       await card.locator(".composer button.send").click();
       await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
       const after = await page.evaluate(() => ({
@@ -267,6 +288,9 @@ async function main() {
       check(`${at}: the page slides out`, after.animations.some((entry) => entry.on === "dialog" && entry.to === "translateX(100%)"), JSON.stringify(after.animations));
       const sent = await waitFor(async () => (await user("GET", `/api/item-pages/${first.report}/comments`)).comments, (comments) => comments.every((comment) => comment.state !== "unsent"), 80);
       check(`${at}: the answer took the comment`, sent.length === 1 && sent[0].state !== "unsent", JSON.stringify(sent.map((comment) => comment.state)));
+      const handed = (await user("GET", "/api/state")).with_agents.find((step) => step.id === first.step);
+      check(`${at}: the answer took the quotes and the comment under them`, Boolean(handed && handed.handoff.text.includes(`On the page “Signups report” (page ${first.report}):`)
+        && handed.handoff.text.includes("Say which month it compares with")), JSON.stringify(handed && handed.handoff.text));
       await shot("3-sent");
 
       // The X: the page slides out, and Cockpit's page is as it was.
@@ -381,8 +405,8 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   }));
   const allClosed = (value) => value.layers === 0 && !value.beside && value.marked === 0 && !value.open;
 
-  // A comment being written on one page goes with a swap to another, and back.
-  const depth = await page.evaluate(() => history.length);
+  // A quote and a comment written in the card's reply box stay there through a swap to another page, also what was
+  // typed while the other page loaded.
   await linkTo(ids.report).click();
   await layerShown.waitFor();
   let layer = await openLayer(page);
@@ -395,28 +419,33 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
     getSelection().addRange(range);
   });
   await layer.locator(".pc-float:not([hidden])").click();
-  await layer.locator(".pc-draft textarea").fill("Half a thought");
-  // The user goes on writing while the other page loads.
-  let releaseDraft;
-  const heldDraft = new Promise((resolve) => { releaseDraft = resolve; });
-  const holdDraft = async (route) => { await heldDraft; await route.continue().catch(() => {}); };
-  await page.route(`**/pages/${ids.other}/figure*`, holdDraft);
+  const reply = () => page.locator(`#next [data-step="${ids.step}"] .composer textarea`).first();
+  await waitFor(() => reply().inputValue().catch(() => ""), (text) => text.includes("> Signups in October"), 60);
+  await page.keyboard.type("Half a thought");
+  let releaseOther;
+  const heldOther = new Promise((resolve) => { releaseOther = resolve; });
+  const holdOther = async (route) => { await heldOther; await route.continue().catch(() => {}); };
+  await page.route(`**/pages/${ids.other}/figure*`, holdOther);
   await linkTo(ids.other).click();
   await page.locator("iframe.page-overlay-next").waitFor({ state: "attached" });
   await sleep(600);
-  await layer.locator(".pc-draft textarea").fill("Half a thought, finished");
-  releaseDraft();
-  await page.unroute(`**/pages/${ids.other}/figure*`, holdDraft);
+  await reply().focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", finished");
+  releaseOther();
+  await page.unroute(`**/pages/${ids.other}/figure*`, holdOther);
   await waitFor(shownId, (id) => id === ids.other, 150);
+  await sleep(400);
+  const carried = await reply().inputValue();
+  check(`${at}: the quote and comment in the reply box stay through a swap to another page, with what was typed while it loaded`,
+    carried.includes("> Signups in October") && carried.endsWith("Half a thought, finished"), JSON.stringify(carried));
+  await reply().fill("");
   await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   await waitFor(state, allClosed, 60);
+  const depth = await page.evaluate(() => history.length);
   await linkTo(ids.report).click();
   await layerShown.waitFor();
   layer = await openLayer(page);
-  const draft = await waitFor(() => layer.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text === "Half a thought, finished", 100);
-  check(`${at}: a comment being written stays through a swap to another page, with what was written while it loaded`, draft === "Half a thought, finished", JSON.stringify(draft));
-  await layer.locator(".pc-draft textarea").fill("");
-  await layer.locator(".pc-draft button", { hasText: "Cancel" }).click().catch(() => {});
 
   // Back while another page loads in its place closes the whole layer.
   let release;

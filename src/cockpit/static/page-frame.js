@@ -278,6 +278,29 @@
     });
   };
   window.__cockpitPress(onPress);
+  // The user's input on the page, the mouse moving, the wheel, a key or a press, at most twice a second: Cockpit
+  // counts it as activity for the step that opened the page (SPEC TRACK-5). Events a script made do not count; the
+  // page's own scripts can still post the message, which only keeps that step's timer running.
+  let activityAt = 0;
+  let pointerX = null;
+  let pointerY = null;
+  const activity = () => {
+    const now = Date.now();
+    if (now - activityAt < 500) return;
+    activityAt = now;
+    post({ type: "activity" });
+  };
+  addEventListener("pointermove", (event) => {
+    if (!event.isTrusted || (event.screenX === pointerX && event.screenY === pointerY)) return;
+    pointerX = event.screenX;
+    pointerY = event.screenY;
+    activity();
+  }, { capture: true, passive: true });
+  for (const type of ["wheel", "keydown", "pointerdown"]) {
+    addEventListener(type, (event) => {
+      if (event.isTrusted) activity();
+    }, { capture: true, passive: true });
+  }
   addEventListener("pointermove", (event) => {
     if (!picking) return;
     const part = partOf(event.target);
