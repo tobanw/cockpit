@@ -313,6 +313,7 @@ async function main() {
       if (label === "wide") {
         await clearQueue();
         await swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check });
+        await askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue });
       }
 
       check(`${at}: no page or policy errors`, errors.length === 0, errors.join(" | "));
@@ -474,6 +475,51 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   const focused = await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("href"));
   check(`${at}: closing gives the keyboard back to the link after a redraw`, Boolean(focused && focused.includes(`id=${ids.report}`)), JSON.stringify(focused));
   void card;
+}
+
+// A page linked from the step's ask opens beside the card like one in its body (to-do 473); and while the user picks
+// a part of Cockpit's page for a to-do, a click on that link picks the link and opens no page.
+async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue }) {
+  await clearQueue();
+  const key = `note:beside-${run}-ask`;
+  const item = await agent("PUT", "/api/items", { key, title: "Beside test ask", priority: "urgent", sessions: [SESSION_B] });
+  const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("Signups in October") });
+  const answer = await agent("POST", "/api/steps", {
+    item_key: key, need: "beside-ask", ask: `Ship the signups report? ([plan](${report.url}))`, score: 100, session_id: SESSION_B,
+    body: `The [signups report](${report.url}) is ready.`,
+  });
+  const ids = { item: item.id, step: answer.step.id };
+  let card = await goTo(ids);
+  const askLink = () => card.locator(`.ask a[href*="/pages?id=${report.id}&step=${ids.step}"]`).first();
+  const bodyLink = () => card.locator(`a[href*="/pages?id=${report.id}&step=${ids.step}"]:visible`).last();
+  const href = await askLink().getAttribute("href", { timeout: 5000 }).catch(() => null);
+  check(`${at}: a page link in the ask opens the page for the step`, Boolean(href), "the ask's link has no step");
+  if (href) await askLink().click();
+  else await card.locator(`.ask a[href*="/pages/${report.id}"]`).first().click();
+  await layerShown.waitFor();
+  await openLayer(page);
+  const beside = await page.evaluate(() => document.documentElement.classList.contains("page-beside"));
+  check(`${at}: a page link in the ask opens beside the card`, beside, "opened over the whole window");
+  await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
+  await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
+
+  card = await goTo(ids);
+  await page.locator("#feedback-mode").click();
+  await waitFor(() => page.evaluate(() => Boolean(ui.picking)), Boolean, 50);
+  await page.evaluate((id) => { ui.holdAsks.delete(id); ui.held.delete(id); }, ids.step);
+  await bodyLink().click();
+  await sleep(600);
+  const picked = await page.evaluate((id) => ({
+    held: ui.holdAsks.has(id),
+    layers: document.querySelectorAll("dialog.page-overlay:not(.page-overlay-preload)").length,
+    part: document.querySelector("#add-box .add-part")?.innerText || "",
+    target: ui.addPart ? ui.addPart.target : "",
+  }), ids.step);
+  check(`${at}: picking a page link picks the link and opens no page`,
+    picked.layers === 0 && picked.part.includes("Attached") && !picked.target.includes("page-overlay"), JSON.stringify(picked));
+  check(`${at}: a pick on a step's card does not hold its place in the queue`, !picked.held, JSON.stringify(picked));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { if (ui.adding) closeAddBox(); });
 }
 
 async function newPage(browser, info, viewport, scheme, label) {

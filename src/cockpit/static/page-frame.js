@@ -237,33 +237,47 @@
   }
 
   // While picking, a press picks the part under it and does nothing else on the page. The pick comes on the
-  // press's end rather than its click, as a tap on plain text sends no click in Safari on the iPhone; the click
-  // that may follow the pick is swallowed too, so a link in the picked part stays put.
-  let pickedAt = 0;
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
-    addEventListener(type, (event) => {
-      const after = type === "click" && Date.now() - pickedAt < 1000;
-      if (!picking && !after) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (after) pickedAt = 0;
-      if (type !== "pointerup") return;
-      pickedAt = Date.now();
-      const part = partOf(event.target);
-      setPicking(false);
-      // A press on no part still ends the pick, so the column's Pick a part comes up again.
-      if (!part) {
-        post({ type: "part", anchor: null });
-        return;
-      }
-      const rect = part.getBoundingClientRect();
-      post({
-        type: "part",
-        anchor: { kind: "part", path: cssPath(part), text: partText(part) },
-        box: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
-      });
-    }, true);
-  }
+  // press's end rather than its click, as a tap on plain text sends no click in Safari on the iPhone; the rest of
+  // that gesture on the same spot is swallowed too (its click, a double click's second press and the double click
+  // itself), so a link or a double-click action in the picked part stays put, while a new press elsewhere works.
+  // A press that starts a new gesture ends that one, so a later click on the same spot works too. Enter or Space
+  // on a focused link or button picks that control with the click they send (its `detail` is 0), as no press
+  // comes then; a click the page's own script sends picks nothing. A touch's own events are held back from the
+  // page's handlers too, but not cancelled, so the user can still scroll the page while picking.
+  // The page's head holds the first listeners (PAGE_PICK_GUARD_SCRIPT, app.py), so they run before any the page's
+  // own scripts add; they call `onPress`.
+  let picked = null;
+  const onPress = (type, event) => {
+    const touch = type === "touchstart" || type === "touchend";
+    const point = touch ? event.changedTouches[0] : event;
+    const pressed = type === "pointerdown" || type === "mousedown" || type === "touchstart";
+    const after = picked && Date.now() - picked.at < (type === "click" || type === "dblclick" ? 1000 : 600)
+      && Math.hypot(point.clientX - picked.x, point.clientY - picked.y) <= 10;
+    if (!picking && !after) {
+      if (pressed) picked = null;
+      return;
+    }
+    if (picking && !event.isTrusted) return;
+    if (!touch) event.preventDefault();
+    event.stopImmediatePropagation();
+    const byKey = type === "click" && event.detail === 0;
+    if (!picking || (type !== "pointerup" && !byKey)) return;
+    picked = byKey ? null : { at: Date.now(), x: event.clientX, y: event.clientY };
+    const part = byKey ? event.target : partOf(event.target);
+    setPicking(false);
+    // A press on no part still ends the pick, so the column's Pick a part comes up again.
+    if (!part) {
+      post({ type: "part", anchor: null });
+      return;
+    }
+    const rect = part.getBoundingClientRect();
+    post({
+      type: "part",
+      anchor: { kind: "part", path: cssPath(part), text: partText(part) },
+      box: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+    });
+  };
+  window.__cockpitPress(onPress);
   addEventListener("pointermove", (event) => {
     if (!picking) return;
     const part = partOf(event.target);

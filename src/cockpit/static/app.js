@@ -2397,7 +2397,8 @@ function priorityTag(item, about) {
     onclick: (event) => { event.stopPropagation(); step(1); },
     oncontextmenu: (event) => { event.preventDefault(); event.stopPropagation(); step(-1); },
     onkeydown: (event) => {
-      if (event.key === "Enter" && event.shiftKey) { event.preventDefault(); event.stopPropagation(); step(-1); }
+      // While picking, Enter picks the tag (the picker takes its click) rather than lowering the priority.
+      if (event.key === "Enter" && event.shiftKey && !ui.picking) { event.preventDefault(); event.stopPropagation(); step(-1); }
     },
   }, icon(PRIORITY_ICONS[level]));
 }
@@ -3049,7 +3050,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h2, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h1, h2, h3, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -3818,9 +3819,9 @@ const takesComments = (step) => !step.handoff && !step.left;
 const pageForStep = (pageId, step, comment) => `${location.origin}/pages?id=${pageId}&step=${step.id}${comment ? "&comment=1" : ""}`;
 
 // In a step's text that takes the user's answer, a link to a shared page opens it in the Pages view for the step,
-// and under each shared page drawn in the text is the way to comment on it there.
+// and under each shared page drawn in the text is the way to comment on it there. Returns `body`.
 function pageComments(body, step) {
-  if (!takesComments(step)) return;
+  if (!takesComments(step)) return body;
   for (const link of body.querySelectorAll("a[href]")) {
     const match = /^\/pages\/(\d+)$/.exec(link.origin === location.origin ? link.pathname : "");
     if (match && !link.search && !link.hash) link.href = pageForStep(Number(match[1]), step, false);
@@ -3835,6 +3836,7 @@ function pageComments(body, step) {
       title: "Your comments go with your answer to this step",
     }, icon("chat"), "Comment on this page"));
   }
+  return body;
 }
 
 // The user's page comments that go with their answer to a step (NEXT-38), from the state.
@@ -4435,7 +4437,7 @@ function draftBox(key, step) {
       class: "button small ghost draft-copy",
       onclick: (event) => copy(text, event.currentTarget, step.draft_html),
     }),
-    prose(`${key}:draft`, "prose", step.draft_html),
+    pageComments(prose(`${key}:draft`, "prose", step.draft_html), step),
     long && h("button", {
       class: "link-button draft-fold", type: "button", "aria-expanded": String(!folded),
       onclick: () => { if (folded) ui.open.add(openKey); else ui.open.delete(openKey); render(false); },
@@ -4474,6 +4476,9 @@ function stepBody(step, state, group) {
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   const ask = (isNext || (SIDEBAR && group === "snoozed")) && h("h1", { class: "ask" }, newDot(step), quickMark(step), h("span", { class: "ask-text", html: step.ask_html }));
+  const why = step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html });
+  // A page linked from the ask or the why opens for the step too, beside its card (NEXT-38, NEXT-47).
+  for (const line of [ask, why]) if (line) pageComments(line, step);
   const closeKey = `close:${step.id}`;
   const closeOpen = ui.expanded.has(closeKey);
   const secretKey = `secret:${step.id}`;
@@ -4525,7 +4530,7 @@ function stepBody(step, state, group) {
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
     isNext && step.left && leftNote(step),
-    step.why_html && h("p", { class: "why", title: isNext ? null : plainText(step.why_html), html: step.why_html }),
+    why,
     reasonChips(step).length > 0 && h("div", { class: "chips" }, reasonChips(step)),
     // Run and Allow, with what the command does and its last run, come right under the ask, above the
     // step's history and body (NEXT-44): the press the step asks for is the first thing on the card.
@@ -7037,6 +7042,8 @@ function queueRow(step, state, group) {
   // The item's short title leads, so the ask can be the bare question (SPEC SESSION-3); an open row shows it above the step.
   const lead = !open && h("span", { class: "row-item", title: step.item.title, text: step.item.title });
   const title = opens(h("span", { class: "row-title", title: plainText(step.ask_html), html: step.ask_html }), key);
+  // An open row's ask is its step's ask, whose page links open beside the row (NEXT-47).
+  if (open) pageComments(title, step);
   const tag = step.left ? null : priorityTag(step.item, "");
   const since = group === "queue" ? step.queued_at : step.created_at;
   // A top step's check mark rides in the age's slot, just left of the age.
@@ -10838,7 +10845,8 @@ function pauseLeftStep(timer) {
 // Take it are the user asking for the rank's order instead.
 for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    if (ui.refocusing || !event.isTrusted || !event.target.closest || event.target.closest(".reorder, .take")) return;
+    // A pick (app.js's picker) only points at the step; it does not work on it.
+    if (ui.refocusing || ui.picking || !event.isTrusted || !event.target.closest || event.target.closest(".reorder, .take")) return;
     if (type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
     if (type === "focusin" && !event.target.matches("textarea, input, select, [contenteditable]")) return;
     const card = event.target.closest("#next [data-step], #queue [data-step]");
@@ -10849,7 +10857,7 @@ for (const type of ["pointerdown", "keydown", "focusin", "input"]) {
 // Pressing, typing or focusing on a permission card is working on it.
 for (const type of ["pointerdown", "focusin", "input"]) {
   document.addEventListener(type, (event) => {
-    const card = !ui.refocusing && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
+    const card = !ui.refocusing && !ui.picking && event.target.closest && event.target.closest(":is(#blocked, #next) [data-request], #sidebar li.warn-row[data-request]");
     if (card) markRequestActive(Number(card.dataset.request));
   }, { passive: true });
 }
@@ -10900,6 +10908,14 @@ document.addEventListener("click", (event) => {
   const el = ui.guess.parts[ui.guess.index];
   if (ui.picking === "add") attachPart(el, el);
   else choosePick(el, el);
+}, true);
+
+// While picking, a right click picks nothing and does nothing on the page: no menu of the page's own (the priority
+// tag lowers its level on one) and no browser menu.
+document.addEventListener("contextmenu", (event) => {
+  if (!ui.picking || event.target.closest(pickControls())) return;
+  event.preventDefault();
+  event.stopPropagation();
 }, true);
 
 // While picking, a press on the page neither moves the focus (an input box would take it) nor starts a
