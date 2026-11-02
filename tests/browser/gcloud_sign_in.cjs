@@ -95,6 +95,8 @@ async function main() {
       await page.waitForTimeout(6000);
       check(await codeFocused(page), `${at}: the page's refreshes leave the focus in the code field`);
       check(await page.inputValue(`[data-key="${FIELD}"]`) === "4/0half", `${at}: and keep what was typed`);
+      const picked = await page.evaluate(() => Pick.words(document.querySelector(".sign-in-code")));
+      check(!picked.includes("4/0half"), `${at}: the feedback picker leaves the code out of the field's words (CODEX-185: ${picked})`);
       await card.screenshot({ path: path.join(work, `gcloud-code-${width}.png`) });
       let wide = await overflow(page);
       check(wide.px <= 0, `${at}: with the code box, nothing wider than the window (${wide.px} px over${wide.by})`);

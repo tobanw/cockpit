@@ -4,6 +4,8 @@
 // - the Inbox heading's settings key opens a dialog with two parts, Cockpit's sections in each, folded;
 // - a section switched off, a default's words changed and a section of the user's own reach the server on Save, and
 //   the dialog shows them when it opens again, the changed words marked "Your words";
+// - two presses on the key while the settings load open one editor, which keeps the words typed in it (CODEX-183);
+// - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (CODEX-182);
 // - the page does not scroll sideways, and has no page errors.
 // Saves screenshots of the page and the dialog per width and theme in the work dir.
 //
@@ -70,6 +72,7 @@ async function main() {
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     let saved = false;
+    let raced = false;
     for (const [width, height, scheme] of [[390, 844, "light"], [1280, 900, "light"], [1280, 900, "dark"], [390, 844, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
       const at = `${width} px, ${scheme}`;
@@ -135,6 +138,59 @@ async function main() {
       }
       await page.screenshot({ path: path.join(work, `inbox-settings-${width}-${scheme}.png`) });
       await page.keyboard.press("Escape");
+
+      if (!raced) {
+        raced = true;
+        const firstRule = () => dialog.locator(".inbox-part").nth(0).locator(".inbox-section").first();
+        let gets = 0;
+        let letGet = null;
+        await page.route("**/api/inbox-settings", async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          gets += 1;
+          if (gets === 1) await sleep(400);
+          else await new Promise((resolve) => { letGet = resolve; });
+          return route.fallback();
+        });
+        await key.click();
+        await key.click();
+        await firstRule().locator("summary").click();
+        await firstRule().locator("textarea").fill("Typed while it loads.");
+        if (letGet) letGet();
+        await sleep(800);
+        const typed = await firstRule().locator("textarea").inputValue();
+        check(`${at}: two presses while the settings load open one editor, which keeps the words typed`,
+          gets === 1 && typed === "Typed while it loads.", JSON.stringify({ gets, typed }));
+        await page.keyboard.press("Escape");
+        await page.unroute("**/api/inbox-settings");
+
+        let letPut = null;
+        await page.route("**/api/inbox-settings", async (route) => {
+          if (route.request().method() !== "PUT" || letPut) return route.fallback();
+          await new Promise((resolve) => { letPut = resolve; });
+          return route.fallback();
+        });
+        const asks = () => page.evaluate(() => {
+          const leaving = new Event("beforeunload", { cancelable: true });
+          dispatchEvent(leaving);
+          return leaving.defaultPrevented;
+        });
+        await key.click();
+        await firstRule().locator("summary").click();
+        await firstRule().locator("textarea").fill("First save.");
+        await dialog.locator("button[type=submit]").click();
+        await key.click();
+        await firstRule().locator("summary").click();
+        await firstRule().locator("textarea").fill("Second save.");
+        await dialog.locator("button[type=submit]").click();
+        const asked = await asks();
+        letPut();
+        await sleep(2000);
+        const stored = await user("GET", "/api/inbox-settings");
+        const after = await asks();
+        check(`${at}: a Save behind another makes leaving ask, then goes`,
+          asked && !after && stored.rules[0].text === "Second save.", JSON.stringify({ asked, after, text: stored.rules[0].text }));
+        await page.unroute("**/api/inbox-settings");
+      }
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }

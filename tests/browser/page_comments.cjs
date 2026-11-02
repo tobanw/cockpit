@@ -2,7 +2,11 @@
 // and phone width, in light and dark:
 // - the page shows without comments until Comment is pressed;
 // - selected words get a Comment button; the saved comment shows in the column and its words are marked;
-// - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page;
+// - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page; a comment read
+//   that answers after the save leaves the saved comment shown (CODEX-192); Enter or Space on a focused button picks
+//   it (CODEX-184);
+// - the reply box keeps its words, caret and selection when another tab writes the same reply and the page redraws
+//   (CODEX-186, CODEX-193);
 // - the reply box counts the comments; Send hands the step off with the words and the comments, and Take back
 //   brings both back;
 // - a reload keeps the comments and their marks; a new version of the page keeps the marks whose words stay, and
@@ -41,6 +45,9 @@ const REPORT = (extra) => `<!doctype html><html><head><style>body{font:16px/1.5 
 <svg width="320" height="120" role="img" aria-label="Signups by week"><title>Signups by week</title>
 <rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Signups by week</text></svg>
 <table><tr><td>February</td><td>410</td></tr><tr><td>March</td><td>830</td></tr></table>
+<button id="rerun">Run again</button>
+<script>for (const type of ["keydown", "keyup"]) document.getElementById("rerun").addEventListener(type, (event) => {
+  if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.reran = (window.reran || 0) + 1; } });</script>
 ${extra}</body></html>`;
 
 const { chromium } = require(PLAYWRIGHT);
@@ -149,14 +156,46 @@ async function main() {
       if (touch) await page.touchscreen.tap(box.x + chart.x, box.y + chart.y);
       else await page.mouse.click(box.x + chart.x, box.y + chart.y);
       await page.locator(".pc-draft textarea").fill("Start the axis at zero");
+      // A read of the comments that starts before this save and answers after it leaves the saved comment shown
+      // (CODEX-192): the first read from here on answers with the list from before, 1.5 s late.
+      let late = false;
+      await page.route("**/api/item-pages/*/comments", async (route) => {
+        if (late || route.request().method() !== "GET") return route.fallback();
+        late = true;
+        const response = await route.fetch();
+        await sleep(1500);
+        await route.fulfill({ response });
+      });
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await waitFor(async () => late, (on) => on);
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelectorAll(".pc-card.own").length === 2);
+      await sleep(2500);
+      const ownAfter = await page.locator(".pc-card.own").count();
+      check(`${at}: a comment read started before the save leaves the saved comment shown`, ownAfter === 2, `${ownAfter} own comments`);
+      await page.unroute("**/api/item-pages/*/comments");
       const outlined = await waitFor(() => frame.evaluate(() => document.documentElement.lastElementChild.children.length), (count) => count === 1);
       check(`${at}: the chart has an outline`, outlined === 1, `${outlined} outlines`);
       const order = await page.locator(".pc-card.own .pc-on").allTextContents();
       check(`${at}: the column follows the page's order`, order[0] === "“doubled in March”" && order[1].startsWith("Part:"), JSON.stringify(order));
       const pending = await page.locator(".pages-pending").textContent();
       check(`${at}: the reply box counts the comments`, pending.startsWith("2 comments with this answer"), pending);
+      // A focused button whose own Enter and Space handlers act: either key picks it while picking, and its handlers
+      // never see the key (CODEX-184).
+      if (!touch) {
+        for (const key of ["Enter", " "]) {
+          await page.locator(".pages-step-ask").click();
+          await page.keyboard.press("p");
+          await page.locator('.pc-head .button[aria-pressed="true"]').waitFor();
+          await frame.locator("#rerun").focus();
+          await page.keyboard.press(key);
+          const draft = await page.locator(".pc-draft .pc-on").textContent().catch(() => "");
+          const reran = await frame.evaluate(() => window.reran || 0);
+          check(`${at}: ${key === " " ? "Space" : key} on a focused button picks it, and the page's handler is left out`,
+            draft === "Part: “Run again”" && reran === 0, `${draft}, the handler ran ${reran} times`);
+          await page.locator(".pc-draft-buttons .button", { hasText: "Cancel" }).click();
+        }
+      }
       await shot("2-two-comments");
 
       // The step card lists them above its reply box.
@@ -184,6 +223,30 @@ async function main() {
       const replyKept = await page.locator("#pages-reply-text").inputValue();
       check(`${at}: without storage the reply keeps its words through a redraw`, replyKept === "Yes, after these fixes", replyKept);
       await page.evaluate(() => { Storage.prototype.getItem = window.storageMethods.get; Storage.prototype.setItem = window.storageMethods.set; });
+
+      // Another tab writing the same reply leaves this tab's words as they are, and a redraw keeps the caret where
+      // the user put it (CODEX-186, CODEX-193).
+      // Long words, scrolled down in a short box, keep their scroll through the redraw too.
+      await page.locator("#pages-reply-text").fill(`Yes, after these fixes${"\nand one line more".repeat(40)}`);
+      const typed = await page.evaluate(() => {
+        const area = document.getElementById("pages-reply-text");
+        area.focus();
+        area.setSelectionRange(4, 9);
+        area.scrollTop = 100;
+        const key = Object.keys(localStorage).find((name) => name.startsWith("cockpit.pages.reply:"));
+        localStorage.setItem(key, "Written in another tab");
+        document.dispatchEvent(new Event("visibilitychange"));
+        return key;
+      });
+      await sleep(500);
+      const afterOther = await page.evaluate(() => {
+        const area = document.getElementById("pages-reply-text");
+        return { text: area.value, start: area.selectionStart, end: area.selectionEnd, focused: document.activeElement === area, scroll: area.scrollTop };
+      });
+      check(`${at}: another tab's words leave this tab's reply as typed, with its selection (${typed})`,
+        afterOther.text.startsWith("Yes, after these fixes\nand one line more") && afterOther.start === 4 && afterOther.end === 9 && afterOther.focused,
+        JSON.stringify({ ...afterOther, text: afterOther.text.slice(0, 40) }));
+      check(`${at}: the redraw keeps the reply box's scroll`, afterOther.scroll === 100, `scrollTop ${afterOther.scroll}`);
 
       // Send, then Take back.
       await page.locator("#pages-reply-text").fill("Yes, after these fixes");

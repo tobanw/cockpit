@@ -23,9 +23,28 @@
   // How many pages load ahead, and how long after Cockpit's page last redrew: its first draws come in a burst.
   const PRELOADS = 2;
   const PRELOAD_MS = 1500;
-  // A comment the Pages view kept as its layer closed (pages.js): the next layer reads it as it starts, so none
-  // loads ahead while one waits.
+  // The comments the Pages view kept as its layer closed (pages.js), as [page id, comment] pairs: the next layer
+  // takes them as it starts, so none loads ahead while one waits. They live in this page, which outlives the layer's
+  // frame; the tab's sessionStorage carries them across a reload where the browser lets it (CODEX-187).
   const UNFINISHED_KEY = "cockpit-unfinished-comments";
+  let unfinished = [];
+  try {
+    unfinished = JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]");
+  } catch {
+    // Storage blocked or its value broken: no comment waits from before the reload.
+  }
+  window.cockpitUnfinished = {
+    get: () => unfinished,
+    set: (list) => {
+      unfinished = list;
+      try {
+        if (list.length) sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify(list));
+        else sessionStorage.removeItem(UNFINISHED_KEY);
+      } catch {
+        // Storage blocked or full: the comments wait in this page only, until a reload.
+      }
+    },
+  };
   // How long a close waits for its own Back to arrive.
   const UNWIND_MS = 1500;
   // From this width a page opened from a step's card shows beside it; below it the page takes the whole window.
@@ -405,11 +424,7 @@
   }
 
   function keptComment() {
-    try {
-      return JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]").length > 0;
-    } catch {
-      return false;
-    }
+    return unfinished.length > 0;
   }
 
   // The pages linked from the first step cards on Cockpit's page, in order, as the layer would open them: these

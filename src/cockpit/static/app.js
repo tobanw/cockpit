@@ -208,8 +208,13 @@ const ui = {
   // The settings a save is sending, and a save made while it is on its way, which goes once it is done.
   inboxSaving: null,
   inboxNext: null,
+  // The save on its way and what follows it, which a save made meanwhile holds the page open for (holdLeave).
+  inboxSent: null,
+  // Whether the editor's opening waits for the stored settings, so a second press opens nothing more.
+  inboxOpening: false,
   // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
   goalsNext: null,
+  goalsSent: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
   updateRun: null,
   showAllQueue: false,
@@ -250,6 +255,8 @@ const ui = {
   toastGone: null,
   // The toast that waits while the shown one's Add more box is open ({id, text, fail, action, tip, setups}), or null.
   toastWaiting: null,
+  // What `addToToast` added to each toast, by its number, {words, tip}: `retoast` keeps it when it rewords that toast.
+  toastAdded: new Map(),
   // Set when a redraw removed the box the user was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -556,8 +563,8 @@ function startOffers(state) {
 }
 
 function saveSent() {
-  // A sent mark's link to the send before it lives only in this page.
-  writeStored(SENT_KEY, [...ui.sent].map(([id, { earlier, refused, ...mark }]) => [id, mark]));
+  // A sent mark's link to the send before it, whether Cockpit refused it, and its notice live only in this page.
+  writeStored(SENT_KEY, [...ui.sent].map(([id, { earlier, refused, notice, ...mark }]) => [id, mark]));
 }
 
 // DOM
@@ -1144,6 +1151,8 @@ function act(step, action, body = {}) {
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
+  // The sent mark of the message a Take back undoes, as the press found it.
+  const takenMark = action === "return" ? ui.sent.get(step.id) : undefined;
   // Settles with whether Cockpit took this press, before the redraw that follows it: the next press waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
@@ -1167,7 +1176,7 @@ function act(step, action, body = {}) {
       if (!(ui.drafts.get(key) || "").includes(following)) restoreDraft(key, following);
       throw Object.assign(failure, { tip: `${failure.tip}\nYour words, not sent: ${following}` });
     }
-  }, action === "return" ? () => tookBack(step, outcome.answer, following) : null);
+  }, action === "return" ? () => tookBack(step, outcome.answer, following, takenMark) : null);
   track(step.id, sent, undoing);
   if (before) holdLeave(sent);
   actToast(step, action, body, acting, outcome);
@@ -1182,7 +1191,7 @@ function act(step, action, body = {}) {
 // Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
 // and any in an open Add more box (`following`), go back into the step's reply box, open, to add to and send
 // again, and the sent mark of the failed send goes. One that had already gone stays with the session.
-function tookBack(step, answer, following) {
+function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
   const key = `msg:step:${step.id}`;
   const words = [answer.unsent, following].filter(Boolean).join("\n\n");
@@ -1195,11 +1204,26 @@ function tookBack(step, answer, following) {
     ui.expanded.add(key);
     ui.expanded.add(`step:${step.id}`);
   }
-  if (answer.stopped) {
-    ui.sent.delete(step.id);
-    saveSent();
+  // A Send made while this Take back was on its way (`handOffStep`, CODEX-190) has its own receipt and its own notice
+  // with Take back; this notice would take that one's place, and so let the newer message go at once.
+  const later = ui.sent.get(step.id);
+  const sentSince = Boolean(later) && later !== takenMark && !later.refused;
+  // The message it stopped was not sent: its mark goes, and a Send made since (`handOffStep`) keeps its own mark,
+  // and on a refusal goes back past the stopped one.
+  if (answer.stopped && takenMark) {
+    takenMark.refused = true;
+    if (ui.sent.get(step.id) === takenMark) {
+      ui.sent.delete(step.id);
+      saveSent();
+    }
   }
   const back = following ? "; what you added is in the step's reply box" : "";
+  // While that Send's notice still shows, what the user still needs to know from this Take back joins it instead.
+  if (sentSince) {
+    const more = elsewhere ? `Your earlier message was not sent.${words ? ` ${NOT_PUT_BACK}` : ""}`
+      : answer.stopped ? "" : "Your earlier message had already gone to the session.";
+    if (more ? addToToast(later.notice, more, elsewhere && words ? `Your words, not sent: ${words}` : "") : toastShows(later.notice)) return;
+  }
   if (elsewhere) {
     toast(`Taken back. Your message was not sent.${words ? ` ${NOT_PUT_BACK}` : ""}`, true, null, words && `Your words, not sent: ${words}`);
   } else if (answer.unsent) {
@@ -2874,23 +2898,31 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   ui.removedByUser.set(step.id, Date.now());
   // The step's sent mark, for its closed row: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
-  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
+  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, earlier };
   ui.sent.set(step.id, mark);
   saveSent();
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
+  // A Take back still on its way goes first, as a press after it waits for it (`act`, CODEX-190).
+  const before = ui.inFlight.get(step.id);
   let back = true;
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
         async () => {
+          if (before) await before.request;
           await choicesSaved(step);
           return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
         },
         () => {
           if (undo) back = undo() !== false;
-          if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
+          // As in `sendMessage`: back to the latest earlier send that went, while the mark is still this one's.
+          mark.refused = true;
+          let previous = earlier;
+          while (previous?.refused) previous = previous.earlier;
+          if (ui.sent.get(step.id) !== mark) return;
+          if (previous) ui.sent.set(step.id, previous); else ui.sent.delete(step.id);
           saveSent();
         });
       answered(true);
@@ -2902,7 +2934,9 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
+  if (before) holdLeave(sent);
   const shown = handedNotice(step, label, sent, () => releaseHandOff(handing, mark));
+  mark.notice = shown;
   if (shown !== null) offerFollowUp(shown, handing, mark, label, step.id);
   if (away) away(); else flyToAgents(step, fromRect);
   return handing;
@@ -3730,6 +3764,7 @@ function toast(text, fail = false, action = null, tip = "") {
   if (!el.hidden && el.classList.contains("following")) {
     const passed = ui.toastWaiting;
     ui.toastWaiting = { id, text, fail, action, tip, setups: [] };
+    if (passed) ui.toastAdded.delete(passed.id);
     if (passed && passed.action && passed.action.gone) passed.action.gone();
     return id;
   }
@@ -3754,6 +3789,7 @@ function showToast(id, text, fail, action, tip) {
 
 // The shown toast leaves without its button pressed: its `gone` runs, once.
 function leaveToast() {
+  ui.toastAdded.delete(ui.toastShown);
   const gone = ui.toastGone;
   ui.toastGone = null;
   if (gone) gone();
@@ -3761,6 +3797,11 @@ function leaveToast() {
 
 // Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
 function retoast(shown, text, tip) {
+  const added = ui.toastAdded.get(shown);
+  if (added) {
+    text = withSentence(text, added.words);
+    tip = [tip, added.tip].filter(Boolean).join("\n");
+  }
   const waiting = ui.toastWaiting;
   if (waiting && waiting.id === shown) {
     Object.assign(waiting, { text, tip });
@@ -3777,6 +3818,35 @@ function retoast(shown, text, tip) {
   bar.style.animation = "";
   ui.toastLeft = TOAST_MS;
   runToast();
+}
+
+// Adds a sentence to a toast that still shows or waits, keeping its time and its button; returns whether it did.
+function addToToast(shown, words, tip) {
+  if (!toastShows(shown)) return false;
+  const before = ui.toastAdded.get(shown) || { words: "", tip: "" };
+  ui.toastAdded.set(shown, { words: [before.words, words].filter(Boolean).join(" "), tip: [before.tip, tip].filter(Boolean).join("\n") });
+  const waiting = ui.toastWaiting;
+  const el = document.getElementById("toast");
+  if (waiting && waiting.id === shown) {
+    Object.assign(waiting, { text: withSentence(waiting.text, words), tip: [waiting.tip, tip].filter(Boolean).join("\n") });
+    return true;
+  }
+  const text = el.querySelector(".toast-text");
+  text.textContent = withSentence(text.textContent, words);
+  // motion.js has moved the tooltip from `title` to `data-tip` by now.
+  if (tip) text.title = [text.dataset.tip || text.title, tip].filter(Boolean).join("\n");
+  return true;
+}
+
+// Whether toast number `shown` still shows, or waits to show.
+function toastShows(shown) {
+  if (shown === null || shown === undefined) return false;
+  return ui.toastWaiting?.id === shown || (shown === ui.toastShown && !document.getElementById("toast").hidden);
+}
+
+// A toast's words with one more sentence after them.
+function withSentence(text, words) {
+  return `${text.replace(/\.$/, "")}. ${words}`;
 }
 
 // Runs the shown toast's time left, unless the pointer rests on it or its button has focus.
@@ -6954,7 +7024,8 @@ function withSignIn(warning) {
 
 function signInForm(signIn) {
   const field = h("input", {
-    class: "field sign-in-code", type: "text", "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
+    // A credential the user can read as they paste it, which the feedback picker and a GPU close leave out (pick.js).
+    class: "field sign-in-code", type: "text", "data-credential": true, "data-key": signInKey(signIn.key), placeholder: `Code from ${signIn.page}`,
     "aria-label": `Code from ${signIn.page}`, autocomplete: "off", spellcheck: "false", readonly: signIn.sending,
   });
   field.value = signIn.code;
@@ -10083,15 +10154,21 @@ function inboxSettingsDialog() {
 }
 
 // The editor opens on the settings as stored, or on the words of a save the server refused or still has on its way.
+// A press while the editor is open, or while its opening waits for the stored settings, opens nothing more, so a
+// late answer never replaces words being written.
 async function openInboxSettings() {
   const dialog = inboxSettingsDialog();
+  if (dialog.open || ui.inboxOpening) return;
   let settings = ui.inboxUnsaved || ui.inboxNext || ui.inboxSaving;
   if (!settings) {
+    ui.inboxOpening = true;
     try {
       settings = await api("GET", "/api/inbox-settings");
     } catch (error) {
       toast(`Inbox settings not loaded: ${error.message}`, true);
       return;
+    } finally {
+      ui.inboxOpening = false;
     }
   }
   const draft = structuredClone(settings);
@@ -10112,10 +10189,8 @@ async function openInboxSettings() {
   h("div", { class: "time-actions" },
     h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
     h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
-  if (!dialog.open) {
-    dialog.showModal();
-    dialog.addEventListener("close", () => document.querySelector(".inbox-settings-open")?.focus(), { once: true });
-  }
+  dialog.showModal();
+  dialog.addEventListener("close", () => document.querySelector(".inbox-settings-open")?.focus(), { once: true });
   dialog.querySelector(".inbox-panel").focus();
 }
 
@@ -10174,14 +10249,18 @@ function inboxSection(section, remove) {
 
 // The page sends each section's id, title, words and switch; the server keeps only what differs from Cockpit's own.
 // If it refuses, the editor opens again on the refused words. A save made while the last one is on its way goes once
-// that one is done.
+// that one is done, and until then it lives only in this page, so leaving the page asks first.
 function saveInboxSettings(draft) {
   ui.inboxUnsaved = null;
-  if (ui.busy.has("inbox-settings:set")) { ui.inboxNext = draft; return null; }
+  if (ui.busy.has("inbox-settings:set")) {
+    ui.inboxNext = draft;
+    holdLeave(ui.inboxSent);
+    return null;
+  }
   const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].map((section) => ({
     ...(section.id ? { id: section.id } : {}), title: section.title, text: section.text, on: section.on }))]));
   ui.inboxSaving = draft;
-  return run("inbox-settings:set", async () => {
+  ui.inboxSent = run("inbox-settings:set", async () => {
     try {
       await api("PUT", "/api/inbox-settings", body);
     } catch (error) {
@@ -10196,13 +10275,19 @@ function saveInboxSettings(draft) {
     ui.inboxNext = null;
     if (next) saveInboxSettings(next);
   });
+  return ui.inboxSent;
 }
 
 // The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
 // every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
-// A save made while the last one is on its way goes once that one is done.
+// A save made while the last one is on its way goes once that one is done, and until then it lives only in this page,
+// so leaving the page asks first.
 function saveGoals(value) {
-  if (ui.busy.has("goals:set")) { ui.goalsNext = value; return null; }
+  if (ui.busy.has("goals:set")) {
+    ui.goalsNext = value;
+    holdLeave(ui.goalsSent);
+    return null;
+  }
   const texts = value.split("\n").map((line) => line.trim()).filter(Boolean);
   const before = drawn(ui.state).goals;
   ui.goalsUnsaved = null;
@@ -10211,7 +10296,7 @@ function saveGoals(value) {
     const same = goals.find((goal) => goal.text === text);
     return same ? { ...same, position: index + 1, paused_at: null } : { id: `local-${++ui.sendCount}`, text, position: index + 1, created_at: new Date().toISOString(), paused_at: null };
   });
-  return run("goals:set", async () => {
+  ui.goalsSent = run("goals:set", async () => {
     try {
       await optimistic((state) => ({ ...state, goals: local(state.goals) }),
         () => api("PUT", "/api/goals", { texts }),
@@ -10224,6 +10309,7 @@ function saveGoals(value) {
     ui.goalsNext = null;
     if (next !== null) saveGoals(next);
   });
+  return ui.goalsSent;
 }
 
 // The user's goals by place: the first goal that is not paused is 1, as rank.py counts them.

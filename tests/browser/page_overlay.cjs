@@ -5,7 +5,8 @@
 // - a radio button on the page is a choice: it is saved for the step, the layer says so, and the Comment button
 //   still opens the comment column;
 // - the X closes the layer, and the step card then lists the choice above its reply box; a comment being written
-//   when the X closed the layer is back in its box when the layer opens again (CODEX-178);
+//   when the X closed the layer is back in its box when the layer opens again (CODEX-178), also with the tab's
+//   sessionStorage blocked (CODEX-187);
 // - opened again, the page shows the saved choice; a `cockpit.choose` call saves another; a checkbox the page
 //   checks to start with, and a text box it fills in to start with, once cleared, are saved as cleared and stay
 //   clear when the page opens again, as does a select with no empty option that `cockpit.choose` clears
@@ -205,7 +206,23 @@ async function main() {
         const quoted = await waitFor(() => reply.inputValue().catch(() => ""), (text) => text.includes("> "));
         check(`${at}: beside the card, Comment quotes the words into the card's reply box`, /^> On the page “.+” \(page \d+\):\n> \S/.test(quoted), JSON.stringify(quoted));
         await page.keyboard.type("Say when April starts");
-      } else await layer.locator(".pc-draft textarea").fill("Say when April starts");
+      } else {
+        await layer.locator(".pc-draft textarea").fill("Say when April starts");
+        // With the tab's sessionStorage blocked, in Cockpit's page and in the layer, the comment still comes back.
+        for (const realm of [page, layer]) {
+          await realm.evaluate(() => {
+            window.storageMethods = {};
+            for (const name of ["getItem", "setItem", "removeItem"]) {
+              const own = Storage.prototype[name];
+              window.storageMethods[name] = own;
+              Storage.prototype[name] = function (...args) {
+                if (this === sessionStorage) throw new DOMException("blocked for the test", "SecurityError");
+                return own.apply(this, args);
+              };
+            }
+          });
+        }
+      }
 
       // X closes; the step card lists the choice.
       await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
@@ -230,7 +247,8 @@ async function main() {
         await reply.fill("");
       } else {
         const kept = await waitFor(() => layer2.locator(".pc-draft textarea").inputValue().catch(() => ""), (text) => text !== "");
-        check(`${at}: the comment being written as the X closed the layer is back`, kept === "Say when April starts", JSON.stringify(kept));
+        check(`${at}: the comment being written as the X closed the layer is back, with sessionStorage blocked`, kept === "Say when April starts", JSON.stringify(kept));
+        await page.evaluate(() => { for (const [name, own] of Object.entries(window.storageMethods)) Storage.prototype[name] = own; });
         await layer2.locator(".pc-draft button", { hasText: "Cancel" }).click();
       }
       // Clearing the checkbox the page checked to start with is a choice too.

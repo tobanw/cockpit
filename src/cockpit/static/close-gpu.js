@@ -334,9 +334,11 @@ window.GpuCloses = (() => {
       }
     };
     // A text box's own words, which are no text nodes: its value, or else its placeholder, one line each. A password
-    // field's value is drawn masked, as the page shows it: the copy holds the secret itself (SPEC MSG-15, CODEX-170).
+    // field's value, and a credential's shown as text (`data-credential`, a sign-in code), is drawn masked: the copy
+    // holds the secret itself (SPEC MSG-15, CODEX-170, CODEX-185).
     const field = (el, cs, b) => {
-      const value = (el.type === "password" ? "•".repeat(el.value.length) : el.value) || el.placeholder;
+      const masked = el.type === "password" || el.hasAttribute("data-credential");
+      const value = (masked ? "•".repeat(el.value.length) : el.value) || el.placeholder;
       if (!value) return;
       const [asc] = font(cs);
       x.fillStyle = el.value ? cs.color : getComputedStyle(el, "::placeholder").color;

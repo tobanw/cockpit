@@ -80,41 +80,27 @@ function tellCard(comments) {
   if (!first) parent.postMessage({ cockpitOverlay: "changed" }, location.origin);
 }
 // In the layer, a comment being written outlives the layer, which goes with its frame on the X, Escape or Back:
-// the layer asks this view to keep it as it closes (page-overlay.js), the tab's sessionStorage holds it, and the
-// next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
-const UNFINISHED_KEY = "cockpit-unfinished-comments";
+// the layer asks this view to keep it as it closes, Cockpit's page holds it (`cockpitUnfinished`, page-overlay.js),
+// and the next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
 if (overlay) {
+  const kept = parent.cockpitUnfinished;
   // A view loading ahead leaves a kept comment where it is; Cockpit's page shows a fresh layer while one waits.
   if (!held) {
-    try {
-      for (const [id, left] of JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]")) unfinished.set(id, left);
-      sessionStorage.removeItem(UNFINISHED_KEY);
-    } catch {
-      // Storage blocked or its value broken: the layer starts with no comment to bring back.
-    }
+    for (const [id, left] of kept.get()) unfinished.set(id, left);
+    kept.set([]);
   }
   window.cockpitPagesLeaving = () => {
     keepWriting();
-    try {
-      // An empty list goes as no list: the next layer has no comment to bring back, so a page loaded ahead may show.
-      if (unfinished.size) sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify([...unfinished]));
-      else sessionStorage.removeItem(UNFINISHED_KEY);
-    } catch {
-      // Storage blocked or full: the comment goes with the layer, as it did before.
-    }
+    kept.set([...unfinished]);
   };
   // This view replaces another page's view beside the step, which kept its comments again as it went: what the
   // user wrote there while this one loaded wins over what this view read at its start, except for its own page.
   window.cockpitPagesTake = () => {
-    try {
-      const kept = new Map(JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]"));
-      sessionStorage.removeItem(UNFINISHED_KEY);
-      const own = framedPage?.id;
-      for (const id of [...unfinished.keys()]) if (id !== own) unfinished.delete(id);
-      for (const [id, left] of kept) if (id !== own) unfinished.set(id, left);
-    } catch {
-      // Storage blocked or its value broken: the view keeps what it read at its start.
-    }
+    const left = new Map(kept.get());
+    kept.set([]);
+    const own = framedPage?.id;
+    for (const id of [...unfinished.keys()]) if (id !== own) unfinished.delete(id);
+    for (const [id, comment] of left) if (id !== own) unfinished.set(id, comment);
   };
 }
 // The layer stays hidden, with Cockpit's page showing, until this view says its page has drawn (or what stops it).
@@ -479,33 +465,34 @@ function detachColumn() {
 
 // The words in the reply box: the answer to the step, or, when no step takes them, the message to the item's session
 // that goes with the comments on the page shown; each has its own draft, so an answer never goes to another session.
-// localStorage holds them across a reload and between tabs where the browser allows it, and the page keeps its own
-// copy, which counts for a draft while storage did not take its last words.
+// The page's own copy is the draft; localStorage carries it across a reload, and to a tab that opens the box later,
+// where the browser allows it. A draft read once stays the page's: another tab writing the same box leaves the words
+// here as they are (CODEX-186).
 const replies = new Map();
-const unstored = new Set();
 
 function replyKey(toStep) {
   return toStep ? `cockpit.pages.reply:${stepId}` : `cockpit.pages.reply:page-${shown}`;
 }
 
 function savedReply(key) {
-  if (unstored.has(key)) return replies.get(key) || "";
-  try {
-    replies.set(key, localStorage.getItem(key) || "");
-  } catch {
-    // Storage blocked: the page's own copy holds the words.
+  if (!replies.has(key)) {
+    let text = "";
+    try {
+      text = localStorage.getItem(key) || "";
+    } catch {
+      // Storage blocked: the box starts empty.
+    }
+    replies.set(key, text);
   }
-  return replies.get(key) || "";
+  return replies.get(key);
 }
 
 function keepReply(key, text) {
   replies.set(key, text);
   try {
     if (text) localStorage.setItem(key, text); else localStorage.removeItem(key);
-    unstored.delete(key);
   } catch {
     // A private window or a full storage keeps no draft across a reload; the box still works.
-    unstored.add(key);
   }
 }
 
@@ -536,7 +523,10 @@ function renderReply() {
   const elsewhere = takes && state ? state.page_comments.filter((entry) => entry.step_id === step.id && entry.page_id !== shown) : [];
   const choices = takes && state ? state.page_choices.filter((entry) => entry.step_id === step.id).length : 0;
   const count = here.length + elsewhere.length;
-  const focused = document.activeElement && document.activeElement.id === "pages-reply-text";
+  // A redraw (a comment refresh) puts the box the user types in back with its caret, selection and scroll (CODEX-193).
+  const typing = document.activeElement && document.activeElement.id === "pages-reply-text" ? document.activeElement : null;
+  // A box taken out of the page scrolls back to its top, so its scroll is read now.
+  const scrolled = typing ? typing.scrollTop : 0;
   const pending = takes
     ? (count > 0 || choices > 0) && h("p", { class: "pages-pending" },
       h("b", { text: [count && `${count} comment${count === 1 ? "" : "s"}`, choices && `${choices} choice${choices === 1 ? "" : "s"}`].filter(Boolean).join(" and ") }),
@@ -578,7 +568,11 @@ function renderReply() {
     h("div", { class: "pages-reply-buttons" }, addButton, sendButton),
     replyError && h("p", { class: "pc-error", role: "alert", text: replyError }),
   ].filter(Boolean));
-  if (focused && area) area.focus();
+  if (typing && area) {
+    area.focus();
+    area.setSelectionRange(typing.selectionStart, typing.selectionEnd, typing.selectionDirection);
+    area.scrollTop = scrolled;
+  }
 }
 
 async function send() {

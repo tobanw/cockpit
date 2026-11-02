@@ -147,13 +147,14 @@ PAGE_CHOICES_SCRIPT = f"<script>{(STATIC_DIR / 'page-choices-frame.js').read_tex
 # Added to a page Cockpit shows for comments (SPEC NEXT-38): it reports what the user selects or picks and draws
 # the marks. The page's policy allows no script from Cockpit's own address, so it goes inline.
 PAGE_FRAME_SCRIPT = f"<script>{(STATIC_DIR / 'page-frame.js').read_text()}</script>"
-# The first press listeners on a page shown for comments: they hand each press to page-frame.js's picker, which
-# then runs before any listener the page's own scripts add, so a pick stops the page acting on the press. The
+# The first press and key listeners on a page shown for comments: they hand each press, and each key down and up, to
+# page-frame.js's picker, which then runs before any listener the page's own scripts add, so a pick stops the page
+# acting on the press or the key. The
 # picker registers once through `window.__cockpitPress`, which the page's scripts can neither replace nor reuse.
 PAGE_PICK_GUARD_SCRIPT = (
     "<script>(()=>{let call=null;"
     'Object.defineProperty(window,"__cockpitPress",{value:(picker)=>{call=call||picker;}});'
-    'for(const type of ["pointerdown","mousedown","pointerup","mouseup","click","dblclick","touchstart","touchend"])'
+    'for(const type of ["pointerdown","mousedown","pointerup","mouseup","click","dblclick","touchstart","touchend","keydown","keyup"])'
     "addEventListener(type,(event)=>{if(call)call(type,event);},true);})()</script>"
 )
 # What may come before a page's own content: a byte order mark, comments, white space, the doctype, and the html

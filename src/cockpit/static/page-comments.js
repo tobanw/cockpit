@@ -87,6 +87,8 @@ window.PageComments = (() => {
   // after picking starts or stops.
   function attach({ frame, page, stepId, column, onPlace, onChange, onStale, onUnsaved, onPick, carried, kept }) {
     let comments = [];
+    // How many of this column's saves and deletes Cockpit took: a read started before one of them is out of date.
+    let writes = 0;
     // What the frame last reported: `ids`, the comments it found on the page as it is now, in page order, out of
     // `looked`, the ones it looked for. A comment it has not looked for yet (just loaded or saved) counts as found.
     let found = { ids: [], looked: new Set() };
@@ -169,6 +171,7 @@ window.PageComments = (() => {
       draw(false);
       try {
         const saved = await write("POST", `/api/item-pages/${page.id}/comments`, { revision: page.revision, step_id: stepId, anchor: draft.anchor, text });
+        writes += 1;
         comments = [...comments, saved];
         draft = null;
         activeId = null;
@@ -189,6 +192,7 @@ window.PageComments = (() => {
     async function remove(comment) {
       try {
         await write("DELETE", `/api/page-comments/${comment.id}`);
+        writes += 1;
         comments = comments.filter((entry) => entry.id !== comment.id);
         onChange(comments);
       } catch (failure) {
@@ -333,9 +337,12 @@ window.PageComments = (() => {
       }
     }
 
+    // A read that a save or delete overtook holds the list from before it, so it reads again (CODEX-192).
     async function refresh() {
       try {
+        const from = writes;
         const { response, data } = await readThroughRestart(`/api/item-pages/${page.id}/comments`, { credentials: "same-origin" });
+        if (from !== writes) return refresh();
         comments = answer({ response, data }).comments;
         onChange(comments);
       } catch (failure) {

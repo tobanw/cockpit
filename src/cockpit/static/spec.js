@@ -67,6 +67,16 @@ const ui = {
   // The id of the section heading in view, marked in the table of contents.
   section: "",
   busy: false,
+  // Chip choices made while a save was on its way, oldest first (saveCell).
+  cellsNext: [],
+  // Settles the hold on leaving the page (`holdLeave`) once the waiting chip choices all went.
+  cellsSent: null,
+  // The latest chip choice per row and column ("key:column") while choices save, which the chips show over the
+  // spec as the last reload read it.
+  cellChoices: new Map(),
+  // The spec as the last load read it, also when an open editor kept the page from showing it: waiting chip
+  // choices go onto these rows.
+  latest: null,
   moved: false,
   toastTimer: null,
   // The writing examples page: the examples last loaded, the ones shown whole, and the one whose Remove was
@@ -181,6 +191,7 @@ async function load() {
     const spec = await api("GET", DOC.api);
     const fingerprint = JSON.stringify(spec);
     if (fingerprint === ui.fingerprint) return;
+    ui.latest = spec;
     if (anyOpen() && ui.spec) {
       // Leave what the user has open alone; say the file moved and catch up when they close it.
       ui.latestVersion = spec.version;
@@ -416,9 +427,31 @@ async function save(work, done) {
     logError("saving", error);
     toast(error.message, true);
   } finally {
-    ui.busy = false;
+    // Busy through the reload, so a choice made meanwhile goes onto the row as the reload shows it.
     ui.fingerprint = "";
-    await load();
+    try { await load(); } finally { ui.busy = false; }
+    // With no choice waiting, the chips show the spec as read, also after a refusal.
+    if (!ui.cellsNext.length) ui.cellChoices.clear();
+    render();
+    saveNextCell();
+  }
+}
+
+// The oldest waiting chip choice, onto its row as it now reads; one that changes nothing gives way to the next.
+function saveNextCell() {
+  while (!ui.busy && ui.cellsNext.length) {
+    const next = ui.cellsNext.shift();
+    const row = (ui.latest || ui.spec).blocks.find((block) => block.key === next.key);
+    if (row) sendCell(row, next.name, next.value);
+    else toast(`${next.name} not saved: its row is gone`, true);
+  }
+  if (!ui.cellsNext.length && ui.cellsSent) {
+    ui.cellsSent();
+    ui.cellsSent = null;
+  }
+  // Waiting choices whose rows are gone leave the chips to show the spec again.
+  if (!ui.busy && !ui.cellsNext.length && ui.cellChoices.size) {
+    ui.cellChoices.clear();
     render();
   }
 }
@@ -444,9 +477,21 @@ function savePart(block, newText) {
   });
 }
 
-// One cell of a row, chosen from a chip's menu: saved at once.
+// One cell of a row, chosen from a chip's menu: saved at once. One chosen while a save is on its way, or while
+// earlier choices wait (as during the reload after a save), waits behind them and then goes onto the row as the
+// reload shows it (CODEX-191). A waiting choice is in no outbox yet, so leaving the page asks first until the last
+// of them went.
 function saveCell(block, name, value) {
-  if (ui.busy) { render(); return; }
+  ui.cellChoices.set(`${block.key}:${name}`, value);
+  if (!ui.busy && !ui.cellsNext.length) {
+    sendCell(block, name, value);
+    return;
+  }
+  if (!ui.cellsSent) holdLeave(new Promise((resolve) => { ui.cellsSent = resolve; }));
+  ui.cellsNext.push({ key: block.key, name, value });
+}
+
+function sendCell(block, name, value) {
   const values = [...block.cells];
   values[block.columns.indexOf(name)] = value;
   savePart(block, rowText(values));
@@ -465,10 +510,11 @@ function sendComment(block) {
       toast(DOC.commentSent, false);
     }, (error) => toast(error.message, true))
     .finally(async () => {
-      ui.busy = false;
       ui.fingerprint = "";
-      await load();
+      try { await load(); } finally { ui.busy = false; }
+      if (!ui.cellsNext.length) ui.cellChoices.clear();
       render();
+      saveNextCell();
     });
 }
 
@@ -528,18 +574,26 @@ function choiceMenu(name, value, choose) {
   const label = (text) => [name === "Status" && statusMark(text), h("span", { text })];
   const summary = h("summary", { class: `chip choice choice-${slug(name)} value-${slug(value)}`, title: name, "aria-label": `${name}: ${value}` },
     label(value), icon("chevron"));
-  const menu = h("details", { class: "menu choice-menu" }, summary,
-    h("div", { class: "menu-list", role: "menu" }, options.map((option) => h("button", {
-      type: "button", role: "menuitemradio", "aria-checked": option === value ? "true" : "false",
-      onclick: () => {
-        menu.open = false;
-        if (option === value) return;
-        summary.className = `chip choice choice-${slug(name)} value-${slug(option)}`;
-        summary.setAttribute("aria-label", `${name}: ${option}`);
-        summary.replaceChildren(...label(option).filter(Boolean), icon("chevron"));
-        choose(option);
-      },
-    }, h("span", { class: "menu-label" }, label(option)), option === value && icon("check")))));
+  // The value shown, which a choice waiting to save (`saveCell`) changes before the reload does.
+  let shown = value;
+  const item = (option) => [h("span", { class: "menu-label" }, label(option)), option === shown && icon("check")];
+  const buttons = options.map((option) => h("button", {
+    type: "button", role: "menuitemradio", "aria-checked": option === shown ? "true" : "false",
+    onclick: () => {
+      menu.open = false;
+      if (option === shown) return;
+      shown = option;
+      summary.className = `chip choice choice-${slug(name)} value-${slug(option)}`;
+      summary.setAttribute("aria-label", `${name}: ${option}`);
+      summary.replaceChildren(...label(option).filter(Boolean), icon("chevron"));
+      options.forEach((each, at) => {
+        buttons[at].setAttribute("aria-checked", each === shown ? "true" : "false");
+        buttons[at].replaceChildren(...item(each).filter(Boolean));
+      });
+      choose(option);
+    },
+  }, ...item(option)));
+  const menu = h("details", { class: "menu choice-menu" }, summary, h("div", { class: "menu-list", role: "menu" }, buttons));
   return menu;
 }
 
@@ -649,15 +703,16 @@ function requirementCard(block) {
     .filter(([name, index]) => !SHOWN_COLUMNS.has(name) && block.cells[index]);
   const editing = ui.editing === block.key;
   const saveTo = (name) => (value) => saveCell(block, name, value);
+  const shown = (name, value) => ui.cellChoices.get(`${block.key}:${name}`) ?? value;
   return h("div", { class: `req status-${slug(status)}${editing ? " editing" : ""}${selectedClass(block)}`, id, "data-block": block.key },
     h("div", { class: "req-head" },
       h("a", { class: "req-id", href: `#${id}`, text: id, title: origin && origin !== "Agent" ? `Origin: ${origin}` : null }),
       editing ? rowEditor(block, true) : h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
       actions(block)),
     !editing && h("div", { class: "req-meta" },
-      choiceMenu("Strength", cell(block, "Strength"), saveTo("Strength")),
-      choiceMenu("Status", status, saveTo("Status")),
-      origin === "Agent" && choiceMenu("Origin", origin, saveTo("Origin"))),
+      choiceMenu("Strength", shown("Strength", cell(block, "Strength")), saveTo("Strength")),
+      choiceMenu("Status", shown("Status", status), saveTo("Status")),
+      origin === "Agent" && choiceMenu("Origin", shown("Origin", origin), saveTo("Origin"))),
     !editing && cell(block, "Comments") && h("p", { class: "req-note", html: cellHtml(block, "Comments") }),
     !editing && folded.length > 0 && h("details", { class: "req-more" },
       h("summary", { text: folded[0][0] }),

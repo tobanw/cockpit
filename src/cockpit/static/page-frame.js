@@ -241,13 +241,50 @@
   // that gesture on the same spot is swallowed too (its click, a double click's second press and the double click
   // itself), so a link or a double-click action in the picked part stays put, while a new press elsewhere works.
   // A press that starts a new gesture ends that one, so a later click on the same spot works too. Enter or Space
-  // on a focused link or button picks that control with the click they send (its `detail` is 0), as no press
-  // comes then; a click the page's own script sends picks nothing. A touch's own events are held back from the
+  // on a focused control picks it on the key's way down, before the page's own key handlers, which never see that
+  // key, and the key's release is held back too (`heldKey`); a field being typed in keeps its keys. A click with
+  // no press and no key (its `detail` is 0, as a screen reader's) picks its control too; a click the page's own
+  // script sends picks nothing. A touch's own events are held back from the
   // page's handlers too, but not cancelled, so the user can still scroll the page while picking.
   // The page's head holds the first listeners (PAGE_PICK_GUARD_SCRIPT, app.py), so they run before any the page's
   // own scripts add; they call `onPress`.
   let picked = null;
+  let heldKey = null;
+  const onKey = (type, event) => {
+    if (type === "keyup") {
+      if (event.key !== heldKey) return;
+      heldKey = null;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    // A held key that repeats goes on being held back, also once picking ended with the first press, and while
+    // other keys go down beside it; a fresh press of it is a new one, also when its release went to another window
+    // (the comment box) and never came here.
+    if (event.key === heldKey) {
+      if (event.repeat) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      heldKey = null;
+    }
+    const target = event.target;
+    const typing = target.closest && target.closest("input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio],[type=image]), textarea, select") || target.isContentEditable;
+    if (!picking || !event.isTrusted || (event.key !== "Enter" && event.key !== " ") || typing
+      || target === document.body || target === document.documentElement) return;
+    // The activity listener below comes after this one, so a key held back from the page counts here.
+    activity();
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    heldKey = event.key;
+    pick(target);
+  };
   const onPress = (type, event) => {
+    if (type === "keydown" || type === "keyup") {
+      onKey(type, event);
+      return;
+    }
     const touch = type === "touchstart" || type === "touchend";
     const point = touch ? event.changedTouches[0] : event;
     const pressed = type === "pointerdown" || type === "mousedown" || type === "touchstart";
@@ -265,7 +302,9 @@
     const byKey = type === "click" && event.detail === 0;
     if (!picking || (type !== "pointerup" && !byKey)) return;
     picked = byKey ? null : { at: Date.now(), x: event.clientX, y: event.clientY };
-    const part = byKey ? event.target : partOf(event.target);
+    pick(byKey ? event.target : partOf(event.target));
+  };
+  const pick = (part) => {
     setPicking(false);
     // A press on no part still ends the pick, so the column's Pick a part comes up again.
     if (!part) {

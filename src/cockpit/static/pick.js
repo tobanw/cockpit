@@ -161,9 +161,10 @@ const Pick = (() => {
     return pieces.join(" ");
   }
 
-  // A password field, such as the secret box's (MSG-15): the feedback keeps neither its value nor a copy of it
-  // (CODEX-159), only its placeholder or label.
-  const secret = (el) => el.localName === "input" && el.type === "password";
+  // A password field, such as the secret box's (MSG-15), or a field for a credential shown as text, such as a
+  // sign-in code (`data-credential`): the feedback keeps neither its value nor a copy of it (CODEX-159, CODEX-185),
+  // only its placeholder or label.
+  const secret = (el) => el.localName === "input" && (el.type === "password" || el.hasAttribute("data-credential"));
 
   // What the part says: the words the user sees on it, else an input's value or placeholder, else its label.
   function words(el) {
