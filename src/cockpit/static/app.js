@@ -9681,7 +9681,7 @@ function openGoalsEditor() {
 // Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The gear on
 // Inbox's heading opens them: two parts, each a list of sections with a switch, a title and the words the sweeper
 // reads. Cockpit's own sections start folded, as most users leave them as they are; a section of the user's own
-// opens with its title and words to fill in. Save writes both parts at once and wakes the sweeper. Fela, 2026-11-02
+// opens with its title and words to fill in. Save writes both parts at once and wakes the sweeper. The user, 2026-11-02
 // (to-do 480): "inbox should also have a setting witch will open a modal with two sections one rules on how to
 // generally prioritize (should have some default sections that most users don't want to change often) and also what
 // to regularly check for new items (messages on slack PRs PR comments linear etc)".

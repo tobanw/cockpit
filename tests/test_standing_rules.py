@@ -61,7 +61,7 @@ def test_no_rule_for_a_command_that_reads_or_writes_a_given_file() -> None:
 
 def test_every_cockpit_command_is_allowed_or_left_to_auto_mode() -> None:
     """A new cockpit command gets a rule only once someone checks that it reads and writes no file it is given."""
-    commands = re.findall(r'(?<!\w)commands\.add_parser\(\s*"(\w+)"', inspect.getsource(cli.main))
+    commands = re.findall(r'(?<!\w)commands\.add_parser\(\s*"([\w-]+)"', inspect.getsource(cli.main))
     assert sorted(commands) == sorted(COCKPIT_COMMANDS + COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE)
 
 
