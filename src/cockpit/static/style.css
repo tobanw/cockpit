@@ -1269,6 +1269,9 @@ summary.button::-webkit-details-marker { display: none; }
 .step-context > .title-line { display: contents; }
 .title-line > .chip.cockpit { padding: 0; box-shadow: none; background: none; align-self: center; }
 .title-line > .chip.cockpit > .chip-words { display: none; }
+/* The draft's amber chip there is its pencil alone, its words in its tooltip. */
+.title-line > .draft-mark { padding: 0 4px; align-self: center; }
+.title-line > .draft-mark > .label { display: none; }
 /* On a phone, a one-line row (the handed and closed steps, the overview's work) keeps the key alone, so its ask
    keeps its room; the tag's tooltip still names it. */
 @media (max-width: 640px) {
@@ -2890,9 +2893,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* The last mark's tap area reached 1 px past the screen's edge and scrolled the page sideways: the card
      cuts it at its own edge. */
   .next-card { overflow-x: clip; }
-  /* A title ending in the Cockpit key (Cockpit's own work, its titles 40 characters at most) wraps in full, so the
-     clamp never cuts the key away. */
-  .next-card > .step-context > .title-line:not(:has(> .chip.cockpit)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* A title ending in a mark (Cockpit's key, an unsent draft's pencil) wraps in full, so the clamp never cuts
+     the mark away. */
+  .next-card > .step-context > .title-line:not(:has(> .chip.cockpit, > .draft-mark:not([hidden]))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
   .next-card > .actions { position: relative; z-index: auto; margin: 16px 0 0; padding: 0; box-shadow: none; }
@@ -2964,6 +2967,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .step-context > .title-line { display: block; flex: 1 1 8em; min-width: 0; text-wrap: pretty; }
   .title-line > .item-title { display: inline; }
   .title-line > .chip.cockpit { display: inline-flex; vertical-align: middle; margin-left: 5px; }
+  .title-line > .draft-mark { vertical-align: middle; margin-left: 5px; }
   .step-context > .context-marks { align-self: flex-start; margin-top: 1px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */

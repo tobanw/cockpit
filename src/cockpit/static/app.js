@@ -4554,12 +4554,13 @@ function stepBody(step, state, group) {
       : iconButton("check", "Done", { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
-      // Cockpit's own work ends its title with the key.
+      // The title ends in its marks, each a small picture: Cockpit's key on Cockpit's own work, the pencil while the
+      // reply box holds an unsent draft (to-do 474).
       h("span", { class: "title-line" },
         h("span", { class: "item-title", title: item.title, text: item.title }),
-        cockpitChip(item.project)),
+        cockpitChip(item.project), !step.left && draftMark(step, isNext)),
       stepOf(step, state),
-      h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
+      h("span", { class: "context-tags" }, tags),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
@@ -5194,7 +5195,7 @@ function hasDraft(stepId) {
 // It is drawn on every step, hidden while there is no draft, so typing shows and hides it without a redraw.
 function draftMark(step, isNext) {
   return h("span", {
-    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
+    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-tip": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
   }, icon("pencil"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
