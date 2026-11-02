@@ -1928,6 +1928,19 @@ def note_input(conn: sqlite3.Connection, at: str) -> int:
         return _count_input(conn)
 
 
+def note_seen(conn: sqlite3.Connection, now: datetime) -> int | None:
+    """A page with the running timer was on screen at `now` (SPEC TRACK-5; kv `timer_on_screen`), at most once a minute:
+    activity for the timer on every device, counted (`_count_input`) so a stop worked out before it does nothing. It
+    is not input: sweeps (SPEC SWEEP-11) and the time sheet go by input only, so a page left open keeps neither going.
+    Returns the count it made; None when it noted nothing."""
+    with db.transaction(conn):
+        noted = db.kv_get(conn, "timer_on_screen")
+        if noted is not None and now - datetime.fromisoformat(noted) < timedelta(minutes=1):
+            return None
+        db.kv_set(conn, "timer_on_screen", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return _count_input(conn)
+
+
 def _count_input(conn: sqlite3.Connection) -> int:
     """kv `input_count` counts the user's inputs that reached Cockpit (`note_input`, and each timer start), so a page's
     stop of the timer can tell input came after the state it went by, even within one second (`stop_away`). Returns
@@ -1942,13 +1955,18 @@ def _input_count(conn: sqlite3.Connection) -> int:
 
 
 def _input(conn: sqlite3.Connection) -> dict[str, Any]:
-    """When a Cockpit page last reported the user's input (`/api/presence`, at most once a minute; SPEC SWEEP-11; None
-    before any), and the count of inputs up to it (`note_input`). The page counts it as activity beside its own when
-    it asks whether the user left the running timer (SPEC TRACK-5), so input on another device keeps the timer going.
-    One statement reads both, so they belong together: a page that went by a newer count with an older time would
-    stop the timer despite the input between them."""
-    stored = {row["key"]: json.loads(row["value"]) for row in conn.execute("SELECT key, value FROM kv WHERE key IN ('user_input', 'input_count')")}
-    return {"last": stored.get("user_input"), "count": stored.get("input_count") or 0}
+    """When a Cockpit page last reported the user's input (`/api/presence`, at most once a minute; SPEC SWEEP-11) or
+    the running timer's page on screen (`note_seen`), whichever came later (None before either), and the count of
+    both up to it. The page counts it as activity beside its own when it asks whether the user left the running timer
+    (SPEC TRACK-5), so input or a page on screen on another device keeps the timer going. One statement reads them
+    all, so they belong together: a page that went by a newer count with an older time would stop the timer despite
+    the activity between them."""
+    stored = {
+        row["key"]: json.loads(row["value"])
+        for row in conn.execute("SELECT key, value FROM kv WHERE key IN ('user_input', 'timer_on_screen', 'input_count')")
+    }
+    times = [time for time in (stored.get("user_input"), stored.get("timer_on_screen")) if time]
+    return {"last": max(times) if times else None, "count": stored.get("input_count") or 0}
 
 
 def stop_away(conn: sqlite3.Connection, step_id: int, since: str, seen: int) -> dict[str, Any]:

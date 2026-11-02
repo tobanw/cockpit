@@ -128,7 +128,7 @@ function setPhoneScreen(list, slide) {
   else change();
 }
 
-// The list hides the item's card, so a timer on it pauses as leaving the step does (TRACK-6, TRACK-8): when the list
+// The list hides the item's card, so a timer on it pauses as showing another item does (TRACK-8): when the list
 // shows, also by the browser's back gesture, which presses nothing on the page (CODEX-171), and when narrowing the
 // window to phone width hides the card under a list shown before. A step that waits for the feedback being written
 // stays paused when the feedback ends.

@@ -3064,20 +3064,24 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   overflow: visible;
 }
 .time-dialog::backdrop { background: oklch(0.14 0.012 258 / .6); }
-/* A stretch without activity while a timer runs (TRACK-5): a veil over the whole page, blurring it and taking its
+/* A stretch without activity while a timer runs (TRACK-5): a veil over the whole window, blurring it and taking its
    colour away, fades in slowly over a minute, gentle at first, so a move of the mouse clears it while it barely
-   shows. Once the timer stops, the veil goes and the question opens as an ordinary time dialog over the page,
-   dimmed by the dialog's own backdrop (item 413). */
+   shows. A popover in the top layer, it covers a page open over Cockpit's too, and it takes the pointer, so the move
+   reaches Cockpit's page wherever it lands. Once the timer stops, the veil goes and the question opens as an ordinary
+   time dialog over the page, dimmed by the dialog's own backdrop (item 413). */
 .idle-veil {
   position: fixed;
   inset: 0;
-  z-index: 200;
-  pointer-events: none;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
   background: oklch(0.14 0.012 258 / .55);
   backdrop-filter: blur(10px) grayscale(1);
   animation: idle-fade 60s cubic-bezier(.6, 0, .9, .5) both;
 }
-.idle-veil[hidden] { display: none; }
+.idle-veil:not(:popover-open) { display: none; }
 @keyframes idle-fade {
   from { opacity: 0; backdrop-filter: blur(0) grayscale(0); }
   to { opacity: 1; backdrop-filter: blur(10px) grayscale(1); }

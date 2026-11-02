@@ -1,16 +1,23 @@
-// A step's timer starts when it opens, and stops when the user is away (UI-19, TRACK-5; item 364, the user on
-// 2026-10-30: "it should autodetect inactivity and just hide the whole site with an overlay asking two options one
-// to return and one to add the time"; "start slowly so one can just move the mouse to undo as it's slowly becoming
-// blurred"). Checks, at laptop and phone width:
+// A step's timer starts when it opens, runs while Cockpit is in front, and stops when the user is away (UI-19,
+// TRACK-5; item 364, the user on 2026-10-30: "it should autodetect inactivity and just hide the whole site with an
+// overlay asking two options one to return and one to add the time"; to-do 469, the user on 2026-11-02: "It should
+// just pause when the mouse is inactive 1m is enough just start slowly so one can move the mouse if doing so fast,
+// if the page is fully visible it should definitely not be paused"). Checks, at laptop and phone width:
 // - Next up shows the step's whole content, and the first move of the mouse on the page starts its timer;
-// - after two and a half minutes without activity a veil covers the page, half faded in, and the timer runs;
-// - a move of the mouse clears the veil and the timer runs on;
-// - after three minutes without activity the timer stops and a box asks "Back after …" with Return and Add, and nothing else,
-//   as an ordinary dialog with the veil gone (item 413, the user on 2026-11-01: "it can be just a normal modal,
-//   doesn't need to hide what is below");
+// - five minutes in front (on screen, with focus) without input leave the timer running, with no veil, and ask
+//   nothing;
+// - on screen behind another window, a minute without the mouse starts the veil, a move of the mouse clears it with
+//   the timer running on, and two minutes without the mouse ask "Back after …"; Return runs the timer on;
+// - two minutes out of sight stop the timer, and a box asks "Back after …" with Return and Add, and nothing else,
+//   as an ordinary dialog (item 413, the user on 2026-11-01: "it can be just a normal modal, doesn't need to hide
+//   what is below");
 // - Add runs the stopped timer on, so the time without activity counts;
 // - a page that slept and wakes to an input asks about the gap before the input counts;
 // - a reload asks the same question again;
+// - a Cockpit page opened from the step (beside the card at laptop width, over the whole window at phone width)
+//   counts as the step: a click in it leaves the timer running, and five minutes with focus in it leave it running
+//   with no veil; behind another window the veil comes over the page after a minute, and a move over the page
+//   clears it; back to the window by the keyboard, the veil goes at once;
 // - with two tabs, both ask; Add pressed in both counts the time once and closes both;
 // - Return pressed while the stop is on its way waits for it, then runs the timer on from now.
 //
@@ -42,6 +49,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "idle-veil-test", "content-type": "application/json" };
 const BODY = "Idle veil test body: the whole step shows at once.";
+const REPORT = `<!doctype html><html><body><h1>Idle veil report</h1>${"<p>A line of the report.</p>".repeat(40)}</body></html>`;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -86,9 +94,11 @@ async function main() {
 
     for (const width of [1440, 390]) {
       const key = `note:idle-veil-${width}-${Date.now()}`;
-      await agent("PUT", "/api/items", { key, title: "Idle veil test", priority: "urgent" });
+      const item = await agent("PUT", "/api/items", { key, title: "Idle veil test", priority: "urgent" });
+      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Idle veil report", html: REPORT });
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `review:idle-veil-${width}`, ask: "Idle veil test", score: 100, session_id: SESSION_B, body: BODY,
+        item_key: key, need: `review:idle-veil-${width}`, ask: "Idle veil test", score: 100, session_id: SESSION_B,
+        body: `${BODY} Read [the report](${report.url}).`,
       });
       const id = answer.step.id;
       const open = async () => {
@@ -113,11 +123,16 @@ async function main() {
         await page.locator(`#next [data-step="${id}"]`).waitFor({ timeout: 60000 });
         return page;
       };
-      const veil = (page) => page.evaluate(() => {
-        const el = document.getElementById("idle-veil");
-        return { hidden: el.hidden, opacity: Number(getComputedStyle(el).opacity) };
-      });
+      // The page out of sight (another tab, a minimized window) or back on screen, as the browser tells it.
+      const setHidden = (page, hidden) => page.evaluate((value) => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (value ? "hidden" : "visible") });
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+      // Another window has the focus, with the page still on screen behind it.
+      const setFocus = (page, focused) => page.evaluate((value) => { document.hasFocus = () => value; }, focused);
       const box = (page) => page.locator("dialog#idle[open]");
+      const veiled = (page) => page.evaluate(() => document.getElementById("idle-veil").matches(":popover-open"));
 
       const first = await open();
       const page = first.page;
@@ -128,50 +143,71 @@ async function main() {
       const started = await timerUntil((timer) => timer && timer.step_id === id);
       check(`${width}: the first move on the page starts the step's timer`, started && started.step_id === id, JSON.stringify(started));
 
-      await page.clock.fastForward("02:30");
-      await page.waitForFunction(() => !document.getElementById("idle-veil").hidden);
-      await sleep(300);
-      const fading = await veil(page);
-      check(`${width}: two and a half minutes without activity bring the veil, part way in`,
-        !fading.hidden && fading.opacity > 0.05 && fading.opacity < 0.95, JSON.stringify(fading));
-      const stillRuns = await user("GET", "/api/state");
-      check(`${width}: the timer runs under the fading veil`, stillRuns.timer && stillRuns.timer.step_id === id, JSON.stringify(stillRuns.timer));
-      if (shots) await page.screenshot({ path: path.join(shots, `fading-${width}.png`) });
+      // Each second of the five minutes runs, with no input: the page is in front all along.
+      await page.clock.runFor("05:00");
+      await sleep(1500);
+      const inFront = await user("GET", "/api/state");
+      check(`${width}: five minutes in front without input leave the timer running`,
+        inFront.timer && inFront.timer.step_id === id && inFront.timer.started_at === started.started_at, JSON.stringify(inFront.timer));
+      check(`${width}: five minutes in front without input show no veil and ask nothing`,
+        !(await veiled(page)) && !(await box(page).count()), "veil or box shown");
 
-      await page.mouse.move(200, 400);
-      await page.waitForFunction(() => document.getElementById("idle-veil").hidden);
-      check(`${width}: a move of the mouse clears the veil`, (await veil(page)).hidden, "still shown");
-      const after = await user("GET", "/api/state");
-      check(`${width}: the timer runs on after the move`, after.timer && after.timer.step_id === id, JSON.stringify(after.timer));
+      await setFocus(page, false);
+      await page.clock.runFor("01:10");
+      check(`${width}: behind another window, a minute without the mouse starts the veil`, await veiled(page), "no veil");
+      if (shots) await page.screenshot({ path: path.join(shots, `veil-${width}.png`) });
+      await page.mouse.move(300, 400);
+      await page.mouse.move(320, 420);
+      check(`${width}: a move of the mouse clears the veil`, !(await veiled(page)), "veil stays");
+      await page.clock.runFor("01:30");
+      await sleep(1500);
+      const moved = await user("GET", "/api/state");
+      check(`${width}: after the move the timer runs on`,
+        moved.timer && moved.timer.started_at === started.started_at && !(await box(page).count()), JSON.stringify(moved.timer));
+      await page.clock.runFor("00:40");
+      const aside = await box(page).waitFor().then(() => true, () => false);
+      check(`${width}: behind another window, two minutes without the mouse ask "Back after …"`, aside, "no box");
+      check(`${width}: the question takes the veil away`, !(await veiled(page)), "veil stays");
+      if (aside) await box(page).getByRole("button", { name: "Return" }).click();
+      const running = await timerUntil((timer) => timer && timer.step_id === id && timer.started_at !== started.started_at);
+      check(`${width}: Return runs the timer on`, running && running.step_id === id, JSON.stringify(running));
+      await setFocus(page, true);
 
-      await page.clock.fastForward("03:10");
+      await setHidden(page, true);
+      await page.clock.runFor("02:10");
       await box(page).waitFor();
       const title = (await box(page).locator("h2").innerText()).trim();
-      check(`${width}: three minutes without activity ask "Back after …"`, /^Back after \S/.test(title), title);
+      check(`${width}: two minutes out of sight ask "Back after …"`, /^Back after \S/.test(title), title);
       const text = (await box(page).innerText()).trim().split(/\s*\n\s*/).filter(Boolean);
       check(`${width}: the box says only the time away and its two buttons`, text.length === 3, JSON.stringify(text));
       const keys = await box(page).locator("button").allInnerTexts();
       check(`${width}: the box offers Return and Add`, keys.length === 2 && keys[0].trim() === "Return" && /^Add \+\S/.test(keys[1].trim()), JSON.stringify(keys));
       const stopped = await timerUntil((timer) => timer === null);
       check(`${width}: the timer stopped`, stopped === null, JSON.stringify(stopped));
-      const under = await veil(page);
-      check(`${width}: the question is an ordinary dialog: the veil is gone`, under.hidden, JSON.stringify(under));
       const backdrop = await page.evaluate(() => getComputedStyle(document.getElementById("idle"), "::backdrop").backgroundColor);
       check(`${width}: the dialog's backdrop dims the page`, !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(backdrop), backdrop);
+      await setHidden(page, false);
       if (shots) await page.screenshot({ path: path.join(shots, `asked-${width}.png`) });
 
       await box(page).getByRole("button", { name: /^Add/ }).click();
       const added = await timerUntil((timer) => timer && timer.step_id === id);
       check(`${width}: Add closes the box`, !(await box(page).count()), "still open");
       check(`${width}: Add runs the stopped timer on, so the time without activity counts`,
-        added && added.started_at === started.started_at, `${JSON.stringify(added)} after ${started.started_at}`);
+        added && added.started_at === running.started_at, `${JSON.stringify(added)} after ${running.started_at}`);
 
       // The page sleeps ten minutes with no check run, and wakes to a move of the mouse: first its state has Add's
-      // input, as it would after the three minutes a stretch takes.
+      // input, as it would after the two minutes a stretch takes.
       const counted = (await user("GET", "/api/state")).input.count;
       await page.waitForFunction((count) => ui.state.input.count >= count, counted);
-      const now = await page.evaluate(() => Date.now());
-      await page.clock.pauseAt(now + 1000);
+      // On a loaded machine Playwright's pauseAt can move the clock to its target and still refuse ("Cannot
+      // fast-forward to the past"); it goes through from the new time.
+      let now = 0;
+      for (let tries = 0; ; tries += 1) {
+        now = await page.evaluate(() => Date.now());
+        const refused = await page.clock.pauseAt(now + 30000).then(() => null, (error) => error);
+        if (!refused) break;
+        if (tries >= 3) throw refused;
+      }
       await page.clock.setSystemTime(now + 10 * 60 * 1000);
       await page.mouse.move(120, 500);
       await page.clock.resume();
@@ -184,6 +220,62 @@ async function main() {
       await box(page).getByRole("button", { name: "Return" }).click();
       const back = await timerUntil((timer) => timer && timer.step_id === id);
       check(`${width}: Return after the reload runs the timer on`, back && back.step_id === id, JSON.stringify(back));
+
+      // A Cockpit page opened from the step counts as the step: beside its card at laptop width, over the whole
+      // window (a modal dialog) at phone width.
+      {
+        await card.locator(`a[href*="/pages?id=${report.id}"]:visible`).first().click();
+        const layer = page.locator("dialog.page-overlay[open] iframe.page-overlay-frame:not(.page-overlay-next)");
+        await layer.waitFor();
+        await sleep(1500);
+        const frame = await layer.boundingBox();
+        await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
+        await sleep(500);
+        const clicked = await user("GET", "/api/state");
+        check(`${width}: a click in the page leaves the timer running`,
+          clicked.timer && clicked.timer.started_at === back.started_at && !(await page.locator("#toast:not([hidden])").count()),
+          JSON.stringify(clicked.timer));
+        const focused = await page.evaluate(() => document.hasFocus() && document.activeElement.matches("dialog.page-overlay iframe"));
+        check(`${width}: the focus is in the page`, focused, "focus elsewhere");
+        // In steps with real time between them: the page in the layer reads Cockpit's state as it goes, and a jump of
+        // minutes would time its requests out.
+        for (let n = 0; n < 100; n += 1) {
+          await page.clock.runFor("00:03");
+          await sleep(300);
+        }
+        await sleep(1500);
+        const reading = await user("GET", "/api/state");
+        check(`${width}: five minutes in the page leave the timer running, with no veil`,
+          reading.timer && reading.timer.started_at === back.started_at && !(await veiled(page)) && !(await box(page).count()),
+          JSON.stringify(reading.timer));
+        if (shots) await page.screenshot({ path: path.join(shots, `page-${width}.png`) });
+
+        // Behind another window with the page open: the veil comes over the page too, and a move over the page
+        // clears it.
+        await setFocus(page, false);
+        for (let n = 0; n < 24; n += 1) {
+          await page.clock.runFor("00:03");
+          await sleep(300);
+        }
+        check(`${width}: with the page open behind another window, a minute without the mouse starts the veil`, await veiled(page), "no veil");
+        if (shots) await page.screenshot({ path: path.join(shots, `page-veil-${width}.png`) });
+        await page.mouse.move(frame.x + frame.width / 2 + 10, frame.y + frame.height / 2 + 10);
+        await page.mouse.move(frame.x + frame.width / 2 + 30, frame.y + frame.height / 2 + 30);
+        check(`${width}: a move of the mouse over the page clears the veil`, !(await veiled(page)), "veil stays");
+
+        // Back to the window by the keyboard, with no move: the veil goes at once, before the next second's check.
+        for (let n = 0; n < 24; n += 1) {
+          await page.clock.runFor("00:03");
+          await sleep(300);
+        }
+        const before = await veiled(page);
+        await setFocus(page, true);
+        await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+        check(`${width}: back to the window, the veil goes at once`, before && !(await veiled(page)), `veiled before: ${before}`);
+        const after = await user("GET", "/api/state");
+        check(`${width}: and the timer runs on`, after.timer && after.timer.started_at === back.started_at, JSON.stringify(after.timer));
+        await page.keyboard.press("Escape");
+      }
       check(`${width}: no page errors`, first.errors.length === 0, first.errors.join(" | "));
       await first.context.close();
 
@@ -229,7 +321,7 @@ async function main() {
       const closed = await Promise.all([second.page, other].map((tab) => tab.waitForFunction(() => !document.querySelector("dialog#idle[open]"))
         .then(() => true, () => false)));
       check(`${width}: Add closes the question in both tabs`, closed.every(Boolean), JSON.stringify(closed));
-      // Both tabs' states have the Add, as they would after the three minutes the next stretch takes.
+      // Both tabs' states have the Add, as they would after the two minutes the next stretch takes.
       const addCounted = (await user("GET", "/api/state")).input.count;
       await Promise.all([second.page, other].map((tab) => tab.waitForFunction((count) => ui.state.input.count >= count, addCounted)));
 
