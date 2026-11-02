@@ -458,6 +458,7 @@ function renderSidebar(state) {
   const snoozed = [...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
     .filter((step) => !step.left && take(step.item_id))
     .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
+  snoozed.forEach((row) => { row.dataset.wait = "snoozed"; });
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
   // with a pulsing background, so they are easy to find and act on (to-do 425).
   const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => {
@@ -474,8 +475,9 @@ function renderSidebar(state) {
       }
       rows.sort((a, b) => b.at.localeCompare(a.at));
     }
-    return [group, label, [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
-      ...rows.map((entry) => entry.row)], !RAIL_FOLDED.has(group)];
+    const all = [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
+      ...rows.map((entry) => entry.row)];
+    return [group, label, group === "waiting" ? waitParts(all, items) : all, !RAIL_FOLDED.has(group), all.length];
   });
   const groups = [...mine, ...byGroup];
   // While a new session's message box is open, an x beside Add closes it.
@@ -507,6 +509,35 @@ function renderSidebar(state) {
     return group;
   })));
   showArrived();
+}
+
+// The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things
+// are waiting for"), in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
+const WAIT_PARTS = [
+  ["nobody", "No next move", "No one has the next move; the sweeper gives it one"],
+  ["stopped", "Agent stopped", "Its agent stopped more than an hour ago"],
+  ["person", "A person", "Another person's review, answer or work"],
+  ["bot", "A bot", "A review bot such as IG-11"],
+  ["staging", "On staging", "Shipped to staging; waits for the prod release"],
+  ["dev", "On dev", "Shipped to dev; waits for the staging release"],
+  ["release", "A release", "A release of another kind"],
+  ["resumes", "Agent resumes later", "Its agent rests until a set time"],
+  ["snoozed", "Snoozed by you", "Your snoozed steps, which come back to your queue when they wake"],
+];
+
+// Waiting's rows under a small heading per part (WAIT_PARTS), each part in the order its rows came. A row's part is
+// its own `data-wait` (a snoozed step) or its item's `wait` from the server.
+function waitParts(rows, items) {
+  const parts = new Map(WAIT_PARTS.map(([kind]) => [kind, []]));
+  for (const row of rows) {
+    const kind = row.dataset.wait || items.get(Number(row.dataset.item))?.wait;
+    (parts.get(kind) || parts.get("nobody")).push(row);
+  }
+  return WAIT_PARTS.flatMap(([kind, label, hover]) => {
+    const part = parts.get(kind);
+    return part.length ? [h("li", { class: "sidebar-sub", "data-glide": `sidebar wait ${kind}`, title: hover },
+      h("span", { class: "sidebar-sub-name", text: label }), h("span", { class: "group-count", text: part.length })), ...part] : [];
+  });
 }
 
 // The item's group in the list. A to-do the user added on this page goes to Busy (to-do 425: "things need to go in

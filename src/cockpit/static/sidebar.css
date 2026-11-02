@@ -166,6 +166,13 @@ body.catching-up:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .side
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
 .sidebar-list a.side-row { text-decoration: none; }
+/* A part of Waiting (to-do 467): a small heading over the rows that wait for the same kind of thing, in the group
+   heading's grey and size, set in under it so it reads as part of Waiting, with a little room above each but the first. */
+.sidebar-list > li.sidebar-sub {
+  display: flex; align-items: baseline; gap: 6px; padding: 6px 16px 1px 32px;
+  color: var(--text-3); font-size: var(--fs-meta); user-select: none; cursor: default;
+}
+.sidebar-list > li.sidebar-sub:first-child { padding-top: 2px; }
 /* The list reaches the rail's edges, where the list's scroll box would cut a focus ring drawn outside the row. */
 .sidebar :is(.side-row, .sidebar-group > summary):focus-visible { outline-offset: -2px; }
 .sidebar-list .side-row:hover { background: var(--hover); }

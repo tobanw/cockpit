@@ -4169,6 +4169,11 @@ BUSY_WITHIN = timedelta(hours=1)
 # Each row's hover line says in a few words what the agent works on or what the item waits for (the user on step 864:
 # "it should be super short tho"). `tip_at`, when set, is the time the page adds to it in the user's own time zone.
 TIP_CHARS = 48
+# The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things
+# are waiting for"), in the order the page shows them: work that needs a fresh look first (no next move, an agent that
+# stopped), then work on others' move (a person, a bot), then releases nearest prod first, then agents that resume at
+# a set time. The page adds the user's own snoozed steps last.
+WAIT_KINDS = ("nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes")
 # An agent's `doing`: what it works on now, which Busy's hover line shows (SPEC VIEW-27).
 DOING_CHARS = 60
 AGENT_NAME_CHARS = 32
@@ -4183,15 +4188,16 @@ def _short(text: str, chars: int) -> str:
 def work_group(
     item: dict[str, Any], handed_asks: dict[int, str], names: dict[str, str], active: bool, now: datetime
 ) -> dict[str, Any]:
-    """The item's group on the page and its hover line (SPEC VIEW-27): {group, tip, tip_at}. Busy's line is the
+    """The item's group on the page and its hover line (SPEC VIEW-27): {group, wait, tip, tip_at}. Busy's line is the
     agent's goal: the ask of the step the user handed it, else the `doing` the agent put, else where the item stands.
     Waiting's names what the item waits for: "review: Tony", "IG-11", "on staging", the agent and when it picks up,
-    or the agent that stopped and when. `names` holds the listed sessions' names by id; `active` says one of the
+    or the agent that stopped and when. `wait` sorts a Waiting item into its part of Waiting by what it waits for
+    (WAIT_KINDS; None outside Waiting). `names` holds the listed sessions' names by id; `active` says one of the
     item's sessions works now, which keeps it Busy whatever another agent's `until`. `item["stalled_since"]` and
     `item["ball"]` are already set."""
     ball = item["ball"]
     if ball in ("you", "done"):
-        return {"group": ball, "tip": "", "tip_at": None}
+        return {"group": ball, "wait": None, "tip": "", "tip_at": None}
 
     def agent(who: str) -> str:
         # A name too long to show whole is most often the opening words of a prompt, which read as a task, not a name.
@@ -4209,23 +4215,25 @@ def work_group(
         agents = [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"] + item["sessions"]
         if not active and later and all(at - now > BUSY_WITHIN for at, _ in later):  # ty: ignore[unsupported-operator]
             resumes, who = later[0]
-            return {"group": "waiting", "tip": f"{agent(who)} resumes", "tip_at": _iso(resumes)}
+            return {"group": "waiting", "wait": "resumes", "tip": f"{agent(who)} resumes", "tip_at": _iso(resumes)}
         if stopped and not active:
-            return {"group": "waiting", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
+            return {"group": "waiting", "wait": "stopped", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
                     "tip_at": item["stalled_since"]}
         goal = _short(handed_asks.get(item["id"]) or item["doing"] or item["agent_summary"] or item["summary"], TIP_CHARS)
         # A to-do's summary is often its title's own words, which the hover already shows above the line.
         same = goal.rstrip("…").casefold().startswith(_short(item["title"], 24).rstrip("…").casefold())
-        return {"group": "busy", "tip": "" if same else goal, "tip_at": None}
+        return {"group": "busy", "wait": None, "tip": "" if same else goal, "tip_at": None}
     if ball in ("people", "bots"):
         entry = next(entry for entry in item["waiting_on"] if entry["kind"] == ("person" if ball == "people" else "bot"))
         who = _short(entry["who"], 32)
-        return {"group": "waiting", "tip": f"{entry['what']}: {who}" if entry.get("what") else who, "tip_at": None}
+        return {"group": "waiting", "wait": "person" if ball == "people" else "bot",
+                "tip": f"{entry['what']}: {who}" if entry.get("what") else who, "tip_at": None}
     if ball == "merge":
         release = next((entry["who"] for entry in item["waiting_on"] if entry["kind"] == "release"), "release")
         tip = f"on {item['stage']}" if item["stage"] in ("dev", "staging") else _short(release, TIP_CHARS)
-        return {"group": "waiting", "tip": tip, "tip_at": None}
-    return {"group": "waiting", "tip": "no next move", "tip_at": None}
+        wait = {"dev": "dev", "staging": "staging"}.get(item["stage"], "release")
+        return {"group": "waiting", "wait": wait, "tip": tip, "tip_at": None}
+    return {"group": "waiting", "wait": "nobody", "tip": "no next move", "tip_at": None}
 
 
 def _looks_like_id(who: str) -> bool:

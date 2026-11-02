@@ -1696,6 +1696,29 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     assert f"  waiting: {item['id']} PR 1 (on dev)" in cli.summary(state)
 
 
+def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
+    """To-do 467: Waiting has a part per kind of wait, which `wait` names; work outside Waiting has none."""
+    def wait(**fields) -> tuple[str, str | None]:
+        put_item(world, **fields)
+        shown = state_item(world, item["id"])
+        return shown["group"], shown["wait"]
+
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")]
+    assert wait() == ("busy", None)
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}]) == ("waiting", "resumes")
+    assert wait(waiting_on=[]) == ("waiting", "stopped")
+    assert wait(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "person")
+    assert wait(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "bot")
+    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="staging") == ("waiting", "staging")
+    assert wait(waiting_on=[], stage="dev") == ("waiting", "dev")
+    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="review") == ("waiting", "release")
+    assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "nobody")
+    assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
+
+
 def test_the_sweep_reviews_waiting_work_unchanged_for_a_day(world: World) -> None:
     """SPEC SWEEP-21: `cockpit get` lists the waiting work no one touched for a day, longest first."""
     item = put_item(world, stage="staging", waiting_on=[{"kind": "release", "who": "admin-portal prod release"}])
