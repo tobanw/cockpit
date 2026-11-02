@@ -492,10 +492,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel dot, as tall as the two capsule bars and level
+/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square with the capsules' rounded corners, as tall as the two capsule bars and level
    with them, in the worst of its three readings' colours; grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
-.machine-dot { width: 15px; height: 15px; border-radius: 50%; background: var(--pace, var(--text-3)); }
+.machine-dot { width: 15px; height: 15px; border-radius: 4px; background: var(--pace, var(--text-3)); }
 .machine-lamp.under { --pace: var(--lamp-green); }
 .machine-lamp.busy { --pace: var(--lamp-busy); }
 .machine-lamp.near { --pace: var(--lamp-orange-fill); }
