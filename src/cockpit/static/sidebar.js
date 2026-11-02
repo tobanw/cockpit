@@ -460,12 +460,8 @@ function renderSidebar(state) {
     .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
   snoozed.forEach((row) => { row.dataset.wait = "snoozed"; });
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
-  // with a pulsing background, so they are easy to find and act on (to-do 425).
-  const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => {
-    const row = sidebarRow(item, "busy", sessions);
-    row.classList.add("fresh");
-    return row;
-  });
+  // (to-do 425). Only rows that came into Busy in the last minute pulse (leadArrivals).
+  const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => sidebarRow(item, "busy", sessions));
   // The tasks Finished this week lists, for its heading's Undo.
   const doneIds = new Set();
   const byGroup = GROUPS.filter(([group]) => group !== "you").map(([group, label]) => {
@@ -478,8 +474,9 @@ function renderSidebar(state) {
       rows.sort((a, b) => b.at.localeCompare(a.at));
       for (const entry of rows) doneIds.add(entry.id);
     }
-    const all = [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
+    const listed = [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
       ...rows.map((entry) => entry.row)];
+    const all = group === "busy" ? leadArrivals(listed, items) : listed;
     return [group, label, group === "waiting" ? waitParts(all, items) : all, !RAIL_FOLDED.has(group), all.length];
   });
   const groups = [...mine, ...byGroup];
@@ -555,8 +552,67 @@ function sidebarGroup(item, state) {
   return added ? "busy" : item.group;
 }
 
+// When each row in Busy came into it, by item id, as this browser saw it: the rows that came in the last ARRIVED_MS
+// lead Busy, newest first, with a pulsing background (`li.fresh`), and every other row keeps its place (to-do 479,
+// 2 Nov: "the highlighted ones in this section should be ones that recently moved here (again) like within hte last
+// 1 minute max"). A row that leaves Busy and comes back counts as arriving again. The times are kept in the browser
+// (BUSY_SEEN_KEY), so a reload keeps a row lit for the rest of its minute.
+const BUSY_SEEN_KEY = "cockpit.busy.seen";
+let busySeen = readBusySeen();
+let arrivalTimer = null;
+
+function readBusySeen() {
+  try {
+    const seen = JSON.parse(localStorage.getItem(BUSY_SEEN_KEY));
+    if (seen && typeof seen.at === "number" && seen.ids && typeof seen.ids === "object") return { at: seen.at, ids: seen.ids, restored: true };
+  } catch { /* storage off or the value broken: start afresh */ }
+  return { at: null, ids: {}, restored: false };
+}
+
+// A row new to Busy since the last drawing came in now when the page has read the state without a gap since that
+// drawing (`ui.watchedSince`), or, on the first drawing after a reload, when the drawing before the reload was under
+// ARRIVED_MS ago. Otherwise it moved while the page was away, at an unknown time, and stays plain. An item made in the
+// last ARRIVED_MS came in when it was made, so a to-do keeps one minute when its server id replaces the id it showed
+// under while on its way. A to-do still held for its Undo (`li.held`) has its own look and counts once it is sent.
+function busyArrivals(rows, items) {
+  const now = Date.now();
+  const restored = busySeen.restored && busySeen.at !== null && now - busySeen.at <= ARRIVED_MS;
+  const watched = restored || (busySeen.at !== null && ui.watchedSince !== null && busySeen.at >= ui.watchedSince);
+  const ids = {};
+  for (const row of rows) {
+    const id = row.dataset.item;
+    if (row.classList.contains("held") || id in ids) continue;
+    if (id in busySeen.ids) { ids[id] = busySeen.ids[id]; continue; }
+    const made = Date.parse(items.get(Number(id))?.created_at || "") - (ui.clockOffset || 0);
+    ids[id] = now - made <= ARRIVED_MS ? Math.min(made, now) : watched ? now : 0;
+  }
+  busySeen = { at: now, ids, restored: false };
+  try { localStorage.setItem(BUSY_SEEN_KEY, JSON.stringify({ at: now, ids })); } catch { /* storage off: this page still tracks */ }
+  return ids;
+}
+
+// Busy's rows with those that came in the last ARRIVED_MS first and lit. As each one's minute ends, its light goes at
+// once, also while a selection holds the page's redraw back (safeRender), and the redraw puts the row back in its place.
+function leadArrivals(rows, items) {
+  const arrived = busyArrivals(rows, items);
+  const now = Date.now();
+  const at = (row) => arrived[row.dataset.item] || 0;
+  const lit = rows.filter((row) => now - at(row) < ARRIVED_MS).sort((a, b) => at(b) - at(a));
+  for (const row of lit) row.classList.add("fresh");
+  clearTimeout(arrivalTimer);
+  arrivalTimer = null;
+  if (lit.length) {
+    arrivalTimer = setTimeout(() => {
+      for (const row of lit) if (Date.now() - at(row) >= ARRIVED_MS) row.classList.remove("fresh");
+      safeRender();
+    }, Math.min(...lit.map(at)) + ARRIVED_MS - now + 50);
+  }
+  return [...lit, ...rows.filter((row) => !lit.includes(row))];
+}
+
 // The to-dos the user added with Add in the last JUST_ADDED_MS, open, newest first; the one still on its way to the
-// server shows under its local id. Those without a step for the user lead Busy, pulsing (to-do 425).
+// server shows under its local id. Those without a step for the user lead Busy after the rows that just came in
+// (to-do 425, leadArrivals).
 function freshTodos(state) {
   const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
   return state.items

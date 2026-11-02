@@ -436,8 +436,8 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
 }
 
-/* A to-do the user added in the last half hour, at the top of Busy (to-do 425): its row breathes slowly between the
-   accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
+/* A row that came into Busy in the last minute, at the top of Busy (to-do 425, to-do 479; sidebar.js `leadArrivals`):
+   it breathes slowly between the accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
    the page's clock across redraws (app.js `keepPulses`). The picked row keeps its picked colours instead (UI-58);
    with reduced motion the tint holds still. */
 .sidebar-list > li.fresh:not(.sel) > .side-row {

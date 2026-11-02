@@ -228,6 +228,8 @@ const ui = {
   // What the last render drew from (see `drawnPrint`): an action's confirming state that
   // matches it needs no second redraw.
   drawnPrint: "",
+  // Since when the page has read the state without a long gap (`refresh`).
+  watchedSince: null,
   refreshing: false,
   refreshAgain: false,
   toastTimer: null,
@@ -772,6 +774,7 @@ async function refresh() {
   if (ui.refreshing) { ui.refreshAgain = true; return; }
   ui.refreshing = true;
   const okBefore = ui.lastOk;
+  const watchedBefore = ui.watchedSince;
   try {
     const asked = ++ui.tick;
     const askedAt = Date.now();
@@ -806,7 +809,11 @@ async function refresh() {
     ui.fingerprint = fingerprint;
     ui.usagePrint = usagePrint;
     const recovered = ui.error !== "";
-    ui.lastOk = new Date();
+    const okAt = new Date();
+    // Since when the page has read every state with no gap longer than ARRIVED_MS between them: a change in that time
+    // happened at most one poll before the page saw it (sidebar.js `busyArrivals`).
+    if (!ui.lastOk || okAt - ui.lastOk > ARRIVED_MS) ui.watchedSince = okAt.getTime();
+    ui.lastOk = okAt;
     ui.error = "";
     ui.catchUpFailed = false;
     if (ui.version === null && state.version) ui.version = state.version;
@@ -835,6 +842,7 @@ async function refresh() {
     // failure reaches the banner.
     ui.fingerprint = "";
     ui.lastOk = okBefore;
+    ui.watchedSince = watchedBefore;
     // The banner says the cards are old; they show again under it.
     if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
     endCatchUp();
@@ -9174,6 +9182,8 @@ function openAddMore(item) {
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
 // still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
+// How long a row that came into Busy stays lit at its top (to-do 479).
+const ARRIVED_MS = 60 * 1000;
 // How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
 const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {
