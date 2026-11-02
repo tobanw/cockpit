@@ -62,8 +62,9 @@ try {
 // (page-choices.js) runs once the page is shown, and the controls it shows count as seen only then (uses.js).
 window.cockpitHold = held ? [] : null;
 // Beside the step (to-do 452): the layer shows this view next to the step's card on Cockpit's page, whose reply box
-// sends the comments with the answer. The view leaves out its own reply box and the step's ask, and tells the card
-// when the user's comments here change.
+// lists the comments and sends them with the answer. The view leaves out its own reply box, the step's ask and the
+// comment list: commenting is always on, Pick a part takes Comment's place in the head, and the comment being
+// written shows in a box over the page's corner. It tells the card when the user's comments here change.
 const beside = overlay && new URLSearchParams(location.search).get("beside") === "1";
 if (beside) document.body.classList.add("pages-beside-mode");
 let toldComments = "";
@@ -259,9 +260,15 @@ function renderList() {
 
 // One line over the page: back to the list, what the page is, and its buttons.
 function previewHead(page) {
-  const comment = h("button", {
-    class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment", onclick: toggleCommenting,
-  }, icon("chat"), commenting ? "Hide comments" : "Comment");
+  const picking = Boolean(column && column.picking());
+  const comment = beside
+    ? h("button", {
+      class: `button small${picking ? " on" : ""}`, type: "button", "aria-pressed": String(picking), "data-head": "pick",
+      "aria-label": "Pick a part to comment on; or select words", disabled: !column, onclick: () => column?.togglePick(),
+    }, icon("pick"), picking ? "Click a part…" : "Pick a part")
+    : h("button", {
+      class: `button small${commenting ? " on" : ""}`, type: "button", "aria-pressed": String(commenting), "data-head": "comment", onclick: toggleCommenting,
+    }, icon("chat"), commenting ? "Hide comments" : "Comment");
   const note = choiceNote && h("span", { class: `pages-choice-note${choiceNote.failed ? " failed" : ""}`, role: "status", text: choiceNote.text });
   if (overlay) {
     return h("header", { class: "pages-preview-head pages-overlay-head" },
@@ -291,6 +298,15 @@ function previewHead(page) {
         `; ${version}${changed} by ${sharedBy(page.added_by)} ${when(page.updated_at)}.`)),
     h("div", { class: "pages-preview-buttons" }, note, comment,
       h("a", { class: "button small", href: page.url, target: "_blank", rel: "noopener", "data-head": "open" }, icon("arrow"), "Open the page")));
+}
+
+// The new heading keeps the keyboard on its button (Comment, Pick a part, a poll's redraw).
+function redrawHead(page) {
+  const head = document.querySelector("#pages-preview .pages-preview-head");
+  if (!head) return;
+  const focused = head.contains(document.activeElement) ? document.activeElement.dataset.head : null;
+  head.replaceWith(previewHead(page));
+  if (focused) document.querySelector(`#pages-preview .pages-preview-head [data-head="${focused}"]`)?.focus();
 }
 
 function toggleCommenting() {
@@ -344,7 +360,7 @@ function renderPreview() {
     if (loaded) overlayReady();
     return;
   }
-  if (page.id !== framedPage?.id) commenting = page.id === commentOn || stepCommentsHere(page) || unfinished.has(page.id);
+  if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || unfinished.has(page.id);
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
   // would lose the reader's place; a new version or another page gets a new frame. It always carries the
   // comment script, so pressing Comment does not reload it either.
@@ -352,10 +368,7 @@ function renderPreview() {
   let frame = pane.querySelector("iframe");
   const step = theStep();
   if (frame && frame.dataset.src === src) {
-    // The new heading keeps the keyboard on its button (Comment, a poll's redraw).
-    const focused = document.activeElement?.dataset?.head;
-    pane.querySelector(".pages-preview-head").replaceWith(previewHead(page));
-    if (focused) pane.querySelector(`.pages-preview-head [data-head="${focused}"]`)?.focus();
+    redrawHead(page);
     pane.querySelector(".pages-step")?.replaceWith(stepHead(step));
   } else {
     // A comment being written on this page goes on to the new version's column, which shows it to place again;
@@ -389,7 +402,7 @@ function renderPreview() {
 // as new item. While the user reads, neither takes room from the page.
 function placeColumn(frame, page, takes) {
   const reader = frame.parentElement;
-  reader.classList.toggle("commenting", commenting);
+  reader.classList.toggle("commenting", commenting && !beside);
   if (!commenting) {
     keepWriting();
     detachColumn();
@@ -401,7 +414,8 @@ function placeColumn(frame, page, takes) {
   if (stepId && !state) {
     detachColumn();
     reader.querySelector(".pages-side")?.remove();
-    reader.append(h("div", { class: "pages-side" }, stepHead(null)));
+    reader.querySelector(".pc-column")?.remove();
+    if (!beside) reader.append(h("div", { class: "pages-side" }, stepHead(null)));
     return;
   }
   if (column && column.stepId === takes && reader.querySelector(".pc-column")) {
@@ -411,9 +425,10 @@ function placeColumn(frame, page, takes) {
   }
   if (column && column.draftText()) carried = column.draftText();
   detachColumn();
-  const aside = h("aside", { class: "pc-column", "aria-label": "Comments on the page" });
+  const aside = h("aside", { class: "pc-column", "aria-label": beside ? "Your comment on the page" : "Comments on the page", hidden: beside });
   reader.querySelector(".pages-side")?.remove();
-  reader.append(h("div", { class: "pages-side" }, stepId && !beside && stepHead(theStep()), aside));
+  reader.querySelector(".pc-column")?.remove();
+  reader.append(beside ? aside : h("div", { class: "pages-side" }, stepId && stepHead(theStep()), aside));
   // A comment this page's column held when it went comes back: placed as it was on the same version, else to
   // place again.
   const left = unfinished.get(page.id);
@@ -421,19 +436,25 @@ function placeColumn(frame, page, takes) {
   const kept = left && left.revision === page.revision && left.writing.anchor ? left.writing : null;
   if (left && !kept && !carried) carried = left.writing.text;
   column = PageComments.attach({
-    frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside,
+    frame, page: { id: page.id, revision: page.revision }, stepId: takes, column: aside, list: !beside,
     onChange: () => { renderReply(); tellCard(column ? column.mine() : []); }, onStale: (text) => { carried = text; refresh(); }, carried, kept,
-    onUnsaved: (writing) => unfinished.set(page.id, { revision: page.revision, writing }),
+    onUnsaved: (writing) => unfinished.set(page.id, { revision: page.revision, writing, unsaved: true }),
+    onPick: () => { if (beside) redrawHead(page); },
   });
   carried = "";
+  if (beside) redrawHead(page);
   renderReply();
 }
 
 // A comment being written when the column goes (Hide comments, All pages, another page) waits for the comments
 // to show again on that page.
+// A column with no comment being written drops what an earlier keep from it held for its page, which the user has
+// since saved or cancelled; a comment whose save failed after its column went (`unsaved`) stays.
 function keepWriting() {
-  const writing = column && framedPage && column.writing();
+  if (!column || !framedPage) return;
+  const writing = column.writing();
   if (writing) unfinished.set(framedPage.id, { revision: framedPage.revision, writing });
+  else if (!unfinished.get(framedPage.id)?.unsaved) unfinished.delete(framedPage.id);
 }
 
 function detachColumn() {
@@ -702,7 +723,8 @@ async function load() {
   if (print === drawnPrint) {
     // The step may have gone to its session or come back meanwhile, which moves where comments go.
     const step = theStep();
-    if (column && column.stepId !== takesNow(step)) renderPreview();
+    // A column still waiting for the step (Cockpit's state failed to come before) is placed once it comes.
+    if (column ? column.stepId !== takesNow(step) : commenting && state) renderPreview();
     else {
       // A session may have asked the step again meanwhile: the heading shows the question the answer goes to.
       document.querySelector("#pages-preview .pages-step")?.replaceWith(stepHead(step));
@@ -757,7 +779,8 @@ document.addEventListener("keydown", (event) => {
   if (!column || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key === "p" || event.key === "P") { event.preventDefault(); column.togglePick(); }
-  else if (event.key === "Escape") column.cancel();
+  // Escape that stops a pick or a comment stops there; the layer's own Escape closes it only when nothing is.
+  else if (event.key === "Escape" && !column.quiet()) { event.preventDefault(); column.cancel(); }
 });
 // In the layer, Escape with nothing to stop closes it: pressed here, or in the page, whose comment script sends it.
 if (overlay) {

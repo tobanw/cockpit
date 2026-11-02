@@ -249,7 +249,8 @@ const ui = {
   refocusing: false,
   // The step the user last paused on this page, which the page then does not start again on its own (TRACK-6).
   pausedStepId: null,
-  // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the step
+  // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the last
+  // second the page was on screen (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
   // state's `away`) while it shows; the stretch the page saw, until it read a state asked after (`idleGap`); the
   // page's last stop of the timer for the stretch, which settles to its question's id, and whether it is on its way;
@@ -257,6 +258,9 @@ const ui = {
   earlyInput: null,
   stopping: false,
   lastInput: 0,
+  lastSeen: 0,
+  // When this page last told Cockpit it was on screen with the timer running (ms; 0 before any, or after a failed try).
+  seenReported: 0,
   // The counts of the user's inputs that this page's own presence reports, starts and answers made (`input_count`),
   // each with when Cockpit's answer came (ms): the latest few.
   ownInputs: [],
@@ -5474,23 +5478,33 @@ function timeCorrected(state, itemId, seconds, at) {
   return shown;
 }
 
-// Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a Cockpit page that has focus: a key, a
-// press, the wheel or the pointer moving (presence.js). It counts from this page, from another Cockpit tab
-// (ACTIVITY_KEY) and from another device (the state's `input.last`, which pages report at most once a minute); time
-// in another window or app counts as none. A step opens with its timer running (`startOpened`). While a timer runs
-// and FADE_AFTER_MS pass without activity, a veil fades in slowly over the whole page through FADE_MS, and any
-// activity clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page
-// asks in an ordinary dialog, the veil gone (the state's `away`, which Cockpit keeps until the user answers): Return
-// runs the timer on from now, and Add also counts the time without activity. The user, 2026-10-30 (item 364): "it should autodetect inactivity and just
-// hide the whole site with an overlay asking two options one to return and one to add the time"; "start slowly so
-// one can just move the mouse to undo as it's slowly becoming blurred".
-const FADE_AFTER_MS = 2 * 60 * 1000;
+// Activity and the timer (TRACK-5, UI-19). Cockpit in front, on screen in the window that has focus, is activity
+// each second (`noteSeen`), touched or not: the timer never pauses then. The user, 2026-11-02 (to-do 469): "if the
+// page is fully visible it should definitely not be paused". A Cockpit page open beside the step (page-overlay.js)
+// is part of Cockpit's page here: focus inside it is Cockpit's focus. Otherwise activity is the user's input on a
+// page with focus (presence.js), and the mouse moving or the wheel over a page on screen behind another window.
+// Activity counts from this page, from another Cockpit tab (ACTIVITY_KEY) and from another device (the state's
+// `input.last`, which pages report at most once a minute). While a timer runs and FADE_AFTER_MS pass without
+// activity, a veil fades in slowly over the whole page through FADE_MS, gentle at first, and a move of the mouse
+// clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page asks in
+// an ordinary dialog, the veil gone (the state's `away`, which Cockpit keeps until the user answers): Return runs
+// the timer on from now, and Add also counts the time without activity. The user, 2026-11-02 (to-do 469): "It
+// should just pause when the mouse is inactive 1m is enough just start slowly so one can move the mouse if doing so
+// fast". A step opens with its timer running once the user's input came in the last START_INPUT_MS (`startOpened`).
+const FADE_AFTER_MS = 60 * 1000;
 const FADE_MS = 60 * 1000;
+const AWAY_MS = FADE_AFTER_MS + FADE_MS;
+const START_INPUT_MS = 2 * 60 * 1000;
+const SEEN_REPORT_MS = 60 * 1000;
+const SEEN_STORE_MS = 500;
+const SEEN_TRY_MS = 10 * 1000;
+// What Cockpit answers while it restarts (a deploy): the next second tries again.
+const RESTARTING = [502, 503, 504];
 const ACTIVITY_KEY = "cockpit.activity";
 
 // The state's `input` sits beside the timer, not in it: a timer the page draws before Cockpit confirmed it keeps it.
 function lastActivity(shown) {
-  const times = [ui.lastInput, readStored(ACTIVITY_KEY, 0), Date.parse(shown.timer.started_at)];
+  const times = [ui.lastInput, ui.lastSeen, readStored(ACTIVITY_KEY, 0), Date.parse(shown.timer.started_at)];
   if (shown.input.last) times.push(Date.parse(shown.input.last));
   return Math.max(...times);
 }
@@ -5530,7 +5544,7 @@ function checkIdle() {
   const early = ui.earlyInput;
   if (early) {
     const timer = !shown.away && shown.timer;
-    if (timer && early.first - lastActivity(shown) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, early.first);
+    if (timer && early.first - lastActivity(shown) >= AWAY_MS) ui.gap = idleGap(shown, early.first);
     ui.lastInput = Math.max(ui.lastInput, early.last);
     ui.earlyInput = null;
   }
@@ -5548,27 +5562,80 @@ function checkIdle() {
   // Answered here or on another page, or a timer started.
   if (ui.idle) closeIdle();
   const timer = shown.timer;
-  const quiet = timer ? Date.now() - lastActivity(shown) : 0;
-  if (timer && !ui.gap && quiet >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, Date.now());
+  // The stretch is measured before this second in front counts: a page that slept, or comes back to the front,
+  // stops the timer at its last activity.
+  if (timer && !ui.gap && Date.now() - lastActivity(shown) >= AWAY_MS) ui.gap = idleGap(shown, Date.now());
+  if (timer && !ui.gap && !ui.stopping && inFront()) noteSeen();
   if (early && !ui.gap) settle();
+  const quiet = timer ? Date.now() - lastActivity(shown) : 0;
   if (ui.gap) askIdle();
   else if (quiet >= FADE_AFTER_MS) fadeIdle(quiet - FADE_AFTER_MS);
   else clearIdleVeil();
   if (!ui.feedbackHold) startOpened(shown);
 }
 
+// Cockpit on screen in the window that has focus, focus inside a page open over it included.
+function inFront() {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
 // The veil fades in from where the time without activity has got to, so a page that comes back to the front late
-// shows it as far along as it is. Set through the style object: the page's Content Security Policy drops a style
-// attribute.
+// shows it as far along as it is. It sits in the top layer, over a page open over Cockpit's too, and takes the
+// pointer, so a move over any part of the window reaches this page and clears it before a press lands. Set through
+// the style object: the page's Content Security Policy drops a style attribute.
+// Held here, not looked up: it may sit in a dialog that left the page.
+const IDLE_VEIL = document.getElementById("idle-veil");
 function fadeIdle(elapsed) {
-  const veil = document.getElementById("idle-veil");
-  if (!veil.hidden) return;
+  const veil = IDLE_VEIL;
+  // A modal dialog (a page over the whole window, the time dialog) makes the rest of the page inert, the top layer
+  // too: the veil goes inside the topmost one, so the pointer still reaches it, and back to the body after.
+  const host = [...document.querySelectorAll("dialog:modal")].at(-1) || document.body;
+  if (veil.matches(":popover-open") && veil.parentElement === host) return;
+  if (veil.matches(":popover-open")) veil.hidePopover();
+  if (veil.parentElement !== host) host.append(veil);
   veil.style.animationDelay = `-${elapsed}ms`;
-  veil.hidden = false;
+  veil.showPopover();
 }
 
 function clearIdleVeil() {
-  document.getElementById("idle-veil").hidden = true;
+  if (IDLE_VEIL.matches(":popover-open")) IDLE_VEIL.hidePopover();
+  if (IDLE_VEIL.parentElement !== document.body) document.body.append(IDLE_VEIL);
+}
+
+// Cockpit in front, or the mouse over it, while the page's state has the timer running is activity (TRACK-5): for
+// other Cockpit tabs, which read it under ACTIVITY_KEY as they read input (presence.js), and, at most once a minute,
+// for other devices through Cockpit (`/api/presence/seen`, the state's `input`). Cockpit keeps it apart from input,
+// so a page left in front keeps neither the sweeps (SWEEP-11) nor the time sheet going. A page whose state has no
+// timer notes nothing: one that comes back to the front with an old state would otherwise hide a stretch away from
+// the page that has the timer.
+function noteSeen() {
+  const now = Date.now();
+  if (now - ui.lastSeen < SEEN_STORE_MS) return;
+  ui.lastSeen = now;
+  try {
+    localStorage.setItem(ACTIVITY_KEY, String(now));
+  } catch {
+    // Private windows and blocked storage: other tabs see this page through Cockpit then.
+  }
+  if (now - ui.seenReported < SEEN_REPORT_MS) return;
+  ui.seenReported = now;
+  // One try, never retried: Cockpit stamps the report with its own time, so a report retried after the laptop
+  // slept would cover the time away. The next second in front sends a new one instead. Unlike a failed answer,
+  // Cockpit out of reach (a restart, the network) is no error here.
+  fetch("/api/presence/seen", { method: "POST", credentials: "same-origin", signal: AbortSignal.timeout(SEEN_TRY_MS) })
+    .then((response) => {
+      if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+      return response.json();
+    }, (failure) => {
+      ui.seenReported = 0;
+      throw Object.assign(failure, { unreached: true });
+    })
+    // The count the report made: this page's own report is not news to its stop of the timer.
+    .then((answer) => noteOwnInput(answer.input_count))
+    .catch((error) => {
+      ui.seenReported = 0;
+      if (!error.unreached && !RESTARTING.includes(error.status)) logError("reporting the page in front", error);
+    });
 }
 
 // The timer stops at the start of the stretch (`ui.gap`) and the page asks how to go on. A page in the background
@@ -5590,7 +5657,7 @@ function askIdle() {
   const since = timer && Math.max(gap.since, shown.input.last ? Date.parse(shown.input.last) : 0);
   // A timer started in the stretch (Return on another page) has activity in it.
   if (shown.away || !timer || timer.step_id !== gap.stepId || Date.parse(timer.started_at) > gap.since
-    || gap.at - since < FADE_AFTER_MS + FADE_MS) {
+    || gap.at - since < AWAY_MS) {
     settle();
     return;
   }
@@ -5696,7 +5763,7 @@ async function answerIdle(add) {
 function startOpened(shown) {
   // While Next up waits to be current (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
-  if (Date.now() - ui.lastInput >= FADE_AFTER_MS) return;
+  if (Date.now() - ui.lastInput >= START_INPUT_MS) return;
   const card = document.querySelector("#next .next-card[data-step]");
   if (!card || !card.checkVisibility()) return;
   const id = Number(card.dataset.step);
@@ -5723,7 +5790,7 @@ addEventListener("cockpit:input", (event) => {
   }
   const shown = drawn(ui.state);
   const timer = !shown.away && shown.timer;
-  if (timer && !ui.gap && now - lastActivity(shown) >= FADE_AFTER_MS + FADE_MS) ui.gap = idleGap(shown, now);
+  if (timer && !ui.gap && now - lastActivity(shown) >= AWAY_MS) ui.gap = idleGap(shown, now);
   ui.lastInput = now;
   if (ui.gap) {
     event.preventDefault();
@@ -5731,6 +5798,30 @@ addEventListener("cockpit:input", (event) => {
   } else if (ui.stopping) event.preventDefault();
   else clearIdleVeil();
 });
+
+// The mouse moving, or the wheel, over a Cockpit page on screen behind another window is activity too (TRACK-5), and
+// clears the veil: the user can undo a fade without first clicking into the window. presence.js counts it as input
+// only on a page with focus. A stretch it ends is first measured and asked about by the next second's check.
+let pointerX = null;
+let pointerY = null;
+function noteAside(event) {
+  if (!event.isTrusted || document.visibilityState !== "visible" || !ui.state) return;
+  if (event.type === "pointermove") {
+    if (event.screenX === pointerX && event.screenY === pointerY) return;
+    pointerX = event.screenX;
+    pointerY = event.screenY;
+  }
+  const shown = drawn(ui.state);
+  if (shown.away || !shown.timer || ui.gap || ui.stopping) return;
+  if (Date.now() - lastActivity(shown) >= AWAY_MS) return;
+  noteSeen();
+  clearIdleVeil();
+}
+addEventListener("pointermove", noteAside, { capture: true, passive: true });
+addEventListener("wheel", noteAside, { capture: true, passive: true });
+// Back to the window, by the keyboard too: the check runs at once, so a press before the next second does not land
+// on the veil.
+addEventListener("focus", () => checkIdle());
 document.getElementById("idle").addEventListener("cancel", (event) => event.preventDefault());
 
 // The steps the user works on in this redraw: open, with an unsent draft or a running timer, or placed.
@@ -10730,37 +10821,10 @@ for (const type of ["pointerdown", "focusin"]) {
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
-// A press or keyboard focus outside the step whose timer runs pauses it (TRACK-6), as working elsewhere on
-// the page is leaving the step. The page tabs (on a phone in the brand menu, which also
-// starts feedback there), the time dialog, the toast and writing feedback (which holds the timer on its own)
-// leave it running. The pause waits for the press to land, so a redraw does not take the pressed key from
-// under it.
-const KEEPS_TIMER = [
-  ".page-tabs", ".brand-menu", "#reload", "#time-dialog", "#idle", "#toast", "#lightbox", "#pick-bar", "#pick-box",
-  "#feedback-mode", "#feedback-menu", ".motion-ghost",
-  ".command-dialog", ".command-trigger",
-].join(", ");
-function pauseOutside(event) {
-  if (!ui.state || ui.picking || ui.refocusing || ui.feedbackHold || !event.isTrusted) return;
-  const timer = drawn(ui.state).timer;
-  const el = event.target;
-  if (!timer || !el.closest || !el.isConnected) return;
-  if (event.type === "focusin" && !el.matches("input, textarea, select, [contenteditable]")) return;
-  if (el.closest(`[data-step="${timer.step_id}"], ${KEEPS_TIMER}`)) return;
-  // The Comment button floats in the page's body, yet it writes into the reply box of the step whose words
-  // are selected: for the step on the clock, that is working inside it (feedback 333).
-  if (el.closest(".quote-button") && quotable()?.key === `msg:step:${timer.step_id}`) return;
-  setTimeout(() => {
-    const now = ui.state && drawn(ui.state).timer;
-    if (!now || now.step_id !== timer.step_id) return;
-    pauseLeftStep(timer);
-  });
-}
-
-// Leaving the step on the clock pauses it, with Continue to go back to it (TRACK-6). The page has no timer outside
-// the step's own card (TRACK-8, feedback 370), so with the list at the left Continue shows the timed item again
-// before it starts the timer: a timer never runs on a step out of sight. The pause shows at once (optimistic), so a
-// click on a row, which reaches both pauseOutside and selectItem, pauses once: pauseOutside's later look finds no timer.
+// Showing another item pauses the step on the clock, with Continue to go back to it (TRACK-8, feedback 370): the
+// page has no timer outside the step's own card, so with the list at the left Continue shows the timed item again
+// before it starts the timer, and a timer never runs on a step out of sight. A press elsewhere on the page leaves
+// the timer running (TRACK-6).
 function pauseLeftStep(timer) {
   setTimer(timer.step_id, false);
   toast("Paused: you left the step", false, { label: "Continue", run: () => {
@@ -10768,8 +10832,6 @@ function pauseLeftStep(timer) {
     return setTimer(timer.step_id, true);
   } });
 }
-document.addEventListener("click", pauseOutside, true);
-document.addEventListener("focusin", pauseOutside, true);
 
 // Pressing, opening (Enter or Space) or typing in a step of the queue, Next up or an open row, or focusing its
 // reply box, holds its place (NEXT-16); moving the highlight over rows with the keyboard does not. Resorted and

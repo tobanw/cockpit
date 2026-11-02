@@ -801,3 +801,37 @@ def test_time_goes_up_only_on_a_timed_item_and_only_user_sets_it(world: World) -
     answer = {"question": "0" * 32, "add": True}
     assert agent.post(f"/api/steps/{step}/timer/answer", json=answer, headers=world.agent()).status_code == 403
     assert _span_rows(world) == [(step, "2026-10-06T07:00:00Z", "2026-10-06T07:10:00Z", "pause")]
+
+
+def test_a_page_on_screen_counts_for_the_timer_but_not_as_input(world: World) -> None:
+    """A page with the running timer on screen tells Cockpit at most once a minute (TRACK-5, to-do 469): the state's
+    `input` carries it for other devices, while sweeps and the time sheet go by input only (SWEEP-11)."""
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    before = _ago(0)
+    first = world.client.post("/api/presence/seen", headers=world.user()).json()
+    assert first == {"input_count": 2}
+    shown = _state(world)["input"]
+    assert before <= shown["last"] <= _ago(0) and shown["count"] == 2
+    assert world.client.post("/api/presence/seen", headers=world.user()).json() == {"input_count": None}
+    conn = sqlite3.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT value FROM kv WHERE key = 'user_input'").fetchone() is None
+        assert conn.execute("SELECT COUNT(*) FROM input_minutes").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_a_stop_from_before_a_page_on_screen_on_another_device_does_nothing(world: World) -> None:
+    (step,) = _steps(world, "review@a1")
+    _start(world, step)
+    _running_since(world, 5)
+    seen = _seen(world)
+    assert world.client.post("/api/presence/seen", headers=world.user()).status_code == 200
+    late = world.client.post(f"/api/steps/{step}/timer/away", json={"since": _ago(4), "seen": seen}, headers=world.user())
+    assert late.json() == {"stopped": False, "away": None}
+    assert _state(world)["timer"]["step_id"] == step and _state(world)["away"] is None
+
+
+def test_only_the_user_reports_a_page_on_screen(world: World) -> None:
+    assert world.client.post("/api/presence/seen", headers=world.agent()).status_code == 403

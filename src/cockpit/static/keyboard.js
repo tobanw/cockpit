@@ -472,7 +472,7 @@
   }
 
   // A redraw while the menu was open swaps a reply box for a new one under the same draft key; focus goes to
-  // that one, so typing on stays in the step and keeps its timer running (TRACK-6).
+  // that one, so typing on stays in the step.
   function focusBack(was) {
     if (was?.isConnected) { was.focus({ preventScroll: true }); return; }
     const key = was?.dataset?.key;

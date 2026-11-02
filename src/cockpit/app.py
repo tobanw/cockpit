@@ -2298,6 +2298,11 @@ def create_app(
         timesheet.note_input(conn, now)
         return {"sweeps_paused": sweeper.paused(conn), "input_count": counted}
 
+    # A page with the running timer on screen (SPEC TRACK-5): activity for the timer, not input (`store.note_seen`).
+    @app.post("/api/presence/seen", dependencies=[Depends(user_only)])
+    def presence_seen(conn: Conn) -> dict[str, Any]:
+        return {"input_count": store.note_seen(conn, datetime.now(UTC))}
+
     @app.post("/api/sweeps/resume", dependencies=[Depends(user_only)])
     def sweep_resume(conn: Conn) -> dict[str, bool]:
         return {"resumed": sweeper.resume(conn, "pressed Restart on the page")}

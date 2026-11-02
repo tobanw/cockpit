@@ -156,10 +156,42 @@ async function main() {
       const own = await layer.evaluate(() => ({ step: document.querySelectorAll(".pages-step").length, reply: (document.getElementById("pages-reply")?.children.length) || 0 }));
       await shot("1-beside");
 
-      // A comment on the page shows above the card's reply box, open, while the page stays.
-      await layer.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
-      await layer.locator(".pc-column .pc-head").waitFor();
+      // The page has no comment column (the card lists the comments): Pick a part stands where Comment was.
+      await layer.locator('.pages-overlay-head [data-head="pick"]:not([disabled])').waitFor();
+      const bare = await layer.evaluate(() => ({
+        comment: document.querySelectorAll('.pages-overlay-head [data-head="comment"]').length,
+        column: [...document.querySelectorAll(".pc-column, .pages-side")].filter((el) => el.getClientRects().length > 0).length,
+        frame: document.querySelector(".pages-frame").getBoundingClientRect().width,
+        width: innerWidth,
+      }));
+      check(`${at}: the page has no comment column and keeps its whole width`, bare.comment === 0 && bare.column === 0 && bare.frame >= bare.width - 1, JSON.stringify(bare));
+
+      // Pick a part: the button shows picking, Escape on it stops picking and leaves the page open, and a part
+      // picked on the page opens the comment box on it.
       const figure = await figureIn(layer, first.report);
+      const pickButton = layer.locator('.pages-overlay-head [data-head="pick"]');
+      await pickButton.click();
+      const pressed = await waitFor(() => pickButton.getAttribute("aria-pressed").catch(() => ""), (value) => value === "true", 50);
+      const framePicks = await waitFor(() => figure.evaluate(() => document.documentElement.hasAttribute("data-cockpit-picking")).catch(() => false), Boolean, 50);
+      await layer.locator('.pages-overlay-head [data-head="pick"]').focus();
+      await page.keyboard.press("Escape");
+      await sleep(400);
+      const stopped = {
+        pressed: await pickButton.getAttribute("aria-pressed").catch(() => ""),
+        frame: await figure.evaluate(() => document.documentElement.hasAttribute("data-cockpit-picking")).catch(() => null),
+        open: await layerShown.count(),
+      };
+      check(`${at}: Pick a part shows picking, and the page picks`, pressed === "true" && framePicks, JSON.stringify({ pressed, framePicks }));
+      check(`${at}: Escape on Pick a part stops picking and keeps the page open`, stopped.pressed === "false" && stopped.frame === false && stopped.open === 1, JSON.stringify(stopped));
+      await pickButton.click();
+      await waitFor(() => figure.evaluate(() => document.documentElement.hasAttribute("data-cockpit-picking")).catch(() => false), Boolean, 50);
+      await figure.locator("p").first().click();
+      const partDraft = await waitFor(() => layer.locator(".pc-draft .pc-on").textContent().catch(() => ""), (text) => text.startsWith("Part:"), 60);
+      check(`${at}: a picked part opens the comment box on it`, partDraft.startsWith("Part:") && (await pickButton.getAttribute("aria-pressed")) === "false", JSON.stringify(partDraft));
+      await layer.locator(".pc-draft button", { hasText: "Cancel" }).click();
+
+      // A comment on the page is written in a box over the page, then shows above the card's reply box, open, while
+      // the page stays.
       await figure.evaluate(() => {
         const range = document.createRange();
         range.selectNodeContents(document.querySelector("h1").firstChild);
@@ -168,7 +200,16 @@ async function main() {
       });
       await layer.locator(".pc-float:not([hidden])").click();
       await layer.locator(".pc-draft textarea").fill("Say which month it compares with");
+      const box = await layer.evaluate(() => {
+        const rect = document.querySelector(".pc-column").getBoundingClientRect();
+        return { left: rect.left, right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight, list: document.querySelectorAll(".pc-column .pc-head, .pc-column .pc-card:not(.pc-draft)").length };
+      });
+      check(`${at}: the comment is written in a box over the page's corner, with no list`, box.right <= box.width && box.bottom <= box.height
+        && box.left > box.width / 3 && box.list === 0, JSON.stringify(box));
+      await shot("2a-writing");
       await layer.locator(".pc-draft .button.primary").click();
+      const gone = await waitFor(() => layer.locator(".pc-column").evaluate((el) => el.getClientRects().length).catch(() => -1), (count) => count === 0, 100);
+      check(`${at}: the box goes once the comment is saved`, gone === 0, String(gone));
       card = page.locator(`#next [data-step="${first.step}"]`).first();
       const pending = card.locator("details.page-comments-pending");
       const listed = await waitFor(() => pending.first().evaluate((el) => ({ open: el.open, text: el.textContent })).catch(() => null),
@@ -197,8 +238,8 @@ async function main() {
       await layer.locator(".pc-draft .button.primary").click();
       await waitFor(() => pending.first().textContent().catch(() => ""), (text) => text.includes("Drop this one"), 120);
       await card.locator("details.page-comments-pending li", { hasText: "Drop this one" }).locator("button").click();
-      const columnText = await waitFor(() => layer.locator(".pc-column").textContent().catch(() => ""), (text) => !text.includes("Drop this one"), 120);
-      check(`${at}: a comment deleted on the card leaves the page's column`, !columnText.includes("Drop this one") && columnText.includes("Say which month"), columnText.slice(0, 200));
+      const marked = await waitFor(() => figure.evaluate(() => CSS.highlights.get("cockpit-open")?.size ?? 0).catch(() => -1), (count) => count === 1, 120);
+      check(`${at}: a comment deleted on the card leaves the page's marks`, marked === 1, `${marked} marks`);
 
       // Another page from the card replaces the one beside it.
       await card.locator(`a[href*="/pages?id=${first.other}&step=${first.step}"]:visible`).first().click();
@@ -344,8 +385,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   await linkTo(ids.report).click();
   await layerShown.waitFor();
   let layer = await openLayer(page);
-  await layer.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
-  await layer.locator(".pc-column .pc-head").waitFor();
+  await layer.locator('.pages-overlay-head [data-head="pick"]:not([disabled])').waitFor();
   const figure = await figureIn(layer, ids.report);
   await figure.evaluate(() => {
     const range = document.createRange();

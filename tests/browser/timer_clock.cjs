@@ -170,6 +170,33 @@ async function main() {
         const back = await user("GET", "/api/state");
         check(`${name}: Continue shows the timed item with its timer running`,
           back.timer && back.timer.step_id === answer.step.id, JSON.stringify(back.timer));
+        if (width >= 600) {
+          // A press on the list at the left that shows no other item leaves the card in sight and its timer running (to-do 469, the user on 2026-11-02: "just touching the side bar has a weird effect").
+          await page.evaluate(() => { for (const el of document.querySelectorAll("#toast .toast-text")) el.textContent = ""; });
+          const spots = await page.evaluate(() => {
+            const plain = (x, y) => {
+              const el = document.elementFromPoint(x, y);
+              return el && !el.closest("button, a, input, textarea, select, summary, label, [data-item], [data-step], [role=button], li");
+            };
+            const find = (box) => {
+              for (let y = box.bottom - 4; y > box.top; y -= 6) {
+                for (let x = box.left + 4; x < box.right; x += 12) if (plain(x, y)) return { x, y };
+              }
+              return null;
+            };
+            return { list: find(document.getElementById("sidebar").getBoundingClientRect()) };
+          });
+          for (const [where, spot] of Object.entries(spots)) {
+            if (!spot) { check(`${name}: a plain spot on the ${where} to press`, false, "none found"); continue; }
+            await page.mouse.click(spot.x, spot.y);
+            await sleep(800);
+            const pressed = await user("GET", "/api/state");
+            const toastText = await page.locator("#toast .toast-text").textContent().catch(() => "");
+            check(`${name}: a press on the ${where} leaves the timer running, with no "left the step" notice`,
+              pressed.timer && pressed.timer.step_id === answer.step.id && !/left the step/.test(toastText || ""),
+              JSON.stringify({ timer: pressed.timer, toastText }));
+          }
+        }
         // Opening another item's session (Search and the keyboard do it without a press on the page) puts its
         // conversation in the card's place, which leaves the step as showing that item does.
         await page.evaluate(([session, id]) => openSessionView(session, id), [SESSION_B, second.step.item_id]);
