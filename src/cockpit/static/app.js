@@ -3725,15 +3725,12 @@ function goalChip(item, state) {
     h("span", { class: "goal-sprite" }), place ? h("b", { text: String(place) }) : h("span", { class: "goal-paused" }));
 }
 
-// A plain to-do (CONTROL-16): the user's own task, with no PR, ticket or thread behind it. One added with Fire and
-// forget (CONTROL-24) says so, since its session asks only what blocks it.
-function todoChip(item) {
-  if (!item.todo) return null;
-  if (item.fire_and_forget) {
-    return h("span", { class: "chip todo", title: "Fire and forget: back only if it needs you" },
-      icon("send"), h("span", { class: "chip-words", text: "Fire and forget" }));
-  }
-  return h("span", { class: "chip todo" }, icon("check"), h("span", { class: "chip-words", text: "To-do" }));
+// A to-do added with Fire and forget (CONTROL-24) says so, since its session asks only what blocks it. A plain
+// to-do carries no tag of its own (CONTROL-16).
+function fireAndForgetChip(item) {
+  if (!item.todo || !item.fire_and_forget) return null;
+  return h("span", { class: "chip todo", title: "Fire and forget: back only if it needs you" },
+    icon("send"), h("span", { class: "chip-words", text: "Fire and forget" }));
 }
 
 // Cockpit's own work carries the Cockpit tag (SPEC UI-43), drawn by icons.js for every page.
@@ -4465,7 +4462,7 @@ function stepBody(step, state, group) {
   const tags = [
     earlyChip(step),
     cockpitChip(item.project),
-    todoChip(item),
+    fireAndForgetChip(item),
     goalChip(item, state),
     blocksChip(item),
   ].filter(Boolean);
@@ -8599,9 +8596,9 @@ function itemRow(item, state, sessions, line) {
   const primary = linked[0];
   const phoneRow = PHONE.matches && !open;
   // A closed row keeps the Cockpit tag (UI-43), whom the item waits on and the user's own marks (goal, what it
-  // blocks); To-do and the stage show once it opens (item 350). An open review names whom it waits on in its
-  // stage chip.
-  const tags = [cockpitChip(item.project), stalledChip(item), open && todoChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open ? [] : waitingChips(item)].flat().filter(Boolean);
+  // blocks); Fire and forget and the stage show once it opens (item 350). An open review names whom it waits
+  // on in its stage chip.
+  const tags = [cockpitChip(item.project), stalledChip(item), open && fireAndForgetChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
   const rowTags = open || phoneRow ? tags.length : ROW_TAGS;
