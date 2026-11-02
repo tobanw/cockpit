@@ -295,7 +295,6 @@ const ui = {
   sent: new Map(readStored(SENT_KEY, [])),
   // Per composer key with no step (an item's, a session's, a new session's): the last message
   // The user sent from it, in the same shape (UX-9). Kept until the page reloads.
-  sentByKey: new Map(),
   sendCount: 0,
   // Per permission card: when the page last told the server the user is on it (Date.now()).
   requestActiveAt: new Map(),
@@ -523,7 +522,7 @@ function startOffers(state) {
 }
 
 function saveSent() {
-  // A receipt's link to the send before it lives only in this page.
+  // A sent mark's link to the send before it lives only in this page.
   writeStored(SENT_KEY, [...ui.sent].map(([id, { earlier, refused, ...mark }]) => [id, mark]));
 }
 
@@ -1065,7 +1064,7 @@ function act(step, action, body = {}) {
 
 // Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
 // and any in an open Add more box (`following`), go back into the step's reply box, open, to add to and send
-// again, and the receipt of the failed send goes. One that had already gone stays with the session.
+// again, and the sent mark of the failed send goes. One that had already gone stays with the session.
 function tookBack(step, answer, following) {
   if (!answer) return;
   const key = `msg:step:${step.id}`;
@@ -2400,7 +2399,7 @@ function forgetSentMarks(state) {
   const versions = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, stepVersion(step)]));
   let changed = false;
   for (const [id, mark] of ui.sent) {
-    // A receipt still local after a reload, whose send the outbox finished (errors.js), takes the server's message.
+    // A sent mark still local after a reload, whose send the outbox finished (errors.js), takes the server's message.
     if (typeof mark.id === "string") {
       // The newest such message: the same words sent twice name the later send.
       const message = state.messages.filter((each) => each.step_id === id && each.author === "user" && each.text === mark.text
@@ -2436,14 +2435,14 @@ function sendMessage(key, context, where, label, step) {
   };
   const wasOpen = ui.expanded.has(key);
   // A refusal puts back the mark of the message sent before this one.
-  const earlier = step ? ui.sent.get(step.id) : ui.sentByKey.get(key);
+  const earlier = step ? ui.sent.get(step.id) : null;
   const choice = ui.choices.get(key) || null;
   const picks = ui.starts.get(key) || null;
   takeDraft(key);
   ui.expanded.delete(key);
-  // The receipt under the box: the local message until the server names it.
+  // The step's sent mark: the local message until the server names it.
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id, earlier };
-  if (step) { ui.sent.set(step.id, mark); saveSent(); } else ui.sentByKey.set(key, mark);
+  if (step) { ui.sent.set(step.id, mark); saveSent(); }
   let back = true;
   return run(`${key}:${local.id}`, async () => {
     try {
@@ -2453,19 +2452,15 @@ function sendMessage(key, context, where, label, step) {
         () => {
           back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
-          // Only while the receipt is still this message's: a later send keeps its own. It goes back to the
+          // Only while the mark is still this message's: a later send keeps its own. It goes back to the
           // latest earlier send that was not refused too.
           mark.refused = true;
           let previous = earlier;
           while (previous?.refused) previous = previous.earlier;
-          if (step) {
-            if (ui.sent.get(step.id) !== mark) return;
-            if (previous) ui.sent.set(step.id, previous);
-            else ui.sent.delete(step.id);
-            saveSent();
-          } else if (ui.sentByKey.get(key) !== mark) return;
-          else if (previous) ui.sentByKey.set(key, previous);
-          else ui.sentByKey.delete(key);
+          if (!step || ui.sent.get(step.id) !== mark) return;
+          if (previous) ui.sent.set(step.id, previous);
+          else ui.sent.delete(step.id);
+          saveSent();
         });
       mark.id = answer.id;
       if (step) saveSent();
@@ -2629,7 +2624,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     state: "queued", detail: "", created_at: new Date().toISOString(),
   };
   ui.removedByUser.set(step.id, Date.now());
-  // The receipt under the box, for when the step comes back: the message, once the server names it.
+  // The step's sent mark, for its closed row: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
   const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
   ui.sent.set(step.id, mark);
@@ -4048,7 +4043,7 @@ function startOptions(key, saved) {
 // `session`: the default target ({session_id, name, state, alive, working_now}) or null.
 // `context`: {item_id, step_id} sent with the message ({} for a bare session).
 // `project`: picks the checkout for a new session (null: the first checkout).
-// `step`: the step this composer answers (its receipt shows under the box), or null.
+// `step`: the step this composer answers, or null.
 // `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
 // and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
 // When the box writes to the item's Claude session, the menu of the arrow attached to Send has Ask and Fork (MSG-11,
@@ -4059,7 +4054,7 @@ function startOptions(key, saved) {
 function composer(key, { session, context, project, step, handOff, toSession }) {
   const state = ui.state;
   const sessions = sessionMap(state);
-  // Each option: its value, its label, the target's name for the receipt and toast, and how it is reached.
+  // Each option: its value, its label, the target's name for the sent mark and toast, and how it is reached.
   const options = [];
   // The item's Claude session that Ask and Fork copy, with its name, or null.
   let side = null;
@@ -4182,9 +4177,10 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ...(fixed ? [] : [h("div", { class: "composer-target" }, session && stateDot(session.alive ? "working" : session.state, null), select, starting)]),
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
-  // A box that writes only to its own session leaves the session's name out of the receipt: the step or card
-  // above it already says whose it is, and a long name would hide the user's words (to-do 438).
-  return [box, step ? sendReceipt(step, state, fixed) : keyReceipt(key, state, fixed)];
+  // Nothing shows under the box about a message sent from it: Messages and the handed row say how it is doing, and
+  // the sweeper resends one that failed (to-do 453: "this whole line below the reply box seems pointless, I won't
+  // read it remove it").
+  return box;
 }
 
 // Above a step's reply box: the user's page comments that go with the answer (NEXT-38), each with what it is on
@@ -4231,43 +4227,6 @@ function deliveryMark(delivery, detail) {
   const title = delivery === "sent" ? words : [words, detail].filter(Boolean).join("\n");
   if (delivery === "sent") return h("span", { class: "delivered", role: "img", "aria-label": words, title }, icon("check"));
   return h("span", { class: `state-dot ${delivery}`, role: "img", "aria-label": words, title });
-}
-
-// Under a box the user sent from: one line only while the message did not arrive, saying to whom and why, with
-// Retry. A message on its way, waiting or delivered shows nothing here: Messages, the handed row and the step's
-// own hand-off already say how it is doing (to-do 453: "this whole line below the reply box seems pointless, I
-// won't read it remove it").
-// `to`: the target's name, or null for a box that writes only to its own session.
-function failedLine(message, to, text) {
-  return h("div", { class: "receipt failed" },
-    deliveryMark("failed", message.detail),
-    h("span", { class: "receipt-to", "data-time": message.created_at, text: `Did not reach ${to || "the session"}` }),
-    h("span", { class: "receipt-text", title: text, text: linkWords(text) }),
-    iconButton("retry", "Retry", { class: "button small ghost", onclick: () => retryMessage(message) }),
-    message.detail && h("span", { class: "receipt-why", text: message.detail }));
-}
-
-// Under a step's composer: the user's last message from it, while it did not arrive.
-// `bare`: the box writes only to its own session, so the line leaves out where the message went.
-function sendReceipt(step, state, bare) {
-  const mark = ui.sent.get(step.id);
-  if (!mark || mark.version !== stepVersion(step)) return null;
-  return receipt(mark, state, bare);
-}
-
-// Under a composer with no step, also while its box is closed: the user's last message from it (UX-9), while it
-// did not arrive.
-function keyReceipt(key, state, bare) {
-  const mark = ui.sentByKey.get(key);
-  if (!mark) return null;
-  return receipt(mark, state, bare);
-}
-
-function receipt(mark, state, bare) {
-  const message = state.messages.find((other) => other.id === mark.id);
-  // A failure the user set aside, as Take back does in any tab, needs nothing more from them.
-  if (!message || message.state !== "failed" || message.dismissed_at) return null;
-  return failedLine(message, bare ? null : mark.to || "the session", mark.text);
 }
 
 // Inline comments (NEXT-33): words the user selects in a step get a Comment button under them. It quotes
@@ -5724,7 +5683,7 @@ function withLeft(steps, list) {
   return shown;
 }
 
-// Closing a kept row lets the step go, with its draft and receipt.
+// Closing a kept row lets the step go, with its draft and sent mark.
 function dropLeft(stepId) {
   ui.left.delete(stepId);
   ui.held.delete(stepId);
@@ -7835,7 +7794,7 @@ function waitingCard(session, state) {
     }),
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
-    open ? composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(key, ui.state));
+    open && composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }));
 }
 
 // A restart is under way from the user's press until its message has gone out, and for 20 s after: the
@@ -8150,7 +8109,7 @@ function sessionList(linked, item, step, state) {
         session && session.detail && h("span", { class: "meta", title: session.detail, text: clip(session.detail, 80) }),
         session && sessionSpend(session),
         session && h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })),
-      talks && (ui.expanded.has(key) ? composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(key, ui.state)));
+      talks && ui.expanded.has(key) && composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }));
   }));
 }
 
@@ -8585,7 +8544,7 @@ function renderWork(state) {
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
     fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" },
-      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })), keyReceipt(newKey, state));
+      composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false })));
     return;
   }
   const sessions = sessionMap(state);
@@ -9715,7 +9674,7 @@ function workHead(state, sort, group, groups) {
         class: "button small ghost new-session", type: "button", "aria-expanded": String(starting),
         onclick: () => toggle(newKey),
       }, icon(starting ? "x" : "plus"), h("span", { class: "label", text: starting ? "Close" : "New session" }))),
-    starting ? composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false }) : keyReceipt(newKey, state),
+    starting && composer(newKey, { session: null, context: {}, project: null, step: null, handOff: false, toSession: false }),
   ];
 }
 
@@ -9791,8 +9750,7 @@ function sessionRow(session, state) {
       h("span", { class: "dots" }, stateDot(sessionState(session), sessionState(session) ? capitalize(sessionState(session)) : "State not known")),
       h("span", { class: "row-age", "data-time": session.updated_at, text: age(session.updated_at) })));
   return h("div", { class: `row session-row${open ? " open" : ""}`, "data-session": session.session_id }, head,
-    open ? h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }))
-      : keyReceipt(key, state));
+    open && h("div", { class: "row-body" }, composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false })));
 }
 
 // A retry shows the message as sending at once; if the server refuses, it shows as failed again.

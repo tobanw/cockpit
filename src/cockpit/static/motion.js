@@ -593,7 +593,7 @@
   // - New ones fade in a few px; removed ones fade out in their frame where they were.
   // - A row that closes shrinks its old body away, the reverse of a row that opens.
   // - Inside one that stays, a draft that unfolds or a detail that opens changes height in
-  //   one glide, and a new receipt or thumbnail fades in.
+  //   one glide, and a new thumbnail fades in.
   // - What the user added keeps its place when the server's answer gives it its real id.
   // - The scroll position holds still what the user was looking at.
   // A redraw that lands while these run carries them on from where they are.
@@ -1024,9 +1024,9 @@
     }
   }
 
-  // Inside a step, item or session that stays, a receipt under its composer and image
-  // thumbnails beyond those it had fade in where they appear.
-  const PARTS = [".receipt", ".thumb"];
+  // Inside a step, item or session that stays, image thumbnails beyond those it had fade in
+  // where they appear.
+  const PARTS = [".thumb"];
 
   // A draft that unfolds or folds, or a step's detail that opens, changes height inside a step
   // that stays: it goes from the height it had to its new one, clipping its text, and what is

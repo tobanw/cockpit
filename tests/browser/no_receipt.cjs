@@ -1,16 +1,14 @@
-// Under a step's reply box, a message the user sent shows nothing once it is on its way or delivered (to-do 453: "this
-// whole line below the reply box seems pointless, I won't read it remove it, including the you sent"). Only a message
-// that did not arrive leaves a line there, with Retry, and that line leaves the session's name out (to-do 438). Checks,
-// at laptop and phone width:
-// - after Send on a step, while the message is delivered, no line shows under the box and "You sent" is nowhere;
-// - when the message did not arrive, the line says "Did not reach the session", holds the user's words and Retry;
-// - the session's long name is not in that line.
+// Under a step's reply box, nothing shows about a message the user sent from it, whether it arrived or not (to-do
+// 453: "this whole line below the reply box seems pointless, I won't read it remove it, including the you sent").
+// Checks, at laptop and phone width:
+// - after Send on a step, while the message is delivered, nothing shows under the box and "You sent" is nowhere;
+// - when the message did not arrive, nothing shows under the box either.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // Screenshots go to the folder given as the first argument, when one is given.
 //
-// Usage, from the checkout: node tests/browser/receipt_names.cjs [screenshot folder]
+// Usage, from the checkout: node tests/browser/no_receipt.cjs [screenshot folder]
 
 "use strict";
 
@@ -84,26 +82,21 @@ async function main() {
       }, [id, words, LONG_NAME, messageId]);
       await sleep(300);
       check(`${width}: a delivered message leaves no line under the box`, (await card.locator(".receipt").count()) === 0, "a line shows");
+      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("staging numbers before Friday"), "words shown");
       check(`${width}: "You sent" is nowhere on the card`, !(await card.textContent()).includes("You sent"), "found");
       if (shots) await card.screenshot({ path: path.join(shots, `delivered-${width}.png`) });
 
-      // The same message did not arrive: one line with why and Retry.
+      // The same message did not arrive: still nothing under the box.
       await page.evaluate(([messageId]) => {
         const message = ui.state.messages.find((other) => other.id === messageId);
         message.state = "failed";
         message.detail = "The session did not answer";
         render();
       }, [messageId]);
-      const receipt = card.locator(".receipt.failed").first();
-      await receipt.waitFor();
-      const shown = await receipt.evaluate((el) => ({
-        to: el.querySelector(".receipt-to").textContent, text: el.querySelector(".receipt-text").textContent,
-        retry: Boolean(el.querySelector("button")), all: el.textContent,
-      }));
-      check(`${width}: a failed message says it did not reach the session`, shown.to === "Did not reach the session", shown.to);
-      check(`${width}: the failed line holds the user's words`, shown.text === words, shown.text);
-      check(`${width}: the failed line has Retry`, shown.retry, "no button");
-      check(`${width}: the session's name is not in the line`, !shown.all.includes("some agents"), shown.all);
+      await sleep(300);
+      const after = await card.evaluate((el) => ({ lines: el.querySelectorAll(".receipt").length, text: el.textContent }));
+      check(`${width}: a failed message leaves no line under the box`, after.lines === 0, "a line shows");
+      check(`${width}: the failed message's words are not on the card`, !after.text.includes("staging numbers before Friday"), "words shown");
       if (shots) await card.screenshot({ path: path.join(shots, `failed-${width}.png`) });
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();

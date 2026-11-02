@@ -223,7 +223,7 @@ body[data-layout="sidebar"] .next-card > .actions::before { content: none; }
    the screen's bottom while the card runs below it. The ring of card colour round it covers the text that scrolls
    under it. */
 body[data-layout="sidebar"] .next-card::after { content: ""; order: 1; flex: 1 0 12px; }
-body[data-layout="sidebar"] .next-card > :is(.composer, .receipt) { order: 2; }
+body[data-layout="sidebar"] .next-card > .composer { order: 2; }
 body[data-layout="sidebar"] .next-card > .composer { --ring: 12px; position: sticky; bottom: var(--ring); z-index: 3; margin: 0; }
 /* On the page's colour the reply box is a plain white field in a hairline frame. */
 body[data-layout="sidebar"] :is(.next-card, .session-composer) > .composer:not(.drafted) {

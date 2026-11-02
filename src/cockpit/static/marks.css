@@ -153,14 +153,6 @@ a:is(.src-github, .src-linear)::before {
   #work .row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
 }
 
-/* Receipts: the delivery mark stands on the box's left edge and the words start where the box's text
-   does, 12 px in, on both lines when they wrap; the action key ends on the box's right edge. */
-.receipt { padding: 0 0 0 12px; }
-.receipt > :first-child { margin-left: -12px; }
-.receipt > .state-dot { margin-right: -2px; }
-/* Under a session's row in the list of work, the words start on the title's edge, 36 px in. */
-.session-row > .receipt { margin: 0 16px 10px 24px; }
-.session-item > .receipt { margin-top: 4px; }
 
 @media (max-width: 640px) {
   #blocked > .blocked-list::after { left: 7px; }

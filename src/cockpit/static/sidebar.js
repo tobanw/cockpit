@@ -910,8 +910,7 @@ function drawSessionComposer() {
     session: { session_id: session.session_id, name: session.name || "", state: session.state || "stopped", alive: Boolean(session.alive), working_now: Boolean(session.working_now), provider: session.provider },
     context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false, toSession: true,
   });
-  const [box, receipt] = Array.isArray(made) ? made : [made, null];
-  el.replaceChildren(box, receipt || h("span", { class: "receipt-slot" }));
+  el.replaceChildren(made);
 }
 
 // The session's name and one line of where it stands: what it does now, what it waits on, and when it last wrote.
@@ -1089,8 +1088,5 @@ document.addEventListener("cockpit:redraw", () => {
   drawSessionHead();
   drawSessionLog(false);
   const area = document.querySelector(`#session-composer textarea[data-key="${CSS.escape(sessionKey())}"]`);
-  const slot = document.querySelector("#session-composer > :last-child");
-  if (!area || area.value !== (ui.drafts.get(sessionKey()) || "")) { drawSessionComposer(); return; }
-  const receipt = keyReceipt(sessionKey(), ui.state, true);
-  if (slot && slot !== area.closest(".composer")) slot.replaceWith(receipt || h("span", { class: "receipt-slot" }));
+  if (!area || area.value !== (ui.drafts.get(sessionKey()) || "")) drawSessionComposer();
 });
