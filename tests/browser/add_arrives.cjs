@@ -3,11 +3,14 @@
 // creating something should move towards busy"; "covered by a [Undo] button with some clear visualization of timer.
 // Undo will take it back in the modal"; "the just added ones should be maybe a different pulsing background and stay
 // at the top of busy for a while"), and to-do 440: "the undo should be on the busy title itself unless it's not
-// collapsed but by default it should stay collapsed and stay so".
+// collapsed but by default it should stay collapsed and stay so", and to-do 454: "the undo text should be on the right of
+// the current busy witch should stay … it should have a slow obvious animation to 5, then 5 should be hold and bright
+// and colored and maybe pulse and there should be an ondo on it's right".
 // Checks, on the main page at 1280 px dark and 390 px light, from the press of Enter in the Add box on:
 // - no Just added group shows; the new row is in Busy, which stays folded, and Busy's heading is in view;
-// - for its first seconds Busy's heading is covered by an Undo button whose bar runs down and whose seconds count
-//   down, and the Add has not gone to the server; at 1280 the Add box flies onto the heading (none with reduced motion
+// - for its first seconds Busy's heading lights up and keeps its name; its count rolls from the number before to the
+//   new one, which is bold in the accent and pulses (no roll or pulse with reduced motion at 390); an Undo at its right
+//   counts its seconds down over a bar that runs down; and the Add has not gone to the server; at 1280 the Add box flies onto the heading (none with reduced motion
 //   at 390); afterwards the heading shows Busy and its count again, and Busy is still folded;
 // - after the Undo time the Add goes out once, and the row turns into the to-do's own row, first in Busy and pulsing,
 //   still so after a few seconds (a still tint with reduced motion);
@@ -39,7 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Presses the button that matches `selector` and holds `text`, inside the page: the list redraws on every poll, and on
 // a loaded devbox a click from outside often meets a button that was just replaced.
 const pressIn = (page, selector, text) => page.evaluate(([selector, text]) => {
-  const button = [...document.querySelectorAll(selector)].find((one) => one.textContent.includes(text));
+  const button = [...document.querySelectorAll(selector)].find((one) => (one.textContent + (one.getAttribute("aria-label") || "")).includes(text));
   if (!button) throw new Error(`no ${selector} with ${text}`);
   button.click();
 }, [selector, text]);
@@ -126,7 +129,8 @@ async function up(work, server) {
       const pressed = Date.now();
       await page.keyboard.press("Enter");
       await page.locator("#sidebar li.side-item", { hasText: title }).first().waitFor({ state: "attached" });
-      // Busy's heading is the Undo, with its bar running down and the seconds left, and nothing sent yet.
+      // Busy's heading is lit with its name and new count, its Undo at the right, with the bar running down and the
+      // seconds left, and nothing sent yet.
       // The bar's width (its scale along the row) and the seconds, sampled twice 1.2 s apart inside the page, so a
       // stopped timer fails and a slow test run does not stretch the gap. On a loaded machine the browser draws fewer
       // frames and the bar's animation clock lags the wall clock, so the bar only has to shrink by a twentieth (1.2 s is a
@@ -134,16 +138,21 @@ async function up(work, server) {
       const [heldNow, heldLater] = await page.evaluate(async ([title, pressed]) => {
         // Each sample finds the row again, as a redraw replaces it.
         const sample = () => {
-          const button = [...document.querySelectorAll("#sidebar .sidebar-group > summary > button.busy-undo")].find((one) => one.textContent.includes(title));
+          const button = [...document.querySelectorAll("#sidebar .sidebar-group > summary > button.busy-undo")].find((one) => one.getAttribute("aria-label").includes(title));
           if (!button) return { gone: true };
-          const fill = button.querySelector(".undo-add-fill");
+          const summary = button.parentElement;
+          const fill = summary.querySelector(".busy-hold-fill");
           const transform = getComputedStyle(fill).transform;
-          const box = button.getBoundingClientRect(); const head = button.parentElement.getBoundingClientRect();
+          const box = button.getBoundingClientRect(); const head = summary.getBoundingClientRect();
+          const name = summary.querySelector(".sidebar-group-name"); const was = summary.querySelector(".count-was"); const now = summary.querySelector(".count-now");
+          const nowStyle = getComputedStyle(now);
           return { text: button.textContent, animation: getComputedStyle(fill).animationName, scale: transform === "none" ? 1 : new DOMMatrix(transform).a,
             secs: button.querySelector(".undo-add-secs").textContent, group: button.closest("details").className, open: button.closest("details").open,
-            // It covers the heading but its fold arrow, which still opens Busy.
-            covers: getComputedStyle(button).display !== "none" && box.right >= head.right - 1 && box.left > head.left + 8 && box.left <= head.left + 24
-              && box.height >= head.height - 1 };
+            name: name && name.getBoundingClientRect().width > 0 ? name.textContent : "", lit: getComputedStyle(summary).backgroundColor,
+            was: was.textContent, now: now.textContent, nowWeight: nowStyle.fontWeight, nowAnim: nowStyle.animationName,
+            wasOpacity: getComputedStyle(was).display === "none" ? 0 : Number(getComputedStyle(was).opacity),
+            // The Undo sits at the heading's right, after the count.
+            right: getComputedStyle(button).display !== "none" && box.right >= head.right - 12 && box.left > now.getBoundingClientRect().right };
         };
         const first = { ...sample(), at: Date.now() - pressed };
         await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -151,7 +160,13 @@ async function up(work, server) {
       }, [title, pressed]).catch((error) => [{ error: error.message }, {}]);
       await page.screenshot({ path: path.join(work, `add-held-${width}.png`) });
       const secs = (one) => Number((/^(\d) s$/.exec(one.secs || "") || [])[1]);
-      check(`${width}: Busy's heading is covered by the Undo, Busy folded`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "") && !heldNow.open && heldNow.covers, JSON.stringify(heldNow));
+      check(`${width}: Busy's heading is lit, keeps its name and has the Undo at its right, Busy folded`, /Undo/.test(heldNow.text || "") && /\bbusy\b/.test(heldNow.group || "")
+        && !heldNow.open && heldNow.right && heldNow.name === "Busy" && !/rgba\(0, 0, 0, 0\)|transparent/.test(heldNow.lit), JSON.stringify(heldNow));
+      check(`${width}: the count goes up by one and the new number is bold${width === 390 ? "" : ", rolls in and pulses"}`,
+        Number(heldNow.now) === Number(heldNow.was) + 1 && Number(heldNow.nowWeight) >= 700
+          // The old number rises out over 1.3 s from 0.45 s after the Add; with reduced motion it does not show.
+          && (width === 390 ? heldNow.wasOpacity === 0 && heldNow.nowAnim === "none"
+            : (heldLater.wasOpacity < heldNow.wasOpacity || heldLater.wasOpacity === 0) && /count-pulse/.test(heldLater.nowAnim)), JSON.stringify([heldNow, heldLater]));
       check(`${width}: its bar runs down`, heldNow.animation === "undo-run-down" && heldLater.scale < heldNow.scale - 0.05 && heldLater.scale > 0,
         `${heldNow.scale} then ${heldLater.scale}, first read ${heldNow.at} ms after Enter`);
       check(`${width}: its seconds count down`, secs(heldNow) >= 2 && secs(heldNow) <= 6 && secs(heldLater) < secs(heldNow) && secs(heldLater) >= 1,
@@ -212,8 +227,11 @@ async function up(work, server) {
         // Busy is open now: the Undo is the row in the list, and the heading shows its name.
         await page.locator("#sidebar li.side-item.held", { hasText: undone }).waitFor();
         const shown = await page.evaluate(() => ({ open: document.querySelector("#sidebar .sidebar-group.busy").open,
-          headingUndo: [...document.querySelectorAll("#sidebar .busy-undo")].some((b) => getComputedStyle(b).display !== "none") }));
-        check(`${width}: with Busy open the row is the Undo, not the heading`, shown.open && !shown.headingUndo, JSON.stringify(shown));
+          headingUndo: [...document.querySelectorAll("#sidebar .busy-undo")].some((b) => getComputedStyle(b).display !== "none"),
+          // The heading reads Busy and one count, as always.
+          head: document.querySelector("#sidebar .sidebar-group.busy > summary").innerText.trim(),
+          oldCount: [...document.querySelectorAll("#sidebar .count-was")].some((one) => getComputedStyle(one).display !== "none") }));
+        check(`${width}: with Busy open the row is the Undo, not the heading`, shown.open && !shown.headingUndo && !shown.oldCount && /^Busy\s*\d+$/.test(shown.head), JSON.stringify(shown));
         await pressIn(page, "#sidebar li.side-item.held button.undo-add", undone);
       }
       const back = await page.locator('#add-box textarea[data-key="add:new"]').inputValue().catch(() => "");
@@ -285,7 +303,7 @@ async function up(work, server) {
         await page.locator(".sidebar-add").click();
         await page.locator('#add-box textarea[data-key="add:new"]').fill(third);
         await page.keyboard.press("Enter");
-        await page.locator("#sidebar .busy-undo", { hasText: third }).waitFor();
+        await page.locator(`#sidebar .busy-undo[aria-label*="${third}"]`).waitFor();
         // The fold arrow beside the heading's Undo still opens Busy, and its row is the Undo there; folded again, the
         // heading is the Undo again.
         const arrow = await page.locator("#sidebar .sidebar-group.busy > summary").evaluate((el) => { const box = el.getBoundingClientRect(); return { x: box.left + 13, y: box.top + box.height / 2 }; });

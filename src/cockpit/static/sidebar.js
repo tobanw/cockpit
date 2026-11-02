@@ -482,13 +482,20 @@ function renderSidebar(state) {
   const emergency = ["emergency", "Emergency session", state.emergency ? emergencyRows(state.emergency) : [], true];
   // The groups sit in one frame of motion.js, and each heading moves with the rows (data-glide): when a row changes
   // group, it glides there and the rows and headings between make room.
-  // While Busy is folded, a to-do held for its Undo time covers Busy's heading with its Undo (busyUndo).
+  // While Busy is folded, a to-do held for its Undo time lights up Busy's heading: its count rolls up to take the
+  // to-do in, and its Undo sits at the heading's right (busyHolding).
   const held = busyHeld(state);
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
-    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }), h("span", { class: "group-count", text: count }),
-      key === "busy" && held && busyUndo(held.item, held.hold)],
+    const holding = key === "busy" && held;
+    const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
+      holding ? busyHolding(held.item, held.hold, count) : h("span", { class: "group-count", text: count })],
       h("ul", { class: "sidebar-list" }, rows), open);
-    group.querySelector(":scope > summary").dataset.glide = `sidebar ${key}`;
+    const summary = group.querySelector(":scope > summary");
+    summary.dataset.glide = `sidebar ${key}`;
+    if (holding) {
+      summary.classList.add("holding");
+      summary.style.setProperty("--since", `-${Date.now() - held.hold.at}ms`);
+    }
     return group;
   })));
   showArrived();
@@ -667,12 +674,30 @@ function heldRow(item, hold) {
   return h("li", { "data-item": item.id, class: "side-item held" }, undoAddButton(item, hold, "side-row undo-add", hold.undo));
 }
 
-// While Busy is folded, the newest held to-do's Undo covers Busy's heading (to-do 440): the same button as its row,
-// over the heading's icon, name and count; the fold arrow stays free (sidebar.css). A press undoes and leaves Busy
-// folded. Once the user opens Busy, the heading
-// shows its name again (sidebar.css) and the row in the list is the Undo.
-function busyUndo(item, hold) {
-  return undoAddButton(item, hold, "undo-add busy-undo", (event) => { event.preventDefault(); hold.undo(); });
+// While Busy is folded, the newest held to-do lights up Busy's heading (to-do 440, to-do 454): the whole line takes
+// the accent's tint, with the bar that runs down over the Undo time; Busy's name stays; its count rolls slowly from
+// the number before the Add to the new one, which then stays bold in the accent and pulses; and a small Undo with
+// the seconds left sits at the heading's right. The roll, the light and the bar are timed from the Add (`hold.at`, `--since` on the heading), so a redraw
+// picks them up where they were rather than playing them again. A press on Undo undoes and leaves Busy folded. Once
+// the user opens Busy, the heading is plain again (sidebar.css) and the row in the list is the Undo.
+// 2 Nov (to-do 454): "the undo text should be on the right of the current busy witch should stay … it should have a
+// slow obvious animation to 5, then 5 should be hold and bright and colored and maybe pulse and there should be an
+// ondo on it's right".
+function busyHolding(item, hold, count) {
+  const roll = h("span", { class: "group-count count-roll" },
+    h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - 1) }),
+    h("span", { class: "count-now", text: count }));
+  const left = Math.max(0, hold.at + UNDO_ADD_MS - Date.now());
+  const fill = h("span", { class: "undo-add-fill busy-hold-fill", "aria-hidden": "true" });
+  fill.style.setProperty("--undo-ms", `${UNDO_ADD_MS}ms`);
+  fill.style.setProperty("--undo-delay", `-${UNDO_ADD_MS - left}ms`);
+  const undo = h("button", { class: "busy-undo", type: "button", onclick: (event) => { event.preventDefault(); hold.undo(); },
+    title: `Undo: take “${item.title}” back into the Add box`, "aria-label": `Undo adding ${item.title}` },
+    icon("back"),
+    h("span", { class: "undo-add-label", text: "Undo" }),
+    h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(hold.at + UNDO_ADD_MS), text: undoSeconds(left) }));
+  tickUndo();
+  return [fill, roll, undo];
 }
 
 // The Undo of a to-do whose Add waits for its Undo time: a tint fills it and runs down from right to left as the time

@@ -502,23 +502,56 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .undo-add-label { font-weight: 600; }
 .undo-add .sidebar-title { color: var(--text-2); }
 .undo-add-secs { font-variant-numeric: tabular-nums; font-size: 0.85em; color: var(--accent-text); }
-/* While Busy is folded, the held to-do's Undo covers Busy's heading (to-do 440): the held row's button laid over the
-   heading's icon, name and count, in the row's tint and grid, its back arrow where Busy's icon was. The fold arrow
-   stays uncovered, so Busy still opens with a click, and with it every held row's Undo (two Adds in quick
-   succession). A press undoes and leaves Busy folded. Once Busy is open the heading shows its name again, and the
-   row in the list is the Undo. */
+/* While Busy is folded, the held to-do lights up Busy's heading (to-do 440, to-do 454). The whole line takes the
+   held row's tint, with its bar running down behind it; Busy's icon and name stay. The count rolls slowly from the
+   number before the Add up to the new one (the old one rises out, the new one rises in), starting as the Add box's
+   flight lands; the new number then stays bold in the accent and pulses. A small Undo with the seconds left sits at
+   the heading's right; a press undoes and leaves Busy folded. `--since` (time since the Add, negative) lets a redraw
+   pick the roll up where it was. Once Busy is open the heading is plain again and the row in the list is the Undo. */
 .sidebar-group > summary { position: relative; }
-.busy-undo {
-  position: absolute; inset: -2px 0 -2px 20px; z-index: 1; isolation: isolate; overflow: hidden;
-  display: grid; grid-template-columns: 14px auto minmax(0, 1fr) auto; column-gap: 8px; align-items: center;
-  padding: 0 8px 0 3px; border: 0; border-radius: var(--radius-sm, 6px);
+.sidebar-group:not([open]) > summary.holding {
+  isolation: isolate; overflow: hidden; border-radius: var(--radius-sm, 6px);
   background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-line); color: var(--accent-text);
-  font: inherit; font-weight: 400; text-align: left; cursor: pointer;
+  animation: hold-light 900ms ease-out calc(380ms + var(--since, 0ms)) both;
 }
-.busy-undo:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 10%); }
+.sidebar-group:not([open]) > summary.holding > .icon { color: var(--accent); }
+@keyframes hold-light { from { background: color-mix(in oklab, var(--accent-bg), var(--accent) 45%); } }
+.count-roll {
+  display: inline-grid; justify-items: center; min-width: 1.4em;
+  /* Clips the numbers rising in and out at the line's top and bottom, and leaves room at the sides for the pulse. */
+  clip-path: inset(0 -10px);
+}
+.count-roll > span { grid-area: 1 / 1; }
+.count-roll > .count-was { animation: count-out 1300ms cubic-bezier(.5,0,.3,1) calc(450ms + var(--since, 0ms)) both; }
+.count-roll > .count-now {
+  font-weight: 700; color: var(--accent); transform-origin: center;
+  animation: count-in 1300ms cubic-bezier(.5,0,.3,1) calc(450ms + var(--since, 0ms)) both,
+    count-pulse 850ms ease-in-out calc(1750ms + var(--since, 0ms)) infinite alternate;
+}
+@keyframes count-out { 0%, 35% { opacity: 1; } 85% { opacity: 0; } to { transform: translateY(-115%); opacity: 0; } }
+@keyframes count-in { from { transform: translateY(115%); opacity: 0; } 15% { opacity: 0; } 65% { opacity: 1; } }
+@keyframes count-pulse {
+  from { transform: scale(1); text-shadow: none; }
+  to { transform: scale(1.22); text-shadow: 0 0 6px color-mix(in oklab, var(--accent), transparent 40%); }
+}
+.busy-undo {
+  display: inline-flex; align-items: center; gap: 4px; align-self: center; margin-left: auto; padding: 0 7px;
+  border: 0; border-radius: var(--radius-sm, 6px);
+  background: color-mix(in oklab, var(--accent-bg), var(--accent) 22%); color: var(--accent-text);
+  font: inherit; font-weight: 600; line-height: 18px; cursor: pointer;
+}
+.busy-undo:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 34%); }
 .busy-undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.busy-undo .sidebar-lead .icon { width: 13px; height: 13px; }
-.sidebar-group[open] > summary > .busy-undo { display: none; }
+.busy-undo > .icon { width: 12px; height: 12px; color: var(--accent); }
+.busy-undo > .undo-add-secs { font-weight: 400; }
+/* Open, the heading reads Busy and its count as always. */
+.sidebar-group[open] > summary :is(.busy-undo, .busy-hold-fill, .count-was) { display: none; }
+.sidebar-group[open] > summary > .count-roll > .count-now { animation: none; font-weight: inherit; color: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-group:not([open]) > summary.holding { animation: none; }
+  .count-roll > .count-was { display: none; }
+  .count-roll > .count-now { animation: none; }
+}
 /* The row, or the heading's Undo, waits under the Add box's flight and shows once it lands. */
 .sidebar-list > li.landing > .side-row, .sidebar-group > summary.landing > .busy-undo { visibility: hidden; }
 /* The Add box on its way into the new row: a panel in the row's colours that shrinks onto it, then fades. */
