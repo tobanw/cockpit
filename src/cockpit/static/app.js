@@ -60,7 +60,7 @@ function waitWords(message) {
 
 function lateMark(wait) {
   if (!wait || !wait.late) return null;
-  return h("span", { class: "late-mark", title: `Waiting ${wait.span}\nPast the 15 minutes after which Cockpit sends it itself; Interrupt and send sends it` },
+  return h("span", { class: "late-mark", title: `Waiting ${wait.span}; Interrupt and send sends it now` },
     icon("alert"), wait.span);
 }
 
@@ -3291,7 +3291,7 @@ function renderPick() {
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("good") },
       icon("writing-good"), "Good writing"),
       h("button", { class: "button small ghost", type: "button", onclick: () => markPickWriting("bad"),
-        title: "Hard to understand\nKeep this as an example of writing to avoid, with who wrote it; your words above say what made it hard." },
+        title: "Keep as an example of writing to avoid" },
       icon("writing-bad"), "Hard to understand")),
   ].filter(Boolean));
   box.hidden = false;
@@ -3507,9 +3507,9 @@ function stepOf(step, state) {
   const place = steps.findIndex((other) => other.id === step.id) + 1;
   // A card kept on screen after an agent closed its step (`left`) is no longer among them.
   if (steps.length < 2 || place === 0) return null;
-  const lines = steps.map((other) => `${other.id === step.id ? "This step" : "Also"}: ${clip(plainText(other.ask_html), 90)}`);
+  const lines = steps.map((other) => `${other.id === step.id ? "This step" : "Also"}: ${clip(plainText(other.ask_html), 60)}`);
   return h("span", {
-    class: "step-of", title: `"${step.item.title}" has ${steps.length} open steps.\n${lines.join("\n")}`,
+    class: "step-of", title: lines.join("\n"),
     text: `step ${place} of ${steps.length}`,
   });
 }
@@ -3641,7 +3641,7 @@ function goalChip(item, state) {
 function todoChip(item) {
   if (!item.todo) return null;
   if (item.fire_and_forget) {
-    return h("span", { class: "chip todo", title: "Fire and forget: its session works to the end on its own and comes back only if it needs you" },
+    return h("span", { class: "chip todo", title: "Fire and forget: back only if it needs you" },
       icon("send"), h("span", { class: "chip-words", text: "Fire and forget" }));
   }
   return h("span", { class: "chip todo" }, icon("check"), h("span", { class: "chip-words", text: "To-do" }));
@@ -3662,7 +3662,7 @@ function stalledChip(item) {
   if (!item.stalled_since) return null;
   return h("span", {
     class: `chip stalled${raisedPriority(item) ? " raised" : ""}`,
-    title: `Stalled: no session on it has worked since ${when(new Date(item.stalled_since))}. The sweep wakes the sessions of urgent and high work.`,
+    title: `Stalled: no session has worked since ${when(new Date(item.stalled_since))}`,
   }, icon("alert"), h("span", { class: "chip-words", text: `Stalled ${age(item.stalled_since)}` }));
 }
 
@@ -3681,9 +3681,10 @@ function dotted(parts) {
   return parts.filter(Boolean).flatMap((part, index) => index ? [h("span", { class: "sep", text: "·" }), part] : [part]);
 }
 
-// Markdown links as their words, for one-line previews.
+// Markdown links as their words, for one-line previews and hover texts: "[words](url)", also with brackets in the
+// url or a "title" after it.
 function linkWords(text) {
-  return text.replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+  return text.replace(/\[([^\]]+)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g, "$1");
 }
 
 function stateDot(state, title) {
@@ -3742,7 +3743,7 @@ function pageComments(body, step) {
     frame.dataset.step = String(step.id);
     frame.closest(".figure").append(h("a", {
       class: "figure-comment", href: pageForStep(Number(match[1]), step, true), target: "_blank", rel: "noopener",
-      title: "Opens the page with a comment column; your comments go with your answer to this step",
+      title: "Your comments go with your answer to this step",
     }, icon("chat"), "Comment on this page"));
   }
 }
@@ -3846,15 +3847,12 @@ function sizeBar(step) {
   if (!step.size || step.progress === null) return null;
   const correction = ui.state && ui.state.progress_correction;
   const shown = correction ? Math.min(100, Math.max(0, step.progress - correction.median_gap)) : step.progress;
-  const corrected = correction && correction.median_gap !== 0
-    ? ` Its session said ${step.progress}%; estimates on ${plural(correction.items, "finished task", "finished tasks")} ran ${Math.abs(correction.median_gap)} points ${correction.median_gap > 0 ? "ahead of" : "behind"} your timer.`
-    : "";
-  const words = `Your part: ${SIZE_WORDS[step.size]}. Your time on it: ${shown}% behind you.${corrected}`;
+  const words = `Your part: ${SIZE_WORDS[step.size]}, ${shown}% behind you`;
   const fill = h("span", { class: "size-fill" });
   fill.style.width = `${shown}%`;
   if (SIDEBAR) return h("span", { class: `size-bar size-${step.size}`, role: "img", "aria-label": words, title: words }, h("span", { class: "size-track" }, fill));
-  return h("a", { class: `size-bar size-${step.size}`, href: "#home/time", "aria-label": `${words} How accurate these estimates are`,
-    title: `${words}\nPress to see how accurate these estimates are`, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
+  return h("a", { class: `size-bar size-${step.size}`, href: "#home/time", "aria-label": `${words}. How accurate these estimates are`,
+    title: words, onclick: (event) => { event.preventDefault(); event.stopPropagation(); openEstimates(); } },
   h("span", { class: "size-track" }, fill));
 }
 
@@ -4024,7 +4022,7 @@ function startOptions(key, saved) {
         choices.efforts.map((each) => [each, effortIcon(each), each, isDefault(each === choices.effort)])),
       accounts.length > 1 && pick("account", "Account",
         account ? { icon: accountLetter(account), words: "", title: `${account.name} account` }
-          : { icon: icon("meter"), words: "Auto", title: "Automatic, favours the account whose week resets soonest" },
+          : { icon: icon("meter"), words: "Auto", title: "Automatic: the account whose week resets soonest" },
         picks.account,
         [[null, icon("meter"), "Automatic", "favours soonest reset"],
           ...accounts.map((each) => [each.name, accountLetter(each), each.name, ""])]),
@@ -4073,7 +4071,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   // A new session's agent, model, effort and account are picked beside the target (startOptions).
   for (const checkout of state.checkouts) {
     const repo = repoOf(checkout);
-    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `Cockpit starts it in ${checkout}`, checkout]);
+    const home = state.home;
+    const folder = home && checkout.startsWith(`${home}/`) ? `~${checkout.slice(home.length)}` : checkout;
+    options.push([`new:${checkout}`, `New session: ${repo}`, `a new session in ${repo}`, `starts in ${folder}`, checkout]);
   }
   if (!options.length) return h("p", { class: "note", text: "Add a checkout to start a session" });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
@@ -4118,16 +4118,15 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   ways.open = ui.open.has(waysKey);
   rememberOpen(ways, (open) => { if (open) ui.open.add(waysKey); else ui.open.delete(waysKey); });
   const closeWays = () => { ui.open.delete(waysKey); ways.open = false; };
+  // The menu rows' second lines already say what each does; the hover says the one result they leave out.
   const askButton = side && h("button", {
     class: "ask-way", type: "button", disabled: !area.value.trim(),
-    title: `Ask: a read-only copy of ${side.name} answers above this box in about a minute, and your words stay here.`
-      + ` The question and answer go to ${side.name} with your reply, or when its current turn ends.`,
+    title: "A read-only copy of the session answers above this box",
     onclick: () => { closeWays(); askQuestion(key, context.item_id, context.step_id ?? null, side.id, side.name); },
   }, h("span", { class: "menu-label" }, icon("chat"), "Ask"), h("span", { class: "when", text: "quick answer; keep writing" }));
   const forkButton = side && h("button", {
     class: "fork-way", type: "button", disabled: !area.value.trim(),
-    title: `Fork: a new item, whose session starts from ${side.name}'s conversation with your words and works on its own.`
-      + ` Nothing goes back to ${side.name}${step ? ", and this step stays as it is" : ""}.`,
+    title: step ? "Nothing goes back to this session; the step stays" : "Nothing goes back to this session",
     onclick: () => { closeWays(); forkSession(key, context.item_id, side.id, side.name); },
   }, h("span", { class: "menu-label" }, icon("fork"), "Fork"), h("span", { class: "when", text: "new item from this conversation" }));
   const waysSummary = h("summary", { class: "button send-more", "aria-label": "Other ways to send", title: "Other ways to send" }, icon("chevron"));
@@ -4160,13 +4159,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     ways.hidden = !side || select.value !== `session:${side.id}`;
     // An open menu holds back the page's keyboard shortcuts, so a menu that leaves the page closes.
     if (ways.hidden) closeWays();
-    const gets = fresh
-      ? `Cockpit starts ${name()} with your message`
-      : `${name()} gets your message as your own prompt once its current turn is over`;
-    const words = handOff
-      ? `Send: ${gets}; the step leaves your queue while the session works on it, and comes back only if it needs you.`
-      : `Send: ${gets}${fresh ? "" : "; if it is not running, Cockpit resumes it"}.`;
-    sendButton.title = words;
+    sendButton.title = handOff
+      ? (fresh ? "Send: a new session takes the step until it needs you" : "Send: the session takes the step until it needs you")
+      : (fresh ? "Send: starts a new session with your message" : "Send: the session gets it once its turn ends");
     sendButton.setAttribute("aria-label", "Send");
   };
   select.addEventListener("change", explain);
@@ -4236,7 +4231,7 @@ function deliveryMark(delivery, detail) {
 const QUOTE_CHARS = 600;
 const quoteButton = h("button", {
   class: "button small quote-button", type: "button", hidden: true,
-  title: "Comment on this part: quotes it in your reply to the step's session",
+  title: "Quote this part in your reply",
 }, icon("chat"), h("span", { class: "label", text: "Comment" }));
 
 // The selection, when it lies in one step whose reply box is on the page: its words and that box's key.
@@ -4415,7 +4410,7 @@ function stepBody(step, state, group) {
     ? h("button", {
       class: "button task-done", type: "button",
       "data-key": isNext ? "E" : null, "data-done-step": step.id,
-      title: "Completes the task. What you type in the reply box goes to the session as your last message.",
+      title: "Closes the task; your typed words go as a last message",
       onclick: (event) => taskDone(step, replyKey, event.currentTarget),
     }, icon("done"), h("span", { class: "label", text: taskDoneWords(replyKey) }))
     // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
@@ -5216,11 +5211,11 @@ function timeEntries(step, item, snoozed, close) {
     onclick: press(() => openCorrect(item.id, item.title, spent)) });
   if (heldForFeedback(step)) {
     return [line(icon("play"), "Back to this step's timer", timerTotal(timerSeconds(spent)), { "data-timer": "held",
-      title: "Your feedback keeps its own time until you send it.", onclick: press(() => backToStep(step.id)) })];
+      title: "Your feedback keeps its own time", onclick: press(() => backToStep(step.id)) })];
   }
   if (timer && timer.started_at) {
     return [correct("Timing this task", timerClockEl(spent), "running",
-      "It stops when you send the step to an agent, close it or snooze it.\nPress to set the time by hand.")];
+      "Stops when you send, close or snooze; press to edit")];
   }
   return [
     line(icon("play"), snoozed ? "Unsnooze and start the timer" : "Start the timer", null, {
@@ -5558,9 +5553,9 @@ function showIdle(away) {
   dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
     h("h2", { id: "idle-title" }, "Back after ", totalSince(since)),
     h("div", { class: "time-actions" },
-      h("button", { class: "button primary", type: "button", title: "Run the timer on from now, without the time away",
+      h("button", { class: "button primary", type: "button", title: "Leaves out the time away",
         onclick: () => answerIdle(false) }, icon("play"), "Return"),
-      h("button", { class: "button", type: "button", title: "Count the time without activity too, and run the timer on",
+      h("button", { class: "button", type: "button", title: "Counts the time away too",
         onclick: () => answerIdle(true) }, icon("plus"), h("span", {}, "Add +", totalSince(since))))));
   if (!dialog.open) dialog.showModal();
   // Focus goes to the panel, never straight to a button: a key the user presses on coming back presses nothing.
@@ -5699,7 +5694,7 @@ function dropLeft(stepId) {
 
 function leftNote(step) {
   return h("div", { class: "left-note" },
-    h("span", { class: "left-words", title: "An agent closed or moved this step. Your draft is kept; close this row when you are done with it." },
+    h("span", { class: "left-words", title: "This step left your queue; your draft is kept" },
       icon("info"), "Left your queue"),
     iconButton("x", "Close this row; its draft goes with it", {
       class: "button small ghost", onclick: (event) => { event.stopPropagation(); dropLeft(step.id); },
@@ -5819,9 +5814,7 @@ function holdPlace(stepId) {
 // Take it (NEXT-36), on a ready-next row: the step takes a place now, first in the queue.
 function takeButton(step) {
   return h("button", { class: "button small take", type: "button", "aria-keyshortcuts": "t",
-    title: "Take it: this step goes to the top of your queue now (key T on a highlighted row).\n"
-      + "With all four places taken, the last step you have not worked on since it took its place waits in Waiting next;"
-      + " when you worked on all of them, the last one you are not on waits.",
+    title: "To the top of your queue now (key T)",
     onclick: (event) => { event.stopPropagation(); takeStep(step); } },
   icon("up"), h("span", { class: "label", text: "Take it" }));
 }
@@ -5969,7 +5962,7 @@ function renderCounts(state) {
     count.textContent = feedback || "";
   }
   document.getElementById("feedback-mode").title = feedback > 0
-    ? `Feedback: pick a part of the page, then add a to-do about it\nYour notes waiting for a sweep to pick them up: ${feedback}`
+    ? `Feedback: ${feedback} not picked up yet`
     : "Feedback: pick a part of the page, then add a to-do about it";
 }
 
@@ -6280,18 +6273,11 @@ function gcloudChip(status) {
   }, h("span", { class: "gcloud-sign", "aria-hidden": "true" }, gauge), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
 }
 
+// A header and one line (SPEC UI-46): when the sign-in lapses, and that a press signs in again.
 function gcloudTip(status, left, words) {
-  const hours = Math.round(status.lapse_after_hours);
-  if (!status.ok) return `${signedOutFor(status.since)}\nIt cannot refresh its sign-in: ${status.error}\nPress to sign in again.`;
-  const lines = [`gcloud: ${words}`];
-  if (left === null) lines.push(`Cockpit did not see this sign-in start, so when it lapses is unknown.`);
-  else {
-    const lapses = new Date(status.lapses_at);
-    lines.push(`Signed in ${dayWords(new Date(status.signed_in_at))} at ${clock(status.signed_in_at)}. Sign-ins lapse after about ${hours} h.`);
-    lines.push(left > 0 ? `Expected to lapse ${dayWords(lapses)} at ${clock(status.lapses_at)} (in ${countdown(lapses)}).` : `Past the usual ${hours} h: it may lapse at any check.`);
-  }
-  lines.push(`Checked ${clock(status.checked_at)}; Cockpit checks every 10 min.`, `Press to sign in again now: that starts a new ${hours} h.`);
-  return lines.join("\n");
+  if (!status.ok) return `${signedOutFor(status.since)}\nPress to sign in again`;
+  const when = left === null ? "Lapse time unknown" : left > 0 ? `Lapses ${dayWords(new Date(status.lapses_at))} at ${clock(status.lapses_at)}` : "May lapse at any check";
+  return `gcloud: ${words}\n${when}; press to sign in again`;
 }
 
 // The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
@@ -6494,14 +6480,13 @@ function sweepInfo(state) {
   return { hint: "none yet", line: "No sweep yet", detail: "", time: null, failed: false };
 }
 
-// How long sweeps took over the last week by kind (SPEC SWEEP-16): "Light sweeps in the last 7 days: 298, half
-// within 15 s, the slowest 9 min".
+// The slowest sweep of each kind over the last week, as one line (SPEC SWEEP-16, UI-46): "Slowest in 7 days:
+// full 9 min, light 5 min". `cockpit patterns` gives the counts and medians.
 function sweepTimesWords(state) {
   const span = (seconds) => seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-  return [["full", "Full"], ["light", "Light"], ["fill", "Quick"]].filter(([kind]) => state.sweep_times[kind]).map(([kind, name]) => {
-    const times = state.sweep_times[kind];
-    return `${name} sweeps in the last ${state.sweep_time_days} days: ${times.count}, half within ${span(times.median_seconds)}, the slowest ${span(times.slowest_seconds)}`;
-  }).join("\n");
+  const kinds = [["full", "full"], ["light", "light"], ["fill", "quick"]].filter(([kind]) => state.sweep_times[kind]);
+  if (!kinds.length) return "";
+  return `Slowest in ${state.sweep_time_days} days: ${kinds.map(([kind, name]) => `${name} ${span(state.sweep_times[kind].slowest_seconds)}`).join(", ")}`;
 }
 
 // Whether the sweeper checks this step: it is among the first places of the user's queue.
@@ -6559,7 +6544,8 @@ function renderSweep(state) {
   const summary = sweepMenu.querySelector("summary");
   summary.className = `button sweep-summary${sweep.failed ? " fail" : ""}`;
   summary.setAttribute("aria-label", "Full sweep");
-  summary.title = [sweep.line, sweep.detail, sweepTimesWords(state)].filter(Boolean).join("\n");
+  // A failed sweep's error is the one detail worth a line; a finished sweep's own summary is the sweeper's shorthand.
+  summary.title = [sweep.line, sweep.failed ? clip(sweep.detail, 60) : "", sweepTimesWords(state)].filter(Boolean).join("\n");
   if (sweep.time) summary.dataset.time = sweep.time;
   const entry = sweepMenu.querySelector(".menu-list button");
   entry.disabled = blocked;
@@ -6606,7 +6592,7 @@ function wrongModelWarning(wrong) {
     title: `Session “${name}” ran on ${wrong.model} instead of ${intended}: ${calls}, the last at ${when(new Date(wrong.last))}.`,
     more: wrong.back ? `It is back on ${intended}.` : `/model ${intended} in that session moves it back.`,
     fix: null,
-    close: { title: "Close: it comes back only if the session answers on this model again", busy: ui.busy.has(key),
+    close: { title: "Comes back if the session uses this model again", busy: ui.busy.has(key),
       onclick: () => dismissWrongModel(wrong) },
     extra: null,
   };
@@ -6746,7 +6732,7 @@ function teamAsk() {
   });
   const card = warnCard({
     key: "team", tone: "question", mark: "log", tip: null,
-    title: "Who do you work with most closely? Each morning Cockpit writes you a briefing on what they did.",
+    title: "Each morning you get a briefing on what they did",
     more: "Name your team or the colleagues you follow; you can change them on the Briefing page.",
     fix: null, close: null,
     extra: [field, h("span", { class: "team-ask-actions" },
@@ -6813,9 +6799,9 @@ function ideasList(state) {
     h("ul", { class: "ideas-list" }, state.ideas.map((idea) => h("li", { class: "idea", "data-idea": idea.id },
       h("div", { class: "idea-words" }, h("strong", { class: "idea-text", text: idea.text }), idea.why && h("span", { class: "idea-why", text: idea.why })),
       h("div", { class: "idea-keys" },
-        h("button", { class: "button small primary", type: "button", title: "Make this a to-do; a session starts on it now",
+        h("button", { class: "button small primary", type: "button", title: "A session starts on it now",
           onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "label", text: "Start" })),
-        h("button", { class: "button small ghost", type: "button", title: "Take it off the list; the sweeper does not offer it again",
+        h("button", { class: "button small ghost", type: "button", title: "Not offered again",
           onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
 }
 
@@ -7068,11 +7054,10 @@ function handedList(state, steps) {
       (waiting || kept) && interruptButton(handoff),
       items.has(step.item_id) && iconButton("arrow", "Open task",
         { class: "button small ghost handed-open", onclick: () => window.openInWork(step.item_id, items.get(step.item_id).group) }),
-      iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent", { class: "button small ghost", onclick: () => takeBack(step) }));
+      iconButton("back", "Take back: to the top of your queue", { class: "button small ghost", onclick: () => takeBack(step) }));
   });
   return h("div", { class: "with-agents" },
-    h("p", { class: "handed-head", title: "Steps you gave an agent with your answer or message. The agent works on each, closes it"
-      + " when nothing is left for you, or gives it back when it needs you; Take back brings it back now.",
+    h("p", { class: "handed-head", title: "An agent works on each; it gives it back if it needs you",
     text: `You handed these (${steps.length})` }),
     h("ul", { class: "closed-list" }, rows));
 }
@@ -7091,7 +7076,7 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
     : null;
   const ready = readySteps.length
     ? disclosure("ready-next", "group ready-next", groupSummary("Waiting next", readySteps.length,
-        "Prepared and waiting for one of your four places; the strongest moves up when one frees"),
+        "Ready, waiting for one of your four places"),
         h("div", { class: "list" }, readySteps.map((step) => queueRow(step, state, "ready"))), false)
     : null;
   const snoozed = snoozedSteps.length
@@ -7663,7 +7648,7 @@ function blockedCard(request, sessions, top) {
   }));
   const ruleNote = retryOnly && !ruleOpen && h("button", {
     class: "link-button rule-note", type: "button", "aria-expanded": "false",
-    title: `The ${RULE_LISTS[list].name} is in place: ${ruleDraft(request, list).trim()}\nPress to open the rule editor`,
+    title: `In place: ${clip(ruleDraft(request, list).trim(), 50)}`,
     onclick: openRule,
   }, h("span", { text: "A rule already allows this" }), icon("chevron"));
   const ended = asked && Boolean(request.hook_ended_at);
@@ -7783,7 +7768,7 @@ function waitingCard(session, state) {
         ? h("span", { class: "restarting", text: "Restarting…" })
         : h("button", {
           class: "button small", type: "button", onclick: () => restartSession(session),
-          title: "Stop and resume this session: it makes the call again, and you answer it here",
+          title: "The session makes the call again; you answer it here",
         }, icon("retry"), "Restart"),
       itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Reply", { class: "button small ghost", onclick: () => toggle(key) })),
@@ -8274,7 +8259,8 @@ function stepTag(entry, data) {
   const stepIds = new Set(data.entries.map((other) => other.step_id).filter(Boolean));
   if (stepIds.size < 2 || !entry.step_id) return null;
   const step = data.steps[entry.step_id];
-  return step && h("span", { class: "chip hist-tag", "data-tip": step.ask, text: clip(step.ask, 48) });
+  const ask = step && linkWords(step.ask);
+  return step && h("span", { class: "chip hist-tag", "data-tip": ask, text: clip(ask, 48) });
 }
 
 function historyEntry(key, entry, data, compact, latest) {
@@ -9160,9 +9146,7 @@ function addSplit(submit) {
     h("summary", { class: "button primary send-more", "aria-label": "Other ways to add", title: "Other ways to add" }, icon("chevron")),
     h("div", { class: "menu-list" }, h("button", {
       class: "forget-way", type: "button",
-      title: "Fire and forget: a session starts on it and works to the end on its own. It puts a step only for an open"
-        + " question or an unforeseen issue that needs you, and closes the item itself when done; you see one line on it"
-        + " above your next step.",
+      title: "It closes the item itself when done",
       onclick: () => { ui.open.delete(menuKey); ways.open = false; addItem(true); },
     }, h("span", { class: "menu-label" }, icon("send"), "Fire and forget"), h("span", { class: "when", text: "back only if it needs you" })),
     h("button", {
@@ -9416,12 +9400,11 @@ function addMore() {
 // area with one priority per line; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
   const lines = state.goals.map((goal) => goal.text);
-  const where = SIDEBAR ? "beside the menu" : "at the top right";
   fill("goals",
     h("button", {
       class: `goals-box${lines.length ? "" : " empty"}`, type: "button", "aria-haspopup": "dialog",
       "aria-label": `Priorities: ${lines.length ? lines.join("; ") : "empty"}. Edit them`,
-      title: `${lines.length ? `${lines.map((line, index) => `${index + 1}. ${line}`).join("\n")}\n\n` : ""}What matters in your work, most important first; every sweep reads them and the items of a higher priority rank higher. Click to edit. Notes on Cockpit itself go to Feedback ${where} (F).`,
+      title: lines.length ? lines.map((line, index) => `${index + 1}. ${clip(line, 60)}`).join("\n") : "What matters in your work; press to edit",
       onclick: openGoalsEditor,
     },
     h("span", { class: "goals-label", text: "Priorities" }),
@@ -10238,13 +10221,11 @@ function ruleAdder(list) {
 
 function permissionsBody(rules) {
   return [
-    h("h3", { title: "A tool call that matches one of these runs without asking you, and in auto mode it also skips the auto-mode check.", text: "Tool rules" }),
+    h("h3", { title: "Matching calls run without asking", text: "Tool rules" }),
     ruleList("allow", rules.allow),
     ruleAdder("allow"),
     h("h3", {
-      title: rules.auto_keeps_defaults
-        ? "The auto-mode check weighs these when it decides whether an action is fine. Claude Code's built-in sentences stay in force next to them."
-        : "The auto-mode check weighs these when it decides whether an action is fine.",
+      title: rules.auto_keeps_defaults ? "Auto mode weighs these beside Claude Code's own" : "Auto mode weighs these",
       text: "Auto-mode sentences",
     }),
     !rules.auto_keeps_defaults && h("p", { class: "note fail-text", text: "These sentences replace Claude Code's built-in rules" }),
@@ -10264,7 +10245,7 @@ function renderPermissions() {
     body = Loading.arrive("permissions", permissionsBody(ui.permissions));
   }
   const loaded = ui.permissions && ui.permissions !== "loading";
-  const summary = h("span", { class: "summary-text", title: loaded ? `Mode: ${ui.permissions.mode}\nStored in ${ui.permissions.path}` : null, text: "Permissions" });
+  const summary = h("span", { class: "summary-text", title: loaded ? `Mode: ${ui.permissions.mode}` : null, text: "Permissions" });
   const el = disclosure("permissions", "more", summary, body, false);
   el.addEventListener("toggle", () => { if (el.open && ui.permissions === null && !ui.permissionsError) loadPermissions(); });
   fill("permissions", el);

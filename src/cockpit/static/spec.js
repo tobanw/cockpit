@@ -32,7 +32,7 @@ function pageDoc(path) {
       tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
       commentWords: "A session changes the skill to answer your comment",
       commentSent: "Comment sent: a sweep hands it to a session within minutes, which changes the skill",
-      saveWords: "Saves, commits and pushes to the skills branch, where every session loads skills from.",
+      saveWords: "Saves and pushes to the skills branch",
       saved: "Saved and pushed to the skills branch",
       published: "committed and pushed",
     };
@@ -43,7 +43,7 @@ function pageDoc(path) {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
     commentSent: "Comment sent: a sweep records it in the spec within minutes",
-    saveWords: "Saves, commits and pushes to the deploy branch, so the next deploy keeps it.",
+    saveWords: "Saves and pushes to the deploy branch",
     saved: "Saved and pushed to the deploy branch",
     published: "committed and pushed",
   };
@@ -588,7 +588,7 @@ function proseEditor(block) {
       cancelButton(),
       h("button", {
         class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-        title: `Markdown; leave it empty to remove this part. ${DOC.saveWords}`, onclick: submit,
+        title: `${DOC.saveWords}; empty removes this part`, onclick: submit,
       }, "Save")));
 }
 
@@ -867,7 +867,7 @@ function renderBanner() {
   const banners = [];
   if (ui.moved) {
     banners.push(h("div", { class: "banner banner-line" },
-      h("span", { title: "A part you edit still saves if that part did not change.", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
+      h("span", { title: "Your edit still saves if its part did not change", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
       iconButton("retry", "Close what is open, drop its text and reload", () => { ui.drafts.clear(); closeAll(); }, null)));
   }
   if (ui.spec && ui.spec.unplaced_comments.length) {
@@ -952,7 +952,7 @@ function renderEditAll() {
         cancelButton(),
         h("button", {
           class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-          title: `The whole of ${ui.spec.path}. ${DOC.saveWords}`, onclick: () => submit(false),
+          title: DOC.saveWords, onclick: () => submit(false),
         }, "Save"))));
 }
 

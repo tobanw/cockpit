@@ -480,7 +480,7 @@ function renderReply() {
     icon("send"), "Send");
   const addButton = h("button", {
     class: "button ghost", type: "button", disabled: busy || !here.length, onclick: addAsItem,
-    title: "Makes a new to-do from your unsent comments on this page and starts a session on it, as Add does. The step stays as it is.",
+    title: "A new to-do from your unsent comments; the step stays",
   }, icon("plus"), "Add as new item");
   if (area) {
     area.addEventListener("input", () => {

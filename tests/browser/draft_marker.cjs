@@ -136,7 +136,7 @@ async function main() {
         send: el.querySelector(".send").dataset.tip || el.querySelector(".send").title,
       }));
       check(`${at}: the box has no Not sent yet line and no picker, and Send goes to the step's session`,
-        !lines.notSent && !lines.stray.length && lines.pickers === 0 && /gets your message as your own prompt/.test(lines.send), JSON.stringify(lines));
+        !lines.notSent && !lines.stray.length && lines.pickers === 0 && /^Send: the session/.test(lines.send), JSON.stringify(lines));
       // The whole box is amber while typing and away from it, unlike the card's and an empty box's fill and with an amber left bar,
       // with no triangle of its own; its words keep the text's look (feedback 346, 349, 351).
       const plain = (look) => Boolean(look) && distance(look.text, empty.text) < 2 && look.weight === empty.weight && look.same;

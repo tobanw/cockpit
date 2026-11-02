@@ -50,7 +50,7 @@ function buildRail() {
   add.type = "button";
   add.setAttribute("aria-label", "Add to your work");
   add.setAttribute("aria-keyshortcuts", "C");
-  add.title = "Add to your work: a tracked item a session starts on";
+  add.title = "Add a to-do; a session starts on it";
   add.append(Icons.icon("plus"));
   add.addEventListener("click", () => (ui.adding ? closeAddBox() : openAddBox()));
   const feedback = byId("feedback-mode");
@@ -206,7 +206,7 @@ function buildPhoneBar() {
   const reload = h("button", { class: "button small accent phone-reload", type: "button", hidden: true, title: "A newer Cockpit is running; reloading keeps your drafts",
     onclick: () => document.getElementById("reload").click() }, icon("retry"), h("span", { class: "label", text: "Reload" }));
   const add = h("button", { class: "button small ghost icon-only phone-add", type: "button", "aria-label": "Add to your work",
-    title: "Add to your work: a tracked item a session starts on", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));
+    title: "Add a to-do; a session starts on it", onclick: () => (ui.adding ? closeAddBox() : openAddBox()) }, icon("plus"));
   const bar = h("div", { class: "phone-bar" }, back, reload, add);
   document.querySelector(".layout > .primary").prepend(bar);
   document.addEventListener("cockpit:redraw", () => {
@@ -360,7 +360,7 @@ function itemCard(item, state, handed) {
         item.stage === "review" ? [] : waitingChips(item)),
       h("span", { class: "context-marks" }, itemStageChip(item, sessions),
         h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) }))),
-    h("h1", { class: "ask", title: item.title }, h("span", { class: "ask-text", text: item.title })),
+    h("h1", { class: "ask" }, h("span", { class: "ask-text", text: item.title })),
     ended ? h("p", { class: "why" }, endedLine(ended)) : stands && h("p", { class: "why", text: stands }),
     handed && handedNote(handed, state),
     own && h("p", { class: "item-note", text: own }),
@@ -399,7 +399,7 @@ function handedNote(step, state) {
     h("p", { class: "handed-ask", html: step.ask_html }),
     h("p", { class: "handed-words" }, h("span", { class: "handed-label", text: `${handoff.author === "cockpit" ? "Cockpit sent" : "You wrote"} to ${to}, ${ago(handoff.created_at)}` }),
       h("span", { class: "handed-text", text: handoff.text })),
-    iconButton("back", "Take back: to the top of your queue; a message still waiting is not sent",
+    iconButton("back", "Take back: to the top of your queue",
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
@@ -569,11 +569,11 @@ function emergencyRow(session) {
     : `${capitalize(on)}, ${ago(session.at)}`;
   return h("li", { class: "emergency-row" },
     // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
-    h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${session.text}\n${sub}` },
+    h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${sub}` },
       h("span", { class: "sidebar-lead" }),
       h("span", { class: "sidebar-title", text: session.text }),
       session.running && workingMark()),
-    iconButton("x", `Close the emergency session\n${agent} forgets the conversation; its transcript stays on the devbox`,
+    iconButton("x", `Close the emergency session\n${agent} forgets the conversation`,
       { class: "button small ghost emergency-close", onclick: () => closeEmergency(session) }));
 }
 
@@ -657,7 +657,8 @@ function sidebarRow(item, group, sessions) {
     // A to-do on its way to the server has no item to open yet.
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
-      title: (group === "busy" || group === "waiting") && workTip(item) ? `${item.title}\n${workTip(item)}` : item.title,
+      // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
+      title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
       onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),

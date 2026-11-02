@@ -44,6 +44,9 @@
   // Tooltip
 
   const TIPPED = "[data-tip], [data-time], [data-tip-card]";
+  // The most a hover text shows: lines, and characters per line.
+  const TIP_LINES = 6;
+  const TIP_LINE = 120;
   // On a touch screen a tap on a tipped element outside these shows its tooltip.
   // Controls act instead; a row head opens its row, whose body repeats the rank
   // and times with their own tooltips.
@@ -135,7 +138,10 @@
     }
     const parts = [];
     if (el.dataset.tip) {
-      const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim());
+      // A hover text is a name or a short result (SPEC UI-46); a value that runs long, such as a to-do's whole
+      // message, shows its start, and the card or page it opens holds the rest. An exact time takes one of the lines.
+      const [head, ...details] = el.dataset.tip.split("\n").filter((line) => line.trim()).slice(0, el.dataset.time ? TIP_LINES - 1 : TIP_LINES)
+        .map((line) => (line.length > TIP_LINE ? `${line.slice(0, TIP_LINE - 1)}…` : line));
       const text = Object.assign(document.createElement("span"), { className: details.length ? "tip-text tip-head" : "tip-text", textContent: head || "" });
       const caps = keycaps(el);
       if (caps) text.append(caps);

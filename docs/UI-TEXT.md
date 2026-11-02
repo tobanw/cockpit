@@ -29,6 +29,8 @@ Write it as:
 - the name or result, never a repeat of the visible label, never how Cockpit works inside;
 - plain words: no "the sweep", "queue place", "session's turn" unless the label itself uses them.
 
+A value written by an agent or by the user (an item's title, a step's ask, a rule) shows in full up to 100 characters and is cut there; the card or page it opens holds the rest. The tooltip itself shows at most six lines of 120 characters, so a value that runs past that shows its start. `tests/browser/hover_texts.cjs` fails when a hover text that is not a value has more than three lines or a line over 90 characters.
+
 Leave it out when it would repeat the label, describe the obvious ("Open: opens it"), or explain a rule of Cockpit's. Anything the user needs to decide goes on the page, not in a hover text: hover texts vanish and do not exist on a phone.
 
 ## Help lines

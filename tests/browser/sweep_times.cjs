@@ -1,5 +1,5 @@
 // How long sweeps took, in the Full sweep menu's tooltip (SPEC SWEEP-16): on a copy of the live database, the
-// state carries the last week's sweep times and the tooltip gives the light sweeps' count, median and slowest.
+// state carries the last week's sweep times and the tooltip gives the slowest light sweep.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -53,8 +53,9 @@ async function main() {
     console.error(`  tooltip:\n${title.replace(/^/gm, "    ")}`);
     const light = state.sweep_times.light;
     const span = (seconds) => seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-    check("the tooltip gives the light sweeps' count, median and slowest",
-      title.includes(`Light sweeps in the last 7 days: ${light.count}, half within ${span(light.median_seconds)}, the slowest ${span(light.slowest_seconds)}`), title);
+    // One line of the slowest times; counts and medians are in cockpit patterns (SPEC SWEEP-16, UI-46).
+    check("the tooltip gives the slowest light sweep on one line",
+      title.split("\n").some((line) => line.startsWith("Slowest in 7 days:") && line.includes(`light ${span(light.slowest_seconds)}`)), title);
     check("no page errors", errors.length === 0, errors.join(" | "));
     await context.close();
   } finally {

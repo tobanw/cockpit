@@ -53,11 +53,11 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1280, 390]) {
       for (const [name, correction, fill, words] of [
-        ["as given", null, 60, "Your part: medium. Your time on it: 60% behind you."],
+        ["as given", null, 60, "Your part: medium, 60% behind you"],
         ["corrected", { items: 4, estimates: 11, median_gap: 25, median_off: 30 }, 35,
-          "Your part: medium. Your time on it: 35% behind you. Its session said 60%; estimates on 4 finished tasks ran 25 points ahead of your timer."],
+          "Your part: medium, 35% behind you"],
         ["corrected, stopping at 0", { items: 3, estimates: 9, median_gap: 80, median_off: 80 }, 0,
-          "Your part: medium. Your time on it: 0% behind you. Its session said 60%; estimates on 3 finished tasks ran 80 points ahead of your timer."],
+          "Your part: medium, 0% behind you"],
       ]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" });
         await context.setExtraHTTPHeaders({ cookie: headers.cookie });

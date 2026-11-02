@@ -164,7 +164,7 @@
       el.hidden = count === 0;
       el.textContent = count || "";
     }
-    key.title = count > 0 ? `Feedback\nYour notes waiting for a sweep to pick them up: ${count}` : "Feedback";
+    key.title = count > 0 ? `Feedback: ${count} not picked up yet` : "Feedback";
   }
   showCount();
   setInterval(() => { if (!document.hidden) showCount(); }, 60e3);
@@ -382,7 +382,7 @@
           title: "Good writing" },
         icon("writing-good"), "Good writing"),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("bad"),
-          title: "Hard to understand\nKeep this as an example of writing to avoid; your words above say what made it hard." },
+          title: "Keep as an example of writing to avoid" },
         icon("writing-bad"), "Hard to understand")),
     ].filter(Boolean));
     box.hidden = false;

@@ -233,7 +233,7 @@ const SHARE_COLUMNS = [
   { key: "subagent_usd", label: "Subagents", value: (row) => row.use.subagent_usd, show: measured },
   {
     key: "woken_usd", label: "After tasks",
-    title: "The part spent after a background command or subagent finished and woke the session",
+    title: "Spent after a background task woke the session",
     value: (row) => row.use.woken_usd, show: measured,
   },
   {
@@ -298,11 +298,11 @@ function renderLimits(data) {
       ? meter({
           name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
           elapsed: week.elapsed, pace: week.pace, line: weekLine(week.used, week.elapsed, week.resets_at),
-          title: `${email || folder}: Codex's own weekly limit, apart from Claude's\nFolder ~/${folder}\nReported ${moment(week.captured_at)}`,
+          title: `Codex's own weekly limit\nReported ${moment(week.captured_at)}`,
         })
       : meter({
           name: `Codex · ${email || folder}`, plan: "", used: null, elapsed: null, pace: null,
-          line: "Not reported yet", title: `${email || folder}: Codex's own weekly limit\nFolder ~/${folder}\nNo Codex session here has read its meter yet`,
+          line: "Not reported yet", title: `Codex's own weekly limit\nNo Codex session has read it yet`,
         })),
   ];
   fill("spend-limits",
@@ -345,7 +345,7 @@ function preferenceRow(accounts) {
           preferPassed(account, "prefer-passed"))
           : h("button", {
             type: "button", text: words, "aria-pressed": "false",
-            title: `New sessions start on ${account.folder} for the next ${words}, unless it is at its usage limit`,
+            title: `New sessions start here for the next ${words}, while it has room`,
             onclick: () => prefer(account.folder, minutes),
           }))))),
     chosen && h("button", { type: "button", class: "link-button", text: "Back to the usual order", onclick: () => prefer(null, 0) }));

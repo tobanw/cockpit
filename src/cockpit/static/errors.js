@@ -222,9 +222,8 @@
     note.hidden = unsent.size === 0;
     note.textContent = `${unsent.size} waiting to send`;
     const kept = [...unsent].every((action) => stored.has(action));
-    note.title = `No connection to Cockpit: ${unsent.size === 1 ? "one of your actions waits" : `${unsent.size} of your actions wait`}`
-      + ` and go as soon as Cockpit answers. ${kept ? "This browser keeps them: after a reload, the next Cockpit page sends them."
-        : "Leaving this page drops what waits in it only (a timer's pause), so the page asks first."}`;
+    note.title = kept ? "No connection; they go once Cockpit answers, also after a reload"
+      : "No connection; they go once Cockpit answers";
   }
 
   // Leaving the page drops the actions on their way that the browser could not keep (storage blocked or full)
