@@ -116,7 +116,7 @@ async function main() {
         if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
         return card;
       };
-      const layerShown = page.locator("dialog.page-overlay[open]:not(.page-overlay-pending)");
+      const layerShown = page.locator("dialog.page-overlay[open]:not(.page-overlay-loading-page)");
 
       // Open beside the card.
       let card = await goTo(first);
@@ -202,18 +202,24 @@ async function main() {
 
       // Another page from the card replaces the one beside it.
       await card.locator(`a[href*="/pages?id=${first.other}&step=${first.step}"]:visible`).first().click();
-      await waitFor(() => page.locator(`dialog.page-overlay[open]:not(.page-overlay-pending) iframe[src*="id=${first.other}"]`).count(), (count) => count === 1, 120);
-      const swapped = await page.evaluate(() => ({ beside: document.documentElement.classList.contains("page-beside"), layers: document.querySelectorAll("dialog.page-overlay").length }));
-      check(`${at}: another page from the card takes the place of the one beside it`, swapped.beside && swapped.layers === 1, JSON.stringify(swapped));
+      // The shown frame, not the one loading hidden in its place, is the other page's, and no swap is under way.
+      const shownOther = `dialog.page-overlay[open]:not(.page-overlay-loading-page, .page-overlay-swapping) iframe.page-overlay-frame:not(.page-overlay-next)[src*="id=${first.other}&"]`;
+      await waitFor(() => page.locator(shownOther).count(), (count) => count === 1, 120);
+      const swapped = await page.evaluate((shown) => ({
+        beside: document.documentElement.classList.contains("page-beside"), shown: document.querySelectorAll(shown).length,
+        layers: document.querySelectorAll("dialog.page-overlay:not(.page-overlay-preload)").length,
+        frames: document.querySelectorAll("dialog.page-overlay[open] iframe").length,
+      }), shownOther);
+      check(`${at}: another page from the card takes the place of the one beside it`, swapped.beside && swapped.shown === 1 && swapped.layers === 1 && swapped.frames === 1, JSON.stringify(swapped));
 
       // Send on the card answers with the comment and closes the page.
       await page.evaluate(() => { window.__animations.length = 0; });
       const area = card.locator(".composer textarea").first();
       await area.fill("Looks right");
       await card.locator(".composer button.send").click();
-      await waitFor(() => page.locator("dialog.page-overlay").count(), (count) => count === 0, 60);
+      await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
       const after = await page.evaluate(() => ({
-        beside: document.documentElement.classList.contains("page-beside"), layers: document.querySelectorAll("dialog.page-overlay").length,
+        beside: document.documentElement.classList.contains("page-beside"), layers: document.querySelectorAll("dialog.page-overlay:not(.page-overlay-preload)").length,
         marked: document.querySelectorAll(".beside-path, .beside-card").length, animations: window.__animations,
       }));
       check(`${at}: Send on the card closes the page`, !after.beside && after.layers === 0 && after.marked === 0, JSON.stringify(after));
@@ -242,8 +248,8 @@ async function main() {
       await openLayer(page);
       await sleep(400);
       await page.evaluate(() => { window.__animations.length = 0; });
-      await page.locator(".page-overlay-close").click();
-      await waitFor(() => page.locator("dialog.page-overlay").count(), (count) => count === 0, 60);
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
+      await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
       const closed = await page.evaluate((stepId) => ({
         beside: document.documentElement.classList.contains("page-beside"),
         card: Boolean(document.querySelector(`#next [data-step="${stepId}"]`)),
@@ -260,8 +266,8 @@ async function main() {
       await openLayer(page);
       await card.locator("h2, .step-ask, .ask").first().click({ position: { x: 4, y: 4 } }).catch(() => page.mouse.click(40, 300));
       await page.keyboard.press("Escape");
-      await waitFor(() => page.locator("dialog.page-overlay").count(), (count) => count === 0, 60);
-      check(`${at}: Escape on the card closes the page`, (await page.locator("dialog.page-overlay").count()) === 0, "still open");
+      await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
+      check(`${at}: Escape on the card closes the page`, (await page.locator("dialog.page-overlay:not(.page-overlay-preload)").count()) === 0, "still open");
 
       if (label === "wide") {
         await clearQueue();
@@ -289,7 +295,7 @@ async function main() {
       if (await card.evaluate((el) => el.classList.contains("step-row") && !el.classList.contains("open"))) await card.locator(".row-head").click();
       await page.evaluate(() => { window.__animations.length = 0; });
       await card.locator(`a[href*="/pages?id=${ids.report}&step=${ids.step}"]:visible`).first().click();
-      await page.locator("dialog.page-overlay[open]:not(.page-overlay-pending)").waitFor();
+      await page.locator("dialog.page-overlay[open]:not(.page-overlay-loading-page)").waitFor();
       await openLayer(page);
       await sleep(400);
       const shown = await page.evaluate(() => ({
@@ -300,9 +306,9 @@ async function main() {
       check(`${at}: the page covers the whole window`, !shown.beside && shown.frame.left <= 1 && shown.frame.width >= width - 1, JSON.stringify(shown.frame));
       check(`${at}: the page slides in (${from})`, shown.animations.some((entry) => entry.on === "dialog" && entry.from === from), JSON.stringify(shown.animations));
       await shot("1-open");
-      await page.locator(".page-overlay-close").click();
-      await waitFor(() => page.locator("dialog.page-overlay").count(), (count) => count === 0, 60);
-      check(`${at}: the X closes it`, (await page.locator("dialog.page-overlay").count()) === 0, "still open");
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
+      await waitFor(() => page.locator("dialog.page-overlay:not(.page-overlay-preload)").count(), (count) => count === 0, 60);
+      check(`${at}: the X closes it`, (await page.locator("dialog.page-overlay:not(.page-overlay-preload)").count()) === 0, "still open");
       check(`${at}: no page or policy errors`, errors.length === 0, errors.join(" | "));
       await page.context().close();
     }
@@ -322,11 +328,11 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   const card = await goTo(ids);
   const linkTo = (id) => page.locator(`#next [data-step="${ids.step}"] a[href*="/pages?id=${id}&step=${ids.step}"]:visible`).first();
   const shownId = () => page.evaluate(() => {
-    const frame = document.querySelector("dialog.page-overlay[open]:not(.page-overlay-pending) iframe.page-overlay-frame:not(.page-overlay-next)");
+    const frame = document.querySelector("dialog.page-overlay[open]:not(.page-overlay-loading-page) iframe.page-overlay-frame:not(.page-overlay-next)");
     return frame ? Number(new URL(frame.src).searchParams.get("id")) : null;
   });
   const state = () => page.evaluate(() => ({
-    layers: document.querySelectorAll("dialog.page-overlay").length,
+    layers: document.querySelectorAll("dialog.page-overlay:not(.page-overlay-preload)").length,
     beside: document.documentElement.classList.contains("page-beside"),
     marked: document.querySelectorAll(".beside-path, .beside-card").length,
     open: document.documentElement.classList.contains("page-overlay-open"),
@@ -361,7 +367,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   releaseDraft();
   await page.unroute(`**/pages/${ids.other}/figure*`, holdDraft);
   await waitFor(shownId, (id) => id === ids.other, 150);
-  await page.locator(".page-overlay-close").click();
+  await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   await waitFor(state, allClosed, 60);
   await linkTo(ids.report).click();
   await layerShown.waitFor();
@@ -403,7 +409,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   await sleep(500);
   const frames = await page.evaluate(() => [...document.querySelectorAll("dialog.page-overlay iframe")].map((frame) => frame.src));
   check(`${at}: three quick clicks show the last page alone`, (await shownId()) === ids.third && frames.length === 1, JSON.stringify(frames));
-  await page.locator(".page-overlay-close").click();
+  await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   const afterThree = await waitFor(state, allClosed, 60);
   check(`${at}: the X then closes it all`, allClosed(afterThree), JSON.stringify(afterThree));
 
@@ -423,7 +429,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   await sleep(800);
   const kept = await page.evaluate(() => document.querySelector("main.layout").scrollTop);
   check(`${at}: a redraw of the card keeps the column's scroll`, room.top > 0 && Math.abs(kept - room.top) <= 1, JSON.stringify({ room, kept }));
-  await page.locator(".page-overlay-close").click();
+  await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
   await waitFor(state, allClosed, 60);
   const focused = await page.evaluate(() => document.activeElement && document.activeElement.getAttribute("href"));
   check(`${at}: closing gives the keyboard back to the link after a redraw`, Boolean(focused && focused.includes(`id=${ids.report}`)), JSON.stringify(focused));
@@ -447,7 +453,7 @@ async function newPage(browser, info, viewport, scheme, label) {
 }
 
 async function openLayer(page) {
-  const handle = await page.locator("dialog.page-overlay[open]:not(.page-overlay-pending) iframe.page-overlay-frame").elementHandle();
+  const handle = await page.locator("dialog.page-overlay[open]:not(.page-overlay-loading-page) iframe.page-overlay-frame").elementHandle();
   const frame = await handle.contentFrame();
   await frame.waitForLoadState("load");
   return frame;

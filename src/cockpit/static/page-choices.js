@@ -80,6 +80,11 @@
 
   function choose(frame, pageId, message) {
     if (!isValue(message.name) || !message.name || message.name.length > NAME_MAX || !validChosen(message.chosen)) return;
+    // A page loading ahead, hidden (pages.js): its choice waits until the user opens the page.
+    if (window.cockpitHold) {
+      window.cockpitHold.push(() => choose(frame, pageId, message));
+      return;
+    }
     const body = { name: message.name, chosen: message.chosen, label: isValue(message.label) ? message.label : "", step_id: stepOf(frame) };
     queue.save(pageId, body, saved);
   }

@@ -5,8 +5,9 @@
 // buttons, and the X, Escape or the browser's Back closes it to where the user was. The layer holds the Pages view
 // in its overlay form (`&overlay=1`, pages.js), so comments, their quotes and the page's choices go to the step that
 // opened it exactly as in the Pages view. A click with a modifier key, or the middle button, still opens a new tab.
-// Until the page has drawn, the layer stays hidden and Cockpit's page stays as it was, with a short "Opening" note
-// and Cancel over it: the Pages view in the layer says when it is ready.
+// The layer takes its place at once on the click; until the Pages view in it says its page has drawn, it shows a
+// loading sheet in the page's place, with the page's name, and the X, Escape and Back close it as they close a page.
+// The pages linked from the first two step cards load ahead in hidden layers, so a click on one shows it at once.
 //
 // Beside the step (to-do 452): on a wide screen, a page opened from a step's card slides in from the right and the
 // card moves to a column at the left, with the rest of Cockpit's page out of view. The card stays live: the user
@@ -15,10 +16,18 @@
 // leaves (Send, or another step takes its place), the page closes with it. Elsewhere, and on a phone, the page
 // slides over the whole window: from the right on a wide screen, from the bottom on a phone.
 (() => {
-  // How long the note says only "Opening" before it adds that Cockpit is slow, and before it says the page did not
-  // open, with a link to open it in a tab of its own.
+  // How long the loading sheet says only "Loading" before it adds that Cockpit is slow, and before it says the page
+  // did not load, with a link to open it in a tab of its own.
   const SLOW_MS = 8e3;
   const FAILED_MS = 45e3;
+  // How many pages load ahead, and how long after Cockpit's page last redrew: its first draws come in a burst.
+  const PRELOADS = 2;
+  const PRELOAD_MS = 1500;
+  // A comment the Pages view kept as its layer closed (pages.js): the next layer reads it as it starts, so none
+  // loads ahead while one waits.
+  const UNFINISHED_KEY = "cockpit-unfinished-comments";
+  // How long a close waits for its own Back to arrive.
+  const UNWIND_MS = 1500;
   // From this width a page opened from a step's card shows beside it; below it the page takes the whole window.
   const WIDE = matchMedia("(min-width: 1100px)");
   const PHONE = matchMedia("(max-width: 700px)");
@@ -29,9 +38,11 @@
   // The sections of Cockpit's page whose step cards a page can open beside.
   const CARD_HOMES = ["next", "queue"];
   let dialog = null;
-  // The note over Cockpit's page while the layer waits for its page, or null once it shows.
-  let wait = null;
-  let waitTimers = [];
+  // The layers loading ahead, hidden, by their frame's address; a click on a link to one shows it.
+  const preloads = new Map();
+  let preloadTimer = 0;
+  // The pages the shown layer has shown, whose layers loading ahead load again once it closes.
+  const shownPages = new Set();
   // What had the keyboard when the user opened the page, which gets it back when the page closes; and where its link
   // sits on a step's card ({stepId, home, href}), to find it again after a redraw of Cockpit's page drew it anew.
   let opener = null;
@@ -40,6 +51,7 @@
   let pushed = false;
   // A close's own Back has not arrived yet; a page opened meanwhile waits for it (`queued`), so that Back leaves it.
   let unwinding = false;
+  let unwindTimer = 0;
   let queued = null;
   // The step the shown or opening page sits beside, {stepId, home}, or null for a page over the whole window.
   let beside = null;
@@ -171,16 +183,29 @@
     return frame;
   }
 
-  // Another page from the card the shown page sits beside: it loads hidden in the same layer and takes the shown
-  // one's place once it has drawn. The shown page keeps a comment being written first, so the new one starts with
-  // it; a page still loading from an earlier click gives way.
-  function swapTo(params, title) {
-    params.set("beside", "1");
+  // Another page from the card the shown page sits beside: it loads hidden in the same layer, under the loading
+  // line along the layer's top, and takes the shown one's place once it has drawn. The shown page keeps a comment
+  // being written first, so the new one starts with it; a page still loading from an earlier click gives way.
+  function swapTo(params, title, href) {
+    shownPages.add(params.get("id"));
     nextFrame()?.remove();
     keepComment(shownFrame());
     const frame = makeFrame(params, title);
+    // A layer still loading its first page loads the new one in its place, under the same loading sheet.
+    if (dialog.classList.contains("page-overlay-loading-page")) {
+      shownFrame().replaceWith(frame);
+      dialog.querySelector(".page-overlay-name").textContent = title || "Shared page";
+      dialog.setAttribute("aria-label", title || "Shared page");
+      // The sheet starts over for the new page: its own times, and its own link should it not load.
+      dialog.timers?.forEach(clearTimeout);
+      dialog.querySelector(".page-overlay-loading")?.classList.remove("failed");
+      dialog.querySelector(".page-overlay-note").textContent = "Loading the page";
+      startWaiting(dialog, href);
+      return;
+    }
     frame.classList.add("page-overlay-next");
     dialog.append(frame);
+    dialog.classList.add("page-overlay-swapping");
   }
 
   function swapped(frame) {
@@ -193,10 +218,124 @@
       // A frame Cockpit cannot reach: it keeps the comments it read at its start.
     }
     frame.classList.remove("page-overlay-next");
+    dialog.classList.remove("page-overlay-swapping");
     old?.remove();
     dialog.setAttribute("aria-label", frame.getAttribute("aria-label"));
-    frame.focus();
+    if (keyboardInLayer(dialog)) frame.focus();
     animate(frame, [{ opacity: 0 }, { opacity: 1 }], OUT_MS);
+  }
+
+  // Whether the keyboard is in the layer or nowhere, so moving it to the page takes nothing from the user, who may
+  // have gone on to the card's reply box beside it meanwhile.
+  function keyboardInLayer(layer) {
+    const focus = document.activeElement;
+    return !focus || focus === document.body || layer.contains(focus);
+  }
+
+  // A page from the same card that loaded ahead takes the shown page's place at once: the layer loading ahead shows
+  // where the shown one was, which goes, and the history entry and the card's column stay as they are.
+  function promote(layer, params, href) {
+    const old = dialog;
+    old.timers?.forEach(clearTimeout);
+    shownPages.add(params.get("id"));
+    layer.classList.remove("page-overlay-preload");
+    layer.inert = false;
+    for (const frame of layer.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ cockpitOverlay: "shown" }, location.origin);
+    const focus = keyboardInLayer(old);
+    const outside = document.activeElement;
+    dialog = layer;
+    // Showing the layer moves the keyboard into it, which goes back to where the user had it outside the layer.
+    layer.show();
+    old.remove();
+    if (!focus) outside?.focus({ preventScroll: true });
+    if (layer.classList.contains("page-overlay-loading-page")) {
+      if (focus) layer.querySelector(".page-overlay-close").focus();
+      startWaiting(layer, href);
+    } else if (focus) shownFrame().focus();
+    animate(layer, [{ opacity: 0 }, { opacity: 1 }], OUT_MS);
+  }
+
+  function el(tag, className, text) {
+    const made = document.createElement(tag);
+    if (className) made.className = className;
+    if (text) made.textContent = text;
+    return made;
+  }
+
+  // The sheet in the page's place while it loads: the page's name, a line on what happens, and the outline of a
+  // page drawing itself, a heading, lines of text and a chart, which shimmer and rise until the page is there.
+  function loadingSheet(title) {
+    const sheet = el("div", "page-overlay-loading");
+    sheet.setAttribute("role", "status");
+    const body = el("div", "page-overlay-sheet");
+    const note = el("p", "page-overlay-note", "Loading the page");
+    const sketch = el("div", "page-overlay-sketch");
+    sketch.setAttribute("aria-hidden", "true");
+    sketch.append(el("span", "sketch-line sketch-wide"), el("span", "sketch-line"), el("span", "sketch-line sketch-short"));
+    const chart = el("span", "sketch-chart");
+    for (let i = 0; i < 7; i += 1) {
+      const bar = el("i");
+      bar.style.setProperty("--n", i);
+      chart.append(bar);
+    }
+    sketch.append(chart, el("span", "sketch-line"), el("span", "sketch-line sketch-short"));
+    body.append(el("p", "page-overlay-name", title || "Shared page"), note, sketch);
+    sheet.append(body);
+    return sheet;
+  }
+
+  // A layer for a page: its frame, the loading sheet over it, the loading line along its top and the X. It loads
+  // hidden ahead of a click, or shows at once on one.
+  function makeLayer(params, title) {
+    const layer = el("dialog", `page-overlay page-overlay-loading-page${params.has("beside") ? " page-overlay-beside" : ""}`);
+    layer.setAttribute("aria-label", title || "Shared page");
+    const shut = el("button", "button small ghost page-overlay-close");
+    shut.type = "button";
+    shut.title = "Close (Esc)";
+    shut.setAttribute("aria-label", "Close the page");
+    shut.append(Icons.icon("x"));
+    shut.addEventListener("click", () => close(true));
+    layer.append(makeFrame(params, title), loadingSheet(title), el("div", "page-overlay-bar"), shut);
+    // Escape on Cockpit's own page; the layer's frame sends its own Escape as a message.
+    layer.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      close(true);
+    });
+    return layer;
+  }
+
+  // The page in a layer has drawn: the sheet fades off it, and the keyboard moves to the page unless the user has
+  // gone on to something else meanwhile (the card's reply box beside it).
+  function loaded(layer) {
+    if (!layer.classList.contains("page-overlay-loading-page")) return;
+    layer.timers?.forEach(clearTimeout);
+    layer.classList.remove("page-overlay-loading-page");
+    const sheet = layer.querySelector(".page-overlay-loading");
+    if (layer !== dialog) {
+      sheet?.remove();
+      return;
+    }
+    if (keyboardInLayer(layer)) shownFrame().focus();
+    animate(sheet, [{ opacity: 1 }, { opacity: 0 }], OUT_MS).then(() => sheet?.remove());
+  }
+
+  // A layer still loading when it shows says so after a while, and later that it did not load.
+  function startWaiting(layer, href) {
+    const note = layer.querySelector(".page-overlay-note");
+    if (!note) return;
+    layer.timers = [
+      setTimeout(() => { note.textContent = "Still loading: Cockpit is slow right now"; }, SLOW_MS),
+      setTimeout(() => {
+        const tab = el("a", "page-overlay-tab", "Open it in a new tab");
+        tab.href = href;
+        tab.target = "_blank";
+        tab.rel = "noopener";
+        tab.addEventListener("click", () => close(true));
+        note.textContent = "Cockpit could not load this page. ";
+        note.append(tab);
+        layer.querySelector(".page-overlay-loading")?.classList.add("failed");
+      }, FAILED_MS),
+    ];
   }
 
   function open(params, title, href, nextBeside, place) {
@@ -204,8 +343,18 @@
       queued = [params, title, href, nextBeside, place];
       return;
     }
-    if (dialog && !wait && beside && nextBeside && nextBeside.stepId === beside.stepId && nextBeside.home === beside.home) {
-      swapTo(params, title);
+    if (dialog && beside && nextBeside && nextBeside.stepId === beside.stepId && nextBeside.home === beside.home) {
+      params.set("beside", "1");
+      // The shown page keeps a comment being written first; with one kept, the new page loads fresh to take it.
+      keepComment(shownFrame());
+      const key = params.toString();
+      const ahead = preloads.get(key);
+      preloads.delete(key);
+      if (ahead && ahead.isConnected && !keptComment()) promote(ahead, params, href);
+      else {
+        ahead?.remove();
+        swapTo(params, title, href);
+      }
       return;
     }
     // Another page in place of the shown one keeps its history entry: one Back still closes the layer.
@@ -218,60 +367,87 @@
     if (beside) params.set("beside", "1");
     opener = document.activeElement;
     openerPlace = place;
-    const frame = makeFrame(params, title);
-    const shut = document.createElement("button");
-    shut.type = "button";
-    shut.className = "button small ghost page-overlay-close";
-    shut.title = "Close (Esc)";
-    shut.setAttribute("aria-label", "Close the page");
-    shut.append(Icons.icon("x"));
-    shut.addEventListener("click", () => close(true));
-    dialog = document.createElement("dialog");
-    dialog.className = `page-overlay${beside ? " page-overlay-beside" : ""}`;
-    dialog.setAttribute("aria-label", title || "Shared page");
-    dialog.append(frame, shut);
-    // Escape on Cockpit's own page; the layer's frame sends its own Escape as a message.
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      close(true);
-    });
-    // Open but invisible while the page loads, at the size it shows at: a page that measures its window as it starts
-    // (a chart's width) measures the layer's, not nothing.
-    dialog.classList.add("page-overlay-pending");
-    document.body.append(dialog);
-    dialog.show();
-    // Showing the hidden dialog takes the keyboard from the link; it stays there until the page shows.
-    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
-    if (beside && !observer) watchCard();
-    const name = title || "the page";
-    const words = document.createElement("span");
-    words.textContent = `Opening ${name}…`;
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "button small ghost";
-    cancel.textContent = "Cancel";
-    // A page loading in place of a shown one keeps that one's history entry, which cancelling takes back too.
-    cancel.addEventListener("click", () => close(true));
-    wait = document.createElement("div");
-    wait.className = "page-overlay-wait";
-    wait.setAttribute("role", "status");
-    wait.append(words, cancel);
-    document.body.append(wait);
-    waitTimers = [
-      setTimeout(() => { words.textContent = `Still opening ${name}: Cockpit is slow right now…`; }, SLOW_MS),
-      setTimeout(() => {
-        const tab = document.createElement("a");
-        tab.href = href;
-        tab.target = "_blank";
-        tab.rel = "noopener";
-        tab.className = "page-overlay-tab";
-        tab.textContent = "Open it in a new tab";
-        tab.addEventListener("click", () => close(true));
-        words.textContent = `Cockpit did not open ${name}.`;
-        cancel.before(tab);
-        wait.classList.add("failed");
-      }, FAILED_MS),
-    ];
+    shownPages.add(params.get("id"));
+    const key = params.toString();
+    let layer = preloads.get(key);
+    preloads.delete(key);
+    // A comment kept from the last layer goes to the next one, which reads it as it starts.
+    if (layer && (!layer.isConnected || keptComment())) {
+      layer.remove();
+      layer = null;
+    }
+    if (layer) {
+      layer.classList.remove("page-overlay-preload");
+      layer.inert = false;
+      for (const frame of layer.querySelectorAll("iframe")) frame.contentWindow?.postMessage({ cockpitOverlay: "shown" }, location.origin);
+    } else {
+      layer = makeLayer(params, title);
+      document.body.append(layer);
+    }
+    dialog = layer;
+    document.documentElement.classList.add("page-overlay-open");
+    // Beside the step the layer is not modal, so the card at the left takes clicks and typing.
+    if (beside) layer.show(); else layer.showModal();
+    if (layer.classList.contains("page-overlay-loading-page")) {
+      layer.querySelector(".page-overlay-close").focus();
+      startWaiting(layer, href);
+    } else shownFrame().focus();
+    if (beside) {
+      if (!observer) watchCard();
+      layOut(true);
+    }
+    const from = beside || !PHONE.matches ? "translateX(100%)" : "translateY(100%)";
+    animate(layer, [{ transform: from }, { transform: "none" }], IN_MS);
+    if (!pushed) {
+      history.pushState({ cockpitPageOverlay: true }, "", location.href);
+      pushed = true;
+    }
+  }
+
+  function keptComment() {
+    try {
+      return JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]").length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // The pages linked from the first step cards on Cockpit's page, in order, as the layer would open them: these
+  // load ahead, hidden, at the size they show at, so a chart measures the window it will show in.
+  function preload() {
+    if (dialog || unwinding) return;
+    const wanted = new Map();
+    if (!keptComment()) {
+      for (const home of CARD_HOMES) {
+        for (const link of document.querySelectorAll(`#${home} [data-step] a[href]`)) {
+          if (wanted.size >= PRELOADS) break;
+          if (link.hasAttribute("download") || link.closest(".motion-ghost, .close-copy")) continue;
+          const params = overlaySrc(link);
+          if (!params) continue;
+          if (besideFor(link, params)) params.set("beside", "1");
+          const key = params.toString();
+          if (!wanted.has(key)) wanted.set(key, [params, link.textContent.trim()]);
+        }
+      }
+    }
+    for (const [key, layer] of preloads) {
+      if (wanted.has(key)) continue;
+      layer.remove();
+      preloads.delete(key);
+    }
+    for (const [key, [params, title]] of wanted) {
+      if (preloads.has(key)) continue;
+      const layer = makeLayer(params, title);
+      layer.classList.add("page-overlay-preload");
+      layer.inert = true;
+      document.body.append(layer);
+      preloads.set(key, layer);
+    }
+  }
+
+  function preloadSoon() {
+    clearTimeout(preloadTimer);
+    preloadTimer = setTimeout(preload, PRELOAD_MS);
   }
 
   // The Pages view keeps a comment being written for the next layer on its page (pages.js).
@@ -283,52 +459,35 @@
     }
   }
 
-  // The page in the layer has drawn: the layer slides in over Cockpit's page, or beside the step, with a history
-  // entry for Back to close it.
-  function reveal() {
-    if (!dialog || !dialog.classList.contains("page-overlay-pending")) return;
-    waitTimers.forEach(clearTimeout);
-    wait?.remove();
-    wait = null;
-    document.documentElement.classList.add("page-overlay-open");
-    // From shown but invisible to shown: the frame stays where it is, so nothing reloads. Beside the step the layer
-    // is not modal, so the card at the left takes clicks and typing.
-    dialog.close();
-    dialog.classList.remove("page-overlay-pending");
-    if (beside) dialog.show(); else dialog.showModal();
-    shownFrame().focus();
-    if (beside) layOut(true);
-    const from = beside || !PHONE.matches ? "translateX(100%)" : "translateY(100%)";
-    animate(dialog, [{ transform: from }, { transform: "none" }], IN_MS);
-    if (!pushed) {
-      history.pushState({ cockpitPageOverlay: true }, "", location.href);
-      pushed = true;
-    }
-  }
-
   // `back`: the close came from the X or Escape, so the history entry opening pushed goes too; Back took it already.
   function close(back) {
     if (!dialog) return;
     const leaving = dialog;
-    const shown = !leaving.classList.contains("page-overlay-pending");
     dialog = null;
-    waitTimers.forEach(clearTimeout);
-    wait?.remove();
-    wait = null;
+    leaving.timers?.forEach(clearTimeout);
     const wasBeside = besideShown;
     stopWatching();
     keepComment(leaving.querySelector("iframe.page-overlay-frame:not(.page-overlay-next)"));
+    // A page still loading goes at once, so it cannot start during the slide away and take the comment just kept,
+    // which belongs to the next layer; its loading sheet slides away in its place.
+    leaving.querySelector("iframe.page-overlay-next")?.remove();
+    if (leaving.classList.contains("page-overlay-loading-page")) leaving.querySelector("iframe")?.remove();
     const to = wasBeside || !PHONE.matches ? "translateX(100%)" : "translateY(100%)";
     const gone = () => {
       if (leaving.open) leaving.close();
       leaving.remove();
       if (!dialog) document.documentElement.classList.remove("page-overlay-open");
     };
-    if (shown) {
-      // The layer takes no more clicks while it slides away.
-      leaving.inert = true;
-      animate(leaving, [{ transform: "none" }, { transform: to }], OUT_MS).then(gone);
-    } else gone();
+    // The layer takes no more clicks while it slides away.
+    leaving.inert = true;
+    // What the user chose or commented there shows on the same pages loading ahead once they load again.
+    for (const [key, layer] of preloads) {
+      if (!shownPages.has(new URLSearchParams(key).get("id"))) continue;
+      layer.remove();
+      preloads.delete(key);
+    }
+    shownPages.clear();
+    animate(leaving, [{ transform: "none" }, { transform: to }], OUT_MS).then(gone);
     layOut(false);
     beside = null;
     // The keyboard goes back to the link the page was opened from, while the main page still has it; a redraw may
@@ -341,17 +500,22 @@
     if (back && pushed) {
       unwinding = true;
       history.back();
+      // A page's own script can add a history entry in its frame, which that Back then takes instead, with no
+      // popstate here: a page opened meanwhile waits no longer than this.
+      clearTimeout(unwindTimer);
+      unwindTimer = setTimeout(() => unwindLate(1), UNWIND_MS);
     }
     pushed = false;
     // What the user sent or chose in the layer shows on the step now. A choice still saving goes on in this
     // window (page-choices.js), and shows once saved.
     dispatchEvent(new CustomEvent("cockpit:page-closed"));
+    preloadSoon();
   }
 
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest && event.target.closest("a[href]");
-    // The failure note's own link opens the page in a tab of its own.
+    // The loading sheet's own link, once the page did not load, opens it in a tab of its own.
     if (!link || link.hasAttribute("download") || link.classList.contains("page-overlay-tab")) return;
     const params = overlaySrc(link);
     if (!params) return;
@@ -367,24 +531,47 @@
       close(false);
       return;
     }
+    unwound();
+  });
+
+  // A close's Back did not arrive: while the layer's own entry is still the current one, Back again takes it, so
+  // the history is as before the layer opened; after a few tries, a page opened meanwhile waits no longer.
+  function unwindLate(tries) {
+    if (!unwinding) return;
+    logError("closing a page", new Error("Back took a history entry of the page's frame, not the layer's"));
+    if (history.state?.cockpitPageOverlay && tries < 3) {
+      history.back();
+      unwindTimer = setTimeout(() => unwindLate(tries + 1), UNWIND_MS);
+    } else unwound();
+  }
+
+  function unwound() {
     unwinding = false;
+    clearTimeout(unwindTimer);
     if (queued) {
       const [params, title, href, nextBeside, place] = queued;
       queued = null;
       open(params, title, href, nextBeside, place);
-    }
-  });
+    } else preloadSoon();
+  }
 
   // The layer's Pages view says its page has drawn, asks to close (Escape pressed in it or in the page it frames),
-  // or says the user's comments on the page changed, which the step's card beside it shows.
+  // or says the user's comments on the page changed, which the step's card beside it shows. A layer loading ahead
+  // only says it has drawn.
   addEventListener("message", (event) => {
-    if (!dialog || event.origin !== location.origin || !event.data) return;
+    if (event.origin !== location.origin || !event.data) return;
+    const ahead = [...preloads.values()].find((layer) => layer.querySelector("iframe")?.contentWindow === event.source);
+    if (ahead) {
+      if (event.data.cockpitOverlay === "ready") loaded(ahead);
+      return;
+    }
+    if (!dialog) return;
     const frame = [...dialog.querySelectorAll("iframe")].find((each) => event.source === each.contentWindow);
     if (!frame) return;
     const next = frame.classList.contains("page-overlay-next");
     if (event.data.cockpitOverlay === "ready") {
       if (next) swapped(frame);
-      else reveal();
+      else loaded(dialog);
     } else if (event.data.cockpitOverlay === "close") close(true);
     else if (event.data.cockpitOverlay === "changed") dispatchEvent(new CustomEvent("cockpit:page-changed"));
   });
@@ -400,17 +587,10 @@
     if (besideShown && event.target instanceof Element && event.target.matches("main.layout")) columnTop = event.target.scrollTop;
   }, { capture: true, passive: true });
 
-  // Escape while the layer waits for its page cancels the opening.
-  document.addEventListener("keydown", (event) => {
-    if (!wait || event.key !== "Escape" || event.defaultPrevented) return;
-    event.preventDefault();
-    close(true);
-  }, true);
-
   // Beside the step the layer is not modal, so Escape on the card closes it, unless the user is writing or a menu
   // on the card takes it.
   document.addEventListener("keydown", (event) => {
-    if (!besideShown || wait || event.key !== "Escape" || event.defaultPrevented) return;
+    if (!besideShown || event.key !== "Escape" || event.defaultPrevented) return;
     if (event.target.closest && event.target.closest("textarea, input, select, [contenteditable], details[open]")) return;
     close(true);
   });
@@ -418,12 +598,18 @@
   // A window narrowed below the width for two columns: the page takes the whole window.
   WIDE.addEventListener("change", () => {
     if (!WIDE.matches && beside) close(true);
+    // A page loading ahead beside its card would now open over the whole window, or the other way round.
+    preloadSoon();
   });
 
   window.PageOverlay = {
     // The step whose card a page shows beside, or null.
     besideStep: () => (besideShown && beside ? Number(beside.stepId) : null),
-    // Cockpit's page has drawn its sections anew (app.js, inside the redraw).
-    redrawn: placeCard,
+    // Cockpit's page has drawn its sections anew (app.js, inside the redraw): the card keeps its column, and the
+    // pages loading ahead follow the cards now first.
+    redrawn: () => {
+      placeCard();
+      preloadSoon();
+    },
   };
 })();

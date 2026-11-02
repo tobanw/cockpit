@@ -91,10 +91,13 @@
   }
 
   function noteSeen() {
+    // A Pages view loading ahead, hidden (pages.js): the user has seen none of its controls yet.
+    if (window.cockpitHold) return;
     const day = new Date().toISOString().slice(0, 10);
     if (day !== seenDay) { seenDay = day; seenToday.clear(); }
     for (const el of document.querySelectorAll(CONTROLS)) {
-      if (!el.getClientRects().length) continue;
+      // A page loading ahead, laid out but hidden and inert (page-overlay.js), shows the user nothing.
+      if (!el.getClientRects().length || el.closest("[inert]")) continue;
       markSeen(nameOf(el).control);
     }
   }

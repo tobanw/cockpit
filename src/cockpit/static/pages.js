@@ -50,6 +50,17 @@ if (stepId) document.body.classList.add("pages-step-mode");
 const overlay = new URLSearchParams(location.search).get("overlay") === "1";
 if (overlay) document.body.classList.add("pages-overlay-mode");
 const closeOverlay = () => parent.postMessage({ cockpitOverlay: "close" }, location.origin);
+// Loading ahead of a click, hidden (page-overlay.js): the view draws its page and waits to be shown before it reads
+// Cockpit's state, which is slow, or the comment the last layer kept, which belongs to the next layer shown.
+let held = false;
+try {
+  held = overlay && Boolean(frameElement?.closest(".page-overlay-preload"));
+} catch {
+  // A frame Cockpit's page cannot reach is never one it loads ahead.
+}
+// While held, what would write for the user waits here: a choice the page's own script makes as it starts
+// (page-choices.js) runs once the page is shown, and the controls it shows count as seen only then (uses.js).
+window.cockpitHold = held ? [] : null;
 // Beside the step (to-do 452): the layer shows this view next to the step's card on Cockpit's page, whose reply box
 // sends the comments with the answer. The view leaves out its own reply box and the step's ask, and tells the card
 // when the user's comments here change.
@@ -70,16 +81,21 @@ function tellCard(comments) {
 // next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
 const UNFINISHED_KEY = "cockpit-unfinished-comments";
 if (overlay) {
-  try {
-    for (const [id, left] of JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]")) unfinished.set(id, left);
-    sessionStorage.removeItem(UNFINISHED_KEY);
-  } catch {
-    // Storage blocked or its value broken: the layer starts with no comment to bring back.
+  // A view loading ahead leaves a kept comment where it is; Cockpit's page shows a fresh layer while one waits.
+  if (!held) {
+    try {
+      for (const [id, left] of JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || "[]")) unfinished.set(id, left);
+      sessionStorage.removeItem(UNFINISHED_KEY);
+    } catch {
+      // Storage blocked or its value broken: the layer starts with no comment to bring back.
+    }
   }
   window.cockpitPagesLeaving = () => {
     keepWriting();
     try {
-      sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify([...unfinished]));
+      // An empty list goes as no list: the next layer has no comment to bring back, so a page loaded ahead may show.
+      if (unfinished.size) sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify([...unfinished]));
+      else sessionStorage.removeItem(UNFINISHED_KEY);
     } catch {
       // Storage blocked or full: the comment goes with the layer, as it did before.
     }
@@ -779,14 +795,28 @@ addEventListener("popstate", showChosen);
 // The page itself first: Cockpit's state (the step, where comments go) can take seconds on a busy devbox, and the
 // page waits for nothing in it.
 refresh();
-loadState().then(() => {
-  const page = pages.find((entry) => entry.id === shown);
-  if (page && page.id === framedPage?.id && !commenting && stepCommentsHere(page)) commenting = true;
-  renderPreview();
-});
-setInterval(() => { if (!document.hidden) loadState().then(refresh); }, POLL_MS);
-addEventListener("online", () => refresh());
+function readState() {
+  loadState().then(() => {
+    const page = pages.find((entry) => entry.id === shown);
+    if (page && page.id === framedPage?.id && !commenting && stepCommentsHere(page)) commenting = true;
+    renderPreview();
+  });
+}
+if (held) {
+  // Shown at last: the view reads the state, and the page again in case it changed while it waited.
+  addEventListener("message", (event) => {
+    if (!held || event.origin !== location.origin || event.source !== parent || event.data?.cockpitOverlay !== "shown") return;
+    held = false;
+    const later = window.cockpitHold || [];
+    window.cockpitHold = null;
+    for (const run of later) run();
+    readState();
+    refresh();
+  });
+} else readState();
+setInterval(() => { if (!document.hidden && !held) loadState().then(refresh); }, POLL_MS);
+addEventListener("online", () => { if (!held) refresh(); });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
+  if (document.hidden || held) return;
   loadState().then(refresh);
 });

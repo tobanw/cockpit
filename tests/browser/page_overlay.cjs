@@ -15,8 +15,11 @@
 // - Send with an empty reply box hands the step off with the choices, and they show as sent, while a choice saved
 //   for another step failed (CODEX-175);
 // - a click with Ctrl (a new tab) leaves the main page as it is;
-// - while the page loads, Cockpit's page stays with an "Opening" note; a slow read of Cockpit's state holds the page
-//   back no longer, and Cancel stops the opening; an Escape the page handles itself leaves the layer open;
+// - the page linked from the step's card loads ahead, hidden, and a click shows it with nothing left to load;
+// - a page not loaded ahead: the layer takes its place at once, with a loading sheet naming the page where the page
+//   will be, and the page's frame laid out at its full width under it; a slow read of Cockpit's state holds the
+//   page back no longer, and the X closes the layer while it loads; an Escape the page handles itself leaves the
+//   layer open;
 // - no page errors and no Content Security Policy errors.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -124,10 +127,18 @@ async function main() {
       const before = page.url();
       const depth = await page.evaluate(() => history.length);
 
+      // The page the step's card links to loads ahead; a click on the link then shows it drawn at once.
+      const ahead = await page.waitForFunction((id) => [...document.querySelectorAll("dialog.page-overlay-preload")]
+        .some((each) => !each.open && each.querySelector(`iframe[src*="id=${id}&"]`) && !each.classList.contains("page-overlay-loading-page")),
+      options.id, { timeout: 30000 }).then(() => true, () => false);
+      check(`${at}: the step's page loads ahead, hidden`, ahead, "no drawn layer loading ahead");
       // Open: the layer shows the page alone, over the main page.
       await link.click();
-      // The layer as shown; while its page loads it is open but hidden (page-overlay-pending).
-      const dialog = page.locator("dialog.page-overlay[open]:not(.page-overlay-pending)");
+      // The layer once its page has drawn; while it loads, a loading sheet is in the page's place.
+      const dialog = page.locator("dialog.page-overlay[open]:not(.page-overlay-loading-page)");
+      const atOnce = await dialog.count();
+      check(`${at}: the page loaded ahead shows at once, with no loading sheet`, atOnce === 1
+        && (await page.locator("dialog.page-overlay[open] .page-overlay-loading").count()) === 0, `${atOnce} drawn layers`);
       await dialog.waitFor();
       const layer = await openLayer(page);
       check(`${at}: the layer shows the step's page`, layer.url().includes(`/pages?id=${options.id}&step=${stepId}`) && layer.url().includes("overlay=1"), layer.url());
@@ -141,7 +152,7 @@ async function main() {
       check(`${at}: the layer shows the page alone`, bare.top === "none" && bare.list === "none", JSON.stringify(bare));
       // The layer slides in; it is measured where it lands.
       await page.waitForFunction(() => document.querySelector("dialog.page-overlay[open]").getAnimations().length === 0);
-      const box = await page.locator("iframe.page-overlay-frame").boundingBox();
+      const box = await page.locator("dialog.page-overlay[open] iframe.page-overlay-frame").boundingBox();
       // At desktop width the page opens beside the step's card (to-do 452, page_beside.cjs): the window's right part.
       const besideW = await page.evaluate(() => document.querySelector("main.layout").getBoundingClientRect().width);
       if (beside) check(`${at}: the layer takes the window's right part, beside the card`, box && Math.abs(box.x - besideW) <= 2 && box.x + box.width >= width - 1 && box.height >= height - 1, JSON.stringify({ box, besideW }));
@@ -161,7 +172,7 @@ async function main() {
         const box = part.getBoundingClientRect();
         return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
       }));
-      const shut = await page.locator(".page-overlay-close").boundingBox();
+      const shut = await page.locator("dialog.page-overlay[open] .page-overlay-close").boundingBox();
       const clear = head.every((part) => part.right <= shut.x || part.bottom <= shut.y || part.top >= shut.y + shut.height) && head.every((part) => part.left >= 0);
       check(`${at}: the page's buttons leave the X clear`, clear, JSON.stringify({ head, shut }));
       await layer.locator(".pages-overlay-head button", { hasText: "Comment" }).click();
@@ -179,7 +190,7 @@ async function main() {
       await layer.locator(".pc-draft textarea").fill("Say when April starts");
 
       // X closes; the step card lists the choice.
-      await page.locator(".page-overlay-close").click();
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
       await waitFor(() => dialog.count(), (count) => count === 0);
       check(`${at}: the X closes the layer`, (await dialog.count()) === 0, "still open");
       const onOverlayEntry = () => page.evaluate(() => Boolean(history.state && history.state.cockpitPageOverlay));
@@ -226,6 +237,11 @@ async function main() {
       await waitFor(() => dialog.count(), (count) => count === 0);
       check(`${at}: Escape closes the layer`, (await dialog.count()) === 0, "still open");
       check(`${at}: Escape takes the history entry back`, !(await waitFor(onOverlayEntry, (on) => !on)) && page.url() === before, page.url());
+      // A close with no comment being written leaves none kept, so the page loads ahead again.
+      const again = await page.waitForFunction((id) => [...document.querySelectorAll("dialog.page-overlay-preload")]
+        .some((each) => each.querySelector(`iframe[src*="id=${id}&"]`) && !each.classList.contains("page-overlay-loading-page")),
+      options.id, { timeout: 30000 }).then(() => true, () => false);
+      check(`${at}: after a close, the page loads ahead again`, again, "no drawn layer loading ahead");
 
       // Again: Back closes and stays on the main page.
       await openCard();
@@ -243,8 +259,10 @@ async function main() {
       check(`${at}: a Ctrl click opens no layer`, (await dialog.count()) === 0, "a layer opened");
       if (tab) await tab.close();
 
-      // A slow read of Cockpit's state in the layer holds the page back no longer: the layer shows the page first.
-      // The layer's reads of Cockpit's state wait 20 s; `released` is when the first one goes on.
+      // A page not loaded ahead (the test drops the layers loading ahead): the layer takes its place at once, with
+      // the loading sheet, and a slow read of Cockpit's state in it holds the page back no longer. The layer's reads
+      // of Cockpit's state wait 20 s; `released` is when the first one goes on.
+      const dropAhead = () => page.evaluate(() => document.querySelectorAll("dialog.page-overlay-preload").forEach((each) => each.remove()));
       let released = Infinity;
       const slowState = async (route) => {
         if (route.request().frame().url().includes("overlay=1")) {
@@ -253,10 +271,9 @@ async function main() {
         }
         await route.continue().catch(() => {});
       };
-      // The page itself waits until the note has been looked at, so a fast load cannot skip the note.
+      // The page itself waits until the sheet has been looked at, so a fast load cannot skip it.
       let letFigure;
       const figureHeld = new Promise((resolve) => { letFigure = resolve; });
-      let hiddenWidth = 0;
       const heldFigure = async (route) => {
         await figureHeld;
         await route.continue().catch(() => {});
@@ -264,46 +281,58 @@ async function main() {
       await page.route("**/api/state", slowState);
       await page.route(`**/pages/${options.id}/figure*`, heldFigure);
       await openCard();
+      await dropAhead();
       const started = Date.now();
       await link.click();
-      const wait = page.locator(".page-overlay-wait");
-      await wait.waitFor();
-      check(`${at}: while the page loads, a note says it is opening over the main page`, (await wait.textContent()).startsWith("Opening")
-        && (await dialog.count()) === 0, await wait.textContent());
-      await shot("4-opening");
-      hiddenWidth = await page.locator("dialog.page-overlay-pending iframe").evaluate((frame) => frame.getBoundingClientRect().width).catch(() => 0);
-      // Beside the card, the hidden layer has the width it shows at: the window's width less the card's column.
-      const fullWidth = page.viewportSize().width - (beside ? await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("dialog.page-overlay-pending")).left)) : 0);
-      check(`${at}: the hidden layer has its full width while it loads`, hiddenWidth >= fullWidth - 1, `width ${hiddenWidth} of ${fullWidth}`);
+      const loading = page.locator("dialog.page-overlay[open].page-overlay-loading-page");
+      const sheet = loading.locator(".page-overlay-loading");
+      const placed = await loading.count();
+      check(`${at}: the layer takes its place at once on the click`, placed === 1
+        && (!beside || await page.evaluate(() => document.documentElement.classList.contains("page-beside"))), `${placed} loading layers`);
+      const sheetText = await sheet.textContent().catch(() => "");
+      check(`${at}: while the page loads, the layer shows a loading sheet naming the page`,
+        // A layer the step's ⋯ menu link started loading ahead names the page by that link's words, its title.
+        (await sheet.isVisible()) && sheetText.includes("Loading the page")
+        && [(await link.textContent()).trim(), "Launch plans"].some((name) => sheetText.includes(name)), sheetText);
+      await sleep(400);
+      await shot("4-loading");
+      const frameWidth = await loading.locator("iframe.page-overlay-frame").evaluate((frame) => frame.getBoundingClientRect().width).catch(() => 0);
+      // Beside the card, the layer has the window's width less the card's column.
+      const fullWidth = page.viewportSize().width - (beside ? await loading.evaluate((layer) => parseFloat(getComputedStyle(layer).left)) : 0);
+      check(`${at}: the page's frame has its full width while it loads`, frameWidth >= fullWidth - 1, `width ${frameWidth} of ${fullWidth}`);
       letFigure();
       await page.unroute(`**/pages/${options.id}/figure*`, heldFigure);
       await dialog.waitFor({ timeout: 30000 });
       const shownAt = Date.now();
-      check(`${at}: the layer shows its page before Cockpit's state arrives`, shownAt < released && (await wait.count()) === 0,
+      check(`${at}: the layer shows its page before Cockpit's state arrives`, shownAt < released,
         `shown ${shownAt - started} ms after the click, state released ${released - started} ms after it`);
+      await waitFor(() => page.locator("dialog.page-overlay[open] .page-overlay-loading").count(), (count) => count === 0);
+      check(`${at}: the loading sheet goes once the page has drawn`, (await page.locator("dialog.page-overlay[open] .page-overlay-loading").count()) === 0, "the sheet stays");
       const figure4 = await figureIn(await openLayer(page), options.id);
-      check(`${at}: the layer shows only once its page has drawn`, (await figure4.locator("input[value=b]").count()) === 1, "no page in the layer");
-      await page.locator(".page-overlay-close").click();
-      await waitFor(() => dialog.count(), (count) => count === 0);
+      check(`${at}: the layer shows its page once drawn`, (await figure4.locator("input[value=b]").count()) === 1, "no page in the layer");
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
+      await waitFor(() => page.locator("dialog.page-overlay[open]").count(), (count) => count === 0);
       await page.unroute("**/api/state", slowState);
 
-      // Cancel on the note stops the opening and leaves the main page and its history as they were.
+      // The X while the page loads closes the layer, gives the keyboard back to the link and leaves the main page
+      // where it was in its history.
       const slowFigure = async (route) => {
         await sleep(4000);
         await route.continue().catch(() => {});
       };
       await page.route(`**/pages/${options.id}/figure*`, slowFigure);
       await openCard();
-      const entriesBefore = await page.evaluate(() => history.length);
+      await dropAhead();
       await link.focus();
       await link.press("Enter");
-      await wait.waitFor();
-      await wait.locator("button", { hasText: "Cancel" }).click();
-      check(`${at}: Cancel gives the keyboard back to the link`, await link.evaluate((node) => node === document.activeElement), "focus is elsewhere");
+      await sheet.waitFor();
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
+      await waitFor(() => page.locator("dialog.page-overlay[open]").count(), (count) => count === 0);
+      check(`${at}: the X while the page loads gives the keyboard back to the link`, await link.evaluate((node) => node === document.activeElement), "focus is elsewhere");
       await sleep(4500);
-      check(`${at}: Cancel stops the opening`, (await dialog.count()) === 0 && (await wait.count()) === 0
-        && (await page.locator("dialog.page-overlay").count()) === 0, "a layer is there");
-      check(`${at}: Cancel leaves the history as it was`, (await page.evaluate(() => history.length)) === entriesBefore && page.url() === before, page.url());
+      check(`${at}: the X while the page loads closes the layer`, (await page.locator("dialog.page-overlay:not(.page-overlay-preload)").count()) === 0, "a layer is there");
+      const where = await page.evaluate(() => ({ url: location.href, layer: Boolean(history.state?.cockpitPageOverlay) }));
+      check(`${at}: the X while the page loads leaves the main page where it was`, where.url === before && !where.layer, JSON.stringify(where));
       await page.unroute(`**/pages/${options.id}/figure*`, slowFigure);
 
       // A slow save goes on after the X, and Send waits for it: the answer carries the choice just made.
@@ -334,7 +363,7 @@ async function main() {
       };
       await page.route("**/api/item-pages/*/choices", slow);
       await figure3.locator("input[value=a]").check();
-      await page.locator(".page-overlay-close").click();
+      await page.locator("dialog.page-overlay[open] .page-overlay-close").click();
       await waitFor(() => dialog.count(), (count) => count === 0);
       await openCard();
       const send = card.locator(".button.send");
@@ -362,7 +391,7 @@ async function main() {
 // A frame anywhere in the page whose address passes `match`, once loaded.
 // The frame of the open layer (a closed one stays hidden a few seconds), and the shared page's frame inside it.
 async function openLayer(page) {
-  const handle = await page.locator("dialog.page-overlay[open]:not(.page-overlay-pending) iframe.page-overlay-frame").elementHandle();
+  const handle = await page.locator("dialog.page-overlay[open]:not(.page-overlay-loading-page) iframe.page-overlay-frame").elementHandle();
   const frame = await handle.contentFrame();
   await frame.waitForLoadState("load");
   return frame;
