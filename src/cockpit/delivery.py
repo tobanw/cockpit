@@ -1123,7 +1123,7 @@ class Deliverer:
 def _new_item_session(conn: Any, item_id: int) -> list[str]:
     """What a new session for an item needs besides the user's words: which item it is, its links and images,
     and that it reaches the user through steps on that item."""
-    item = db.row(conn.execute("SELECT key, title, links, fire_and_forget FROM items WHERE id = ?", (item_id,)).fetchone())
+    item = db.row(conn.execute("SELECT key, title, links, fire_and_forget, project FROM items WHERE id = ?", (item_id,)).fetchone())
     images = [row["id"] for row in conn.execute("SELECT id FROM item_images WHERE item_id = ? ORDER BY id", (item_id,))]
     lines = ["", "---", f"Cockpit context: you are the session for item {item_id}, {item['title']} ({item['key']})."]  # ty: ignore[not-subscriptable]
     if item["links"]:  # ty: ignore[not-subscriptable]
@@ -1137,6 +1137,16 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
             f" that asks {user_name()} to act; the sweeper ranks it in their queue."
         ),
     ]
+    if not item["project"].strip():  # ty: ignore[not-subscriptable]
+        # Every task is in a project (SPEC CONTROL-26): its session decides which, or that it needs a new one.
+        lines += [
+            "",
+            (
+                "Put this item in a project first: `cockpit project list` shows the projects. Set the one it belongs"
+                ' to with `cockpit item put` and "project", or, when none fits, create a new one with `cockpit project'
+                " put` and then set it."
+            ),
+        ]
     if item["fire_and_forget"]:  # ty: ignore[not-subscriptable]
         lines += ["", *_fire_and_forget(item_id)]
     return lines

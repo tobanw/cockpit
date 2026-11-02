@@ -44,10 +44,12 @@ from cockpit import (
     gcloud,
     history,
     ideas,
+    inbox_settings,
     logins,
     page_errors,
     patterns,
     permissions,
+    projects,
     rank,
     render,
     secret_files,
@@ -858,6 +860,33 @@ class TeamIn(Body):
     team: str
 
 
+class ProjectIn(Body):
+    # A project (SPEC VIEW-34): created by its name, or changed; a field left out stays. projects.put checks them.
+    name: str
+    about: str | None = None
+    logo: str | None = None
+
+
+class ProjectMerge(Body):
+    into: str
+
+
+class ProjectAssign(Body):
+    items: list[int] = Field(min_length=1, max_length=500)
+
+
+class InboxSection(Body):
+    id: str | None = None
+    title: str = ""
+    text: str = ""
+    on: bool = True
+
+
+class InboxSettingsIn(Body):
+    rules: list[InboxSection] = Field(max_length=60)
+    sources: list[InboxSection] = Field(max_length=60)
+
+
 class EmergencyIn(Body):
     # A Codex turn names no account (SPEC SESSION-22). An emergency page loaded before SESSION-22 sends no provider,
     # model or effort: its turn runs Claude at the defaults, so a tab left open across a deploy keeps working.
@@ -1368,6 +1397,7 @@ def create_app(
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
         result["attach"] = settings.attach
+        result["projects"] = projects.listing(conn)
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
         # The user's home folder, which a blocked call's folder shows as `~` (SPEC PERM-26).
@@ -2247,6 +2277,54 @@ def create_app(
     def read_briefing(briefing_id: int, conn: Conn) -> dict[str, int]:
         briefing.mark_read(conn, briefing_id)
         return {"read": briefing_id}
+
+    # Projects (SPEC VIEW-34, CONTROL-26, SWEEP-23): every task is in one, and each has a logo Cockpit designs.
+    @app.get("/api/projects")
+    def get_projects(conn: Conn) -> list[dict[str, Any]]:
+        return projects.listing(conn)
+
+    @app.put("/api/projects")
+    def put_project(body: ProjectIn, request: Request, conn: Conn) -> dict[str, Any]:
+        return projects.put(conn, request.state.actor, body.name, body.about, body.logo)
+
+    @app.post("/api/projects/{name}/merge")
+    def merge_project(name: str, body: ProjectMerge, request: Request, conn: Conn) -> dict[str, Any]:
+        return projects.merge(conn, request.state.actor, name, body.into)
+
+    @app.post("/api/projects/{name}/assign")
+    def assign_project(name: str, body: ProjectAssign, conn: Conn) -> dict[str, Any]:
+        return projects.assign(conn, name, body.items)
+
+    @app.delete("/api/projects/{name}")
+    def remove_project(name: str, conn: Conn) -> dict[str, Any]:
+        return projects.remove(conn, name)
+
+    # The page shows a logo as an <img>, which runs nothing; the policy keeps it from loading anything either.
+    @app.get("/api/projects/{name}/logo.svg")
+    def project_logo(name: str, conn: Conn) -> Response:
+        return Response(
+            projects.logo(conn, name), media_type="image/svg+xml",
+            headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                "Cache-Control": "private, max-age=86400",
+            },
+        )
+
+    # Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The user
+    # changes them on the page; the sweeper reads them.
+    @app.get("/api/inbox-settings")
+    def get_inbox_settings(conn: Conn) -> dict[str, Any]:
+        return inbox_settings.get(conn)
+
+    @app.get("/api/inbox-settings/text")
+    def inbox_settings_text(conn: Conn) -> dict[str, str]:
+        return {"text": inbox_settings.as_text(conn, user_name())}
+
+    @app.put("/api/inbox-settings", dependencies=[Depends(user_only)])
+    def put_inbox_settings(body: InboxSettingsIn, conn: Conn) -> dict[str, Any]:
+        saved = inbox_settings.put(conn, body.model_dump())
+        sweeper.request(conn, "user", "changed the Inbox settings")
+        return saved
 
     # The sweeper's pick of the work in progress for the sidebar (SPEC VIEW-17); a put replaces the list.
     @app.put("/api/in-progress")

@@ -2,9 +2,11 @@
 
 1. Read `cockpit get --json` and `cockpit sweep --help`. Register the start with
    `cockpit sweep start --help`, then use its documented command.
-2. Check current items, linked sessions, failed messages and open steps. Inspect live
-   GitHub, Linear, Slack or Notion state only through tools you actually have. A full
-   sweep reads every one you have: Slack messages the user should answer, Linear
+2. Read `cockpit inbox-settings`: the user's rules for ranking their work, and the places
+   to check for new work. Follow the sections it lists and leave out the ones the user
+   turned off. Check current items, linked sessions, failed messages and open steps.
+   Inspect live GitHub, Linear, Slack or Notion state only through tools you actually
+   have. A full sweep reads every place the settings list that you have, such as Slack messages the user should answer, Linear
    comments, Notion comments and mentions, and documents a teammate asks the user to
    review wherever the ask is made. Each that needs the user becomes an item with a
    `reply:` step and a draft. Do not send messages to other people without the user's
@@ -12,7 +14,8 @@
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
    Triage the to-dos the user added (section "To-dos").
-4. Rank actionable steps by the user's priorities, urgency and what can move forward.
+4. Rank actionable steps by the ranking rules in `cockpit inbox-settings`, the user's
+   priorities, urgency and what can move forward.
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
 5. Handle unread feedback (section "Feedback").

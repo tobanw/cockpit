@@ -1233,6 +1233,28 @@ MIGRATIONS: list[str] = [
     CREATE INDEX page_choices_message ON page_choices(message_id);
     ALTER TABLE messages ADD COLUMN page_answers TEXT;
     """,
+    # Every task is in a project, and each project has a logo Cockpit designs (SPEC VIEW-34, 2026-11-02, to-do 480).
+    # `name` is what items.project holds, unique in any case; `aliases` the names of projects merged into it, which a
+    # put naming one stores as this one; `logo` an SVG badge, null until the tidy session (projects.py) designs it.
+    # The projects the items already name become the first projects.
+    """
+    CREATE TABLE projects (
+        name TEXT PRIMARY KEY COLLATE NOCASE,
+        about TEXT NOT NULL DEFAULT '',
+        logo TEXT,
+        logo_at TEXT,
+        aliases TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO projects (name, created_at, updated_at, updated_by)
+        SELECT trim(project), min(created_at), min(created_at), 'cockpit' FROM items WHERE trim(project) != ''
+        GROUP BY trim(project) ORDER BY count(*) DESC;
+    INSERT OR IGNORE INTO projects (name, created_at, updated_at, updated_by)
+        VALUES ('cockpit', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'cockpit');
+    UPDATE items SET project = (SELECT name FROM projects WHERE name = trim(items.project)) WHERE trim(project) != '';
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

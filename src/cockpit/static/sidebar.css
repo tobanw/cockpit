@@ -202,6 +202,18 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
 .sidebar-lead { display: grid; place-items: center; }
 .sidebar-lead > .chip.cockpit { padding: 0; box-shadow: none; background: none; }
 .sidebar-lead > .chip.cockpit > .chip-words { display: none; }
+/* A project's logo (SPEC VIEW-34) leads each task's row: the logo Cockpit designed, or until then the project's first
+   letter on a grey square. Both are the Cockpit mark's size and corners, and get its ring on the picked row. */
+.project-logo { display: block; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); }
+.project-letter {
+  display: grid; place-items: center; background: color-mix(in oklab, var(--text-3), transparent 72%); color: var(--text);
+  font: 700 9px/1 var(--sans); letter-spacing: 0; user-select: none;
+}
+.sidebar-list li.sel:not(.warn-row) .sidebar-lead .project-logo { box-shadow: 0 0 0 1px var(--picked-text); }
+/* Inbox's settings key sits at the heading's right, quiet until the heading is hovered or the key focused. */
+.sidebar-group > summary > .inbox-settings-open { margin: -3px -8px -3px auto; align-self: center; color: var(--text-3); }
+.sidebar-group > summary > .inbox-settings-open .icon { width: 13px; height: 13px; }
+.sidebar-group > summary:not(:hover) > .inbox-settings-open:not(:focus-visible) { opacity: .55; }
 /* An item holding words the user did not send: a pencil in the user's amber before its age (to-do 389). */
 .sidebar-draft { display: inline-flex; color: var(--accent-text); }
 .sidebar-draft[hidden] { display: none; }

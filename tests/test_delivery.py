@@ -1185,6 +1185,7 @@ FORKED = "5f0e4d3c-2b1a-4c9d-8e7f-6a5b4c3d2e1f"
 def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_path: Path) -> None:
     # SPEC MSG-11: a writable fork of the session's conversation, on a new item of its own; nothing goes back.
     agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.put("/api/projects", json={"name": "algo"}, headers=world.agent()).status_code == 200
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "algo", "sessions": [SESSION_A]},
                      headers=world.agent()).json()
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},

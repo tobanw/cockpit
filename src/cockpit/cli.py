@@ -87,7 +87,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   doing       what you work on now, in a few words, such as "Build the Busy group"; at most 60 characters.
               Put it when you start a new piece of work on the item. The page shows it when $user hovers
               the item in Busy.
-  project     repo or area
+  project     the project the task is in: one from `cockpit project list`. A put naming a project that does
+              not exist is refused; create a new one first with `cockpit project put` when none fits.
   stage       planning | building | review | dev | staging | prod | done. Only ${user}'s press sets done; see note.
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
               A person is someone other than $user. What $user does is a step, and a put naming $user is refused.
@@ -1253,6 +1254,31 @@ def main(argv: list[str] | None = None) -> int:
     writing_get = writing_commands.add_parser("get", help="print one example's whole text")
     writing_get.add_argument("example_id", type=int)
 
+    project = commands.add_parser("project", help="the projects every task is in, each with its logo")
+    project_commands = project.add_subparsers(dest="action", required=True)
+    project_list = project_commands.add_parser("list", help="each project, what it covers and its open items")
+    project_list.add_argument("--json", action="store_true")
+    project_commands.add_parser(
+        "put", parents=[agent],
+        help='create a project or change it, JSON on stdin: {"name": ..., "about": "one line on what it covers",'
+             ' "logo": "<svg ...>"}; a field left out stays',
+    )
+    project_merge = project_commands.add_parser(
+        "merge", parents=[agent], help="move every item of one project into another, which keeps its name as an alias"
+    )
+    project_merge.add_argument("name")
+    project_merge.add_argument("--into", required=True)
+    project_assign = project_commands.add_parser("assign", parents=[agent], help="put items in a project")
+    project_assign.add_argument("name")
+    project_assign.add_argument("--items", required=True, metavar="ID,ID")
+    project_remove = project_commands.add_parser("remove", parents=[agent], help="remove a project no item is in")
+    project_remove.add_argument("name")
+
+    commands.add_parser(
+        "inbox-settings",
+        help=f"{user_name()}'s Inbox settings: how to rank their work, and what to check for new work",
+    )
+
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
     briefing_put = briefing_commands.add_parser(
@@ -1479,6 +1505,10 @@ def run(args: argparse.Namespace) -> Any:
         return writing_text(examples)
     if args.command == "briefing":
         return briefing_command(args)
+    if args.command == "project":
+        return project_command(args)
+    if args.command == "inbox-settings":
+        return call("GET", "/api/inbox-settings/text", None, None)["text"]
     if args.command == "progress":
         if args.action == "put":
             entries = call("PUT", "/api/in-progress", {"entries": _stdin_json()}, args.agent)["entries"]
@@ -1509,6 +1539,28 @@ def run(args: argparse.Namespace) -> Any:
         sentence = sys.stdin.read() if args.sentence is None else args.sentence
         return permission_propose(args.request_id, args.session, sentence, args.agent)
     raise CockpitError(f"unknown command {args.command}")
+
+
+def project_command(args: argparse.Namespace) -> Any:
+    if args.action == "put":
+        return call("PUT", "/api/projects", _stdin_json(), args.agent)
+    if args.action == "merge":
+        return call("POST", f"/api/projects/{urllib.parse.quote(args.name, safe='')}/merge", {"into": args.into}, args.agent)
+    if args.action == "assign":
+        body = {"items": sorted(_id_list(args.items))}
+        return call("POST", f"/api/projects/{urllib.parse.quote(args.name, safe='')}/assign", body, args.agent)
+    if args.action == "remove":
+        return call("DELETE", f"/api/projects/{urllib.parse.quote(args.name, safe='')}", None, args.agent)
+    found = call("GET", "/api/projects", None, None)
+    if args.json:
+        return found
+    return "\n".join(
+        f"{project['name']}: {project['open_items']} open"
+        + ("" if project["has_logo"] or project["name"] == store.COCKPIT_PROJECT else ", no logo yet")
+        + (f" (also called {', '.join(project['aliases'])})" if project["aliases"] else "")
+        + (f"\n  {project['about']}" if project["about"] else "")
+        for project in found
+    ) or "no projects yet"
 
 
 def briefing_command(args: argparse.Namespace) -> str:

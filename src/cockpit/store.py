@@ -13,7 +13,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, config, db, github, history, patterns, rank, timesheet
+from cockpit import accounts, config, db, github, history, patterns, projects, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
@@ -365,6 +365,15 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
         if (changes.get("project") or "").strip().casefold() in COCKPIT_PROJECT_SPELLINGS:
             changes["project"] = COCKPIT_PROJECT
+        elif (changes.get("project") or "").strip():
+            # Every task is in a project that exists (SPEC CONTROL-26): a session decides between the projects
+            # and a new one it creates, rather than a new spelling starting one by accident.
+            found = projects.resolve(conn, changes["project"])
+            if found is None:
+                raise projects.unknown(conn, changes["project"])
+            changes["project"] = found
+        elif "project" in changes:
+            changes["project"] = ""
         if "pinned" in fields:
             if actor != "user":
                 raise Forbidden(f"only {user_name()} pins or unpins an item")

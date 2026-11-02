@@ -357,7 +357,8 @@ function itemCard(item, state, handed) {
   const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
   return [
     h("div", { class: "step-context" },
-      item.project && h("span", { class: "item-title", title: item.key, text: item.project }),
+      item.project && h("span", { class: "item-title item-project-name", title: item.key },
+        item.project !== "cockpit" && Icons.projectMark(item.project), item.project),
       // Waiting names go with the tags, which wrap, so the age stays in view on a phone.
       h("span", { class: "context-tags" }, cockpitChip(item.project), stalledChip(item), fireAndForgetChip(item), goalChip(item, state), blocksChip(item),
         item.stage === "review" ? [] : waitingChips(item)),
@@ -503,7 +504,11 @@ function renderSidebar(state) {
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
     const holding = held[key];
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
-      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count })],
+      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count }),
+      // Inbox's settings (SPEC UI-70): how the sweeper ranks the work, and what it checks for new work.
+      key === "queue" && iconButton("tune", "Inbox settings\nHow the sweeper ranks your work, and what it checks for new work",
+        { class: "button small ghost inbox-settings-open", "aria-haspopup": "dialog",
+          onclick: (event) => { event.preventDefault(); openInboxSettings(); } })],
       h("ul", { class: "sidebar-list" }, rows), open);
     const summary = group.querySelector(":scope > summary");
     summary.dataset.glide = `sidebar ${key}`;
@@ -731,7 +736,7 @@ function sidebarRow(item, group, sessions) {
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
       onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
-    h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
+    h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
     h("span", { class: "sidebar-draft", role: "img", "aria-label": "Unsent draft", title: "Unsent draft", "data-draft-item": item.id,
