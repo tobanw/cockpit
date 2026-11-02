@@ -36,7 +36,7 @@ from cockpit import config, permissions
 # The cockpit commands sessions use, none of which takes a file path.
 COCKPIT_COMMANDS = [
     "get", "item", "step", "send", "sweep", "feedback", "goals", "patterns", "message", "permission", "errors",
-    "briefing", "writing", "progress", "flashes", "ideas",
+    "briefing", "writing", "progress", "flashes", "ideas", "project", "inbox-settings", "ui-usage",
 ]  # fmt: skip
 # `spec`, `image` and `page` read or write any path they are given, and `spec put` and `spec edit` commit the
 # file they read to Cockpit's GitHub repository. `attach` opens a tmux window for the page's link. `session close`

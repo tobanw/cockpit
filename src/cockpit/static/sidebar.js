@@ -118,8 +118,9 @@ function setPhoneScreen(list, slide) {
     document.body.classList.toggle("phone-list", list);
     window.scrollTo({ top: 0 });
     if (list) pauseHiddenTimer();
-    // A command drawn on the card while the list hid it measured nothing; it is measured again now it shows.
-    else markClippedCalls();
+    // A command drawn on the card while the list hid it measured nothing; it is measured again now it shows. A step
+    // the list left starts again now its card shows (leaveTimedStep).
+    else { ui.leftStepId = null; markClippedCalls(); }
     // The cards of the screen left go by the user's own move, which flashes.js does not report.
     document.dispatchEvent(new Event("cockpit:screen"));
   };
@@ -128,7 +129,7 @@ function setPhoneScreen(list, slide) {
   else change();
 }
 
-// The list hides the item's card, so a timer on it pauses as showing another item does (TRACK-8): when the list
+// The list hides the item's card, so a timer on it stops as showing another item does (TRACK-8): when the list
 // shows, also by the browser's back gesture, which presses nothing on the page (CODEX-171), and when narrowing the
 // window to phone width hides the card under a list shown before. A step that waits for the feedback being written
 // stays paused when the feedback ends.
@@ -136,7 +137,7 @@ function pauseHiddenTimer() {
   if (!onPhone() || !document.body.classList.contains("phone-list")) return;
   leaveFeedbackHoldStep(null);
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer) pauseLeftStep(timer);
+  if (timer) leaveTimedStep(timer);
 }
 
 // From the item screen to the list: back through history when the list screen is the entry before, so the phone's
@@ -187,6 +188,8 @@ if (document.body.dataset.layout === "sidebar") {
   window.addEventListener("keydown", () => { phoneRestoring = false; phonePress.key = performance.now(); }, true);
   // Narrowing the window to phone width hides one screen's cards, and widening it shows them, by the user's move.
   ONE_COLUMN.addEventListener("change", () => {
+    // Widening shows the card again, so a step the list left starts again (leaveTimedStep).
+    if (!onPhone()) ui.leftStepId = null;
     pauseHiddenTimer();
     document.dispatchEvent(new Event("cockpit:screen"));
   });
@@ -236,10 +239,12 @@ function openWarning(key) {
 }
 
 function showOnCard(itemId, warningKey) {
-  // Showing another item leaves the step on the clock, however the user got there (a row, Search, the keyboard): it
-  // pauses, as a click outside it does, since only the step's own card shows its timer (TRACK-8).
+  // Showing another item takes the timer along, however the user got there (a row, Search, the keyboard): the step
+  // left stops without a notice and starts again when it shows once more (TRACK-8, leaveTimedStep). Each showing
+  // ends the hold on the step left before, so coming back to it starts it, however quickly.
+  ui.leftStepId = null;
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  if (timer && timer.item_id !== itemId) leaveTimedStep(timer);
   leaveFeedbackHoldStep(itemId);
   phoneOpen(false);
   closeSessionView(false);
@@ -357,7 +362,8 @@ function itemCard(item, state, handed) {
   const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
   return [
     h("div", { class: "step-context" },
-      item.project && h("span", { class: "item-title", title: item.key, text: item.project }),
+      item.project && h("span", { class: "item-title item-project-name", title: item.key },
+        item.project !== "cockpit" && Icons.projectMark(item.project), item.project),
       // Waiting names go with the tags, which wrap, so the age stays in view on a phone.
       h("span", { class: "context-tags" }, cockpitChip(item.project), stalledChip(item), fireAndForgetChip(item), goalChip(item, state), blocksChip(item),
         item.stage === "review" ? [] : waitingChips(item)),
@@ -509,7 +515,11 @@ function renderSidebar(state) {
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
     const holding = held[key];
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
-      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count })],
+      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count }),
+      // Inbox's settings (SPEC UI-70): how the sweeper ranks the work, and what it checks for new work.
+      key === "queue" && iconButton("tune", "Inbox settings\nHow the sweeper ranks your work, and what it checks for new work",
+        { class: "button small ghost inbox-settings-open", "aria-haspopup": "dialog",
+          onclick: (event) => { event.preventDefault(); openInboxSettings(); } })],
       h("ul", { class: "sidebar-list" }, rows), open);
     const summary = group.querySelector(":scope > summary");
     summary.dataset.glide = `sidebar ${key}`;
@@ -813,7 +823,7 @@ function sidebarRow(item, group, sessions) {
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
       onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
-    h("span", { class: "sidebar-lead" }, Icons.cockpitTag(item.project)),
+    h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
     h("span", { class: "sidebar-draft", role: "img", "aria-label": "Unsent draft", title: "Unsent draft", "data-draft-item": item.id,
@@ -1064,7 +1074,7 @@ function openSessionView(sessionId, itemId) {
   // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
   // that item does (selectItem, TRACK-8), however the user opened it (a line, Search, the keyboard).
   const timer = ui.state && drawn(ui.state).timer;
-  if (timer && timer.item_id !== itemId) pauseLeftStep(timer);
+  if (timer && timer.item_id !== itemId) leaveTimedStep(timer);
   leaveFeedbackHoldStep(itemId);
   return slideView("in", () => {
     if (fromList) showPhoneItem(false);
@@ -1087,6 +1097,8 @@ function closeSessionView(redraw) {
   clearTimeout(sessionView.timer);
   Object.assign(sessionView, { id: null, item: null, turn: sessionView.turn + 1 });
   document.body.classList.remove("viewing-session");
+  // The card shows again, so a step the conversation left starts again (leaveTimedStep).
+  ui.leftStepId = null;
   fill("session-view");
   if (!redraw) return;
   render(false);

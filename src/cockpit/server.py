@@ -30,6 +30,7 @@ from cockpit import (
     logins,
     moves,
     permissions,
+    projects,
     questions,
     removals,
     resets,
@@ -101,6 +102,20 @@ def launch_briefing_once(deliverer: delivery.Deliverer) -> None:
         deliverer.start(f"send-{message_id}", deliverer.send, message_id)
 
 
+def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
+    """Ask the projects session to tidy the projects when it is due (projects.py, SPEC SWEEP-23)."""
+    conn = db.connect(config.DB_PATH)
+    try:
+        message_id = projects.launch_once(
+            conn, config.setup(), lambda session_id: deliverer.lookup(session_id) is not None, datetime.now(UTC)
+        )
+    finally:
+        conn.close()
+    if message_id is not None:
+        log.info("asking for a tidy of the projects with message %s", message_id)
+        deliverer.start(f"send-{message_id}", deliverer.send, message_id)
+
+
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
     """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
@@ -127,6 +142,10 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
             launch_briefing_once(deliverer)
         except Exception:
             log.exception("asking for the morning briefing failed")
+        try:
+            launch_projects_tidy_once(deliverer)
+        except Exception:
+            log.exception("asking for a tidy of the projects failed")
         try:
             conn = db.connect(config.DB_PATH)
             to_send: list[int] = []

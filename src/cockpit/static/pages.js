@@ -362,7 +362,9 @@ function renderPreview() {
     if (loaded) overlayReady();
     return;
   }
-  if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || unfinished.has(page.id);
+  // A kept comment opens the column only in the layer, which brings it back as it opens (CODEX-178); in the Pages
+  // tab the page shows without comments, and the comment waits in its box for Comment.
+  if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || (overlay && unfinished.has(page.id));
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
   // would lose the reader's place; a new version or another page gets a new frame. It always carries the
   // comment script, so pressing Comment does not reload it either.

@@ -204,6 +204,10 @@ const ui = {
   busy: new Set(),
   // The words of a Priorities save the server refused, which the next edit starts from; null otherwise.
   goalsUnsaved: null,
+  inboxUnsaved: null,
+  // The settings a save is sending, and a save made while it is on its way, which goes once it is done.
+  inboxSaving: null,
+  inboxNext: null,
   // Priorities saved while the last save was on its way, which go once it is done; null otherwise.
   goalsNext: null,
   // The user's last press on Update until what it started is over (SPEC SWEEP-6), or null.
@@ -254,6 +258,9 @@ const ui = {
   refocusing: false,
   // The step the user last paused on this page, which the page then does not start again on its own (TRACK-6).
   pausedStepId: null,
+  // The step whose timer stopped because the user showed another item (leaveTimedStep), until the card stops
+  // showing it; it then starts on its own when it shows again (startOpened).
+  leftStepId: null,
   // Activity on the page (TRACK-5): the user's last input on it while it had focus (ms, 0 before any); the last
   // second the page was on screen (ms, 0 before any); the step
   // the page last started on its own as the user opened it; the question after a stretch without activity (the
@@ -4708,19 +4715,22 @@ function stepBody(step, state, group) {
   const quoted = quoteLabel ? quoteLabel.parentElement.textContent.slice(quoteLabel.textContent.length).trim() : null;
   const tags = [
     earlyChip(step),
-    cockpitChip(item.project),
     fireAndForgetChip(item),
     goalChip(item, state),
     blocksChip(item),
   ].filter(Boolean);
-  // The header keeps the title, the priority and the timer; when the step was checked and why it ranks where it
-  // does are lines at the top of More (item 350).
+  // The header keeps the title, with the Cockpit mark at its end for Cockpit's own work, and the timer; the priority,
+  // when the step was checked and why it ranks where it does are in the ⋯ menu (item 350, to-do 474).
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
   const headed = isNext || (SIDEBAR && group === "snoozed");
+  // The task's title ends in its marks, each a small picture (to-do 474): Cockpit's key on Cockpit's own work, the
+  // pencil while the reply box holds an unsent draft. The title is the card's heading, or the head's line on a row.
+  const titleMarks = [cockpitChip(item.project), !step.left && draftMark(step, isNext)];
   const ask = headed && [
-    h("h1", { class: "task-heading" }, newDot(step), quickMark(step), h("span", { class: "task-heading-text", text: item.title })),
+    // The heading carries no New dot: the card on top is the one to read either way (NEXT-49).
+    h("h1", { class: "task-heading" }, quickMark(step), h("span", { class: "task-heading-text", text: item.title }), titleMarks),
     shortLine(step),
   ];
   // A page linked from the short line opens for the step too, beside its card (NEXT-38, NEXT-47).
@@ -4771,10 +4781,9 @@ function stepBody(step, state, group) {
       : iconButton("check", "Done", { class: "button", "data-key": isNext ? "E" : null, onclick: () => act(step, "done") });
   return [
     h("div", { class: "step-context" },
-      isNext && !step.left && priorityTag(item, ""),
-      !headed && h("span", { class: "item-title", title: item.title, text: item.title }),
+      !headed && h("span", { class: "title-line" }, h("span", { class: "item-title", title: item.title, text: item.title }), titleMarks),
       stepOf(step, state),
-      h("span", { class: "context-tags" }, tags, !step.left && draftMark(step, isNext)),
+      h("span", { class: "context-tags" }, tags),
       h("span", { class: "context-marks" }, isNext && updatedMark(step, true),
         !step.left && stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }))),
     ask,
@@ -4826,7 +4835,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   const isNext = group === "next";
   const el = h("details", { class: "menu step-menu" });
   el.open = ui.open.has(key);
-  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); };
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); ui.open.delete(`${key}:priority`); };
   rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
   const close = () => {
     forget();
@@ -4838,10 +4847,11 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   el.addEventListener("toggle", () => {
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
-    // A menu closed without a redraw opens again with Snooze's choices folded, as `forget` dropped their key.
+    // A menu closed without a redraw opens again with Snooze's and Priority's choices folded, as `forget` dropped
+    // their keys.
     if (!el.open) {
-      el.querySelector(".menu-choices")?.setAttribute("hidden", "");
-      el.querySelector(".menu-opens")?.setAttribute("aria-expanded", "false");
+      for (const choices of el.querySelectorAll(".menu-choices")) choices.setAttribute("hidden", "");
+      for (const opener of el.querySelectorAll(".menu-opens")) opener.setAttribute("aria-expanded", "false");
       stepMenuScroll.delete(key);
     }
     if (!el.open || !list.offsetParent || getComputedStyle(list).position === "fixed") return;
@@ -4909,6 +4919,34 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
     snooze = [opener, choices];
   }
 
+  // The item's priority (CONTROL-7), moved here from the head (to-do 474: "let's move it to the menu for now"):
+  // it opens its four levels inside the menu, as Snooze does, the current one checked.
+  const item = step.item;
+  const priorityKey = `${key}:priority`;
+  let priority = [];
+  if (item && !step.left) {
+    const shown = ui.open.has(priorityKey);
+    const levels = h("div", { class: "menu-choices", role: "group", "aria-label": "Priority", hidden: !shown },
+      ["urgent", "high", "normal", "low"].map((level) => {
+        const on = item.priority === level;
+        return h("button", {
+          type: "button", role: "menuitemradio", "aria-checked": String(on),
+          onclick: () => { close(); if (!on) setPriority(item, level); },
+        }, h("span", { class: "menu-label" }, icon(PRIORITY_ICONS[level]), capitalize(level)), on && h("span", { class: "when" }, icon("check")));
+      }));
+    const opener = h("button", {
+      type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown), "data-priority": item.priority,
+      onclick: () => {
+        const open = levels.hidden;
+        levels.hidden = !open;
+        opener.setAttribute("aria-expanded", String(open));
+        if (open) ui.open.add(priorityKey); else ui.open.delete(priorityKey);
+      },
+    }, h("span", { class: "menu-label" }, icon(PRIORITY_ICONS[item.priority]), "Priority"),
+    h("span", { class: "when" }, capitalize(item.priority), icon("chevron-right")));
+    priority = [opener, levels];
+  }
+
   // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
   // clears it (feedback 366).
   const mark = (verdict, iconName, words, tip) => {
@@ -4934,7 +4972,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   });
 
   const groups = [
-    [...sessions, ...snooze],
+    [...sessions, ...snooze, ...priority],
     timeEntries(step, full, group === "snoozed", close),
     [mark("good", "writing-good", "Good writing", null),
       mark("bad", "writing-bad", "Hard to understand", "Keep this step as an example of writing to avoid")],
@@ -5380,7 +5418,7 @@ function hasDraft(stepId) {
 // It is drawn on every step, hidden while there is no draft, so typing shows and hides it without a redraw.
 function draftMark(step, isNext) {
   return h("span", {
-    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
+    class: "draft-mark", role: "img", "aria-label": "Unsent draft", "data-tip": "Unsent draft", "data-draft-step": step.id, hidden: !hasDraft(step.id),
   }, icon("pencil"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
@@ -6009,13 +6047,17 @@ async function answerIdle(add) {
 // timer runs. A step the user paused on this page waits for their play, and the page starts each opened step once,
 // counting the user's own play, so a start Cockpit refused or the page gave up is not sent again each second.
 function startOpened(shown) {
+  const card = document.querySelector("#next .next-card[data-step]");
+  const onCard = card && card.checkVisibility() ? Number(card.dataset.step) : null;
+  // A step the user left (leaveTimedStep) may stay on the card for a moment while the next view comes in; it starts
+  // again once the card has stopped showing it, or the user's next move to a view (sidebar.js) ends the hold.
+  if (onCard !== ui.leftStepId) ui.leftStepId = null;
   // While Next up waits to be current (UI-60), its card may be a step that already went.
   if (shown.timer || ui.picking || document.hidden || !document.hasFocus() || catchingUp("next")) return;
   if (Date.now() - ui.lastInput >= START_INPUT_MS) return;
-  const card = document.querySelector("#next .next-card[data-step]");
-  if (!card || !card.checkVisibility()) return;
-  const id = Number(card.dataset.step);
-  if (id === ui.pausedStepId || id === ui.autoStarted) return;
+  if (onCard === null) return;
+  const id = onCard;
+  if (id === ui.pausedStepId || id === ui.autoStarted || id === ui.leftStepId) return;
   const step = [...shown.queue, ...shown.ready_next].find((other) => other.id === id);
   if (!step || step.left || step.handoff_message_id || heldForFeedback(step)) return;
   // A Take back on its way draws the step on the card while Cockpit may still have it with the agent, which refuses
@@ -10022,6 +10064,140 @@ function openGoalsEditor() {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
+// Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The gear on
+// Inbox's heading opens them: two parts, each a list of sections with a switch, a title and the words the sweeper
+// reads. Cockpit's own sections start folded, as most users leave them as they are; a section of the user's own
+// opens with its title and words to fill in. Save writes both parts at once and wakes the sweeper. The user, 2026-11-02
+// (to-do 480): "inbox should also have a setting witch will open a modal with two sections one rules on how to
+// generally prioritize (should have some default sections that most users don't want to change often) and also what
+// to regularly check for new items (messages on slack PRs PR comments linear etc)".
+const INBOX_PARTS = [
+  { part: "rules", title: "How to rank your work", add: "Add a rule",
+    note: "The sweeper weighs these together, in this order, when it orders your Inbox." },
+  { part: "sources", title: "What to check for new work", add: "Add a place to check",
+    note: "On each sweep it checks these for work that needs you, and adds a task for each it finds." },
+];
+
+function inboxSettingsDialog() {
+  return document.getElementById("inbox-settings-dialog");
+}
+
+// The editor opens on the settings as stored, or on the words of a save the server refused or still has on its way.
+async function openInboxSettings() {
+  const dialog = inboxSettingsDialog();
+  let settings = ui.inboxUnsaved || ui.inboxNext || ui.inboxSaving;
+  if (!settings) {
+    try {
+      settings = await api("GET", "/api/inbox-settings");
+    } catch (error) {
+      toast(`Inbox settings not loaded: ${error.message}`, true);
+      return;
+    }
+  }
+  const draft = structuredClone(settings);
+  const close = () => dialog.close();
+  const save = () => {
+    close();
+    saveInboxSettings(draft);
+  };
+  const parts = INBOX_PARTS.map((part) => inboxPart(part, draft));
+  dialog.replaceChildren(h("form", {
+    class: "time-panel inbox-panel", tabindex: "-1",
+    onsubmit: (event) => { event.preventDefault(); save(); },
+    onkeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); } },
+  },
+  h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
+  h("p", { class: "time-note", text: "What the sweeper follows when it fills your Inbox. A section switched off is left out." }),
+  parts,
+  h("div", { class: "time-actions" },
+    h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
+    h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
+  if (!dialog.open) {
+    dialog.showModal();
+    dialog.addEventListener("close", () => document.querySelector(".inbox-settings-open")?.focus(), { once: true });
+  }
+  dialog.querySelector(".inbox-panel").focus();
+}
+
+function inboxPart({ part, title, note, add }, draft) {
+  const list = h("ol", { class: "inbox-sections", "aria-label": title });
+  const draw = () => list.replaceChildren(...draft[part].map((section) => inboxSection(section, () => {
+    draft[part] = draft[part].filter((one) => one !== section);
+    draw();
+  })));
+  draw();
+  const adding = () => {
+    draft[part].push({ id: null, title: "", text: "", on: true, default: false, default_text: null, fresh: true });
+    draw();
+    list.lastElementChild.querySelector(".inbox-own-title").focus();
+  };
+  return h("section", { class: "inbox-part" },
+    h("h3", { text: title }),
+    h("p", { class: "inbox-part-note", text: note }),
+    list,
+    h("button", { class: "button small ghost inbox-add", type: "button", onclick: adding }, icon("plus"), h("span", { class: "label", text: add })));
+}
+
+// One section: its switch, then its title, which opens its words. A default section whose words the user changed
+// says so and offers its own words back.
+function inboxSection(section, remove) {
+  const changed = () => section.default && section.text.trim() !== section.default_text;
+  const row = h("li", { class: `inbox-section${section.on ? "" : " off"}${section.default ? "" : " own"}` });
+  const mark = h("span", { class: "inbox-changed", text: "Your words", hidden: !changed() });
+  const words = h("textarea", {
+    class: "field inbox-text", rows: 3, spellcheck: "true", maxlength: 1500,
+    "aria-label": section.default ? `${section.title}: what the sweeper reads` : "What the sweeper reads",
+    placeholder: section.default ? "" : "Say it as you would to someone ranking your work for you.",
+    oninput: () => { section.text = words.value; mark.hidden = !changed(); reset.hidden = !changed(); },
+  });
+  words.value = section.text;
+  const reset = h("button", { class: "button small ghost inbox-reset", type: "button", hidden: !changed(),
+    onclick: () => { section.text = section.default_text; words.value = section.text; mark.hidden = true; reset.hidden = true; words.focus(); } },
+  icon("back"), h("span", { class: "label", text: "Cockpit's words" }));
+  const name = section.default ? null : h("input", {
+    class: "field inbox-own-title", type: "text", maxlength: 80, placeholder: "Title", "aria-label": "Title",
+    oninput: () => { section.title = name.value; label.textContent = name.value || "New section"; },
+  });
+  if (name) name.value = section.title;
+  const label = h("span", { class: "inbox-title", text: section.title || "New section" });
+  const toggle = h("input", { type: "checkbox", class: "inbox-switch", "aria-label": `Follow ${section.title || "this section"}`,
+    onchange: () => { section.on = toggle.checked; row.classList.toggle("off", !section.on); } });
+  toggle.checked = section.on;
+  const open = !section.default && (section.fresh || !section.title || !section.text);
+  row.append(toggle, h("details", { class: "inbox-body", open },
+    h("summary", {}, label, mark),
+    name, words,
+    h("div", { class: "inbox-section-keys" }, reset,
+      !section.default && h("button", { class: "button small ghost inbox-remove", type: "button", onclick: remove }, icon("x"), h("span", { class: "label", text: "Remove" })))));
+  return row;
+}
+
+// The page sends each section's id, title, words and switch; the server keeps only what differs from Cockpit's own.
+// If it refuses, the editor opens again on the refused words. A save made while the last one is on its way goes once
+// that one is done.
+function saveInboxSettings(draft) {
+  ui.inboxUnsaved = null;
+  if (ui.busy.has("inbox-settings:set")) { ui.inboxNext = draft; return null; }
+  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].map((section) => ({
+    ...(section.id ? { id: section.id } : {}), title: section.title, text: section.text, on: section.on }))]));
+  ui.inboxSaving = draft;
+  return run("inbox-settings:set", async () => {
+    try {
+      await api("PUT", "/api/inbox-settings", body);
+    } catch (error) {
+      ui.inboxUnsaved = ui.inboxNext || draft;
+      ui.inboxNext = null;
+      throw new Error(`Inbox settings not saved: ${error.message}`, { cause: error });
+    }
+    toast("Inbox settings saved. The sweeper follows them from its next sweep.");
+  }, null).then(() => {
+    ui.inboxSaving = null;
+    const next = ui.inboxNext;
+    ui.inboxNext = null;
+    if (next) saveInboxSettings(next);
+  });
+}
+
 // The list shows the new lines at once; a line that stays keeps its goal, as on the server (store.set_goals), and
 // every goal in it holds. If the server refuses, the list goes back and the next edit starts from the refused words.
 // A save made while the last one is on its way goes once that one is done.
@@ -11047,6 +11223,7 @@ function render(keepFocused) {
   const took = ui.next && ui.removedByUser.has(ui.next.id) ? ui.next : null;
   if (took) releasePlaces(state);
   keepLeftSteps(state);
+  Icons.setProjects(state.projects || []);
   const focus = captureFocus();
   // The composers in sections this poll leaves alone, which no other section draws again (sessionList, sessionRow).
   ui.heldKeys = new Set(SECTIONS.filter(([ids]) => keepFocused && holdsField(ids))
@@ -11237,16 +11414,14 @@ for (const type of ["pointerdown", "focusin"]) {
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
-// Showing another item pauses the step on the clock, with Continue to go back to it (TRACK-8, feedback 370): the
-// page has no timer outside the step's own card, so with the list at the left Continue shows the timed item again
-// before it starts the timer, and a timer never runs on a step out of sight. A press elsewhere on the page leaves
-// the timer running (TRACK-6).
-function pauseLeftStep(timer) {
-  setTimer(timer.step_id, false);
-  toast("Paused: you left the step", false, { label: "Continue", run: () => {
-    if (SIDEBAR) selectItem(timer.item_id);
-    return setTimer(timer.step_id, true);
-  } });
+// Showing another item takes the timer along (TRACK-8, to-do 485): the step left stops without a notice, so no
+// timer runs on a step out of sight, and it is not the user's pause, so the step starts again on its own when it
+// shows once more (startOpened), as the shown item's step starts on its own card. A press elsewhere on the page
+// leaves the timer running (TRACK-6).
+function leaveTimedStep(timer) {
+  if (ui.autoStarted === timer.step_id) ui.autoStarted = null;
+  ui.leftStepId = timer.step_id;
+  return sendTimer(timer.step_id, false);
 }
 
 // Pressing, opening (Enter or Space) or typing in a step of the queue, Next up or an open row, or focusing its

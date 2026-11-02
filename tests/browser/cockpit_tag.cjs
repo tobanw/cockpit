@@ -106,8 +106,11 @@ async function main() {
       await card.waitFor({ timeout: 30e3 });
       await page.screenshot({ path: path.join(work, `cockpit-tag-${width}-${scheme}.png`) });
 
-      const headTag = card.locator(".step-context .chip.cockpit");
-      check(`${at}: Next up's head shows the Cockpit tag`, await shows(headTag, true), await describe(headTag));
+      // The tag is the key alone at the end of the task's title, Next up's heading (to-do 474).
+      const headTag = card.locator(".task-heading > .chip.cockpit");
+      check(`${at}: Next up's heading ends in the Cockpit key`, await shows(headTag, false)
+        && await headTag.evaluate((el) => el.previousElementSibling?.classList.contains("task-heading-text")
+          && getComputedStyle(el.querySelector(".chip-words")).display === "none"), await describe(headTag));
       const toolRow = page.locator(`#queue .step-row[data-step="${toolQueued.step}"]`).first();
       const otherRow = page.locator(`#queue .step-row[data-step="${other.step}"]`).first();
       check(`${at}: a collapsed queue row of Cockpit work shows the tag`, await shows(toolRow.locator(".chip.cockpit"), true), await describe(toolRow.locator(".chip.cockpit")));

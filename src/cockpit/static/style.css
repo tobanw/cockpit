@@ -492,10 +492,10 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel dot, as tall as the two capsule bars and level
+/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square with the capsules' rounded corners, as tall as the two capsule bars and level
    with them, in the worst of its three readings' colours; grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
-.machine-dot { width: 15px; height: 15px; border-radius: 50%; background: var(--pace, var(--text-3)); }
+.machine-dot { width: 15px; height: 15px; border-radius: 4px; background: var(--pace, var(--text-3)); }
 .machine-lamp.under { --pace: var(--lamp-green); }
 .machine-lamp.busy { --pace: var(--lamp-busy); }
 .machine-lamp.near { --pace: var(--lamp-orange-fill); }
@@ -1227,7 +1227,7 @@ summary.button::-webkit-details-marker { display: none; }
 .step-full :is(.ask:not(.short-line), .task-heading) { font-size: 21px; line-height: 26px; }
 /* New since the user last looked: a still amber light before the ask. */
 .new-dot { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; margin: 0 8px 0 0; background: var(--accent); vertical-align: .2em; cursor: help; }
-:is(.ask, .task-heading) .new-dot { vertical-align: .25em; }
+.ask .new-dot { vertical-align: .25em; }
 .quick-mark { display: inline-flex; margin-left: 8px; vertical-align: middle; color: var(--text-3); cursor: help; }
 .quick-mark .icon { width: 12px; height: 12px; }
 /* Before the ask's words, centred in the line from its top. */
@@ -1289,6 +1289,16 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .row-line2 .chip.cockpit { display: inline-flex; padding: 0 6px 0 3px; min-width: 0; max-width: none; }
 .closed-list .chip.cockpit { flex: none; }
+/* At the end of the task's title, the card's heading or a row's head line, the tag is the key alone (to-do 474);
+   its tooltip names it. On a wide screen the head line's title and marks are the line's own parts. */
+.step-context > .title-line { display: contents; }
+:is(.title-line, .task-heading) > .chip.cockpit { padding: 0; box-shadow: none; background: none; align-self: center; }
+:is(.title-line, .task-heading) > .chip.cockpit > .chip-words { display: none; }
+/* The draft's amber chip there is its pencil alone, its words in its tooltip. */
+:is(.title-line, .task-heading) > .draft-mark { padding: 0 4px; align-self: center; }
+:is(.title-line, .task-heading) > .draft-mark > .label { display: none; }
+/* In the heading they follow its last word, centred on its line. */
+.task-heading > :is(.chip.cockpit, .draft-mark) { vertical-align: middle; margin-left: 8px; }
 /* On a phone, a one-line row (the handed and closed steps, the overview's work) keeps the key alone, so its ask
    keeps its room; the tag's tooltip still names it. */
 @media (max-width: 640px) {
@@ -1827,6 +1837,8 @@ details.menu:not([open]) > .menu-list { display: none; }
 .menu-two > .menu-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .menu-two > small { color: var(--text-3); font-size: var(--fs-meta); white-space: normal; }
 /* Snooze opens its choices in place: its chevron points down while they show, and they sit indented under it. */
+/* The opener's right side: the current choice's word, if any, then the chevron, centred on one line. */
+.menu-opens > .when { display: inline-flex; align-items: center; gap: 4px; }
 .menu-opens > .when > .icon { transition: transform 120ms ease; }
 .menu-opens[aria-expanded="true"] > .when > .icon { transform: rotate(90deg); }
 .menu-choices { display: flex; flex-direction: column; }
@@ -2908,7 +2920,6 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   /* The last mark's tap area reached 1 px past the screen's edge and scrolled the page sideways: the card
      cuts it at its own edge. */
   .next-card { overflow-x: clip; }
-  .next-card > .step-context .item-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   /* On a phone the actions follow the step's text instead of riding the screen's bottom edge: a sticky
      bar there covered the ask and the why when Next up came into view. Short answers share a row. */
   .next-card > .actions { position: relative; z-index: auto; margin: 16px 0 0; padding: 0; box-shadow: none; }
@@ -2975,10 +2986,13 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list > li > .row-sub { display: none; }
   .blocked-line .who, .waiting-card:not(.open) .blocked-head .who { display: none; }
-  /* The step's first line: the priority bars, the item title wrapping in its own column, the marks at the
-     right; the bars and marks level with the title's first line. */
-  .step-context .item-title { flex: 1 1 8em; min-width: 0; }
-  .step-context > .prio, .step-context > .context-marks { align-self: flex-start; margin-top: 1px; }
+  /* The step's first line: the item title wrapping in its own column, the Cockpit key inline after its last
+     word, wherever the title wraps; the marks at the right, level with the title's first line. */
+  .step-context > .title-line { display: block; flex: 1 1 8em; min-width: 0; text-wrap: pretty; }
+  .title-line > .item-title { display: inline; }
+  .title-line > .chip.cockpit { display: inline-flex; vertical-align: middle; margin-left: 5px; }
+  .title-line > .draft-mark { vertical-align: middle; margin-left: 5px; }
+  .step-context > .context-marks { align-self: flex-start; margin-top: 1px; }
 
   /* Blocked cards: who and where on the first line, the command (three lines), then the answers. */
   .blocked-card > .actions { grid-column: 1 / -1; grid-row: auto; order: 1; }
@@ -3165,6 +3179,55 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
+/* Inbox settings (SPEC UI-70): the instrument panel of the time dialogs, taller and scrolling, with a lamp switch per
+   section, lit amber while the sweeper follows it. */
+.inbox-settings-dialog { width: min(680px, calc(100vw - 32px)); }
+.inbox-panel { max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; }
+.inbox-part { margin-top: 20px; }
+.inbox-part h3 { margin: 0; color: var(--shield-lit); font: 600 15px/22px var(--sans); }
+.inbox-part-note { margin: 2px 0 0; color: var(--shield-label); font-size: 13px; }
+.inbox-sections { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 0; padding: 0; list-style: none; }
+.inbox-section {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: start;
+  padding: 7px 10px; border-radius: var(--radius-sm); background: var(--shield-well); box-shadow: var(--shield-well-in);
+}
+.inbox-switch {
+  appearance: none; position: relative; width: 30px; height: 16px; margin: 3px 0 0; border-radius: 8px; cursor: pointer;
+  background: var(--shield-key); box-shadow: inset 0 0 0 1px var(--shield-edge);
+}
+.inbox-switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--shield-label); transition: transform .14s ease-out, background-color .14s ease-out, box-shadow .14s ease-out;
+}
+.inbox-switch:checked::after {
+  transform: translateX(14px); background: var(--lamp-amber);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--lamp-amber), transparent 35%);
+}
+.inbox-switch:checked { background: color-mix(in oklab, var(--shield-key), var(--lamp-amber) 22%); }
+.inbox-switch:focus-visible { outline: 2px solid var(--shield-text); outline-offset: 2px; }
+.inbox-body > summary {
+  display: flex; align-items: baseline; gap: 8px; list-style: none; cursor: pointer;
+  color: var(--shield-text); font: 500 14px/22px var(--sans);
+}
+.inbox-body > summary::-webkit-details-marker { display: none; }
+.inbox-body > summary::after { content: "▸"; margin-left: auto; color: var(--shield-label); font-size: 9px; transition: transform .12s; }
+.inbox-body[open] > summary::after { transform: rotate(90deg); }
+.inbox-body > summary:hover .inbox-title { color: var(--shield-lit); }
+.inbox-section.off .inbox-title { color: var(--shield-label); }
+.inbox-changed { color: var(--lamp-amber); font-size: 12px; }
+.inbox-changed[hidden], .inbox-reset[hidden] { display: none; }
+.time-panel .inbox-text, .time-panel .inbox-own-title {
+  width: 100%; margin-top: 6px; padding: 7px 10px; border-radius: var(--radius-xs);
+  background: var(--shield); box-shadow: inset 0 0 0 1px var(--shield-edge);
+  color: var(--shield-text); caret-color: var(--shield-text); font: 400 14px/21px var(--sans);
+}
+.time-panel .inbox-text { min-height: 66px; max-height: 40vh; field-sizing: content; resize: vertical; }
+.inbox-section-keys { display: flex; gap: 6px; margin-top: 4px; }
+.inbox-section-keys:not(:has(button:not([hidden]))) { display: none; }
+.inbox-add { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .inbox-switch::after, .inbox-body > summary::after { transition: none; }
+}
 /* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }

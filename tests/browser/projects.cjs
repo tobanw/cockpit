@@ -1,0 +1,176 @@
+// Projects and Inbox settings (SPEC VIEW-34, UI-70). Checks, at 390 and 1280 px in the light and the dark theme:
+// - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
+//   logo the project has (loaded, 14 px), else the project's first letter;
+// - the Inbox heading's settings key opens a dialog with two parts, Cockpit's sections in each, folded;
+// - a section switched off, a default's words changed and a section of the user's own reach the server on Save, and
+//   the dialog shows them when it opens again, the changed words marked "Your words";
+// - the page does not scroll sideways, and has no page errors.
+// Saves screenshots of the page and the dialog per width and theme in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/projects.cjs
+
+"use strict";
+
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { workFolder } = require("./work.cjs");
+
+const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
+const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+const PYTHON = path.join(ROOT, ".venv", "bin", "python");
+const SESSION_B = "22222222-2222-4222-8222-222222222222";
+const TOKEN = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "projects-test" };
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#2f7d5b"/>'
+  + '<path d="M6 17l6-11 6 11z" fill="#fff"/></svg>';
+
+const { chromium } = require(PLAYWRIGHT);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const work = workFolder("projects-");
+  const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
+  let browser = null;
+  const results = [];
+  const check = (name, ok, detail) => {
+    results.push({ name, ok });
+    console.error(`  ${ok ? "pass" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);
+  };
+  try {
+    const info = await harnessUp(work, server);
+    const cookie = { cookie: `${info.name}=${info.value}`, origin: info.origin };
+    const agent = (method, url, body) => call(info.origin, { ...TOKEN, "content-type": "application/json" }, method, url, JSON.stringify(body));
+    const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
+      body === undefined ? undefined : JSON.stringify(body));
+
+    const run = Date.now();
+    await agent("PUT", "/api/projects", { name: "logo-test", about: "A project with a logo", logo: LOGO });
+    await agent("PUT", "/api/projects", { name: "plain-test", about: "A project without one" });
+    const put = async (slug, title, project) => {
+      const key = `note:${slug}-${run}`;
+      const item = await agent("PUT", "/api/items", { key, title, project, priority: "urgent" });
+      await agent("POST", "/api/steps", { item_key: key, need: `${slug}-${run}`, ask: `${title}?`, score: 100, session_id: SESSION_B, body: "Yes or no." });
+      return item;
+    };
+    const withLogo = await put("logo", "Ship the logo work", "logo-test");
+    const plain = await put("plain", "Ship the plain work", "Plain-Test");
+    const tool = await put("tool", "Ship the tool work", "cockpit");
+    check("a put in another case stores the project's own name", plain.project === "plain-test", plain.project);
+    let refused = "";
+    try { await agent("PUT", "/api/items", { key: `note:none-${run}`, title: "Nowhere", project: "no-such-project" }); }
+    catch (error) { refused = error.message; }
+    check("a put naming no project that exists is refused", refused.includes("there is no project 'no-such-project'"), refused);
+
+    browser = await chromium.launch({ executablePath: CHROMIUM });
+    let saved = false;
+    for (const [width, height, scheme] of [[390, 844, "light"], [1280, 900, "light"], [1280, 900, "dark"], [390, 844, "dark"]]) {
+      const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+      const at = `${width} px, ${scheme}`;
+      await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => { if (message.type() === "error") console.error("console:", message.text().slice(0, 300)); });
+      await page.goto(`${info.origin}/`);
+      const row = (item) => page.locator(`#sidebar li.side-item[data-item="${item.id}"]`).first();
+      await row(withLogo).waitFor({ state: "attached", timeout: 30e3 });
+      // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
+      if (await page.locator(".phone-back").isVisible()) await page.locator(".phone-back").click();
+      const logo = row(withLogo).locator(".sidebar-lead img.project-logo");
+      await logo.waitFor({ state: "visible" }).catch(() => {});
+      await logo.evaluate((el) => el.complete || new Promise((resolve) => { el.onload = resolve; el.onerror = resolve; })).catch(() => {});
+      const loaded = await logo.evaluate((el) => ({ ok: el.naturalWidth > 0, w: el.getBoundingClientRect().width })).catch((error) => ({ ok: false, w: error.message }));
+      check(`${at}: a project's logo leads its task's row, loaded at 14 px`, loaded.ok && loaded.w === 14, JSON.stringify(loaded));
+      const letter = await row(plain).locator(".sidebar-lead .project-letter").textContent().catch(() => null);
+      check(`${at}: a project without a logo shows its first letter`, letter === "P", letter);
+      check(`${at}: Cockpit's work keeps the Cockpit tag`, await row(tool).locator(".sidebar-lead .cockpit-mark").count() === 1, "no tag");
+      await page.screenshot({ path: path.join(work, `projects-${width}-${scheme}.png`) });
+
+      const key = page.locator(".sidebar-group.queue > summary .inbox-settings-open");
+      const open = await page.locator(".sidebar-group.queue").evaluate((el) => el.open);
+      await key.click();
+      const dialog = page.locator("#inbox-settings-dialog");
+      await dialog.locator(".inbox-section").first().waitFor();
+      check(`${at}: the key leaves Inbox as it was`, await page.locator(".sidebar-group.queue").evaluate((el) => el.open) === open, "toggled");
+      const parts = await dialog.locator(".inbox-part").evaluateAll((all) => all.map((part) => ({
+        title: part.querySelector("h3").textContent, count: part.querySelectorAll(".inbox-section").length,
+        folded: [...part.querySelectorAll(".inbox-section:not(.own) details")].every((details) => !details.open),
+      })));
+      check(`${at}: the dialog has the two parts, Cockpit's sections folded`,
+        parts.length === 2 && parts[0].title === "How to rank your work" && parts[1].title === "What to check for new work"
+        && parts[0].count >= 9 && parts[1].count >= 7 && parts.every((part) => part.folded), JSON.stringify(parts));
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+      check(`${at}: no sideways scroll`, !sideways, "scrolls");
+
+      if (!saved) {
+        const rules = dialog.locator(".inbox-part").nth(0);
+        const sources = dialog.locator(".inbox-part").nth(1);
+        await sources.locator(".inbox-section").last().locator(".inbox-switch").uncheck();
+        await rules.locator(".inbox-section").first().locator("summary").click();
+        await rules.locator(".inbox-section").first().locator("textarea").fill("Production problems first.");
+        await sources.locator(".inbox-add").click();
+        await sources.locator(".inbox-section.own .inbox-own-title").last().fill("Jira");
+        await sources.locator(".inbox-section.own textarea").last().fill("Tickets assigned to me.");
+        await page.screenshot({ path: path.join(work, `inbox-settings-edit-${width}-${scheme}.png`) });
+        await dialog.locator("button[type=submit]").click();
+        await sleep(2000);
+        const stored = await user("GET", "/api/inbox-settings");
+        const own = stored.sources.find((section) => section.title === "Jira");
+        check(`${at}: Save stores the change, the switch and the own section`,
+          stored.rules[0].text === "Production problems first." && stored.sources[6].on === false && own && own.text === "Tickets assigned to me.",
+          JSON.stringify({ rule: stored.rules[0].text, notion: stored.sources[6].on, own }));
+        await key.click();
+        await dialog.locator(".inbox-section").first().waitFor();
+        const marked = await dialog.locator(".inbox-part").nth(0).locator(".inbox-section").first().locator(".inbox-changed").isVisible();
+        check(`${at}: a default's changed words say "Your words"`, marked, "no mark");
+        saved = true;
+      }
+      await page.screenshot({ path: path.join(work, `inbox-settings-${width}-${scheme}.png`) });
+      await page.keyboard.press("Escape");
+      check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
+      await context.close();
+    }
+    console.error(`screenshots in ${work}`);
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  const failedChecks = results.filter((result) => !result.ok);
+  console.error(failedChecks.length ? `${failedChecks.length} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+  process.exitCode = failedChecks.length ? 1 : 0;
+}
+
+async function call(origin, headers, method, url, body) {
+  const response = await fetch(`${origin}${url}`, { method, headers, body });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${url}: ${response.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function harnessUp(work, server) {
+  const file = path.join(work, "cookie.json");
+  const end = Date.now() + 60e3;
+  while (Date.now() < end) {
+    if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
+    if (fs.existsSync(file)) {
+      const info = JSON.parse(fs.readFileSync(file, "utf8"));
+      const up = await fetch(`${info.origin}/healthz`).then((response) => response.ok, () => false);
+      if (up) return info;
+    }
+    await sleep(200);
+  }
+  throw new Error("serve_preview.py did not come up within 60 s");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
