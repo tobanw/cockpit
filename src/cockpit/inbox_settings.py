@@ -25,19 +25,19 @@ RULES_LEAD = ("These factors compete. For each step, weigh them together and jud
 
 # What makes a step worth the user's attention now, most important first, in the user's voice.
 RULES = [
-    "Urgency: an urgent or high item, a production problem, something due today, or a teammate blocked on me. A "
-    "failure that stops me using Cockpit counts as a production problem.",
+    "Whole work item is close to done and fresh in mind: the last small step before work ships or closes, work I put "
+    "a lot of time into, and work I touched recently",
+    "Work I worked on recently, the more recent the easier it is to work on. Weight this very highly if it was "
+    "minutes ago, less if was hours etc",
+    "The morning briefing: I want to read it early in the day.",
+    "Near instant to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is "
+    "done. A long review or design choice counts for less, unless I am already in the middle of it.",
     "Someone waits for it: a result or answer to something I asked, a step an agent returned with its reply, or a "
     "short question from a teammate.",
-    "The morning briefing: I want to read it early in the day.",
-    "Quick to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is done. "
-    "A long review or design choice counts for less, unless I am already in the middle of it.",
-    "My priorities: work that moves one of my priorities, a higher priority more than a lower one. Steps on "
-    "low-priority or set-aside items count for less. Work on Cockpit itself counts as a priority only when one of "
-    "my priorities names Cockpit.",
-    "Close to done and fresh in mind: the last step before work ships or closes, work I put a lot of time into, and "
-    "work I touched today.",
-    "Not forgotten: work nobody looked at for days gains a little, once it is checked that it still holds.",
+    "It's in my current priorities, especially if priorities was edited recently",
+    "Obviously urgent (blocking someone, upcoming deadline)",
+    "Urgent or high item (urgent higher)",
+    "Long overdue: work nobody looked at for days gains a little, once it is checked that it still holds.",
 ]
 
 # What the sweeper checks regularly for new work, in the user's voice.
