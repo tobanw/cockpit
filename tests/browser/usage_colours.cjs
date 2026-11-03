@@ -1,8 +1,8 @@
 // The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73) in both themes: each Claude account's week bar
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
-// dimmed, no bar changes width (UI-16), and each family's mark sits right beside its lane with a hairline between
-// Claude and Codex and another between Codex and the devbox.
+// dimmed, no bar changes width (UI-16), Claude's mark is yellow, and each family's mark sits right beside its lane
+// with a hairline between Claude and Codex and another between Codex and the devbox.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -75,7 +75,9 @@ function usageNow() {
     return { family: fam.classList.contains("claude") ? "claude" : "codex", gap: Math.min(...bars) - mark.right };
   });
   const codex = document.querySelector("#usage .fam.codex");
+  const claudeMark = document.querySelector("#usage .fam-mark.claude");
   return {
+    claudeMark: claudeMark && { colour: rgba(getComputedStyle(claudeMark).color), ground: ground(claudeMark) },
     stale: Boolean(document.querySelector("#usage .lane.claude .wk.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
     families,
@@ -188,6 +190,13 @@ async function main() {
         const { near, over, amber } = usage.tokens;
         check(`usage ${where}: each mark beside its lane (${usage.families.map((fam) => `${fam.family} ${fam.gap.toFixed(1)} px`).join(", ")})`,
           usage.families.length >= 1 && usage.families.every((fam) => fam.gap >= 0 && fam.gap <= 6), JSON.stringify(usage.families));
+        // Claude's mark is yellow (UI-73): an OKLab hue between 75 and 105 degrees, strong enough to read as yellow,
+        // and at 3:1 against the ground behind it.
+        const [, ma, mb] = oklab(usage.claudeMark.colour);
+        const markHue = (Math.atan2(mb, ma) * 180) / Math.PI;
+        const markRatio = contrast(usage.claudeMark.colour, usage.claudeMark.ground);
+        check(`usage ${where}: Claude's mark yellow (hue ${markHue.toFixed(0)}, ${markRatio.toFixed(2)}:1)`,
+          markHue >= 75 && markHue <= 105 && Math.hypot(ma, mb) >= 0.1 && markRatio >= 3, JSON.stringify(usage.claudeMark));
         check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
         check(`usage ${where}: a hairline between Codex and the devbox`, usage.dividedAfter, "no .fam-sep after Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
