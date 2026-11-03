@@ -62,6 +62,8 @@ def _step_state(world: World, step_id: int) -> dict[str, Any]:
 
 def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     item_id = _item(world)
+    # Put while the task is open: a finished task takes no new step from an agent (SPEC CONTROL-27).
+    step = _step(world, "reply:1", [CLOSING])
     assert _item_state(world, item_id)["done_at"] is None
     old = "2026-10-01T09:00:00Z"
     set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
@@ -79,7 +81,6 @@ def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     assert _item_state(world, item_id)["done_at"] > old
     # Complete on an item already at done keeps its time; on one that is not, sets it.
     set_done_at()
-    step = _step(world, "reply:1", [CLOSING])
     assert _finish(world, item_id, step["id"], "complete", None, "done").status_code == 200
     assert _item_state(world, item_id)["done_at"] == old
     # Moved to building, then that Complete undone: Undo brings it back to done, now.
@@ -379,8 +380,8 @@ def test_an_item_whose_work_went_on_after_it_was_completed_can_be_completed_agai
     item_id = _item(world)
     step = _step(world, "complete", [])
     assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
-    # The session finds more to do: the item is back at building with a new step.
-    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    # The user finds more to do: they take the item back to building, and its session puts a new step.
+    world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     again = _step(world, "complete:2", [])
     assert _finish(world, item_id, again["id"], "complete", None, "").status_code == 200
     assert _item_state(world, item_id)["stage"] == "done"
@@ -428,14 +429,14 @@ def test_undo_gives_every_step_its_place_however_their_times_fall(world: World) 
 
 
 def test_finishing_again_takes_over_the_earlier_finish_s_archive(world: World, monkeypatch) -> None:
-    # The session is busy, so Cockpit's message about the first finish still waits when the session moves the item
+    # The session is busy, so Cockpit's message about the first finish still waits when the user moves the item
     # back to building; the second finish archives the session itself, and its Undo calls the archive off.
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "complete", [])
     first = _finish(world, item_id, step["id"], "complete", None, "").json()
     assert message(world, first["send"]["id"])["state"] == "queued"
-    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     again = _step(world, "complete:2", [])
     second = _finish(world, item_id, again["id"], "complete", None, "").json()
     old = message(world, first["send"]["id"])

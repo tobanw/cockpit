@@ -379,7 +379,7 @@ def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
     weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
     queued = world.client.post(f"/api/steps/{steps[0]['id']}/take", json={}, headers=world.user())
-    assert queued.status_code == 409 and "no longer in Waiting next" in queued.text
+    assert queued.status_code == 409 and "no longer waiting for a place in Inbox" in queued.text
     agent = agent_client(world)
     assert agent.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.agent()).status_code == 403
 

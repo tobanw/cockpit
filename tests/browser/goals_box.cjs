@@ -4,7 +4,9 @@
 // - in the rail, Priorities sit above Search;
 // - with no priorities the line reads "Priorities [empty]";
 // - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in
-//   that order, one line tall, with the whole list in its hover;
+//   that order, with the whole list in its hover;
+// - one short priority shows whole in the rail; a long list wraps to at most three lines and ends in an ellipsis
+//   (to-do 520: "I asked to get summary displayed here but it displayes just the start");
 // - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back
 //   to the box;
 // - G P opens the editor;
@@ -93,18 +95,25 @@ async function main() {
     check("Save writes one priority per line, in order, and the line shows them",
       !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Groom first", "Ship A", "Reviews"]) && shown === "Groom first; Ship A; Reviews",
       `saved ${JSON.stringify(saved)}, shown ${JSON.stringify(shown)}`);
-    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others"] });
-    await waitFor(boxText, (text) => text.includes("fourth"));
-    const line = await page.evaluate(() => {
+    const measure = () => page.evaluate(() => {
       const box = document.querySelector("#goals .goals-box");
-      const text = box.querySelector(".goals-text");
-      return { height: Math.round(box.getBoundingClientRect().height), cut: text.scrollWidth > text.clientWidth, title: box.dataset.tip || box.title };
+      const text = box.querySelector(".goals-line");
+      return { height: Math.round(box.getBoundingClientRect().height), cut: text.scrollHeight > text.clientHeight + 1, title: box.dataset.tip || box.title };
     });
-    check("a long list stays one line, cut off, with the whole list in its hover",
-      line.height <= 34 && line.cut && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
+    await call("PUT", "/api/goals", { texts: ["get admin portal changes in staging"] });
+    await waitFor(boxText, (text) => text.includes("admin portal"));
+    const short = await measure();
+    check("one short priority shows whole in the rail", !short.cut && short.height <= 56, JSON.stringify(short));
+    await page.screenshot({ path: path.join(work, "goals-box-short-1280.png") });
+    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others",
+      "A fifth priority, also long enough that the list runs past three lines of the rail"] });
+    await waitFor(boxText, (text) => text.includes("fifth"));
+    const line = await measure();
+    check("a long list wraps to at most three lines, cut off, with the whole list in its hover",
+      line.height <= 76 && line.cut && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
       JSON.stringify(line));
     await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews"] });
-    await waitFor(boxText, (text) => !text.includes("fourth"));
+    await waitFor(boxText, (text) => !text.includes("fifth"));
     await page.screenshot({ path: path.join(work, "goals-box-1280.png") });
 
     const before = await call("GET", "/api/goals");

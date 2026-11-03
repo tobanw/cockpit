@@ -1142,9 +1142,9 @@ def _new_item_session(conn: Any, item_id: int) -> list[str]:
         lines += [
             "",
             (
-                "Put this item in a project first: `cockpit project list` shows the projects. Set the one it belongs"
-                ' to with `cockpit item put` and "project", or, when none fits, create a new one with `cockpit project'
-                " put` and then set it."
+                "Put this item in a project first: `cockpit project list` shows the projects, a few broad areas of"
+                ' work. Set the broad one it belongs to with `cockpit item put` and "project". Only work that starts a'
+                " new broad area gets a new project, created first with `cockpit project put`."
             ),
         ]
     if item["fire_and_forget"]:  # ty: ignore[not-subscriptable]

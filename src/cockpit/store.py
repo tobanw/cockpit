@@ -420,6 +420,10 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
                 del changes["archived"]
             if changes.get("stage") == "done" and merged is None and not alone:
                 del changes["stage"]
+            if existing is not None and existing["stage"] == "done" and "stage" in changes:
+                # Moving a finished task to another stage reopens it (SPEC CONTROL-27); a close put, whose stage
+                # Cockpit drops above, and a put of its summary or links do not.
+                refuse_on_closed_item(existing, actor, f"This put would move it back to stage {changes['stage']}.")
         if note and not closing:
             raise Invalid("a note goes only with a put that archives the item or moves it to stage done")
         if existing is not None and actor != "user":
@@ -1516,6 +1520,22 @@ def _choice_lines(conn: sqlite3.Connection, choices: list[dict[str, Any]]) -> st
     return "\n\n".join(blocks)
 
 
+def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
+    """An agent writes no new ask on a task the user finished or closed (SPEC CONTROL-27): a new step there reached
+    the user's queue on an item that showed as done, and a stage put reopened it. A step still open on it, such as
+    one the user handed over, is still answered on. The user, 2026-11-03 (step 1049),
+    on a `read:` step put on item 253 a day after they completed it: "This keeps coming back to me not sure what is
+    going on some bug". Cockpit's own writes, which follow the user's press, and the user's go through."""
+    if not actor.startswith("agent:") or not (item["archived"] or item["stage"] == "done"):
+        return
+    how = "closed" if item["archived"] else "completed"
+    raise Conflict(
+        f"Item {item['id']} ({item['title']}) is closed: {user_name()} {how} it. {what} Put the result on a new"
+        f" item, or on the item {user_name()} asked on, and link this one there if it helps. Only {user_name()}"
+        " reopens a closed item."
+    )
+
+
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
     """An agent's put of a new step on an item while one of its steps is with an agent is refused: the user asked
     on that step, so the answer and any decision that follows go on it (SPEC NEXT-37, feedback 292: the answer to
@@ -1561,11 +1581,14 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     """
     now = db.now_iso()
     item_id = fields["item_id"]
-    get_item(conn, item_id)  # raises NotFound for an unknown item
+    item = get_item(conn, item_id)  # raises NotFound for an unknown item
     with db.transaction(conn):
         existing = db.row(
             conn.execute("SELECT * FROM steps WHERE item_id = ? AND need = ?", (item_id, fields["need"])).fetchone()
         )
+        if existing is None or existing["withdrawn_at"] is not None or existing["status"] != "open":
+            # A new ask; a step still open on the item, such as one the user handed over, is still answered on.
+            refuse_on_closed_item(item, actor, "A new step here would reach their queue on a finished task.")
         if existing is not None and existing["status"] != "open":
             return {
                 "step": existing,
@@ -2502,7 +2525,7 @@ def step_action(
         elif action == "take":
             ranked = _ranked_open(conn, _unarchived_items(conn), now_moment)
             if step_id not in {other["id"] for other in ranked["ready_next"]}:
-                raise Conflict(f"step {step_id} is no longer in Waiting next")
+                raise Conflict(f"step {step_id} is no longer waiting for a place in Inbox")
             _take_place(conn, step_id, now_moment)
         elif action == "yield":
             if step["queued_at"] is None:

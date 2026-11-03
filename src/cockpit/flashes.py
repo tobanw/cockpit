@@ -80,7 +80,7 @@ def _step_outcome(conn: sqlite3.Connection, ref: str, shown_at: str, gone_at: st
     elif step["snoozed_until"] and _time(step["snoozed_until"]) > now:
         where = "snoozed"
     elif step["queued_at"] is None:
-        where = "moved to Waiting next"
+        where = "moved below the four places in Inbox"
     else:
         where = "still in the queue: only the page stopped showing it"
     last = changes[-1] if changes else None

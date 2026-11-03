@@ -80,7 +80,7 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
 .rail-line > #usage > .usage { flex: 1 1 0; }
-/* The capsules and the devbox lamp keep their own width, so gcloud follows the lamp at the gap it has in the top bar. */
+/* The lanes and the devbox rack keep their own width, so gcloud follows the rack at the gap it has in the top bar. */
 .rail-line > #usage > .usage.caps { flex: none; }
 .rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
 .rail-keys > .live-dot { margin: 0 4px; }
@@ -154,7 +154,11 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 /* The heading's icon says whose move it is (to-do 390): amber for the user's own, the handed-off arrow's blue for
    agents, green for finished, grey for work that waits on others. */
 .sidebar-group > summary > .icon { width: 13px; height: 13px; align-self: center; color: var(--text-3); }
-.sidebar-group:is(.queue, .ready) > summary > .icon { color: var(--accent); }
+.sidebar-group.queue > summary > .icon { color: var(--accent); }
+/* Inbox's "N more" row (SPEC VIEW-30): the ready-next steps folded into one line in the group heading's grey, set in
+   with the rows' titles. */
+.sidebar-list > li.sidebar-more > .side-row { display: block; padding-left: 40px; color: var(--text-3); font-size: var(--fs-meta); }
+.sidebar-list > li.sidebar-more > .side-row:hover { color: var(--text); }
 .sidebar-group.busy > summary > .icon { color: var(--working); }
 .sidebar-group.done > summary > .icon { color: var(--ok); }
 .sidebar-group.emergency > summary > .icon { color: var(--fail); }

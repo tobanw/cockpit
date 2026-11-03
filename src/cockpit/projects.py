@@ -6,9 +6,10 @@ projects, so the session decides whether the task belongs to one of them or need
 `cockpit project put` (CONTROL-26). A name that differs only in case, or a merged project's name, is stored as the
 project's own name.
 
+Projects are a few broad areas of work, at most MAX_PROJECTS, since each shows its logo before every task in the list.
 Now and then Cockpit asks one long-lived session, named "Cockpit projects", to tidy them (SWEEP-23): put each task,
-open or closed, without a project into the one it belongs to, merge projects that are the same thing under two names,
-and design a logo for each project without one. As with the briefing, a launch goes to the session the last one
+open or closed, without a project into the one it belongs to, merge narrow projects into the broad area they belong
+to, and design a logo for each project without one. As with the briefing, a launch goes to the session the last one
 reached while that session exists, else to a new one. It is due TIDY_HOURS after the last, and sooner, though at most
 once every TIDY_SOON_MINUTES, while a task has gone UNSORTED_MINUTES without a project or a project has no logo.
 """
@@ -30,6 +31,9 @@ SESSION_NAME = "Cockpit projects"
 NAME_CHARS = 40
 ABOUT_CHARS = 200
 LOGO_BYTES = 6000
+# Projects are a few broad areas of work, each with its own logo in the list at the left: past this many, a session
+# puts its task in the broad one it fits, or the tidy session merges two first (SPEC VIEW-34, 2026-11-03, to-do 527).
+MAX_PROJECTS = 8
 TIDY_HOURS = 24
 TIDY_SOON_MINUTES = 60
 # A new task's own session sets its project first (CONTROL-26); the tidy session takes the ones it left.
@@ -99,9 +103,9 @@ def unknown(conn: sqlite3.Connection, name: str) -> store.Invalid:
     """The refusal of a put naming a project that does not exist: it lists the projects, so the session decides."""
     names = ", ".join(project["name"] for project in listing(conn)) or "none yet"
     return store.Invalid(
-        f"there is no project {name.strip()!r}. The projects: {names}. Put the item in the one it belongs to, or, when"
-        ' none fits, create a project first with `cockpit project put` ({"name": ..., "about": "one line on what it'
-        ' covers"}) and put the item in it'
+        f"there is no project {name.strip()!r}. The projects: {names}. They are a few broad areas of work: put the"
+        " item in the broad one it belongs to. Only work that starts a new broad area gets a new project, created"
+        ' first with `cockpit project put` ({"name": ..., "about": "one line on what it covers"})'
     )
 
 
@@ -151,6 +155,14 @@ def put(conn: sqlite3.Connection, actor: str, name: str, about: str | None, logo
     with db.transaction(conn):
         found = resolve(conn, words)
         if found is None:
+            count = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
+            if count >= MAX_PROJECTS:
+                names = ", ".join(project["name"] for project in listing(conn))
+                raise store.Invalid(
+                    f"there are {count} projects already, the most there may be: {names}. Projects are a few broad"
+                    " areas of work. Put the task in the broad one it fits, or merge two projects first with"
+                    " `cockpit project merge`"
+                )
             conn.execute(
                 "INSERT INTO projects (name, about, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)",
                 (words, (about or "").strip(), now, now, actor),
@@ -235,29 +247,35 @@ def tidy_prompt(setup: Setup, unsorted_items: list[dict[str, Any]], without_logo
     name = setup.name
     items = "\n".join(f"- {item['id']}: {item['title']}" for item in unsorted_items) or "- none"
     logos = ", ".join(without_logo) or "none"
-    return store.defused(f"""Tidy the projects on Cockpit, {name}'s work page. Every task on Cockpit is in a project: \
-a repository or an area of {name}'s work, such as one product, a research line or Cockpit itself.
+    return store.defused(f"""Tidy the projects on Cockpit, {name}'s work page. Every task on Cockpit is in a project. \
+Projects are a few broad areas of {name}'s work, such as a product repository, research, infrastructure, the team or \
+Cockpit itself: at most {MAX_PROJECTS}, and fewer is better. Each has its own logo before every task in the list at \
+the left, so every extra project is one more logo to tell apart. {name}, 2026-11-03 (to-do 527): "it creates too many \
+icons right now.. it should be fewer high level ones".
 
 Read them first: `cockpit project list` shows each project with what it covers and its open items, and \
 `cockpit get --json` shows every item's title, summary, links and project.
 
-1. Merge projects that are the same thing under two names, such as a spelling and its short form: \
-`cockpit project merge NAME --into OTHER --as projects`. The items move along, and a later put naming NAME lands in \
-OTHER. Keep the name the most items use, or the repository's name. Leave projects that are related but distinct.
+1. Merge each narrow project into the broad area it belongs to, and projects that are the same thing under two \
+names: `cockpit project merge NAME --into OTHER --as projects`. The items move along, and a later put naming NAME lands \
+in OTHER. Keep the broader name, or the name the most items use. Update the kept project's about so it names what it \
+now covers.
 2. Put each item without a project, open or closed, into the one it belongs to: `cockpit project assign NAME --items ID,ID \
 --as projects`. These items have none:
 {items}
-   Judge from the item's title, summary, links and sessions' folders. When no project fits, create one with \
-`cockpit project put --as projects` and the JSON {{"name": "...", "about": "..."}} on stdin, and assign the item to it. \
-A name is short and lowercase, like the repository's name or two plain words.
+   Judge from the item's title, summary, links and sessions' folders. Put it in the broad project it fits. Create a \
+new one only for work that starts a new broad area, with `cockpit project put --as projects` and the JSON \
+{{"name": "...", "about": "..."}} on stdin. A name is short and lowercase, like the repository's name or one or two \
+plain words.
 3. Give each project without an about a line on what it covers, with `cockpit project put`.
 4. Design a logo for each project without one ({logos}), and for each project you create. A logo is a small badge \
 that shows at 14 to 20 pixels before the task's title in the list at the left, on a light and a dark page. Draw it as \
 one SVG: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">`, a rounded square filling it (`rx` about 5) in \
 one colour of the project's own, and on it one bold, simple glyph in white or near-black, whichever reads better on \
-that colour: a letter, a symbol or a plain shape that says what the project is about. Give related projects related \
-colours and every project a colour and glyph that tell it apart from the others at a glance. Use only shapes \
-(path, rect, circle, ellipse, line, polyline, polygon, g, gradients); no text elements, styles, scripts or images. \
+that colour: a letter, a symbol or a plain shape that says what the project is about. Give every project a colour and \
+glyph that tell it apart from the others at a glance. \
+Use only shapes (path, rect, circle, ellipse, line, polyline, polygon, g, gradients); no text elements, styles, \
+scripts or images. \
 Store it with `cockpit project put --as projects` and {{"name": "...", "logo": "<svg ...>...</svg>"}} on stdin. \
 Cockpit's own project ({store.COCKPIT_PROJECT}) keeps the Cockpit logo and needs none.
 

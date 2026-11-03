@@ -18,6 +18,12 @@
    counting for more than one lower down.
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
+   Prepare in two depths. The four queue places and one or two spares get full
+   preparation. Up to four more items get a quick step from what their session already
+   knows, in about ten minutes, its body opening with "Quickly prepared: <what is not
+   done yet>". Ask a session to finish its quick step when the step rises into the
+   places or the spares, and sooner when fewer than four fully prepared steps are left,
+   so the user always has something to do when they clear steps faster than expected.
 5. Handle unread feedback (section "Feedback").
 6. Finish using `cockpit sweep finish --help` and its documented command. Start the
    summary with the sweep's kind: `Full:` when you read every source, `Fill:` for a
@@ -101,6 +107,7 @@ you can make ready at once: reviews requested of the user, PRs assigned to them 
 no obvious next step, tickets of theirs with nothing happening, replies they owe,
 follow-ups that closed items named. The bar is low: any piece of work the user can do
 now, with a clear first action, goes in. Put one to three short, prepared steps.
+First ask the sessions of quick steps already put to finish them (step 4 of "Sweep").
 
 When fewer than two steps still wait for the user after that, and no urgent or high
 item is about to bring one, prepare one or two pieces of work that no item covers yet,

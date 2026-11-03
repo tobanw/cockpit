@@ -1,7 +1,8 @@
-"""How loaded the devbox is, for the header's lamp beside the weekly limits (SPEC UI-69).
+"""How loaded the devbox is, for the header's rack beside the weekly limits (SPEC UI-69, UI-73).
 
-Three readings, each green, orange or red in the pace words the capsules use (`under`, `near`, `over`), or dark
-yellow (`busy`) for the processor, and the lamp shows the worst of them:
+Three readings, each green, orange or red in the pace words the usage bars use (`under`, `near`, `over`), or dark
+yellow (`busy`) for the processor; the hover card colours each line by its level. The rack itself takes one colour
+on a smooth green-to-orange scale from the raw figures (app.js machineStrain), so these levels do not set it:
 
 - Processor: the 1-minute load average (jobs running or waiting for a core) against the machine's cores. Below
   two jobs per core it is green; from two dark yellow, as each job waits about as long as it runs. A busy
@@ -24,7 +25,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 GB = 1024**3
-# From best to worst: the lamp shows the worst of its readings.
+# From best to worst: the overall level is the worst of the readings.
 LEVELS = ("under", "busy", "near", "over")
 
 
@@ -62,7 +63,7 @@ def measure(loadavg: str, meminfo: str, cores: int, disk_total: int, disk_free: 
 
 
 def read() -> dict[str, Any]:
-    """The devbox now. A reading that fails shows its error on the lamp, and the rest of the page still loads."""
+    """The devbox now. A reading that fails shows its error on the rack, and the rest of the page still loads."""
     try:
         disk = os.statvfs("/")
         return measure(

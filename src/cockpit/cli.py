@@ -87,8 +87,9 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   doing       what you work on now, in a few words, such as "Build the Busy group"; at most 60 characters.
               Put it when you start a new piece of work on the item. The page shows it when $user hovers
               the item in Busy.
-  project     the project the task is in: one from `cockpit project list`. A put naming a project that does
-              not exist is refused; create a new one first with `cockpit project put` when none fits.
+  project     the project the task is in: the broad area from `cockpit project list` it fits. A put naming a
+              project that does not exist is refused; projects are a few broad areas, and only work that starts a
+              new one gets a new project, created first with `cockpit project put`.
   stage       planning | building | review | dev | staging | prod | done. Only ${user}'s press sets done; see note.
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
               A person is someone other than $user. What $user does is a step, and a put naming $user is refused.
@@ -117,11 +118,13 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               an item whose PR has merged closes it with no finish step, when no other step is open on it.
               So does "stage": "done" with a note on a to-do $user added as fire and forget.
 Once $user sets priority, goal_id, blocks or archived on the page, your value for that
-field is ignored. The response lists the fields it left alone in "kept"."""
+field is ignored. The response lists the fields it left alone in "kept".
+An item $user completed stays done: a put that moves it to another stage is refused (HTTP 409)."""
 
 STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
-  item_id or item_key   required: the item
+  item_id or item_key   required: the item. An item $user completed or closed takes no new step
+              (HTTP 409): put the result on the item $user asked on, or on a new item.
   need        required: a stable name for the ask, unique per item, such as merge, decide:fallback, review:<sha>
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
               question under the item's title, such as "Change the attractiveness scoring job order?"
@@ -1259,7 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser(
         "inbox-settings",
-        help=f"{user_name()}'s Inbox settings: how to rank their work, and what to check for new work",
+        help=f"{user_name()}'s Inbox settings: how their inbox is ranked, and what to check for new work",
     )
 
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")

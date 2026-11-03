@@ -1,7 +1,8 @@
 // Projects and Inbox settings (SPEC VIEW-34, UI-70). Checks, at 390 and 1280 px in the light and the dark theme:
 // - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
 //   logo the project has (loaded, 14 px), else the project's first letter;
-// - the Inbox heading's settings key opens a dialog: How to rank as numbered points, What to check as a text box,
+// - the steps past the four places fold into Inbox's "N more" row, which shows them all;
+// - the Inbox heading's settings key opens a dialog: How your inbox is ranked as numbered points, What to check as a text box,
 //   each holding Cockpit's own at first;
 // - a point dragged by its grip, a point moved with the arrow keys, an edited point and one added with Enter, and words
 //   added to the text box, all reach the server on Save in that order; the dialog shows them when it opens again,
@@ -65,6 +66,13 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     const run = Date.now();
+    // The copy of the live data can hold the user's own settings; the checks start from Cockpit's.
+    await user("PUT", "/api/inbox-settings", { rules: [], sources: "" });
+    // Projects stay at most eight (VIEW-34): the copy's own projects past six merge into one, so the two below fit.
+    const copied = (await user("GET", "/api/projects")).filter((project) => project.name !== "cockpit");
+    for (const extra of copied.slice(5)) {
+      await agent("POST", `/api/projects/${encodeURIComponent(extra.name)}/merge`, { into: copied[0].name });
+    }
     await agent("PUT", "/api/projects", { name: "logo-test", about: "A project with a logo", logo: LOGO });
     await agent("PUT", "/api/projects", { name: "plain-test", about: "A project without one" });
     const put = async (slug, title, project) => {
@@ -104,6 +112,21 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") console.error("console:", message.text().slice(0, 300)); });
       await page.goto(`${info.origin}/`);
+      // Steps past the four places fold into Inbox's "N more" row (VIEW-30); the test's own steps can be among them.
+      await page.waitForFunction(() => document.querySelector("#sidebar .sidebar-group.queue li"), null, { timeout: 90e3 });
+      const more = page.locator("#sidebar .sidebar-group.queue li.sidebar-more > button");
+      if (await more.count()) {
+        const words = (await more.textContent()).trim();
+        check(`${at}: the steps past the four places fold into one "N more" row`, /^\d+ more$/.test(words)
+          && !(await page.locator("#sidebar .sidebar-group.ready").count()), words);
+        await more.evaluate((el) => el.click());
+        await page.waitForFunction(() => document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() === "Show fewer");
+        const shown = await page.evaluate(() => {
+          const list = [...document.querySelectorAll("#sidebar .sidebar-group.queue .sidebar-list > li")];
+          return { last: list.at(-1).classList.contains("sidebar-more"), ready: list.filter((li) => li.dataset.step).length };
+        });
+        check(`${at}: pressing it shows them in Inbox, with Show fewer at their end`, shown.last && shown.ready > 0, JSON.stringify(shown));
+      } else console.log(`note ${at}: no step waits past the four places, so the "N more" row is not checked`);
       const row = (item) => page.locator(`#sidebar li.side-item[data-item="${item.id}"]`).first();
       await row(withLogo).waitFor({ state: "attached", timeout: 90e3 });
       // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
@@ -136,10 +159,10 @@ async function main() {
       const shownPoints = await points();
       const ranks = await dialog.locator(".inbox-rank").allTextContents();
       check(`${at}: the dialog shows the stored points, numbered, and the stored text`,
-        titles.join("|") === "How to rank your work|What to check for new work"
+        titles.join("|") === "How your inbox is ranked|What to check for new work"
         && JSON.stringify(shownPoints) === JSON.stringify(kept.rules.points) && ranks[0] === "1."
         && await sources.inputValue() === kept.sources.text
-        && (saved || shownPoints[0].startsWith("Urgency")), JSON.stringify({ titles, shownPoints, ranks }));
+        && (saved || JSON.stringify(shownPoints) === JSON.stringify(kept.rules.default_points)), JSON.stringify({ titles, shownPoints, ranks }));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       check(`${at}: no sideways scroll`, !sideways, "scrolls");
 

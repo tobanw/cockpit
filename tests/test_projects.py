@@ -278,3 +278,17 @@ def test_the_cli_lists_creates_and_merges_projects(world: World, monkeypatch, ca
         "algo: 1 open, no logo yet (also called Algo eval)\n  The matching algorithm\ncockpit: 0 open\n"
     )
     assert cli.main(["project", "assign", "algo", "--items", "1", "--as", "projects"]) == 0
+
+
+def test_projects_stay_a_few_broad_areas(world: World) -> None:
+    for index in range(projects.MAX_PROJECTS - 1):
+        put_project(world, name=f"area-{index}")
+    refused = agent(world).put("/api/projects", json={"name": "one-more"}, headers=world.agent("projects"))
+    assert refused.status_code == 400
+    assert f"there are {projects.MAX_PROJECTS} projects already" in refused.json()["detail"]
+    assert "cockpit project merge" in refused.json()["detail"]
+    # Changing one that exists still goes through, and a merge makes room for a new one.
+    assert put_project(world, name="area-0", about="Broader")["about"] == "Broader"
+    merged = agent(world).post("/api/projects/area-1/merge", json={"into": "area-0"}, headers=world.agent("projects"))
+    assert merged.status_code == 200, merged.text
+    assert put_project(world, name="one-more")["name"] == "one-more"

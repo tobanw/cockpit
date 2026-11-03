@@ -148,13 +148,33 @@
 
   // The feedback no sweep has read yet, as a number on the key and its menu entry (SPEC FEEDBACK-9), as on the
   // Cockpit page: read when the page opens, each minute and on coming back to it while it shows, and after each
-  // feedback sent from it.
+  // feedback sent from it. The read waits through a restart of Cockpit (CODE-5), so only a failure that outlasts one
+  // reaches the error log: page errors 16 and 17 were the count read once during a deploy. As a read may wait that
+  // long, one read goes at a time: a call meanwhile reads once more after it, so an older answer never lands last.
+  let reading = false;
+  let readAgain = false;
   async function showCount() {
+    if (reading) {
+      readAgain = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        readAgain = false;
+        await readCount();
+      } while (readAgain);
+    } finally {
+      reading = false;
+    }
+  }
+
+  async function readCount() {
     let count;
     try {
-      const response = await fetch("/api/feedback", { credentials: "same-origin" });
+      const { response, data } = await readThroughRestart("/api/feedback", { credentials: "same-origin" });
       if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
-      count = (await response.json()).length;
+      count = data.length;
     } catch (error) {
       logError("reading the unread feedback", error);
       return;

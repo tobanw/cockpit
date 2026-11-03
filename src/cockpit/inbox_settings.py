@@ -1,6 +1,6 @@
 """Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work.
 
-How to rank is a list of factors, most important first, that the user edits and reorders on the page; the sweeper
+How the inbox is ranked is a list of factors, most important first, that the user edits and reorders on the page; the sweeper
 weighs them together for each step. What to check is one free text. Cockpit's own list and text live here, in code,
 so an improvement to them reaches every user who has not written their own; the database (kv `inbox_settings`) keeps
 only what the user changed. An empty list or a blank text gives Cockpit's back. The sweeper reads both with
@@ -25,19 +25,19 @@ RULES_LEAD = ("These factors compete. For each step, weigh them together and jud
 
 # What makes a step worth the user's attention now, most important first, in the user's voice.
 RULES = [
-    "Urgency: an urgent or high item, a production problem, something due today, or a teammate blocked on me. A "
-    "failure that stops me using Cockpit counts as a production problem.",
+    "Whole work item is close to done and fresh in mind: the last small step before work ships or closes, work I put "
+    "a lot of time into, and work I touched recently",
+    "Work I worked on recently, the more recent the easier it is to work on. Weight this very highly if it was "
+    "minutes ago, less if was hours etc",
+    "The morning briefing: I want to read it early in the day.",
+    "Near instant to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is "
+    "done. A long review or design choice counts for less, unless I am already in the middle of it.",
     "Someone waits for it: a result or answer to something I asked, a step an agent returned with its reply, or a "
     "short question from a teammate.",
-    "The morning briefing: I want to read it early in the day.",
-    "Quick to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is done. "
-    "A long review or design choice counts for less, unless I am already in the middle of it.",
-    "My priorities: work that moves one of my priorities, a higher priority more than a lower one. Steps on "
-    "low-priority or set-aside items count for less. Work on Cockpit itself counts as a priority only when one of "
-    "my priorities names Cockpit.",
-    "Close to done and fresh in mind: the last step before work ships or closes, work I put a lot of time into, and "
-    "work I touched today.",
-    "Not forgotten: work nobody looked at for days gains a little, once it is checked that it still holds.",
+    "It's in my current priorities, especially if priorities was edited recently",
+    "Obviously urgent (blocking someone, upcoming deadline)",
+    "Urgent or high item (urgent higher)",
+    "Long overdue: work nobody looked at for days gains a little, once it is checked that it still holds.",
 ]
 
 # What the sweeper checks regularly for new work, in the user's voice.
@@ -66,7 +66,7 @@ def put(conn: sqlite3.Connection, rules: list[str], sources: str) -> dict[str, d
     points = [" ".join(point.split()) for point in rules]
     points = [point for point in points if point]
     if len(points) > POINTS:
-        raise store.Invalid(f"How to rank holds at most {POINTS} points")
+        raise store.Invalid(f"How your inbox is ranked holds at most {POINTS} points")
     if any(len(point) > POINT_CHARS for point in points):
         raise store.Invalid(f"each point is at most {POINT_CHARS} characters")
     text = sources.strip()
@@ -86,6 +86,6 @@ def as_text(conn: sqlite3.Connection, user: str) -> str:
     """Both settings as the sweeper reads them, under a heading each."""
     shown = get(conn)
     points = "\n".join(f"{n}. {point}" for n, point in enumerate(shown["rules"]["points"], start=1))
-    text = (f"## How to rank {user}'s work\n\n{RULES_LEAD}\n\n{points}\n\n"
+    text = (f"## How {user}'s inbox is ranked\n\n{RULES_LEAD}\n\n{points}\n\n"
             f"## What to check for new work\n\nCheck these for work that needs {user}:\n\n{shown['sources']['text']}")
     return store.defused(text)
