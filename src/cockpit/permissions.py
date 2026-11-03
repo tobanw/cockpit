@@ -1636,7 +1636,7 @@ def block_cause(
         return None
     meaning = LABEL_MEANINGS.get(label)
     stopped = f"Auto mode stopped it as {meaning} (“{label}”)." if meaning else f"Auto mode stopped it under “{label}”."
-    summary = call_summary(request["tool_name"], request["tool_input"])
+    summary = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     blocked_at = request["last_at"][11:16]
     call_draft = f"I want this done: go ahead with this call, which auto mode blocked at {blocked_at} UTC:\n\n```\n{summary}\n```"
     retried = _allowed_once_before(conn, request)
