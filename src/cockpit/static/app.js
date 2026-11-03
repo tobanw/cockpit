@@ -10279,19 +10279,15 @@ function openGoalsEditor() {
 }
 
 // Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
-// Inbox's heading opens them: two text boxes, each holding the words the sweeper reads, Cockpit's own until the user
-// writes theirs. Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also
-// have a setting witch will open a modal with two sections one rules on how to generally prioritize (should have some
-// default sections that most users don't want to change often) and also what to regularly check for new items
-// (messages on slack PRs PR comments linear etc)"; and on 3 Nov: "I was more thinking those could be free text, just
-// two text boxes?"
-const INBOX_PARTS = [
-  { part: "rules", title: "How to rank your work",
-    note: "The sweeper weighs these together when it orders your Inbox." },
-  { part: "sources", title: "What to check for new work",
-    note: "On each sweep it checks these for work that needs you, and adds a task for each it finds." },
-];
-
+// Inbox's heading opens them. How to rank is a list of factors, most important first, that the user drags into order,
+// edits, adds to and removes; what to check is one text box. Each starts as Cockpit's own until the user changes it.
+// Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also have a setting
+// witch will open a modal with two sections one rules on how to generally prioritize (should have some default
+// sections that most users don't want to change often) and also what to regularly check for new items (messages on
+// slack PRs PR comments linear etc)"; on 3 Nov: "I was more thinking those could be free text, just two text boxes?";
+// and later that day: "each of those are competing judge them youself but from highest to lowest [...] it should also
+// be possible to reload the default, and to move some up and down easy, maybe each point should be draggable changing
+// importance to some degree".
 function inboxSettingsDialog() {
   return document.getElementById("inbox-settings-dialog");
 }
@@ -10327,7 +10323,8 @@ async function openInboxSettings() {
   },
   h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
   h("p", { class: "time-note", text: "The sweeper follows these words when it fills your Inbox. Write them as you would to someone sorting your work for you." }),
-  INBOX_PARTS.map((part) => inboxPart(part, draft[part.part])),
+  inboxRules(draft.rules),
+  inboxSources(draft.sources),
   h("div", { class: "time-actions" },
     h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
     h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
@@ -10336,25 +10333,126 @@ async function openInboxSettings() {
   dialog.querySelector(".inbox-panel").focus();
 }
 
-// One part: its heading, a line on what the sweeper does with it, and its text box. Once the words differ from
-// Cockpit's, a key below the box puts Cockpit's words back.
-function inboxPart({ part, title, note }, settings) {
-  const id = `inbox-${part}`;
-  const changed = () => settings.text.trim() !== settings.default_text;
+// A key that puts Cockpit's own words back. It stays in view, and does nothing while the words are Cockpit's.
+function inboxReset(onReset) {
+  return h("button", { class: "button small ghost inbox-reset", type: "button", onclick: onReset },
+    icon("back"), h("span", { class: "label", text: "Cockpit's default" }));
+}
+
+// How to rank: the factors in order of importance, numbered. Each point has a grip to drag it, or to move it with the
+// arrow keys while the grip has focus; its words in a box that grows with them; and a key to remove it. Enter in a
+// point starts a new point below it. The list, not each box, is the draft, read again after every change.
+function inboxRules(settings) {
+  const list = h("ol", { class: "inbox-points", "aria-labelledby": "inbox-rules-title" });
+  const boxes = () => [...list.querySelectorAll(".inbox-point-text")];
+  const sync = () => {
+    settings.points = boxes().map((box) => box.value);
+    [...list.children].forEach((row, index) => {
+      const n = index + 1;
+      row.querySelector(".inbox-rank").textContent = `${n}.`;
+      row.querySelector(".inbox-point-text").setAttribute("aria-label", `Point ${n}`);
+      row.querySelector(".inbox-grip").setAttribute("aria-label", `Move point ${n}: drag it, or press the up and down arrows`);
+      row.querySelector(".inbox-remove").setAttribute("aria-label", `Remove point ${n}`);
+    });
+    reset.disabled = JSON.stringify(settings.points.map((point) => point.trim()).filter(Boolean)) === JSON.stringify(settings.default_points);
+  };
+  const move = (row, by) => {
+    const to = by < 0 ? row.previousElementSibling : row.nextElementSibling?.nextElementSibling ?? null;
+    if (by < 0 && !to) return;
+    if (by > 0 && !row.nextElementSibling) return;
+    list.insertBefore(row, to);
+    sync();
+  };
+  // The drag listens on the document: moving the row in the list would end a pointer capture on its grip.
+  const drag = (row, event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    row.classList.add("dragging");
+    const follow = (moved) => {
+      if (moved.pointerId !== event.pointerId) return;
+      const before = [...list.children].find((other) => other !== row && moved.clientY < other.getBoundingClientRect().top + other.offsetHeight / 2) ?? null;
+      if (before === row.nextElementSibling) return;
+      list.insertBefore(row, before);
+      sync();
+    };
+    const end = (ended) => {
+      if (ended.pointerId !== event.pointerId) return;
+      row.classList.remove("dragging");
+      document.removeEventListener("pointermove", follow);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+      sync();
+    };
+    document.addEventListener("pointermove", follow);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  };
+  const point = (words) => {
+    const box = h("textarea", { class: "field inbox-point-text", rows: 1, spellcheck: "true", oninput: sync });
+    box.value = words;
+    box.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      event.preventDefault();
+      const next = point("");
+      row.after(next);
+      sync();
+      next.querySelector(".inbox-point-text").focus();
+    });
+    const grip = h("button", { class: "button small ghost icon-only inbox-grip", type: "button",
+      onpointerdown: (event) => drag(row, event),
+      onkeydown: (event) => {
+        const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!by) return;
+        event.preventDefault();
+        move(row, by);
+        grip.focus();
+      } }, icon("grip"));
+    const remove = h("button", { class: "button small ghost icon-only inbox-remove", type: "button",
+      onclick: () => {
+        const focus = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        sync();
+        (focus?.querySelector(".inbox-point-text") || add).focus();
+      } }, icon("x"));
+    const row = h("li", { class: "inbox-point" }, grip, h("span", { class: "inbox-rank", "aria-hidden": "true" }), box, remove);
+    return row;
+  };
+  const add = h("button", { class: "button small ghost", type: "button",
+    onclick: () => {
+      const row = point("");
+      list.append(row);
+      sync();
+      row.querySelector(".inbox-point-text").focus();
+    } }, icon("plus"), h("span", { class: "label", text: "Add a point" }));
+  const reset = inboxReset(() => {
+    list.replaceChildren(...settings.default_points.map(point));
+    sync();
+    list.querySelector(".inbox-point-text").focus();
+  });
+  list.replaceChildren(...settings.points.map(point));
+  sync();
+  return h("section", { class: "inbox-part" },
+    h("h3", { class: "inbox-part-title", id: "inbox-rules-title", text: "How to rank your work" }),
+    h("p", { class: "inbox-part-note", text: settings.lead }),
+    list,
+    h("div", { class: "inbox-part-actions" }, add, reset));
+}
+
+// What to check: one text box.
+function inboxSources(settings) {
   const words = h("textarea", {
-    id, class: "field inbox-text", rows: 8, spellcheck: "true",
-    "aria-describedby": `${id}-note`,
-    oninput: () => { settings.text = words.value; reset.hidden = !changed(); },
+    id: "inbox-sources", class: "field inbox-text", rows: 8, spellcheck: "true",
+    "aria-describedby": "inbox-sources-note",
+    oninput: () => { settings.text = words.value; reset.disabled = settings.text.trim() === settings.default_text; },
   });
   words.value = settings.text;
-  const reset = h("button", { class: "button small ghost inbox-reset", type: "button", hidden: !changed(),
-    onclick: () => { settings.text = settings.default_text; words.value = settings.text; reset.hidden = true; words.focus(); } },
-  icon("back"), h("span", { class: "label", text: "Cockpit's words" }));
+  const reset = inboxReset(() => { settings.text = settings.default_text; words.value = settings.text; reset.disabled = true; words.focus(); });
+  reset.disabled = settings.text.trim() === settings.default_text;
   return h("section", { class: "inbox-part" },
-    h("label", { class: "inbox-part-title", for: id, text: title }),
-    h("p", { class: "inbox-part-note", id: `${id}-note`, text: note }),
+    h("label", { class: "inbox-part-title", for: "inbox-sources", text: "What to check for new work" }),
+    h("p", { class: "inbox-part-note", id: "inbox-sources-note", text: "On each sweep it checks these for work that needs you, and adds a task for each it finds." }),
     words,
-    reset);
+    h("div", { class: "inbox-part-actions" }, reset));
 }
 
 // The page sends both texts; the server keeps only one that differs from Cockpit's own. If it refuses, the editor
@@ -10367,7 +10465,7 @@ function saveInboxSettings(draft) {
     holdLeave(ui.inboxSent);
     return null;
   }
-  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].text]));
+  const body = { rules: draft.rules.points, sources: draft.sources.text };
   ui.inboxSaving = draft;
   ui.inboxSent = run("inbox-settings:set", async () => {
     try {

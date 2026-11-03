@@ -1,9 +1,10 @@
 """Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work.
 
-Each is one free text the user writes on the page. Cockpit's own text for each lives here, in code, so an improvement
-to it reaches every user who has not written their own; the database (kv `inbox_settings`) keeps only a text the user
-changed. A blank text gives Cockpit's back. The sweeper reads both with `cockpit inbox-settings` at the start of each
-sweep and follows them.
+How to rank is a list of factors, most important first, that the user edits and reorders on the page; the sweeper
+weighs them together for each step. What to check is one free text. Cockpit's own list and text live here, in code,
+so an improvement to them reaches every user who has not written their own; the database (kv `inbox_settings`) keeps
+only what the user changed. An empty list or a blank text gives Cockpit's back. The sweeper reads both with
+`cockpit inbox-settings` at the start of each sweep and follows them.
 """
 
 from __future__ import annotations
@@ -14,30 +15,30 @@ from typing import Any
 from cockpit import db, store
 
 KEY = "inbox_settings"
-PARTS = ("rules", "sources")
+POINTS = 30
+POINT_CHARS = 600
 TEXT_CHARS = 6000
 
-# How to rank the user's work in general, in the user's voice: the sweeper weighs these together for a common-sense
-# order.
-RULES = (
-    "- Urgent first: steps on urgent or high items, production problems and anything due today go above everything "
-    "else of similar size.\n"
-    "- Answers I wait for go near the top: a result or answer to something I asked or added, a step an agent "
-    "returned with its reply, and a short question a teammate waits on. They are quick and someone is waiting.\n"
-    "- Quick before long: a glance, a one-press answer, an approval or a merge goes above a long review or design "
-    "choice, also on my first priority. A long step leads only when it is urgent or I am already in the middle of "
-    "it.\n"
-    "- Finish steps high: confirming that finished work is done takes a moment and closes work I know.\n"
-    "- The morning briefing goes at the top, below only a production problem.\n"
-    "- My priorities: among steps of similar urgency and size, work on one of my priorities goes first, a higher "
-    "priority before a lower one. Weigh them with the rules above, not over them.\n"
-    "- Near done and fresh in mind: the last step before work ships or closes, on work I put a lot of time into, "
-    "goes first among its priority's steps. Work from today is still in my mind.\n"
-    "- Low priority last: steps on low-priority or set-aside items go below the rest. Work nobody looked at for "
-    "days may rise a little so it does not vanish, once it is checked that it still holds.\n"
-    "- Cockpit changes go below work on my priorities, unless a priority names Cockpit. A failure that stops me "
-    "using the page counts as a production problem."
-)
+# Shown above the factors on the page and to the sweeper: how the factors combine.
+RULES_LEAD = ("These factors compete. For each step, weigh them together and judge for yourself; a factor higher in "
+              "the list counts for more than one lower down.")
+
+# What makes a step worth the user's attention now, most important first, in the user's voice.
+RULES = [
+    "Urgency: an urgent or high item, a production problem, something due today, or a teammate blocked on me. A "
+    "failure that stops me using Cockpit counts as a production problem.",
+    "Someone waits for it: a result or answer to something I asked, a step an agent returned with its reply, or a "
+    "short question from a teammate.",
+    "The morning briefing: I want to read it early in the day.",
+    "Quick to finish: a glance, a one-press answer, an approval, a merge, or confirming that finished work is done. "
+    "A long review or design choice counts for less, unless I am already in the middle of it.",
+    "My priorities: work that moves one of my priorities, a higher priority more than a lower one. Steps on "
+    "low-priority or set-aside items count for less. Work on Cockpit itself counts as a priority only when one of "
+    "my priorities names Cockpit.",
+    "Close to done and fresh in mind: the last step before work ships or closes, work I put a lot of time into, and "
+    "work I touched today.",
+    "Not forgotten: work nobody looked at for days gains a little, once it is checked that it still holds.",
+]
 
 # What the sweeper checks regularly for new work, in the user's voice.
 SOURCES = (
@@ -50,32 +51,41 @@ SOURCES = (
     "- Notion: comments, mentions and review requests for me from the last three days."
 )
 
-DEFAULTS = {"rules": RULES, "sources": SOURCES}
 
-
-def get(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
-    """Both texts as the user sees them, the user's own where they wrote one, each with Cockpit's text beside it."""
+def get(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """Both settings as the user sees them, the user's own where they changed one, each with Cockpit's beside it."""
     stored = db.kv_get(conn, KEY) or {}
-    return {part: {"text": stored.get(part) or DEFAULTS[part], "default_text": DEFAULTS[part]} for part in PARTS}
+    return {
+        "rules": {"lead": RULES_LEAD, "points": stored.get("rules") or RULES, "default_points": RULES},
+        "sources": {"text": stored.get("sources") or SOURCES, "default_text": SOURCES},
+    }
 
 
-def put(conn: sqlite3.Connection, texts: dict[str, str]) -> dict[str, dict[str, str]]:
-    """Replace both texts. A blank text, or Cockpit's own, stores nothing, so the part follows Cockpit's text."""
+def put(conn: sqlite3.Connection, rules: list[str], sources: str) -> dict[str, dict[str, Any]]:
+    """Replace both settings. Cockpit's own, an empty list or a blank text stores nothing, so it follows Cockpit's."""
+    points = [" ".join(point.split()) for point in rules]
+    points = [point for point in points if point]
+    if len(points) > POINTS:
+        raise store.Invalid(f"How to rank holds at most {POINTS} points")
+    if any(len(point) > POINT_CHARS for point in points):
+        raise store.Invalid(f"each point is at most {POINT_CHARS} characters")
+    text = sources.strip()
+    if len(text) > TEXT_CHARS:
+        raise store.Invalid(f"What to check is at most {TEXT_CHARS} characters")
     stored: dict[str, Any] = {}
-    for part in PARTS:
-        text = texts[part].strip()
-        if len(text) > TEXT_CHARS:
-            raise store.Invalid(f"each text is at most {TEXT_CHARS} characters")
-        if text and text != DEFAULTS[part]:
-            stored[part] = text
+    if points and points != RULES:
+        stored["rules"] = points
+    if text and text != SOURCES:
+        stored["sources"] = text
     with db.transaction(conn):
         db.kv_set(conn, KEY, stored)
     return get(conn)
 
 
 def as_text(conn: sqlite3.Connection, user: str) -> str:
-    """Both texts as the sweeper reads them, under a heading each."""
+    """Both settings as the sweeper reads them, under a heading each."""
     shown = get(conn)
-    text = (f"## How to rank {user}'s work\n\n{shown['rules']['text']}\n\n"
+    points = "\n".join(f"{n}. {point}" for n, point in enumerate(shown["rules"]["points"], start=1))
+    text = (f"## How to rank {user}'s work\n\n{RULES_LEAD}\n\n{points}\n\n"
             f"## What to check for new work\n\nCheck these for work that needs {user}:\n\n{shown['sources']['text']}")
     return store.defused(text)

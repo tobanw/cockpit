@@ -97,6 +97,7 @@
     bolt: soft("M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"),
     blocks: `${softRect(1.75, 4, 12.5, 5, 1)}<path d="M6.5 4L9.5 9M4.5 9v4.5M11.5 9v4.5"/>`,
     sort: `<path d="M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5"/>`,
+    grip: [4, 8, 12].flatMap((y) => [dot(6, y), dot(10, y)]).join(""),
     "bars-low": bars(1),
     "bars-normal": bars(2),
     "bars-high": bars(3),
