@@ -276,18 +276,19 @@ def message_text(arrival: Arrival, waits_on_session: bool) -> str:
     item = arrival.item
     if arrival.stage == "staging":
         next_move = (
-            "Check the change on staging. Then, in this turn, give the user the next step on this item and take this"
-            " session out of `waiting_on`: a `try:` step with staging links when there is something to see or test"
-            " there, or, when nothing on staging needs the user, `waiting_on` the prod release and a summary saying so."
+            "Check the change on staging. Then, in this turn, give the user the next step on this item: a `try:` step"
+            " with staging links when there is something to see or test there, or, when nothing on staging needs the"
+            " user, `waiting_on` the prod release and a summary saying so. Then take this session out of `waiting_on`."
             " Once the check on staging passes, take the team's next step yourself: move the tickets to"
             " \"Staging - Ready for Prod\" and wait on the prod release; the task is done only on prod (SPEC STATE-7)."
         )
     else:
         next_move = (
-            "Check the change on prod. Then, in this turn, write the summary as the change in plain words, put the"
-            " step the user owes (a `try:` step when the user still has something to check on prod, else the finish"
-            " step, `complete`), and take this session out of `waiting_on`. Move the tickets on as the team's process"
-            " says for a change on prod (SPEC STATE-7)."
+            "Check the change on prod. Then, in this turn, move the tickets on as the team's process says for a change"
+            " on prod (SPEC STATE-7), put the step the user owes (a `try:` step when the user still has something to"
+            " check on prod, else the finish step, `complete`), and only then write the summary as the change in plain"
+            " words and take this session out of `waiting_on`: Cockpit refuses a put that leaves the item on prod with"
+            " no open step and nothing waiting (SPEC STATE-5)."
         )
     return (
         f"The changes of item {item['id']} ({item['title']}) reached {arrival.stage}:\n\n" + "\n".join(lines)
@@ -295,7 +296,6 @@ def message_text(arrival: Arrival, waits_on_session: bool) -> str:
         " of `waiting_on`"
         + (
             ", and put this session there until the check is done." if waits_on_session
-            else ". Cockpit put its own finish step; rewrite it as yours on the same need." if arrival.stage == "prod"
             else "."
         )
         + f" {next_move}"

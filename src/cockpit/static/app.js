@@ -188,12 +188,6 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
-  // On the sidebar page with nothing else in Inbox (SPEC NEXT-45): the idea the user opened from its row, the one the
-  // card shows (renderSelected), and whether the user went to the ideas, which then keep the card from a step kept
-  // as "Left your queue" until the user picks something else (showOnCard).
-  ideaOpen: null,
-  shownIdea: null,
-  onIdeas: false,
   // A sign-in waiting for the code its page shows, on its warning (waitForCode).
   signIn: null,
   expanded: new Set(reopened.expanded),
@@ -395,6 +389,9 @@ const ui = {
   // Adds still running, by the new item's id: Add more on that item waits for its Add, whose first message carries
   // the text it was made with (CONTROL-18).
   addsRunning: new Map(),
+  // Counts each time the user went to an item or a session, so a click that opens an item later knows whether the
+  // user went elsewhere meanwhile (`openWhenMade`).
+  navigations: 0,
   // Image ids the user removed on the page.
   removedImages: new Set(),
   // Blocked cards past the first three show only after "+N more".
@@ -2668,6 +2665,22 @@ function sendMessage(key, context, where, label, step) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
+  // A to-do the user added has no session until its first message started one. Words sent meanwhile to the box's
+  // default, a new session, go as Add more's do: they join that first message while it waits, rather than start a
+  // second session without the to-do's text (to-do 504). Another checkout, or picks for the new session, start one.
+  const todo = where.new_cwd && !step && !ui.starts.has(key) && drawn(ui.state).items.find((one) => one.id === context.item_id);
+  if (todo && todo.todo && todo.key.startsWith("todo-") && !todo.sessions.length
+    && where.new_cwd === defaultCheckout(todo.project || null, ui.state.checkouts)) {
+    const wasOpen = ui.expanded.has(key);
+    const choice = ui.choices.get(key) || null;
+    takeDraft(key);
+    ui.expanded.delete(key);
+    return sendMore(todo, key, sent, choice, [], () => {
+      const back = putBack(key, sent, choice, null);
+      if (back && wasOpen) ui.expanded.add(key);
+      return back;
+    });
+  }
   const at = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, author: "user", text, state: "sending", created_at: at, detail: "",
@@ -7503,62 +7516,10 @@ function emptyNotice(state) {
     older && iconButton("retry", "Update", { class: "button small ghost", onclick: update }));
 }
 
-// The sweeper's ideas for a next step under the empty Inbox (SPEC NEXT-45, to-do 433, 1 Nov: "have it prepare ideas
-// somewhere for what might be a next step in case not busy"). Each says why; Start makes it a to-do whose session
-// starts at once, and Not now takes it off the list for good. Null with no ideas.
-function ideasList(state) {
-  if (!state.ideas.length) return null;
-  return h("section", { class: "ideas", "aria-label": "Ideas for a next step" },
-    h("h3", { class: "ideas-head" }, icon("stack"), h("span", { text: "Ideas for a next step" })),
-    h("ul", { class: "ideas-list" }, state.ideas.map((idea) => h("li", { class: "idea", "data-idea": idea.id },
-      h("div", { class: "idea-words" }, h("strong", { class: "idea-text", text: idea.text }), idea.why && h("span", { class: "idea-why", text: idea.why })),
-      h("div", { class: "idea-keys" },
-        h("button", { class: "button small primary", type: "button", title: "A session starts on it now",
-          onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "label", text: "Start" })),
-        h("button", { class: "button small ghost", type: "button", title: "Not offered again",
-          onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
-}
-
-// An idea on the card when it fills the empty Inbox (SPEC NEXT-45, to-do 500, 3 Nov: "those should autopopulate the
-// inbox if nothing else there"), laid out as a step: an Idea tag and its project where a step has its context, the
-// idea where a step has its ask, why now where a step has its why, and Start and Not now as its answers.
-function ideaCard(idea) {
-  return h("article", { class: "card next-card idea-step", "data-idea": idea.id, "data-glide": `idea ${idea.id}` },
-    h("div", { class: "step-context" },
-      idea.project && h("span", { class: "item-title item-project-name" },
-        idea.project !== "cockpit" && Icons.projectMark(idea.project), idea.project),
-      h("span", { class: "context-tags" }, h("span", { class: "chip idea-chip", title: IDEA_TITLE },
-        icon("stack"), h("span", { class: "chip-words", text: "Idea" })))),
-    h("h1", { class: "ask" }, h("span", { class: "ask-text", text: idea.text })),
-    idea.why && h("p", { class: "why", text: idea.why }),
-    h("div", { class: "answers", role: "group", "aria-label": "Answers" },
-      h("button", { class: "button answer", type: "button", title: "A session starts on it now",
-        onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "answer-words", text: "Start" })),
-      h("button", { class: "button answer", type: "button", title: "Not offered again",
-        onclick: () => takeIdea(idea, "set-aside") }, h("span", { class: "answer-words", text: "Not now" }))));
-}
-
-const IDEA_TITLE = "Idea for a next step: the sweeper prepared it while nothing waits for you. Start makes it a to-do whose session starts at once.";
-
-// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does. The card
-// goes on to the next idea in Inbox.
-function takeIdea(idea, how) {
-  if (ui.ideaOpen === idea.id) ui.ideaOpen = null;
-  return run(`idea:${idea.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
-        () => api("POST", `/api/ideas/${idea.id}/${how}`, {}));
-    } catch (error) {
-      throw refused(how === "start" ? "Not started" : "Not put aside", error);
-    }
-    if (how === "start") toast(`Started: ${clip(idea.text, 60)}. A session starts on it.`);
-  }, null);
-}
-
 function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
-  if (!step) { fill("next", emptyNotice(state), ideasList(state)); return; }
+  if (!step) { fill("next", emptyNotice(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
@@ -8988,10 +8949,11 @@ function answerLine(key, entry, data, whole) {
 }
 
 // `latest`: this is the user's latest message on the item, which stands out in the user's colour (VIEW-15).
+// The user's message shows in their own words: its first words with Show all, never a summary (to-do 512).
 function youLine(key, entry, latest) {
   return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
-    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, entry.you.summary) : h("span", { class: "hist-text", text: entry.you.text }));
+    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, null) : h("span", { class: "hist-text", text: entry.you.text }));
 }
 
 function stepTag(entry, data) {
@@ -10041,17 +10003,22 @@ function addItem(fireAndForget) {
   const box = document.querySelector("#add-box .add-panel, #add-box textarea");
   const from = box && box.getBoundingClientRect();
   closeAddBox();
-  const added = { id: local.id, title: local.title };
+  // `made` settles with the server's id once it made the item, or with null after Undo or a refusal; `item` is the
+  // server's item from its answer.
+  let madeAs;
+  const added = { id: local.id, title: local.title, localId: local.id, item: null, made: new Promise((resolve) => { madeAs = resolve; }) };
   const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
   // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
   // ids of the others keep it from taking theirs (addedItemIn).
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
   // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
-  // local one.
-  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] });
+  // local one. Once the server answered, its item shows until a state holds it, so the row opens at once rather than
+  // after the next poll, which a busy server can take seconds to bring (to-do 504).
+  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, added.item || local] });
   // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
   const putBack = () => {
+    madeAs(null);
     ui.uploading.delete(local.id);
     ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
     if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
@@ -10078,7 +10045,10 @@ function addItem(fireAndForget) {
         throw refused("Not added", error);
       }
       added.id = item.id;
+      added.item = item;
+      madeAs(item.id);
       ui.addsRunning.set(item.id, adding);
+      safeRender();
       // The images go up now that the item exists.
       ui.uploading.delete(local.id);
       if (staged.length) ui.uploading.set(item.id, staged);
@@ -10157,6 +10127,15 @@ function whenAdded(added, then) {
   added.known.then((known) => { if (known) then(added.id); });
 }
 
+// A row whose Add is on its way to the server has no item to open yet: a click on it opens the item as soon as the
+// server made it, unless the user went to an item or a session meanwhile, or clicked another such row (to-do 504).
+function openWhenMade(localId) {
+  const sent = ui.addsSent.find((one) => one.added.localId === localId);
+  if (!sent) return;
+  const at = ++ui.navigations;
+  sent.added.made.then((id) => { if (id !== null && ui.navigations === at) selectItem(id); });
+}
+
 function offerAddMore(shown, added) {
   // A notice that waits behind an open follow-up box gets its button once it shows.
   const waiting = ui.toastWaiting;
@@ -10181,33 +10160,43 @@ function addMore() {
   const itemId = target.id;
   const key = addMoreKey(itemId);
   const sent = ui.drafts.get(key) || "";
-  const text = sent.trim();
-  if (!text) return;
+  if (!sent.trim()) return;
   const staged = ui.addImages;
   ui.drafts.delete(key);
   saveDrafts();
   ui.addImages = [];
   closeAddBox();
+  sendMore(target, key, sent, null, staged, () => {
+    restoreDraft(key, sent);
+    ui.addTo = target;
+    ui.adding = true;
+    renderAddBox();
+  });
+}
+
+// `target`: the to-do, {id, title}; `key`: the box the words came from; `sent`: the words as written; `choice`: that
+// box's To when sent, or null for the Add box, which has none; `putWordsBack`: puts
+// them back in that box when the server refuses, and returns false when it could not.
+function sendMore(target, key, sent, choice, staged, putWordsBack) {
+  const itemId = target.id;
+  const text = sent.trim();
   toast(`Added to ${clip(target.title, 60)}. Its session gets your words.`, false, { label: "Open", run: () => openAdded(itemId) });
   if (staged.length) ui.uploading.set(itemId, staged);
+  let back = true;
   const adding = run(`add-more:${itemId}:${++ui.sendCount}`, async () => {
     // The images go first, so the session finds them on the item when the words reach it.
     await ui.addsRunning.get(itemId);
     await Promise.all(staged.map((entry) => sendImage(itemId, entry)));
     try {
       await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}` } : one) }),
-        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent }),
-        () => {
-          restoreDraft(key, sent);
-          ui.addTo = target;
-          ui.adding = true;
-          renderAddBox();
-        });
+        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent, choice }),
+        () => { back = putWordsBack() !== false; });
     } catch (error) {
-      throw refused(staged.length ? "Images added, words not" : "Not added", error);
+      throw keptInNotice(refused(staged.length ? "Images added, words not" : "Not added", error), back, text);
     }
   }, null);
   if (staged.length) holdLeave(adding);
+  return adding;
 }
 
 // The user's priorities (SPEC CONTROL-12, UI-65): one line at the top of the rail, above Search, reading
@@ -12178,8 +12167,8 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
-  // A warning or an idea takes no reply: a warning has only its fix and close buttons, an idea Start and Not now.
-  if (row.dataset.warning || row.dataset.idea) return;
+  // A warning takes no reply: it has only its fix and close buttons.
+  if (row.dataset.warning) return;
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
     phoneOpen(true);

@@ -1647,11 +1647,14 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "agents"
     put_item(world, stage="staging")
     assert state_item(world, item["id"])["ball"] == "merge"
-    # An agent's put to prod with nothing waiting asks the user to finish it (SPEC STATE-5)...
-    shipped = put_item(world, stage="prod")
-    assert state_item(world, item["id"])["ball"] == "you" and shipped["finish_how"] == "shipped"
+    # An agent's put to prod with nothing waiting needs its finish step first (SPEC STATE-5), which is the user's...
+    refused = agent_client(world).put("/api/items", json={"key": item["key"], "stage": "prod"}, headers=world.agent())
+    assert refused.status_code == 400, refused.text
+    finish = put_step(world, need="complete", ask="Busy lights only new rows; check it and close")["step"]["id"]
+    put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "you"
     # ...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
-    withdrawn = agent_client(world).post(f"/api/steps/{shipped['finish_step']}/withdraw", json={}, headers=world.agent())
+    withdrawn = agent_client(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent())
     assert withdrawn.status_code == 200, withdrawn.text
     assert state_item(world, item["id"])["ball"] == "nobody"
     put_item(world, stage="planning", sessions=[])

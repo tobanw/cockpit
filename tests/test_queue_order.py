@@ -161,18 +161,6 @@ def test_a_finish_step_the_closing_session_wrote_takes_a_place_by_its_score(worl
     assert finish in queue and len(queue) == 4 and len(ready) == 1 and ready[0] in {step["id"] for step in steps}
 
 
-def test_a_finish_step_from_an_agent_s_done_takes_a_place_by_its_score(world: World) -> None:
-    put_item(world)
-    for n in range(4):
-        put_step(world, need=f"n{n}", ask=f"Step {n}", score=10)
-    put_item(world, key="note:shipped", title="Shipped")
-    last = put_step(world, item_key="note:shipped", need="check", ask="Is it live?", score=5)["step"]
-    put_item(world, key="note:shipped", stage="prod")
-    done = agent_client(world).post(f"/api/steps/{last['id']}/done", json={"note": "live"}, headers=world.agent())
-    assert done.status_code == 200, done.text
-    assert done.json()["finish_step"] in queue_ids(world)[0]
-
-
 def test_a_sweep_s_scores_swap_places_once_it_finishes(world: World) -> None:
     # Live, 2026-10-27 18:13: the sweep scored a waiting step 86 while a queued one still had its old 75, two seconds
     # before rescoring it 82, and the swap in between took the queued step's place.

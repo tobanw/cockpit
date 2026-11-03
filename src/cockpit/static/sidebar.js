@@ -85,12 +85,10 @@ function selectedItem() {
   return ui.selItem ?? null;
 }
 
-// Picking an item closes a warning or idea the user opened.
+// Picking an item closes a warning the user opened.
 function keepSelected(itemId) {
   ui.selItem = itemId;
   ui.warningOpen = null;
-  ui.ideaOpen = null;
-  ui.onIdeas = false;
   try { sessionStorage.setItem(SIDEBAR_SELECTED_KEY, JSON.stringify(itemId)); } catch { /* blocked storage: this tab keeps it */ }
 }
 
@@ -232,20 +230,16 @@ function buildPhoneBar() {
 if (document.body.dataset.layout === "sidebar") document.addEventListener("DOMContentLoaded", buildPhoneBar);
 
 function selectItem(itemId) {
-  showOnCard(itemId, null, null);
+  showOnCard(itemId, null);
 }
 
 // A warning's row, or the red change-order arrows, open the warning on the card (SPEC UI-52).
 function openWarning(key) {
-  showOnCard(null, key, null);
+  showOnCard(null, key);
 }
 
-// An idea's row in the otherwise empty Inbox opens the idea on the card (SPEC NEXT-45).
-function openIdea(ideaId) {
-  showOnCard(null, null, ideaId);
-}
-
-function showOnCard(itemId, warningKey, ideaId) {
+function showOnCard(itemId, warningKey) {
+  ui.navigations++;
   // Showing another item takes the timer along, however the user got there (a row, Search, the keyboard): the step
   // left stops without a notice and starts again when it shows once more (TRACK-8, leaveTimedStep). Each showing
   // ends the hold on the step left before, so coming back to it starts it, however quickly.
@@ -257,8 +251,6 @@ function showOnCard(itemId, warningKey, ideaId) {
   closeSessionView(false);
   keepSelected(itemId);
   ui.warningOpen = warningKey;
-  ui.ideaOpen = ideaId;
-  ui.onIdeas = ideaId !== null;
   // Opening a queued step holds its place, as opening it from search does (NEXT-16).
   const step = ui.state && ui.state.queue.find((one) => one.item_id === itemId);
   if (step) holdPlace(step.id);
@@ -296,6 +288,7 @@ function followQueue(step) {
 // card. Both keys sit on the card, so the card is already on screen.
 function showQueueTop() {
   if (!SIDEBAR) return;
+  ui.navigations++;
   keepSelected(null);
   for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
 }
@@ -327,13 +320,8 @@ function renderSelected(state, lists) {
       || snoozedWarnings(state).find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
   ui.warningOpen = opened ? opened.key : null;
   ui.shownWarning = null;
-  ui.shownIdea = null;
-  // A step kept as "Left your queue" holds the card, as it holds the user's draft. Once the user went to the ideas, the
-  // card passes it over for a live step, a warning or an idea, and comes back to it when none is left.
-  const live = lists.queue.find((step) => !step.left);
-  const first = ui.onIdeas && (live || warnings.length || state.ideas.length) ? live : lists.queue[0];
-  const keptLeft = Boolean(first) && first.left;
-  const onFirst = keptLeft || (Boolean(first) && !first.left && (ui.placed.has(first.id) || taken(first)));
+  const first = lists.queue[0];
+  const onFirst = Boolean(first) && (first.left || ui.placed.has(first.id) || taken(first));
   const warning = opened || (itemId === null && !onFirst ? warnings[0] : null);
   if (warning) {
     ui.shownItem = null;
@@ -342,25 +330,7 @@ function renderSelected(state, lists) {
     fill("next", warningCard(warning));
     return;
   }
-  // With no step or warning in Inbox, its ideas fill it (SPEC NEXT-45): the card shows the one the user opened, else
-  // the first, unless a step kept as "Left your queue" still holds the card.
-  const ideasShown = itemId === null && !warnings.length && !lists.queue.some((step) => !step.left) && !keptLeft;
-  const idea = ideasShown ? state.ideas.find((one) => one.id === ui.ideaOpen) || state.ideas[0] || null : null;
-  ui.ideaOpen = idea && idea.id === ui.ideaOpen ? idea.id : null;
-  if (idea) {
-    ui.shownItem = null;
-    ui.shownIdea = idea.id;
-    ui.next = null;
-    fill("next", ideaCard(idea));
-    return;
-  }
   if (itemId === null) {
-    // A live step on the card ends the user's turn on the ideas. The kept steps it passed over move below it, as
-    // after Resorted (showQueueTop), so they do not take the card back; a step kept later holds the card again.
-    if (first && !first.left && ui.onIdeas) {
-      ui.onIdeas = false;
-      for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
-    }
     ui.shownItem = first ? first.item_id : null;
     renderNext(first, state);
     return;
@@ -484,16 +454,13 @@ function renderSidebar(state) {
   const queue = state.queue;
   // The warnings head Inbox, above the step the user is on (SPEC UI-52).
   const queueRows = [...warningList(state).map(warningRow), ...stepRows(queue, "queue")];
-  // With nothing else in it, Inbox holds the sweeper's ideas for a next step (SPEC NEXT-45, to-do 500, 3 Nov: "those
-  // should autopopulate the inbox if nothing else there").
-  const inboxRows = queueRows.length ? queueRows : state.ideas.map(ideaRow);
   // Every item shows once, in its first group: the queue, Waiting next (ready-next steps), the steps handed to agents
   // (first in Busy), the snoozed steps (in Waiting, after its handed steps, the soonest to wake first), then Busy and
   // Waiting by the item's group. A snoozed step takes its item before Busy and Waiting do (to-do 460, 2 Nov: "snoozed
   // ones should go in waiting but have a special icon").
   // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
   const mine = [
-    ["queue", "Inbox", inboxRows.length ? inboxRows : [inboxEmptyRow()], true, inboxRows.length],
+    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow()], true, queueRows.length],
     ["ready", "Waiting next", stepRows(state.ready_next, "ready"), !RAIL_FOLDED.has("ready")],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -822,25 +789,13 @@ function warningRow(warning) {
     h("span", { class: "sidebar-title", text: warning.short })));
 }
 
-// An idea's line in Inbox while no step or warning is there (SPEC NEXT-45): the ideas' mark where a row has its
-// project's, and the idea's words. It opens the idea on the card, with Start and Not now.
-function ideaRow(idea) {
-  const selected = ui.shownIdea === idea.id;
-  return h("li", { class: `side-item idea-row${selected ? " sel" : ""}`, "data-idea": idea.id, "data-glide": `idea ${idea.id}` },
-    h("button", { class: "side-row", type: "button", title: `Idea: ${idea.text}`, "aria-current": selected && !sessionView.id ? "true" : null,
-      onclick: () => openIdea(idea.id) },
-    h("span", { class: "sidebar-lead" }, icon("stack")),
-    h("span", { class: "sidebar-title", text: idea.text })));
-}
-
 // The empty Inbox's one row (to-do 433, 1 Nov: "when the inbox is empty after the last task it should still select
-// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked. It shows only
-// with no ideas either, as ideas fill an Inbox with no step (SPEC NEXT-45).
+// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked.
 function inboxEmptyRow() {
-  const selected = ui.shownItem === null && ui.shownWarning === null && ui.shownIdea === null;
+  const selected = ui.shownItem === null && ui.shownWarning === null;
   return h("li", { class: `side-item inbox-empty${selected ? " sel" : ""}`, "data-glide": "inbox-empty" },
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: "Nothing waits for you", onclick: () => showOnCard(null, null, null) },
+      title: "Nothing waits for you", onclick: () => showOnCard(null, null) },
     h("span", { class: "sidebar-lead" }, icon("check")),
     h("span", { class: "sidebar-title", text: "Nothing waiting" })));
 }
@@ -866,12 +821,12 @@ function sidebarRow(item, group, sessions) {
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
   const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
-    // A to-do on its way to the server has no item to open yet.
+    // A to-do on its way to the server opens once the server made it (`openWhenMade`).
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
-      onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
+      onclick: () => { if (typeof item.id === "number") selectItem(item.id); else openWhenMade(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
@@ -1133,6 +1088,7 @@ function slideView(direction, change) {
 }
 
 function openSessionView(sessionId, itemId) {
+  ui.navigations++;
   // From a session's line in the phone's list: the conversation shows on the item screen.
   const fromList = onPhone() && phoneListAsked();
   // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
@@ -1165,6 +1121,8 @@ function closeSessionView(redraw) {
   ui.leftStepId = null;
   fill("session-view");
   if (!redraw) return;
+  // Back from the conversation: the user went to the card (`openWhenMade`).
+  ui.navigations++;
   render(false);
   // The control that opened it: the session's button, or the ⋯ of the step menu it was opened from (`stepMenu`).
   const opener = [...document.querySelectorAll(`#next [data-opens="${CSS.escape(id)}"], #next [data-sessions~="${CSS.escape(id)}"], #sidebar [data-opens="${CSS.escape(id)}"]`)]

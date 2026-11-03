@@ -540,20 +540,6 @@ def control_uses_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def ideas_text(listing: dict[str, Any]) -> str:
-    """The ideas in order with why and checkout, then the ones put aside or started."""
-    if listing["ideas"]:
-        lines = [f"Ideas, put {listing['put_at']} by {listing['put_by']}:"]
-        lines += [f"  {idea['id']}. {idea['text']} [{idea['project'] or 'checkouts folder'}]\n     {idea['why']}"
-                  for idea in listing["ideas"]]
-    else:
-        lines = ["No ideas listed."]
-    if listing["set_aside"]:
-        lines.append("Put aside or started (offer none of these again):")
-        lines += [f"  {entry['at']} {entry['how']}: {entry['text']}" for entry in listing["set_aside"]]
-    return "\n".join(lines)
-
-
 def page_errors_text(listing: dict[str, Any]) -> str:
     """Each error with its count and where it happened, then its stack; the listing holds the most recent few."""
     if not listing["total"]:
@@ -1225,17 +1211,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
-    ideas = commands.add_parser(
-        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, which fill Inbox while it holds no step"
-    )
-    ideas_commands = ideas.add_subparsers(dest="action", required=True)
-    ideas_list = ideas_commands.add_parser("list", help="the ideas, and the ones put aside or started, newest first")
-    ideas_list.add_argument("--json", action="store_true")
-    ideas_commands.add_parser(
-        "put", parents=[agent],
-        help='replace the list from stdin: [{"text": ..., "why": ..., "project": ...}], at most 5',
-    )
-
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1386,14 +1361,6 @@ def _held(result: dict[str, Any]) -> Any:
             f"closed: item {result['id']} is a fire-and-forget to-do, now at stage done. {user_name()} gets no finish"
             " step, only your note in a line above their next step."
         )
-    if result.get("finish_how") == "shipped":
-        return (
-            f"asks: item {result.get('item_id', result['id'])} is on prod with nothing in waiting_on and no open step,"
-            f" so {user_name()} finishes it on step {result['finish_step']}. Cockpit wrote its ask from your summary."
-            f" Write it as yours with a step put on the same need: the change in plain words, where {user_name()} sees"
-            " it and how you checked it. When work is left, withdraw that step, and put a step or waiting_on that"
-            " holds the work."
-        )
     if result.get("finish_step"):
         return (
             f"asks: {user_name()} finishes item {result['id']} on step {result['finish_step']}. The item stays open"
@@ -1488,14 +1455,6 @@ def run(args: argparse.Namespace) -> Any:
         return report if args.json else control_uses_text(report)
     if args.command == "flashes":
         return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
-    if args.command == "ideas":
-        if args.action == "put":
-            given = _stdin_json()
-            listing = call("PUT", "/api/ideas", {"ideas": given["ideas"] if isinstance(given, dict) else given}, args.agent)
-            left_out = "".join(f"\nleft out, {user_name()} started or put it aside: {text}" for text in listing["left_out"])
-            return f"put {len(listing['ideas'])} ideas{left_out}"
-        listing = call("GET", "/api/ideas", None, None)
-        return listing if args.json else ideas_text(listing)
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)

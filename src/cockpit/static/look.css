@@ -1,6 +1,6 @@
 /* The page's skin (UI-29): warm paper, white cards in hairline frames, rounded corners, Source Serif
    headings and Inter everywhere else. The marks are icons.js's line drawings, one per meaning (UI-25),
-   the jet on a tile as the brand.
+   the head-up display's marker on dark glass as the brand.
 
    Only skin lives here. This file loads last and every rule sits under :root, so it wins over
    style.css's base rules of the same weight. Structure (layout, sizes, what shows when, the no-move
@@ -30,9 +30,11 @@
 :root .top.scrolled { box-shadow: 0 1px 0 var(--line); }
 :root .top-inner { border-image: none; color: var(--text); letter-spacing: inherit; }
 :root .brand { color: var(--text); }
-/* The brand: the jet on a quiet tile, an amber tile while a step waits for the user. */
-:root .brand-mark { background: var(--selected); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .05); }
-:root .brand-mark::after { background: var(--text-2); }
+/* The brand (UI-28): the head-up display's marker glowing amber on dark glass in both themes; while a
+   step waits for the user the key lights in the accent, the marker in the accent's text colour, as the page's other
+   lit keys. */
+:root .brand-mark { background: url("/static/brand-glow.svg") center / 75% 75% no-repeat, var(--hud-glass); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .07), 0 1px 2px oklch(0 0 0 / .18); }
+:root .brand-mark::after { background: var(--hud-amber); }
 :root body[data-waiting] .brand-mark { background: var(--accent); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18); }
 :root body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 :root .page-tabs { padding: 0; border-radius: 0; background: none; box-shadow: none; }
@@ -363,7 +365,7 @@
   :root :is(#queue, #work) .group > summary,
   :root :is(#patterns, #time, #permissions) > details.more > summary { height: auto; min-height: 40px; margin-block: 0; border-block: 0; box-shadow: none; }
   :root .log-head { padding: 8px 16px; }
-  /* Every part of the first line is 32 px tall: the jet, the tabs, the key tray and Add. Update leads
+  /* Every part of the first line is 32 px tall: the brand key, the tabs, the key tray and Add. Update leads
      the tray, since Feedback moves into the brand menu. */
   :root .page-tabs a { height: 32px; }
   :root :is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button) { height: 32px; }
@@ -372,9 +374,10 @@
   /* On the second line the timer and the usage stand 8 px apart. */
   :root .top-inner { column-gap: 8px; }
   :root .brand-menu { margin-right: 0; }
-  /* The brand key is the menu's key on a phone: three lines on the quiet tile, amber while a step
+  /* The brand key is the menu's key on a phone: three amber lines on the dark glass, amber glass while a step
      waits for the user (UI-33). */
   :root .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
+  :root body:not([data-waiting]) .brand-mark { background: var(--hud-glass); }
   /* Cards run edge to edge, with hairlines above and below instead of a frame and a margin, so the
      text gets the screen's width (UI-33). Text inside starts 16 px in, as the page's own does. */
   :root :is(#overview, .next-card, #queue > .list, :is(#queue, #work) .group > :is(.list, .closed-list)) {
