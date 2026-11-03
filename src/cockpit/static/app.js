@@ -6658,21 +6658,94 @@ function weekOf(account) {
   return account.windows.find((limit) => limit.key === "seven_day");
 }
 
-// One account's week in a capsule (SPEC UI-57), `width` pixels long: filled to the share used in its pace colour,
-// and cut by a 1-pixel gap where the week is. The lengths are whole pixels, so the cut stays sharp. A week with no
-// use since it reset is the track alone; a full one has no cut.
-function capsuleBar(week, stale, width) {
-  const bar = h("span", { class: stale ? "cap-bar stale" : "cap-bar" });
-  if (!week || week.used === null) return bar;
-  const full = week.used >= 100;
-  bar.classList.add(full ? "full" : week.pace);
-  const fill = full ? width : week.used > 0 ? Math.max(2, Math.round((width * week.used) / 100)) : 0;
-  bar.style.setProperty("--fill", `${fill}px`);
-  if (!full) {
-    bar.classList.add("cut");
-    bar.style.setProperty("--cut", `${Math.min(width - 1, Math.max(0, Math.round((width * week.elapsed) / 100)))}px`);
+// The weekly limits' lanes (SPEC UI-57, UI-73). Every lane uses one scale, LANE_PX pixels per percent of a week, and
+// ends half a week after now, so the now line stands at the same place in each. An account's week is a bar placed by
+// how much of it has passed, outlined in its pace colour: use up to now is striped, use beyond now (ahead of an even
+// pace) solid. A lane starts where its earliest week starts, so each family's mark sits right beside its bars. A
+// week with no use since it reset is its outline alone, a week no session has read the whole lane's outline. The
+// scale is set so the whole foot (lanes, rack, gcloud, the light and Reload) fits the rail's one line; while the
+// sign-in key shows (UI-37) the lanes narrow to make room for it.
+function weekLane(family, weeks, scale) {
+  const startOf = (week) => (week && Number.isFinite(week.elapsed) ? Math.max(0, 50 - weekGone(week)) : 0);
+  const from = Math.min(...weeks.map(({ week }) => startOf(week)));
+  const lane = h("span", { class: `lane ${family}` });
+  lane.style.setProperty("--lane", `${Math.round(scale * (100 - from))}px`);
+  lane.style.setProperty("--now", `${(((50 - from) / (100 - from)) * 100).toFixed(2)}%`);
+  for (const { week, stale } of weeks) lane.append(laneBar(week, stale, from, startOf(week)));
+  lane.append(h("span", { class: "lane-now" }));
+  return lane;
+}
+
+// The share of a week gone, in percent, held to 0–100 however the meter reports it.
+function weekGone(week) {
+  return Math.min(100, Math.max(0, week.elapsed));
+}
+
+function laneBar(week, stale, from, start) {
+  const bar = h("span", { class: stale ? "wk stale" : "wk" });
+  // Window percent → percent of the lane, and → percent of the bar.
+  const lane = (x) => ((Math.min(100, Math.max(from, x)) - from) / (100 - from)) * 100;
+  const known = week && Number.isFinite(week.elapsed);
+  const L = known ? start : from, R = known ? 150 - weekGone(week) : 100;
+  bar.style.setProperty("--x", `${lane(L).toFixed(2)}%`);
+  bar.style.setProperty("--w", `${(lane(R) - lane(L)).toFixed(2)}%`);
+  if (!known || week.used === null) {
+    bar.classList.add("unused");
+    return bar;
   }
+  bar.classList.add(week.used >= 100 ? "full" : week.pace);
+  const inBar = (x) => ((Math.min(R, Math.max(L, x)) - L) / (R - L)) * 100;
+  const part = (cls, x1, x2) => {
+    const piece = h("i", { class: cls });
+    piece.style.setProperty("--x", `${inBar(x1).toFixed(2)}%`);
+    piece.style.setProperty("--w", `${(inBar(x2) - inBar(x1)).toFixed(2)}%`);
+    return piece;
+  };
+  const end = 50 - weekGone(week) + week.used;
+  const striped = Math.min(end, 50);
+  if (inBar(striped) > 0) bar.append(part(inBar(striped) >= 99.9 ? "s whole" : "s", L, striped));
+  if (end > 50) bar.append(part(inBar(striped) <= 0 ? "a whole" : "a", 50, end));
   return bar;
+}
+
+// Small drawings for the foot, in the bars' style: fine outlines over a light tint.
+const svgTemplate = document.createElement("template");
+function drawing(markup, cls) {
+  svgTemplate.innerHTML = `<svg class="${cls}" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${markup}</svg>`;
+  const svg = svgTemplate.content.firstChild;
+  svg.remove();
+  return svg;
+}
+
+function claudeMark() {
+  let rays = "";
+  for (let k = 0; k < 8; k++) {
+    const long = k % 2 === 0, r1 = long ? 2.5 : 3.1, r2 = long ? 7.4 : 6;
+    rays += `<rect x="${(8 + r1).toFixed(2)}" y="7.05" width="${(r2 - r1).toFixed(2)}" height="1.9" rx=".95" transform="rotate(${k * 45 - 90} 8 8)"/>`;
+  }
+  return drawing(`<g fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width=".9">${rays}</g><circle cx="8" cy="8" r="1.15" fill="currentColor"/>`, "fam-mark claude");
+}
+
+const codexMark = () => drawing(`<rect x="1.8" y="2.3" width="12.4" height="11.4" rx="3" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1"/><path d="M4.9 5.9 7 7.8 4.9 9.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><rect x="8.1" y="9.2" width="3.5" height="1.6" rx=".8" fill="currentColor"/>`, "fam-mark codex");
+
+// The devbox and gcloud colours (SPEC UI-69, UI-17, UI-73): one smooth scale from green at 0 to orange at 1. A straight
+// blend passes through a greenish yellow, so the colour's strength dips in the middle while its hue turns: the scale
+// fades through a muted warm grey. Both themes' colours go on the element and the stylesheet picks one (.ramp).
+function rampColour(t, dark) {
+  const [g, o] = dark ? [[0.76, 0.14, 150], [0.74, 0.18, 54]] : [[0.53, 0.13, 150], [0.62, 0.19, 48]];
+  const mix = (a, b, x) => a + (b - a) * x;
+  const ease = (x) => x * x * (3 - 2 * x);
+  const light = mix(g[0], o[0], t) + (dark ? 0.02 : 0.05) * Math.sin(Math.PI * t);
+  const strength = Math.max(0.035, Math.abs(mix(g[1], -o[1], t)));
+  return `oklch(${light.toFixed(3)} ${strength.toFixed(3)} ${mix(g[2], o[2], ease(ease(t))).toFixed(1)})`;
+}
+
+function ramped(node, t) {
+  const x = Math.min(1, Math.max(0, t));
+  node.classList.add("ramp");
+  node.style.setProperty("--ramp-light", rampColour(x, false));
+  node.style.setProperty("--ramp-dark", rampColour(x, true));
+  return node;
 }
 
 // A window's two lines beside its label: the shares, then when it resets.
@@ -6807,10 +6880,10 @@ function renderUsage(state) {
   fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
 }
 
-// The weekly limits as two capsules side by side (SPEC UI-57): Claude's accounts on a warm track, personal above
-// work, then Codex's on a grey one, in the order of config.CODEX_HOMES. Each capsule is 68 pixels wide, 8 apart,
-// filling the foot's 145-pixel slot; while a Claude sign-in ends soon (UI-37) the amber key follows them and
-// they narrow to 58. The words, resets and the choice of where new sessions start are in the hover card.
+// The weekly limits (SPEC UI-57, UI-73): Claude's mark and lane, its accounts personal above work, then a hairline
+// and Codex's mark and lane, in the order of config.CODEX_HOMES (weekLane); while a Claude sign-in ends soon (UI-37)
+// the amber key follows Claude's lane. The words, resets and the choice of where new sessions start are in the hover
+// card.
 function usagePill({ accounts, error, codex, machine }) {
   // A failed read of Claude's report shows its words in Claude's place, a path's folders left out ("usage.json
   // is unreadable: …"); the Codex weeks, read apart from it, still show.
@@ -6832,7 +6905,7 @@ function usageCaps(accounts, codex, machine) {
   // signed out first means every one is, and new sessions start nowhere.
   const starting = lines.length > 1 && accounts[0].folder && !signedOut(accounts[0]) ? accounts[0] : null;
   const ending = lines.some(signInEnding);
-  const width = ending ? 58 : 68;
+  const scale = ending ? 0.38 : 0.46;
   // A week read with no use since its reset is "unused"; a meter no session has read is not reported.
   const share = (week) => (!week ? "not reported yet" : week.used === null ? "unused" : `${week.used}%`);
   const said = [
@@ -6841,30 +6914,56 @@ function usageCaps(accounts, codex, machine) {
   ].filter(Boolean).join("; ");
   // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
   const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
-    lines.length > 0 && h("span", { class: "cap claude" }, lines.map((account) => capsuleBar(weekOf(account), usageStale(account), width))),
-    codex.length > 0 && h("span", { class: "cap codex" }, codex.map(({ week }) => capsuleBar(week, !week || usageStale(week), width))),
+    lines.length > 0 && h("span", { class: "fam claude" }, claudeMark(), weekLane("claude", lines.map((account) => ({ week: weekOf(account), stale: usageStale(account) })), scale)),
     ending && h("span", { class: "acct-key" }, icon("key")),
+    lines.length > 0 && codex.length > 0 && h("span", { class: "fam-sep" }),
+    codex.length > 0 && h("span", { class: "fam codex" }, codexMark(), weekLane("codex", codex.map(({ week }) => ({ week, stale: !week || usageStale(week) })), scale)),
     machineLamp(machine));
-  pill.style.setProperty("--cap", `${width}px`);
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
 }
 
-// The devbox's load (SPEC UI-69, machine.py): one lamp after the capsules, inside their box so it stays beside them
-// where the box stretches, in the worst colour of processor, memory and disk. Its own hover card, which the
-// tooltip picks over the capsules' as the innermost, holds the numbers. A reading that failed shows a grey lamp.
+// The devbox's load (SPEC UI-69, UI-73, machine.py): a rack of three slots after the lanes, filled as far as the
+// processor, memory and disk are used, in one colour on the smooth scale for the busiest of them (machineStrain). Its
+// own hover card, which the tooltip picks over the lanes' as the innermost, holds the numbers. A reading that failed
+// shows the rack empty and grey.
 function machineLamp(machine) {
   if (!machine) return null;
   const rows = machine.error ? [] : machineRows(machine);
   const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
-  const lamp = h("span", { class: `machine-lamp ${machine.error ? "fail" : machine.level}`, role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
-    h("span", { class: "machine-dot" }));
+  const shares = machine.error ? null : machineShares(machine);
+  const lamp = h("span", { class: shares ? "machine-lamp" : "machine-lamp fail", role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+    machineRack(shares || [0, 0, 0]));
+  if (shares) ramped(lamp, machineStrain(machine, shares));
   lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
     h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
     machine.error
       ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
       : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
   return lamp;
+}
+
+// How much of the processor, memory and disk is in use, each 0–1; the processor counts as full from one job per core.
+// A reading with a figure missing or a total of zero gives null, drawn like a failed reading; the server's log has
+// the cause.
+function machineShares(machine) {
+  const { cores, load, memory_used_gb: used, memory_total_gb: total, disk_free_gb: free, disk_total_gb: disk } = machine;
+  if (![cores, load, used, total, free, disk].every(Number.isFinite) || cores <= 0 || total <= 0 || disk <= 0) return null;
+  return [Math.min(1, load / cores), used / total, 1 - free / disk];
+}
+
+// How busy the devbox is, 0 (green) to 1 (orange): the busiest of the processor (from half a job per core to three),
+// memory (from half full to 95 %) and disk (from three-quarters full to 95 %).
+function machineStrain(machine, [, memory, disk]) {
+  return Math.max((machine.load / machine.cores - 0.5) / 2.5, (memory - 0.5) / 0.45, (disk - 0.75) / 0.2, 0);
+}
+
+function machineRack(shares) {
+  return drawing(shares.map((share, i) => {
+    const y = 2.2 + i * 4.3;
+    return `<rect x="1.7" y="${y}" width="12.6" height="3" rx="1.5" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width=".8"/>`
+      + (share > 0 ? `<rect x="1.7" y="${y}" width="${Math.max(3, 12.6 * Math.min(1, share)).toFixed(2)}" height="3" rx="1.5" fill="currentColor"/>` : "");
+  }).join(""), "machine-rack");
 }
 
 // One line per reading, in its own colour: how far the processor is over or under its cores, memory, disk. The
@@ -6884,9 +6983,9 @@ function machineRows(machine) {
   ];
 }
 
-// gcloud's sign-in on the devbox (SPEC UI-17), the usage's last part: always a cloud, filled by the time
-// left. Full and green just after a sign-in, it empties from the top as the hours pass: orange from half,
-// red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
+// gcloud's sign-in on the devbox (SPEC UI-17, UI-73), the usage's last part: always a cloud, striped up to the time
+// left. Full and green just after a sign-in, it empties from the top as the hours pass, turning towards orange on the
+// devbox's smooth scale (rampColour); red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
 // its token, the cloud holds a red exclamation mark and blinks. A sign-in Cockpit did not see start has
 // no known end, so its gauge shows full. The time left heads its hover card; look.css also writes the
 // name beside it where the header has room. Pressing it signs in again; a new sign-in starts a new count.
@@ -6900,13 +6999,25 @@ function gcloudChip(status) {
   let words = "signed in";
   if (!status.ok) words = "signed out";
   else if (left !== null) words = left <= 0 ? "due to lapse" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h left` : `${Math.max(1, Math.round(left / 60e3))} min left`;
-  // The page's content policy refuses style attributes, so the share goes in through the style object.
-  const gauge = h("span", { class: "gcloud-gauge" });
-  gauge.style.setProperty("--left", share.toFixed(3));
+  const sign = h("span", { class: "gcloud-sign", "aria-hidden": "true" }, gcloudCloud(share, !status.ok || (left !== null && left <= 0)));
+  if (status.ok && !(left !== null && left < GCLOUD_WARN_MS)) ramped(sign, 1 - share);
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, h("span", { class: "gcloud-sign", "aria-hidden": "true" }, gauge), h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
+  }, sign, h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
+}
+
+// The cloud, filled with fine stripes like the bars up to the share of the sign-in left, so it drains from the top;
+// lapsed or signed out, an exclamation mark in place of the stripes.
+const CLOUD = "M4.6 12.6H11.6A2.9 2.9 0 0 0 12.2 6.86A4.1 4.1 0 0 0 4.3 7.4A2.6 2.6 0 0 0 4.6 12.6Z";
+let cloudIds = 0;
+function gcloudCloud(share, alert) {
+  const id = `gcloud-cloud-${cloudIds++}`;
+  const fill = alert
+    ? '<path d="M8.6 6.4V9.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8.6" cy="11.1" r=".75" fill="currentColor"/>'
+    : `<defs><clipPath id="${id}"><path d="${CLOUD}"/></clipPath><pattern id="${id}-s" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-50)"><rect width="1.1" height="2.4" fill="currentColor"/></pattern></defs>`
+      + `<rect clip-path="url(#${id})" x="0" y="${(12.6 - 8.6 * share).toFixed(2)}" width="16" height="${(8.6 * share).toFixed(2)}" fill="url(#${id}-s)"/>`;
+  return drawing(`<path d="${CLOUD}" fill="currentColor" fill-opacity=".14"/>${fill}<path d="${CLOUD}" fill="none" stroke="currentColor" stroke-width="1.05" stroke-linejoin="round"/>`, "gcloud-cloud");
 }
 
 // A header and one line (SPEC UI-46): when the sign-in lapses, and that a press signs in again.

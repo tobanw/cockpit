@@ -135,14 +135,14 @@ step starts with its timer running, as a step the user is on. The run presses:
 
 ## Usage colours
 
-`usage_colours.cjs` checks the usage display's pace colours (SPEC UI-12, UI-37, UI-57). It starts
+`usage_colours.cjs` checks the usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73). It starts
 `serve_preview.py` (the same harness with no delay, needing the same things as above) and, in a headless
 Chromium, in both themes, from the harness's `rate-limits.json`: fresh reports with the 7-day window
 "under" and then "near", then a report 40 minutes old with it "over":
 
-- each Claude account's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
-- each fill meets 3:1 on the capsule's track (the test prints the figures);
-- Claude's track is warm (`--cap-claude`) and Codex's grey (`--cap-codex`);
+- each Claude account's bar is drawn in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
+- each colour meets 3:1 on the ground behind the lane (the test prints the figures);
+- each family's mark sits within 6 px of its first bar, with a hairline between Claude and Codex;
 - the orange fill is at least 0.085 in OKLab from the amber and from the red;
 - the old report keeps its colours with the bars at 40 % strength;
 - no bar changes width between the reports (UI-16);

@@ -1,7 +1,8 @@
-// The usage display's pace colours (SPEC UI-12, UI-37, UI-57) in both themes: each Claude account's week bar
-// fills in its pace's colour (green under, orange near, red over), every fill meets 3:1 on the capsule's
-// track, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
-// dimmed, no bar changes width (UI-16), and Claude's track is warm while Codex's is grey.
+// The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73) in both themes: each Claude account's week bar
+// is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
+// the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
+// dimmed, no bar changes width (UI-16), and each family's mark sits right beside its lane with a hairline between
+// Claude and Codex.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -58,13 +59,30 @@ function usageNow() {
     probe.remove();
     return colour;
   };
+  // A bar's pace colour, read through a probe inside it.
+  const paceOf = (bar) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--pace)";
+    bar.append(probe);
+    const colour = rgba(getComputedStyle(probe).color);
+    probe.remove();
+    return colour;
+  };
+  // The gap from each family's mark to the first bar in its lane, and whether a hairline stands between the families.
+  const families = [...document.querySelectorAll("#usage .fam")].map((fam) => {
+    const mark = fam.querySelector(".fam-mark").getBoundingClientRect();
+    const bars = [...fam.querySelectorAll(".wk")].map((bar) => bar.getBoundingClientRect().left);
+    return { family: fam.classList.contains("claude") ? "claude" : "codex", gap: Math.min(...bars) - mark.right };
+  });
+  const codex = document.querySelector("#usage .fam.codex");
   return {
-    stale: Boolean(document.querySelector("#usage .cap.claude .cap-bar.stale")),
-    tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber"),
-      claude: token("--cap-claude"), codex: token("--cap-codex") },
-    windows: [...document.querySelectorAll("#usage .cap.claude .cap-bar")].map((bar) => ({
+    stale: Boolean(document.querySelector("#usage .lane.claude .wk.stale")),
+    tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
+    families,
+    divided: !codex || Boolean(codex.previousElementSibling?.matches(".fam-sep")),
+    windows: [...document.querySelectorAll("#usage .lane.claude .wk")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
-      lit: rgba(getComputedStyle(bar, "::before").backgroundColor),
+      lit: paceOf(bar),
       ground: ground(bar),
       barOpacity: Number(getComputedStyle(bar).opacity),
       width: bar.getBoundingClientRect().width,
@@ -91,8 +109,6 @@ function oklab([r, g, b]) {
 }
 const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
 const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
-// OKLab chroma: how far from grey a colour is.
-const chroma = (colour) => Math.hypot(...oklab(colour).slice(1));
 
 // The same report for each account the harness signed in (serve_slow.preview_accounts), the week half
 // gone: 30 % used is "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now
@@ -151,7 +167,7 @@ async function main() {
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/classic`);
-        await page.waitForSelector(`#usage .cap.claude .cap-bar.${round.pace}`, { state: "attached", timeout: 15e3 });
+        await page.waitForSelector(`#usage .lane.claude .wk.${round.pace}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
         await context.close();
@@ -168,10 +184,10 @@ async function main() {
           check(`usage ${where}: ${win.pace} bar meets 3:1 (${fillRatio.toFixed(2)}:1)`, fillRatio >= 3, `${fillRatio.toFixed(2)}:1`);
         }
         console.error(`    ${where}: ${figures.join("; ")}`);
-        const { near, over, amber, claude, codex } = usage.tokens;
-        check(`usage ${where}: Claude's track warm (chroma ${chroma(claude).toFixed(3)}), Codex's grey (${chroma(codex).toFixed(3)})`,
-          chroma(claude) >= 0.02 && chroma(codex) <= 0.005, `chroma ${chroma(claude)} and ${chroma(codex)}`);
-        check(`usage ${where}: Claude bars on Claude's track`, usage.windows.every((win) => same(win.ground, claude)), JSON.stringify(usage.windows.map((win) => win.ground)));
+        const { near, over, amber } = usage.tokens;
+        check(`usage ${where}: each mark beside its lane (${usage.families.map((fam) => `${fam.family} ${fam.gap.toFixed(1)} px`).join(", ")})`,
+          usage.families.length >= 1 && usage.families.every((fam) => fam.gap >= 0 && fam.gap <= 6), JSON.stringify(usage.families));
+        check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
         const stale = !round.name.startsWith("fresh");

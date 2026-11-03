@@ -1,6 +1,5 @@
-// The devbox's lamp in the header (SPEC UI-69): one dot after the weekly-limit capsules, level with them, in
-// the colour of the worst of processor, memory and disk as the server reads them; its hover card names the three
-// readings, each in its own colour. Checked in both themes on the main page, the classic page and a phone, with
+// The devbox's rack in the header (SPEC UI-69, UI-73): three slots after the weekly-limit lanes, centred on them, in
+// one colour on the smooth green-to-orange scale; its hover card names the three readings, each in its own colour. Checked in both themes on the main page, the classic page and a phone, with
 // screenshots of the header and the card.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -39,7 +38,7 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const pageErrors = [];
     for (const scheme of ["light", "dark"]) {
-      // The main page keeps the capsules in its rail's foot, which a phone hides; the classic page has them in its top bar.
+      // The main page keeps the lanes in its rail's foot, which a phone hides; the classic page has them in its top bar.
       const desktop = { width: 1440, height: 900 };
       for (const [size, viewport, pagePath] of [["desktop", desktop, "/"], ["classic", desktop, "/classic"], ["phone", { width: 390, height: 844 }, "/classic"]]) {
         const where = `${scheme}, ${size}`;
@@ -54,25 +53,37 @@ async function main() {
         await page.waitForSelector("#usage .usage.caps .machine-lamp", { timeout: 5e3 });
         const lamp = await page.evaluate(() => {
           const el = document.querySelector("#usage .machine-lamp");
-          const dot = el.querySelector(".machine-dot");
-          const cap = document.querySelector("#usage .cap");
-          const box = dot.getBoundingClientRect();
+          const rack = el.querySelector(".machine-rack").getBoundingClientRect();
+          const lane = document.querySelector("#usage .lane");
+          const middle = (box) => box.top + box.height / 2;
           return {
             classes: el.className,
-            dot: getComputedStyle(dot).backgroundColor,
-            pace: getComputedStyle(el).getPropertyValue("--pace").trim(),
-            top: box.top, height: box.height,
-            capTop: cap ? cap.getBoundingClientRect().top : null,
-            capHeight: cap ? cap.getBoundingClientRect().height : null,
+            colour: getComputedStyle(el).color,
+            ramp: el.style.getPropertyValue("--ramp-light"),
+            slots: el.querySelectorAll(".machine-rack rect[fill-opacity]").length,
+            middle: middle(rack),
+            laneMiddle: lane ? middle(lane.getBoundingClientRect()) : null,
             label: el.getAttribute("aria-label"),
             headerWidth: document.querySelector(".top-inner").scrollWidth, pageWidth: document.documentElement.clientWidth,
           };
         });
-        check(`${where}: lamp shows the worst reading (${machine.level})`, lamp.classes.split(" ").includes(machine.level), lamp.classes);
-        check(`${where}: lamp dot is coloured, not grey`, lamp.pace !== "", lamp.dot);
-        check(`${where}: lamp level with the capsules (${lamp.top}/${lamp.capTop}, ${lamp.height}/${lamp.capHeight})`,
-          lamp.capTop === null || (Math.abs(lamp.top - lamp.capTop) < 1 && Math.abs(lamp.height - lamp.capHeight) < 1), JSON.stringify(lamp));
+        check(`${where}: rack has three slots`, lamp.slots === 3, String(lamp.slots));
+        check(`${where}: rack coloured on the scale (${lamp.ramp})`, lamp.classes.split(" ").includes("ramp") && /^oklch/.test(lamp.ramp), lamp.colour);
+        check(`${where}: rack centred on the lanes (${lamp.middle}/${lamp.laneMiddle})`,
+          lamp.laneMiddle === null || Math.abs(lamp.middle - lamp.laneMiddle) < 1, JSON.stringify(lamp));
         check(`${where}: header fits the page`, lamp.headerWidth <= lamp.pageWidth, `${lamp.headerWidth} > ${lamp.pageWidth}`);
+        if (size === "desktop") {
+          // The rail's foot stays one line with everything in it, Reload included.
+          const foot = await page.evaluate(() => {
+            const reload = document.getElementById("reload");
+            const hidden = reload.hidden;
+            reload.hidden = false;
+            const height = document.querySelector(".rail-line").getBoundingClientRect().height;
+            reload.hidden = hidden;
+            return height;
+          });
+          check(`${where}: the rail's foot is one line with Reload showing (${foot} px)`, foot <= 34, String(foot));
+        }
         check(`${where}: label names the readings`, /Processor/.test(lamp.label) && /Memory/.test(lamp.label) && /Disk/.test(lamp.label), lamp.label);
         await page.locator("#usage").screenshot({ path: path.join(work, `header-${scheme}-${size}.png`) });
         if (size === "desktop") {

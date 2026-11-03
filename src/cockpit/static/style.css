@@ -149,12 +149,8 @@
   --prod: oklch(0.6 0.15 145);
   --done: oklch(0.74 0.008 75);
   --lamp-orange-fill: oklch(0.62 0.19 48);
-  /* The weekly limits' tracks (UI-57): Claude's warm, Codex's a pure grey, light enough that
-     each pace colour meets 3:1 on it. */
-  --cap-claude: oklch(0.92 0.045 68);
-  --cap-codex: oklch(0.92 0 0);
-  /* The devbox lamp's dark yellow (UI-69): the processor's top colour, below orange and red. */
-  --lamp-busy: oklch(0.63 0.13 95);
+  /* The outline of a week with no use yet in the usage lanes (UI-73). */
+  --etch: oklch(0.62 0.03 70);
   /* A shell command's words on a blocked card (PERM-22): the command in the text's own colour, the joins in the
      Blocked panel's clay, the rest quieter. */
   --sh-keyword: oklch(0.5 0.15 300);
@@ -228,9 +224,7 @@
     --key-accent-edge: color-mix(in oklab, var(--accent) 80%, black);
     --lamp-orange: oklch(0.74 0.18 54);
     --lamp-orange-fill: var(--lamp-orange);
-    --cap-claude: oklch(0.4 0.045 60);
-    --cap-codex: oklch(0.41 0 0);
-    --lamp-busy: oklch(0.78 0.14 95);
+    --etch: oklch(0.55 0.025 70);
     --lamp-slate: oklch(0.66 0.035 250);
     --sh-keyword: oklch(0.76 0.11 300);
     --sh-string: oklch(0.78 0.1 150);
@@ -454,11 +448,11 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .button.accent { background: var(--accent-bg); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 -2px 0 0 var(--accent-line); }
 .button.accent .icon { color: currentColor; }
 
-/* The weekly limits (UI-57, app.js usagePill): two capsules side by side, Claude's accounts on a warm track and
-   Codex's on a grey one, each account a 7-pixel bar, personal above work, 1 pixel apart. A bar fills in its
-   week's pace colour, as in the terminal's status line: green behind the clock (under), orange a little ahead
-   (near), red well ahead (over), and red when the week is at its limit. A 1-pixel cut through the bar, where
-   the background shows, marks the share of the week gone. The words are in the hover card. */
+/* The weekly limits (UI-57, UI-73, app.js usageCaps): Claude's mark and its lane, a hairline, Codex's mark and its
+   lane, then the devbox's rack. A lane holds one 6-pixel bar per account, 2 pixels apart, centred on the
+   lane: the week placed by how much of it has passed, outlined in its pace colour (green behind an even pace, orange a
+   little ahead, red well ahead or at the limit). Use up to now is striped, use beyond now solid. The now line stands
+   at the same place in every lane, with a dot on top. The words are in the hover card. */
 .usage {
   display: inline-flex;
   align-items: center;
@@ -470,19 +464,29 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   white-space: nowrap;
   cursor: default;
 }
-.usage.caps { display: inline-flex; align-items: flex-start; gap: 8px; min-height: 28px; padding-top: 6px; border-radius: var(--radius-sm); }
-.usage.caps > .acct-key { align-self: center; margin-top: -6px; }
-.cap { display: grid; flex: none; width: var(--cap); grid-auto-rows: 7px; row-gap: 1px; border-radius: 4px; overflow: hidden; }
-.cap.claude { --cap-track: var(--cap-claude); }
-.cap.codex { --cap-track: var(--cap-codex); }
-.cap-bar { position: relative; background: var(--cap-track); }
-.cap-bar.under { --pace: var(--lamp-green); }
-.cap-bar.near { --pace: var(--lamp-orange-fill); }
-.cap-bar:is(.over, .full) { --pace: var(--lamp-red); }
-.cap-bar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--fill, 0); background: var(--pace); }
-.cap-bar.cut { mask-image: linear-gradient(90deg, #000 var(--cut), transparent 0 calc(var(--cut) + 1px), #000 0); }
+.usage.caps { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; border-radius: var(--radius-sm); }
+.fam { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+.fam-mark { flex: none; width: 16px; height: 16px; color: var(--text-2); }
+.fam-sep { flex: none; width: 1px; height: 18px; background: var(--margin-line); }
+.lane { position: relative; display: grid; flex: none; align-content: center; row-gap: 2px; width: var(--lane); height: 18px; }
+.wk { position: relative; width: var(--w); height: 6px; margin-left: var(--x); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--pace); }
+.wk.unused { --pace: var(--etch); }
+.wk.under { --pace: var(--lamp-green); }
+.wk.near { --pace: var(--lamp-orange-fill); }
+.wk:is(.over, .full) { --pace: var(--lamp-red); }
+.wk > i { position: absolute; top: 0; bottom: 0; left: var(--x); width: var(--w); border-radius: 3px 0 0 3px; }
+.wk > i.a { border-radius: 0 3px 3px 0; background: var(--pace); }
+.wk > i.s { background: repeating-linear-gradient(-50deg, var(--pace) 0 1.2px, transparent 1.2px 3px); }
+.wk > i.whole { border-radius: 3px; }
+.lane-now { position: absolute; top: -3px; bottom: -3px; left: var(--now); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); box-shadow: 0 0 0 1.5px var(--margin); }
+.lane-now::before { content: ""; position: absolute; top: -3px; left: -2px; width: 6px; height: 6px; border-radius: 50%; background: inherit; }
 /* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
-.cap-bar.stale { opacity: .4; }
+.wk.stale { opacity: .4; }
+/* The devbox and gcloud colour on the smooth green-to-orange scale (app.js rampColour), set per theme. */
+.ramp { color: var(--ramp-light); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ramp { color: var(--ramp-dark); }
+}
 .acct-bar { position: relative; height: 6px; border-radius: 1px; background: var(--line-strong); }
 .acct-bar.under { --pace: var(--lamp-green); }
 .acct-bar.near { --pace: var(--lamp-orange-fill); }
@@ -492,14 +496,11 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's lamp (UI-69), last in the capsules' box: a 15-pixel square with the capsules' rounded corners, as tall as the two capsule bars and level
-   with them, in the worst of its three readings' colours; grey when they could not be read. */
+/* The devbox's rack (UI-69, UI-73), last in the usage's box: three slots filled as far as the processor, memory and
+   disk are used, in the scale's colour; empty and grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
-.machine-dot { width: 15px; height: 15px; border-radius: 4px; background: var(--pace, var(--text-3)); }
-.machine-lamp.under { --pace: var(--lamp-green); }
-.machine-lamp.busy { --pace: var(--lamp-busy); }
-.machine-lamp.near { --pace: var(--lamp-orange-fill); }
-.machine-lamp.over { --pace: var(--lamp-red); }
+.machine-lamp.fail { color: var(--text-3); }
+.machine-rack { width: 16px; height: 16px; }
 .mc-rows { display: grid; gap: 2px; }
 .mc-row { display: flex; align-items: baseline; gap: 6px; }
 .mc-row::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--pace); transform: translateY(-1px); }
@@ -567,9 +568,9 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .uc-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--toast-bg) 28%, transparent); }
 .uc-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--toast-bg); }
 .uc-choice .uc-usual { justify-self: start; }
-/* gcloud's sign-in (UI-17), the usage's last part: always a cloud, filled by the time left. Green, orange
-   from half, red and slowly blinking in the last two hours; lapsed or signed out, a red exclamation mark
-   in it, blinking. Pressing it signs in again. */
+/* gcloud's sign-in (UI-17, UI-73), the usage's last part: always a cloud, striped up to the time left. Its colour
+   moves on the devbox's smooth scale from green when full to orange when empty, red and slowly blinking in the
+   last two hours; lapsed or signed out, a red exclamation mark in it, blinking. Pressing it signs in again. */
 .gcloud-chip {
   display: inline-flex;
   align-items: center;
@@ -587,34 +588,12 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   cursor: pointer;
 }
 .gcloud-chip:hover { background: var(--shield-well-hover); }
-.gcloud-sign { display: inline-flex; color: var(--lamp-green); }
-.gcloud-chip.low .gcloud-sign { color: var(--lamp-orange); }
+.gcloud-sign { display: inline-flex; }
 .gcloud-chip:is(.near, .fail) .gcloud-sign { color: var(--lamp-red); animation: lamp-pulse 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .gcloud-chip:is(.near, .fail) .gcloud-sign { animation: none; }
 }
-/* The gauge: the cloud's outline, and inside it the cloud drawn smaller, filled up to the share of time
-   left, so it empties from the top. The inner cloud spans y 5.08 to 10.92 of the 16-unit drawing
-   (icons.js): 31.75 % to 68.25 % of the gauge. */
-.gcloud-gauge { position: relative; width: 18px; height: 18px; }
-.gcloud-gauge::before, .gcloud-gauge::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: currentColor;
-  -webkit-mask: var(--mark-cloud) 0 0 / 100% 100% no-repeat;
-  mask: var(--mark-cloud) 0 0 / 100% 100% no-repeat;
-}
-.gcloud-gauge::after {
-  -webkit-mask-image: var(--mark-cloud-fill);
-  mask-image: var(--mark-cloud-fill);
-  clip-path: inset(calc(31.75% + (1 - var(--left)) * 36.5%) 0 0 0);
-}
-.gcloud-chip:is(.empty, .fail) .gcloud-gauge::after {
-  -webkit-mask-image: var(--mark-cloud-alert);
-  mask-image: var(--mark-cloud-alert);
-  clip-path: none;
-}
+.gcloud-cloud { width: 18px; height: 18px; }
 /* A step's running clock (TRACK-2): the amber clock; the light stays still, as the ticking clock says it
    runs (UI-23). */
 .timer-clock { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
