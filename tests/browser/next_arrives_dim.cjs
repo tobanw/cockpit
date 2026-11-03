@@ -4,10 +4,12 @@
 // into play"). On a copy of the live database, each round snoozes the steps there, puts three queued steps and, in
 // light and in dark, presses Task done on the first (a close: Reels in light, whose card stays longest; Tear in dark,
 // which builds its pieces late), then a one-press answer on the second (a Send). Checks:
-// - the shade comes on at full strength over the card, with the leaving copy over it and the next step under it;
+// - the shade comes on at full strength over the whole window (to-do 495), with the leaving copy over it and the
+//   next step under it;
 // - clicks go through it;
 // - it only lightens, eased over at least 400 ms, and is off the page 500 ms after the leaving card is out of sight;
-// - it darkens the pixels of the card under it, and a press anywhere lifts it at once;
+// - it darkens the pixels of the card, the margin beside the column and the header, and a press anywhere lifts it
+//   at once;
 // - the page threw no errors.
 // Saves screenshots of the page about 100 ms and 500 ms into the shade, and after it, in the test's work folder.
 //
@@ -137,12 +139,14 @@ async function press(page, check, work, named, kind, key, next, force) {
     const t0 = performance.now();
     const tick = () => {
       const section = document.getElementById("next");
-      const anim = section.getAnimations({ subtree: true }).find((a) => a.effect && a.effect.target === section && a.effect.pseudoElement === "::after");
-      const shade = getComputedStyle(section, "::after");
+      const layer = document.querySelector(".arrive-shade");
+      const anim = layer ? layer.getAnimations()[0] : null;
+      const shade = layer ? getComputedStyle(layer) : { opacity: "0", pointerEvents: "none" };
+      const box = layer ? layer.getBoundingClientRect() : null;
       const card = section.querySelector(":scope > .next-card");
       samples.push({
         at: Math.round(performance.now() - t0),
-        on: section.hasAttribute("data-arriving"),
+        on: Boolean(layer),
         time: anim ? Math.round(anim.currentTime) : null,
         duration: anim ? Math.round(anim.effect.getComputedTiming().duration) : null,
         fade: anim ? (() => {
@@ -152,12 +156,12 @@ async function press(page, check, work, named, kind, key, next, force) {
             ms: Math.round(anim.effect.getComputedTiming().duration * (1 - hold.computedOffset)) };
         })() : null,
         opacity: Number(shade.opacity),
-        content: shade.content,
         events: shade.pointerEvents,
-        top: parseFloat(shade.top),
-        cardTop: card ? card.getBoundingClientRect().top - section.getBoundingClientRect().top : null,
+        window: box ? box.left <= 0 && box.top <= 0 && box.right >= innerWidth && box.bottom >= innerHeight : null,
         step: card ? Number(card.dataset.step) : null,
         copies: document.querySelectorAll(".close-fx, .tear-piece").length,
+        copiesOver: layer ? [...document.querySelectorAll(".close-fx, .tear-piece")]
+          .every((copy) => Number(getComputedStyle(copy).zIndex) > Number(shade.zIndex)) : null,
       });
       if (performance.now() - t0 < 8000) requestAnimationFrame(tick); else window.__shadeDone = true;
     };
@@ -171,14 +175,15 @@ async function press(page, check, work, named, kind, key, next, force) {
   await page.waitForFunction(() => window.__shadeDone, null, { timeout: 30000 });
   await shot("after");
   const samples = await page.evaluate(() => window.__shade);
-  const on = samples.filter((s) => s.on && s.content !== "none");
+  const on = samples.filter((s) => s.on);
   const first = on[0];
   const shown = (s) => s && JSON.stringify(s);
   console.error(`    ${named(kind)}: ${samples.length} frames, shade on in ${on.length}; first ${shown(first)}; last on ${shown(on.at(-1))}`);
-  check(named(`${kind}: the shade is on at full strength, over the card`), Boolean(first) && first.opacity > 0.99
-    && Math.abs(first.top - first.cardTop) < 2, shown(first));
+  check(named(`${kind}: the shade is on at full strength, over the whole window`), Boolean(first) && first.opacity > 0.99
+    && on.every((s) => s.window), shown(first));
   check(named(`${kind}: the leaving card's copy plays over it, the next step under it`),
-    on.some((s) => s.copies > 0 && s.opacity > 0.99 && s.step === next), shown(on.find((s) => s.copies > 0)) || "no frame with a copy");
+    on.some((s) => s.copies > 0 && s.opacity > 0.99 && s.step === next) && on.every((s) => s.copiesOver),
+    shown(on.find((s) => s.copies > 0 && !s.copiesOver) || on.find((s) => s.copies > 0)) || "no frame with a copy");
   check(named(`${kind}: clicks go through the shade`), on.every((s) => s.events === "none"), shown(on.find((s) => s.events !== "none")));
   const rising = on.findIndex((s, i) => i > 0 && s.opacity > on[i - 1].opacity + 0.001);
   check(named(`${kind}: the shade only lightens`), rising === -1, shown(on[rising]));
@@ -196,37 +201,48 @@ async function press(page, check, work, named, kind, key, next, force) {
       `${played}; longest ${longest}`);
   }
   const last = samples.at(-1);
-  check(named(`${kind}: the shade is off the page when it ends`), !last.on && last.content === "none", shown(last));
+  check(named(`${kind}: the shade is off the page when it ends`), !last.on, shown(last));
   // The shade lifts 500 ms after the leaving card is out of sight, which the close measures (Coin's is gone after
   // 0.2 s); 0.6 s after the press when it cannot (a Send, the GPU closes), at most 2 s.
   check(named(`${kind}: it lasts 0.65 to 2.5 s on its own clock, and no longer than it says`),
     on.every((s) => s.duration >= 650 && s.duration <= 2500 && s.time <= s.duration + 50), shown(on.at(-1)));
 }
 
-// The shade darkens the card it covers: a pixel of the card's empty part, with the shade held at full strength over
-// it and with the shade gone. Starts the shade on the card shown, with no close over it.
+// The shade darkens the whole page (to-do 495): a pixel of the card's empty part, of the margin left of the column and
+// of the header, each with the shade held at full strength over it and with the shade gone. Starts the shade on the
+// card shown, with no close over it.
 async function shades(page, check, named) {
-  const spot = await page.evaluate(() => {
+  const spots = await page.evaluate(() => {
     const card = document.querySelector("#next > .next-card").getBoundingClientRect();
-    return { x: Math.round(card.right - 40), y: Math.round(card.top + card.height * 0.6), width: 1, height: 1 };
+    const column = document.querySelector(".layout").getBoundingClientRect();
+    const header = document.querySelector(".top").getBoundingClientRect();
+    const pixel = (x, y) => ({ x: Math.round(x), y: Math.round(y), width: 1, height: 1 });
+    return {
+      card: pixel(card.right - 40, card.top + card.height * 0.6),
+      margin: pixel(Math.max(2, column.left / 2), card.top + card.height * 0.6),
+      header: pixel(innerWidth - 4, header.top + header.height / 2),
+    };
   });
   const held = await page.evaluate(() => {
     Motion.coverNext();
-    const section = document.getElementById("next");
-    const anim = section.getAnimations({ subtree: true }).find((a) => a.effect.target === section && a.effect.pseudoElement === "::after");
+    const layer = document.querySelector(".arrive-shade");
+    const anim = layer && layer.getAnimations()[0];
     if (!anim) return false;
     anim.pause();
     anim.currentTime = 0;
     return true;
   });
-  const dim = luminance(await page.screenshot({ clip: spot }));
+  const dim = {};
+  for (const [name, spot] of Object.entries(spots)) dim[name] = luminance(await page.screenshot({ clip: spot }));
   await page.evaluate(() => {
-    const section = document.getElementById("next");
-    for (const anim of section.getAnimations({ subtree: true })) if (anim.effect.target === section && anim.effect.pseudoElement === "::after") anim.finish();
+    const layer = document.querySelector(".arrive-shade");
+    if (layer) for (const anim of layer.getAnimations()) anim.finish();
   });
-  await page.waitForFunction(() => !document.getElementById("next").hasAttribute("data-arriving"), null, { timeout: 5000 }).catch(() => {});
-  const lit = luminance(await page.screenshot({ clip: spot }));
-  check(named("the shade darkens the card under it"), held && lit - dim >= 8, JSON.stringify({ held, dim, lit, spot }));
+  await page.waitForFunction(() => !document.querySelector(".arrive-shade"), null, { timeout: 5000 }).catch(() => {});
+  for (const [name, spot] of Object.entries(spots)) {
+    const lit = luminance(await page.screenshot({ clip: spot }));
+    check(named(`the shade darkens the ${name}`), held && lit - dim[name] >= 8, JSON.stringify({ held, dim: dim[name], lit, spot }));
+  }
 }
 
 // A press anywhere while the shade is on lifts it within a moment (Undo, another item: the section may show another
@@ -234,10 +250,9 @@ async function shades(page, check, named) {
 async function lifts(page, check, named) {
   await page.evaluate(() => Motion.coverNext());
   await page.mouse.click(1100, 600);
-  const gone = await page.waitForFunction(() => !document.getElementById("next").hasAttribute("data-arriving"), null, { timeout: 3000 })
+  const gone = await page.waitForFunction(() => !document.querySelector(".arrive-shade"), null, { timeout: 3000 })
     .then(() => true, () => false);
-  const left = await page.evaluate(() => getComputedStyle(document.getElementById("next"), "::after").content);
-  check(named("a press lifts the shade at once"), gone && left === "none", JSON.stringify({ gone, left }));
+  check(named("a press lifts the shade at once"), gone, JSON.stringify({ gone }));
 }
 
 // The mean of a one-pixel PNG's red, green and blue, 0 to 255. Every PNG filter predicts 0 for a lone pixel, so the

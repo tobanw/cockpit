@@ -163,21 +163,19 @@
   }
 }
 
-/* After a close or a Send on Next up (to-do 455), the step that comes next starts a shade darker under the leaving
-   card's animation and lightens into place; motion.js's dimNext() fades this shade out. It covers the card only,
-   lets every click through, and sits under the header (10) and the phone bar (4). While it shows, the card keeps
-   its own layers (the timer marks at 5, the reply box at 3) inside it, so the shade covers all of them. */
-#next[data-arriving] > .next-card { isolation: isolate; }
+/* After a close or a Send on Next up (to-do 455), the page starts a shade darker under the leaving card's animation
+   and lightens into place as the next step comes in; motion.js's dimNext() adds this shade and fades it out. It
+   covers the whole window, the header, the phone bar and the margins beside the column included (to-do 495), and
+   lets every click through. The toast with its Undo (30) and the leaving card's copies (.close-fx and .tear-piece at
+   39) stay over it. */
 :root { --arrive-dim: oklch(0.25 0.01 65 / .16); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --arrive-dim: oklch(0 0 0 / .42); }
 }
-#next[data-arriving]::after {
-  content: "";
-  position: absolute;
-  z-index: 3;
-  inset: var(--arrive-top, 0px) 0 0;
-  border-radius: var(--arrive-radius, var(--radius-lg));
+.arrive-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
   background: var(--arrive-dim);
   pointer-events: none;
   opacity: 0;
