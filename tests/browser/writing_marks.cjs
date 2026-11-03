@@ -83,6 +83,9 @@ async function main() {
       page.setDefaultTimeout(180e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // as the user would, so it does not cover the menu.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click());
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
