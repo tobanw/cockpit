@@ -536,7 +536,8 @@ class WrongModelDismissal(Body):
 class WarningSnooze(Body):
     nullable = frozenset({"until"})
 
-    key: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    # An account problem's key holds its whole text.
+    key: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
     until: str | None  # null wakes the warning
 
     _until = field_validator("until")(_utc_time)

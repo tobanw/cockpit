@@ -23,8 +23,11 @@ def test_a_snoozed_warning_stays_snoozed_until_its_time_and_only_the_user_snooze
     # A time already past is refused; null wakes it.
     past = iso(datetime.now(UTC) - timedelta(minutes=1))
     assert world.client.post("/api/warnings/snooze", headers=world.user(), json={"key": "gcloud", "until": past}).status_code == 400
+    # An account problem's key holds its whole text, which can be long.
+    long_key = "account-problem:" + "x" * 400
+    assert world.client.post("/api/warnings/snooze", headers=world.user(), json={"key": long_key, "until": later}).status_code == 200
     woken = world.client.post("/api/warnings/snooze", headers=world.user(), json={"key": "gcloud", "until": None})
-    assert woken.json()["snoozed_warnings"] == {}
+    assert woken.json()["snoozed_warnings"] == {long_key: later}
 
 
 def test_a_snooze_that_ended_drops_out(world: World) -> None:

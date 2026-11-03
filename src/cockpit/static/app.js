@@ -194,6 +194,8 @@ const ui = {
   open: new Set(reopened.open),
   // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
   confirmSnooze: new Map(),
+  // Warning snoozes on their way to Cockpit (`snoozeWarning`): key → until, or null for an Undo.
+  snoozing: new Map(),
   closed: new Set(reopened.closed),
   // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
   drafts: new Map(readStored(DRAFTS_KEY, []).filter(([key]) => !String(key).startsWith("fb:step:"))),
@@ -7244,8 +7246,9 @@ function warningList(state) {
     extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
-  // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile.
-  const snoozed = state.snoozed_warnings || {};
+  // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile. A snooze
+  // or Undo on its way counts already, so a poll answered before Cockpit has it does not bring the row back.
+  const snoozed = { ...(state.snoozed_warnings || {}), ...Object.fromEntries(ui.snoozing) };
   const now = Date.now();
   const shown = list.filter((warning) => !(snoozed[warning.key] && new Date(snoozed[warning.key]).getTime() > now
     && !(ui.signIn && ui.signIn.key === warning.key)));
@@ -7311,13 +7314,20 @@ function warningMenu(warning) {
 
 // Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast.
 function snoozeWarning(warning, until, words) {
-  const set = (value) => run(`snooze:${warning.key}`, async () => {
-    const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
-    ui.state.snoozed_warnings = answer.snoozed_warnings;
+  const set = (value) => {
+    ui.snoozing.set(warning.key, value);
     render(false);
-  });
-  ui.state.snoozed_warnings = { ...(ui.state.snoozed_warnings || {}), [warning.key]: until };
-  render(false);
+    return run(`snooze:${warning.key}`, async () => {
+      try {
+        const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
+        ui.state.snoozed_warnings = answer.snoozed_warnings;
+      } finally {
+        if (ui.snoozing.get(warning.key) === value) ui.snoozing.delete(warning.key);
+      }
+    });
+  };
+  // A sign-in waiting on this warning's card ends: the user chose to leave it for now.
+  if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
   // Undo waits for the snooze it undoes to reach Cockpit.
   const snoozed = set(until);
   toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => snoozed.then(() => set(null)) });

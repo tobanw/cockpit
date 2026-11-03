@@ -3,7 +3,7 @@
 // - the opened warning's card has a ⋯ menu at its top right with Snooze and a step's four times;
 // - a time asks once more, in the menu, naming the time and what stays broken; Cancel goes back to the times and
 //   nothing is snoozed;
-// - confirming takes the row out of Inbox and the card on to the next warning, with Undo in the toast; Undo brings
+// - confirming takes the row out of Inbox at once, also while Cockpit has not answered yet and polls come in, and the card on to the next warning, with Undo in the toast; Undo brings
 //   it back;
 // - a snooze holds after a reload (Cockpit keeps it), and the other warning stays;
 // - nothing is wider than the window, and the page throws no errors.
@@ -124,9 +124,16 @@ async function main() {
       await sleep(300);
       await page.click(key);
       await page.click(`${card} .warn-menu .menu-opens`);
+      // This snooze reaches Cockpit only after polls came in: the row stays away meanwhile.
+      await context.route("**/api/warnings/snooze", async (route) => { await sleep(7000); await route.continue().catch(() => {}); });
+      let polls = 0;
+      page.on("response", (response) => { if (response.url().endsWith("/api/state")) polls += 1; });
       await page.click(`${card} .warn-menu .menu-choices button:nth-child(3)`);
       await page.click(`${card} .warn-snooze-confirm button.primary`);
-      await sleep(1000);
+      await sleep(6000);
+      const meanwhile = await rowWords(page);
+      check(polls > 0 && !meanwhile.some((words) => words.startsWith("gcloud")), `${at}: while the snooze is on its way, ${polls} polls leave the row away`);
+      await sleep(2500);
       await page.reload({ waitUntil: "load" });
       await page.waitForSelector("#sidebar li.warn-row", { state: "attached", timeout: 60e3 });
       await sleep(500);
