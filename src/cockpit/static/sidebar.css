@@ -516,7 +516,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 :root .resorted-pin > .reorder.warn-key > .icon { width: 16px; height: 16px; color: currentColor; }
 :root .resorted-pin > .reorder.warn-key:focus-visible { outline: 2px solid var(--warn-bright); outline-offset: 2px; }
 .warn-pin > .warn-peek {
-  position: absolute; top: 14px; right: 12px; z-index: 8; display: none;
+  position: absolute; top: 14px; right: 22px; z-index: 8; display: none;
   width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 10px 12px;
   border-radius: var(--radius-lg); background: var(--surface-pop);
   box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--fail-line);
@@ -526,9 +526,25 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .warn-peek-title > .icon { flex: none; width: 14px; height: 14px; color: var(--fail); }
 .warn-peek-actions { display: flex; gap: 6px; margin-top: 8px; }
 .warn-peek-more { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-meta); }
+/* On Next up the Resorted key and these arrows line up with the card's ⋯ key (to-do 510). On a wide page the ⋯
+   stands 24 px inside the card and 20 px under its top edge, so the 28 px key on the edge stands 22 px in, over the
+   ⋯ and sharing its middle. Up to 1000 px the card's marks stand on its top edge, ⋯ last and 16 px inside the card,
+   with no room above them: the key takes the marks' 24 px at the row's end, its middle on theirs, and the row
+   leaves it that place, the ⋯ 20 px off it so their 44 px tap areas meet without overlapping, as the marks' do
+   (the slot is 44 px less the row's gap). Up to 640 px the card reaches 16 px past #next on each side, so the key
+   stands at #next's edge. Scrolled, the key rides 8 px under the 48 px phone bar, clear of its Add key. The small
+   card hangs from the key's lower edge, its right edge on the key's. */
+body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
+@media (max-width: 1000px) {
+  body[data-layout="sidebar"] #next > .resorted-pin { top: 56px; padding-right: 16px; }
+  body[data-layout="sidebar"] #next > .resorted-pin > .reorder { width: 24px; height: 24px; transform: translateY(calc(-50% + 16px)); }
+  body[data-layout="sidebar"] #next:has(> .resorted-pin) > .next-card > .step-context > .context-marks::after { content: ""; flex: none; width: 40px; }
+  .warn-pin > .warn-peek { right: 16px; top: 28px; }
+}
 @media (max-width: 640px) {
-  /* The card's left edge stays 16px inside the window: the pin sits at the card's right edge, 16px in. */
-  .warn-pin > .warn-peek { right: 56px; top: 12px; max-width: calc(100vw - 88px); }
+  body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 0; }
+  body[data-layout="sidebar"] #next:has(> .resorted-pin) > .next-card > .step-context > .context-marks::after { width: 38px; }
+  .warn-pin > .warn-peek { right: 0; }
 }
 
 /* An opened warning is a step card; its mark before the words pulses as its row does. */
