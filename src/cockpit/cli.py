@@ -96,6 +96,10 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               shows "review: Tony" when $user hovers the item in Waiting.
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
+              With until goes "why": why the work rests until then, in a few words (at most 60 characters),
+              such as "recount the misread questions"; $user reads it on the row's hover in Waiting. Add
+              "by_user": true when $user chose the time, such as a reminder $user asked for: the item then
+              sits under Snoozed by you rather than Agent resumes later.
               30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
               item is low priority.
   priority    urgent | high | normal | low

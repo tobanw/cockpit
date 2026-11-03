@@ -491,6 +491,13 @@ function renderSidebar(state) {
       rows.sort((a, b) => b.at.localeCompare(a.at));
       for (const entry of rows) doneIds.add(entry.id);
     }
+    // A rest the user chose, such as a reminder they asked an agent for, shows as their snooze (to-do 513).
+    if (group === "waiting") {
+      for (const row of [...handed.waiting, ...rows.map((entry) => entry.row)]) {
+        const item = items.get(Number(row.dataset.item));
+        if (item?.wait === "snoozed" && !row.classList.contains("snoozed")) markReminder(row, item);
+      }
+    }
     const listed = [...(group === "busy" ? fresh : []), ...(handed[group] || []), ...(group === "waiting" ? snoozed : []),
       ...rows.map((entry) => entry.row)];
     const all = group === "busy" ? leadArrivals(listed, items) : listed;
@@ -550,8 +557,8 @@ const WAIT_PARTS = [
   ["staging", "On staging", "Shipped to staging; waits for the prod release"],
   ["dev", "On dev", "Shipped to dev; waits for the staging release"],
   ["release", "A release", "A release of another kind"],
-  ["resumes", "Agent resumes later", "Its agent rests until a set time"],
-  ["snoozed", "Snoozed by you", "Your snoozed steps and warnings, which come back to your Inbox when they wake"],
+  ["resumes", "Agent resumes later", "Its agent rests until a set time, for the reason its row's hover gives"],
+  ["snoozed", "Snoozed by you", "Your snoozed steps and warnings, which come back to your Inbox when they wake, and the reminders you asked an agent for"],
 ];
 
 // Waiting's rows under a small heading per part (WAIT_PARTS), each part in the order its rows came. A row's part is
@@ -825,7 +832,9 @@ function sidebarRow(item, group, sessions) {
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
-      title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
+      // A resting agent's row also says why its work picks up only then (to-do 513).
+      title: (group === "busy" || group === "waiting") && workTip(item)
+        ? [clip(item.title, 100), item.why, clip(workTip(item), 60)].filter(Boolean).join("\n") : clip(item.title, 100),
       onclick: () => { if (typeof item.id === "number") selectItem(item.id); else openWhenMade(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
@@ -849,6 +858,16 @@ function snoozedRow(step, item, sessions) {
   time.textContent = untilWords(step.snoozed_until);
   time.before(h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")));
   return row;
+}
+
+// The row of an item whose agent rests until a time the user chose (to-do 513), in Snoozed by you: like a snoozed
+// step's, a clock before how long until the agent picks it up again.
+function markReminder(row, item) {
+  const time = row.querySelector(".sidebar-age");
+  if (!time || !item.tip_at) return;
+  row.classList.add("snoozed");
+  time.textContent = untilWords(item.tip_at);
+  time.before(h("span", { class: "sidebar-snoozed", role: "img", "aria-label": `Snoozed until ${when(new Date(item.tip_at))}` }, icon("clock")));
 }
 
 // A snoozed warning's row in Waiting (SPEC UI-72), like a snoozed step's: its mark, its few words and a clock before

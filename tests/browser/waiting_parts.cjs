@@ -4,6 +4,8 @@
 // - every item row sits under the heading of the part the server gives it (`wait`), a snoozed step under Snoozed by you;
 // - the headings' counts add up to Waiting's own count, which counts rows only;
 // - the keyboard's J skips the headings.
+// - a resting agent's row says on hover why it rests (to-do 513), and a rest the user chose sits under Snoozed by you
+//   with a clock.
 // Saves a screenshot of each in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
@@ -42,6 +44,7 @@ async function main() {
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const waits = Object.fromEntries(state.items.map((item) => [String(item.id), item.wait]));
+    const whys = Object.fromEntries(state.items.filter((item) => item.why).map((item) => [String(item.id), item.why]));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, height, scheme] of [[1280, 900, "dark"], [390, 844, "light"]]) {
@@ -69,7 +72,8 @@ async function main() {
             current = { kind: li.dataset.glide.split(" ").pop(), name: li.querySelector(".sidebar-sub-name").textContent,
               count: Number(li.querySelector(".group-count").textContent), rows: [] };
             parts.push(current);
-          } else if (current) current.rows.push({ item: li.dataset.item, snoozed: li.classList.contains("snoozed") });
+          } else if (current) current.rows.push({ item: li.dataset.item, snoozed: li.classList.contains("snoozed"),
+            hover: li.querySelector(".side-row")?.title || "", clock: Boolean(li.querySelector(".sidebar-snoozed")) });
           else stray.push(li.dataset.item);
         }
         return { parts, stray, total: Number(el.querySelector(":scope > summary .group-count").textContent) };
@@ -83,6 +87,14 @@ async function main() {
         .filter((row) => (part.kind === "snoozed" ? !row.snoozed : row.snoozed || waits[row.item] !== part.kind))
         .map((row) => `${row.item} under ${part.kind} (server: ${waits[row.item]})`));
       check(`${label}: each row under its own part`, wrong.length === 0, wrong.join("; "));
+      const resting = seen.parts.filter((part) => part.kind === "resumes" || part.kind === "snoozed").flatMap((part) => part.rows)
+        .filter((row) => !row.hover.startsWith("Snoozed until") && waits[row.item] && whys[row.item] !== undefined);
+      const unexplained = resting.filter((row) => !row.hover.split("\n").includes(whys[row.item]));
+      check(`${label}: ${resting.length} resting rows say why on hover`, resting.length > 0 && unexplained.length === 0,
+        unexplained.map((row) => `${row.item}: ${JSON.stringify(row.hover)}`).join("; ") || "none with a why");
+      const reminders = (seen.parts.find((part) => part.kind === "snoozed")?.rows || []).filter((row) => waits[row.item] === "snoozed");
+      check(`${label}: ${reminders.length} reminders under Snoozed by you with a clock`,
+        reminders.length > 0 && reminders.every((row) => row.clock), JSON.stringify(reminders));
       const counted = seen.parts.every((part) => part.count === part.rows.length);
       check(`${label}: each heading counts its rows`, counted, JSON.stringify(seen.parts.map((part) => [part.kind, part.count, part.rows.length])));
       const sum = seen.parts.reduce((total, part) => total + part.rows.length, 0);

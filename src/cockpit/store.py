@@ -4237,11 +4237,14 @@ TIP_CHARS = 48
 # The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things
 # are waiting for"), in the order the page shows them: work that needs a fresh look first (no next move, an agent that
 # stopped), then work on others' move (a person, a bot), then releases nearest prod first, then agents that resume at
-# a set time. The page adds the user's own snoozed steps last.
+# a set time. The page adds the user's own snoozed steps last, with the rests the user chose (`by_user`, wait
+# "snoozed").
 WAIT_KINDS = ("nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes")
 # An agent's `doing`: what it works on now, which Busy's hover line shows (SPEC VIEW-27).
 DOING_CHARS = 60
 AGENT_NAME_CHARS = 32
+# Why an agent's work rests until its `until`, which Waiting's hover line says (to-do 513).
+WHY_CHARS = 60
 
 
 def _short(text: str, chars: int) -> str:
@@ -4253,16 +4256,17 @@ def _short(text: str, chars: int) -> str:
 def work_group(
     item: dict[str, Any], handed_asks: dict[int, str], names: dict[str, str], active: bool, now: datetime
 ) -> dict[str, Any]:
-    """The item's group on the page and its hover line (SPEC VIEW-27): {group, wait, tip, tip_at}. Busy's line is the
+    """The item's group on the page and its hover line (SPEC VIEW-27): {group, wait, tip, tip_at, why}. Busy's line is the
     agent's goal: the ask of the step the user handed it, else the `doing` the agent put, else where the item stands.
     Waiting's names what the item waits for: "review: Tony", "IG-11", "on staging", the agent and when it picks up,
     or the agent that stopped and when. `wait` sorts a Waiting item into its part of Waiting by what it waits for
-    (WAIT_KINDS; None outside Waiting). `names` holds the listed sessions' names by id; `active` says one of the
+    (WAIT_KINDS, or "snoozed" for a rest the user chose; None outside Waiting), and `why` says why a resting agent's
+    work picks up only then. `names` holds the listed sessions' names by id; `active` says one of the
     item's sessions works now, which keeps it Busy whatever another agent's `until`. `item["stalled_since"]` and
     `item["ball"]` are already set."""
     ball = item["ball"]
     if ball in ("you", "done"):
-        return {"group": ball, "wait": None, "tip": "", "tip_at": None}
+        return {"group": ball, "wait": None, "tip": "", "tip_at": None, "why": ""}
 
     def agent(who: str) -> str:
         # A name too long to show whole is most often the opening words of a prompt, which read as a task, not a name.
@@ -4274,31 +4278,35 @@ def work_group(
     if ball == "agents":
         stopped = item["stalled_since"] and now - rank.parse_time(item["stalled_since"]) >= BUSY_WITHIN  # ty: ignore[unsupported-operator]
         later = sorted(
-            (rank.parse_time(entry["until"]), entry["who"]) for entry in item["waiting_on"]
-            if entry["kind"] == "agent" and entry.get("until")
+            ((rank.parse_time(entry["until"]), entry) for entry in item["waiting_on"]
+             if entry["kind"] == "agent" and entry.get("until")),
+            key=lambda pair: pair[0],  # ty: ignore[invalid-argument-type]
         )
         agents = [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"] + item["sessions"]
-        if not active and later and all(at - now > BUSY_WITHIN for at, _ in later):  # ty: ignore[unsupported-operator]
-            resumes, who = later[0]
-            return {"group": "waiting", "wait": "resumes", "tip": f"{agent(who)} resumes", "tip_at": _iso(resumes)}
+        # A rest the user chose, such as a reminder they asked for, is their snooze (to-do 513): it stays snoozed until
+        # its time, as a snoozed step does, rather than turning Busy in its last hour.
+        if not active and later and all(at - now > (timedelta(0) if entry.get("by_user") else BUSY_WITHIN) for at, entry in later):  # ty: ignore[unsupported-operator]
+            resumes, entry = later[0]
+            return {"group": "waiting", "wait": "snoozed" if entry.get("by_user") else "resumes",
+                    "tip": f"{agent(entry['who'])} resumes", "tip_at": _iso(resumes), "why": entry.get("why") or ""}
         if stopped and not active:
             return {"group": "waiting", "wait": "stopped", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
-                    "tip_at": item["stalled_since"]}
+                    "tip_at": item["stalled_since"], "why": ""}
         goal = _short(handed_asks.get(item["id"]) or item["doing"] or item["agent_summary"] or item["summary"], TIP_CHARS)
         # A to-do's summary is often its title's own words, which the hover already shows above the line.
         same = goal.rstrip("…").casefold().startswith(_short(item["title"], 24).rstrip("…").casefold())
-        return {"group": "busy", "wait": None, "tip": "" if same else goal, "tip_at": None}
+        return {"group": "busy", "wait": None, "tip": "" if same else goal, "tip_at": None, "why": ""}
     if ball in ("people", "bots"):
         entry = next(entry for entry in item["waiting_on"] if entry["kind"] == ("person" if ball == "people" else "bot"))
         who = _short(entry["who"], 32)
         return {"group": "waiting", "wait": "person" if ball == "people" else "bot",
-                "tip": f"{entry['what']}: {who}" if entry.get("what") else who, "tip_at": None}
+                "tip": f"{entry['what']}: {who}" if entry.get("what") else who, "tip_at": None, "why": ""}
     if ball == "merge":
         release = next((entry["who"] for entry in item["waiting_on"] if entry["kind"] == "release"), "release")
         tip = f"on {item['stage']}" if item["stage"] in ("dev", "staging") else _short(release, TIP_CHARS)
         wait = {"dev": "dev", "staging": "staging"}.get(item["stage"], "release")
-        return {"group": "waiting", "wait": wait, "tip": tip, "tip_at": None}
-    return {"group": "waiting", "wait": "nobody", "tip": "no next move", "tip_at": None}
+        return {"group": "waiting", "wait": wait, "tip": tip, "tip_at": None, "why": ""}
+    return {"group": "waiting", "wait": "nobody", "tip": "no next move", "tip_at": None, "why": ""}
 
 
 def _looks_like_id(who: str) -> bool:

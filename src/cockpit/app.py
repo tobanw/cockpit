@@ -273,6 +273,12 @@ class Waiting(Body):
     # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
+    # With `until`: why the work rests until then, in a few words ("recount the misread questions"); the row's hover
+    # line in Waiting says it (to-do 513).
+    why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.WHY_CHARS, pattern=r"^[^\n]*$")] | None = None
+    # With `until`: the user chose the time, such as a reminder they asked for, so the work sits in Waiting's
+    # Snoozed by you rather than under Agent resumes later (to-do 513).
+    by_user: bool | None = None
 
     _until = field_validator("until")(_utc_time)
 
@@ -280,6 +286,13 @@ class Waiting(Body):
     def _until_on_an_agent(self) -> Waiting:
         if self.until is not None and self.kind != "agent":
             raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
+        if (self.why is not None or self.by_user is not None) and self.until is None:
+            raise ValueError("why and by_user go with until, on an agent whose work rests until then")
+        if self.until is not None and self.why is None:
+            raise ValueError(
+                f"an agent entry with until needs why: in a few words, why the work rests until then, such as"
+                f' "recount the misread questions" or "reminder you asked for". {user_name()} reads it on the row\'s'
+                " hover in Waiting")
         if self.until is not None and self.until >= USER_LEAVES_AT:
             raise ValueError(
                 f"{user_name()} leaves Keeper on 6 Nov 2026, so work cannot rest until {self.until}. Put a step asking "

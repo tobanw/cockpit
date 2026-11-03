@@ -1692,16 +1692,16 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     world.cache.sessions = [replace(stopped, name="PR 1")]
     soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
     later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon}])[0] == "busy"
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the questions"}])[0] == "busy"
     # The item's own session, named as the item, is "its agent".
-    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}]) == ("waiting", "its agent resumes", later)
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "its agent resumes", later)
     # Two agents resting: the earlier one names the line. One of its sessions at work keeps it Busy whatever the rest.
     sooner = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [replace(stopped, name="PR 1"), replace(make_session(SESSION_B, pid=None, state="stopped"), name="Judge rerun")]
-    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}, {"kind": "agent", "who": SESSION_B, "until": sooner}]) == (
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}, {"kind": "agent", "who": SESSION_B, "until": sooner, "why": "recount the questions"}]) == (
         "waiting", "agent “Judge rerun” resumes", sooner)
     world.cache.sessions = [working]
-    assert group(waiting_on=[{"kind": "agent", "who": SESSION_B, "until": later}])[0] == "busy"
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_B, "until": later, "why": "recount the questions"}])[0] == "busy"
     assert group(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "review: Tony", None)
     assert group(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "IG-11", None)
     assert group(waiting_on=[{"kind": "release", "who": "admin-portal prod release"}], stage="staging") == ("waiting", "on staging", None)
@@ -1723,7 +1723,7 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     assert wait() == ("busy", None)
     later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
-    assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}]) == ("waiting", "resumes")
+    assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "resumes")
     assert wait(waiting_on=[]) == ("waiting", "stopped")
     assert wait(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "person")
     assert wait(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "bot")
@@ -1732,6 +1732,32 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="review") == ("waiting", "release")
     assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "nobody")
     assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
+
+
+def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World) -> None:
+    """To-do 513: an agent entry with until says why the work rests until then, which the row's hover shows; a rest
+    the user chose (a reminder they asked for) sits under Snoozed by you."""
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    refused = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
+        {"kind": "agent", "who": SESSION_A, "until": later}]}, headers=world.agent())
+    assert refused.status_code == 400 and "needs why" in refused.text, refused.text
+    stray = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
+        {"kind": "agent", "who": SESSION_A, "why": "reminder", "by_user": True}]}, headers=world.agent())
+    assert stray.status_code == 400 and "go with until" in stray.text, stray.text
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the misread questions"}])
+    shown = state_item(world, item["id"])
+    assert (shown["wait"], shown["why"]) == ("resumes", "recount the misread questions") and shown["tip"].endswith(" resumes")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "reminder you asked for", "by_user": True}])
+    shown = state_item(world, item["id"])
+    assert (shown["group"], shown["wait"], shown["why"], shown["tip_at"]) == ("waiting", "snoozed", "reminder you asked for", later)
+    # It stays snoozed until its time, also in its last hour, where an agent's own rest turns Busy.
+    soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "reminder you asked for", "by_user": True}])
+    assert state_item(world, item["id"])["wait"] == "snoozed"
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the misread questions"}])
+    assert state_item(world, item["id"])["group"] == "busy"
 
 
 def test_the_sweep_reviews_waiting_work_unchanged_for_a_day(world: World) -> None:
@@ -1777,12 +1803,12 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
     idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
     later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}])
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}])
     world.cache.sessions = [idle]
     assert state_item(world, item["id"])["stalled_since"] is None
     world.cache.sessions = [stopped]
     assert state_item(world, item["id"])["stalled_since"] is None
-    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00"}])
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00", "why": "run ends"}])
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
         "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
@@ -1790,7 +1816,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     # Work cannot rest past the user's last day at Keeper (SPEC SWEEP-22).
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
         "key": "gh:Keeper-Dating/algo#1",
-        "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": "2026-11-07T03:30:00Z"}]})
+        "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": "2026-11-07T03:30:00Z", "why": "handover"}]})
     assert refused.status_code == 400 and "leaves Keeper on 6 Nov 2026" in refused.text
     # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
     world.cache.sessions = []
