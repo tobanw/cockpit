@@ -96,7 +96,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               shows "review: Tony" when $user hovers the item in Waiting.
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
-              30 minutes after it the work counts as stalled, and the sweeper wakes urgent and high work.
+              30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
+              item is low priority.
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
@@ -421,8 +422,8 @@ def summary(state: dict[str, Any]) -> str:
     if stalled:
         lines.append("")
         lines.append(
-            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of the"
-            " urgent and high ones, as the sweep procedure says under 'Stalled work':"
+            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of all"
+            " but the low ones, as the sweep procedure says under 'Stalled work':"
         )
         states = {session["session_id"]: session["state"] for session in state["sessions"]}
         for item in stalled:
@@ -536,20 +537,6 @@ def control_uses_text(report: dict[str, Any]) -> str:
     ]
     for c in report["controls"]:
         lines.append(f"{c['press']:>6} {c['hover']:>6} {c['seen']:>5}  {c['page']}  {c['control']}")
-    return "\n".join(lines)
-
-
-def ideas_text(listing: dict[str, Any]) -> str:
-    """The ideas in order with why and checkout, then the ones put aside or started."""
-    if listing["ideas"]:
-        lines = [f"Ideas, put {listing['put_at']} by {listing['put_by']}:"]
-        lines += [f"  {idea['id']}. {idea['text']} [{idea['project'] or 'checkouts folder'}]\n     {idea['why']}"
-                  for idea in listing["ideas"]]
-    else:
-        lines = ["No ideas listed."]
-    if listing["set_aside"]:
-        lines.append("Put aside or started (offer none of these again):")
-        lines += [f"  {entry['at']} {entry['how']}: {entry['text']}" for entry in listing["set_aside"]]
     return "\n".join(lines)
 
 
@@ -1224,17 +1211,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
-    ideas = commands.add_parser(
-        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, shown under the empty Inbox"
-    )
-    ideas_commands = ideas.add_subparsers(dest="action", required=True)
-    ideas_list = ideas_commands.add_parser("list", help="the ideas, and the ones put aside or started, newest first")
-    ideas_list.add_argument("--json", action="store_true")
-    ideas_commands.add_parser(
-        "put", parents=[agent],
-        help='replace the list from stdin: [{"text": ..., "why": ..., "project": ...}], at most 5',
-    )
-
     errors = commands.add_parser("errors", help="errors Cockpit's own pages met, for a session to fix")
     errors_commands = errors.add_subparsers(dest="action", required=True)
     errors_list = errors_commands.add_parser("list", help="the open errors, most recent first, with their stacks")
@@ -1479,14 +1455,6 @@ def run(args: argparse.Namespace) -> Any:
         return report if args.json else control_uses_text(report)
     if args.command == "flashes":
         return flashes_text(call("GET", f"/api/flashes?days={args.days}", None, None)["flashes"])
-    if args.command == "ideas":
-        if args.action == "put":
-            given = _stdin_json()
-            listing = call("PUT", "/api/ideas", {"ideas": given["ideas"] if isinstance(given, dict) else given}, args.agent)
-            left_out = "".join(f"\nleft out, {user_name()} started or put it aside: {text}" for text in listing["left_out"])
-            return f"put {len(listing['ideas'])} ideas{left_out}"
-        listing = call("GET", "/api/ideas", None, None)
-        return listing if args.json else ideas_text(listing)
     if args.command == "errors":
         if args.action == "take":
             taken = call("POST", "/api/page-errors/take", {"ids": sorted(_id_list(args.ids)), "note": args.note}, args.agent)

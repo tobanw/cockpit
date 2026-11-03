@@ -1264,6 +1264,13 @@ MIGRATIONS: list[str] = [
         VALUES ('cockpit', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'cockpit');
     UPDATE items SET project = (SELECT name FROM projects WHERE name = trim(items.project)) WHERE trim(project) != '';
     """,
+    # The user's own messages show in their own words; Claude no longer summarises them (to-do 512).
+    "DELETE FROM summaries WHERE ref LIKE 'message:%'",
+    # The sweeper's ideas for a next step are prepared as ordinary steps now (SPEC NEXT-45, 2026-11-03, to-do 500),
+    # so the list the page showed goes.
+    """
+    DELETE FROM kv WHERE key IN ('ideas', 'ideas_set_aside');
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

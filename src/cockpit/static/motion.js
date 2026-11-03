@@ -1634,14 +1634,15 @@
     dimNext();
   }
 
-  // The step that comes next starts a shade darker under the leaving card and lightens into place, so the close or
-  // the Send stands out against it (to-do 455). The shade is #next's ::after (motion.css), on the section rather than
-  // the card, since the redraws that follow replace the card. It holds while the leaving card covers most of the
-  // step, starts to lift ARRIVE_LEAD_MS before the card is out of sight and is gone ARRIVE_TAIL_MS after. The card is
-  // taken to be out of sight ARRIVE_GONE_MS after the press (a Send, the GPU closes), unless the close says how to
-  // measure it (arrive): then every frame until the shade starts to lift, since some closes build their pieces a
-  // frame or more later. The shade lifts at once when the section shows no card (the Inbox is empty) or the user
-  // presses anything (Undo, another item, the next step itself), since the section may then show another thing.
+  // The page starts a shade darker under the leaving card and lightens into place as the next step comes in, so the
+  // close or the Send stands out against it (to-do 455). The shade covers the whole window, margins and header
+  // included (to-do 495): a fixed layer on the body (.arrive-shade in motion.css) under the leaving card's copies. It
+  // holds while the leaving card covers most of the step, starts to lift ARRIVE_LEAD_MS before the card is out of
+  // sight and is gone ARRIVE_TAIL_MS after. The card is taken to be out of sight ARRIVE_GONE_MS after the press (a
+  // Send, the GPU closes), unless the close says how to measure it (arrive): then every frame until the shade starts
+  // to lift, since some closes build their pieces a frame or more later. The shade lifts at once when Next up shows
+  // no card (the Inbox is empty) or the user presses anything (Undo, another item, the next step itself), since Next
+  // up may then show another thing.
   const ARRIVE_GONE_MS = 600;
   const ARRIVE_LEAD_MS = 200;
   const ARRIVE_TAIL_MS = 500;
@@ -1662,12 +1663,12 @@
 
   function dimNext() {
     const next = document.getElementById("next");
-    const card = next && next.querySelector(":scope > .next-card");
-    if (!card) return;
+    if (!next || !next.querySelector(":scope > .next-card")) return;
     if (arriving) arriving.stop();
-    next.style.setProperty("--arrive-top", `${card.offsetTop}px`);
-    next.style.setProperty("--arrive-radius", getComputedStyle(card).borderTopLeftRadius);
-    next.dataset.arriving = "";
+    const shade = document.createElement("div");
+    shade.className = "arrive-shade";
+    shade.setAttribute("aria-hidden", "true");
+    document.body.append(shade);
     let timing = arriveTiming(ARRIVE_GONE_MS);
     let animation = null;
     let measure = null;
@@ -1678,19 +1679,19 @@
       removeEventListener("pointerdown", pressed, true);
       removeEventListener("keydown", pressed, true);
       if (animation) animation.cancel();
+      shade.remove();
     };
     const arrival = { measure: (how) => { measure = how; }, stop };
     arriving = arrival;
     const play = (keyframes, options) => {
       const old = animation;
-      animation = next.animate(keyframes, { ...options, pseudoElement: "::after" });
+      animation = shade.animate(keyframes, options);
       if (old) old.cancel();
       const mine = animation;
       mine.finished.then(() => {
         if (mine !== animation || arriving !== arrival) return;
         stop();
         arriving = null;
-        delete next.dataset.arriving;
       }, () => {});
     };
     // From where the shade stands, out in ARRIVE_LIFT_MS.
@@ -1698,7 +1699,7 @@
       if (arriving !== arrival) return;
       cancelAnimationFrame(frame);
       timing = { hold: 0 };
-      play([{ opacity: Number(getComputedStyle(next, "::after").opacity) || 0 }, { opacity: 0 }], { duration: ARRIVE_LIFT_MS, easing: "ease-out" });
+      play([{ opacity: Number(getComputedStyle(shade).opacity) || 0 }, { opacity: 0 }], { duration: ARRIVE_LIFT_MS, easing: "ease-out" });
     };
     // Lifts the shade when the section lost its card, and until the shade starts to lift, retimes it to the close's
     // measure.

@@ -41,7 +41,7 @@ def test_a_queue_about_to_run_dry_the_user_looks_at_gets_a_quick_sweep_every_fil
     assert message is not None
     assert (message["author"], message["new_name"]) == ("cockpit", "Cockpit sweep")
     assert message["text"].startswith("Cockpit fill: Sam's queue is about to run dry: it holds at most one step besides early looks")
-    assert "`cockpit ideas put`" in message["text"]
+    assert "prepare new work as a step when little else is coming" in message["text"]
     assert 'run a full sweep (section "Sweep"; none finished in the last 3 hours)' in message["text"]
     assert fill(world, lambda session_id: False) is None  # the session is still starting
 

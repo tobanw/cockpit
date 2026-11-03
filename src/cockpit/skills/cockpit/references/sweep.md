@@ -3,8 +3,7 @@
 1. Read `cockpit get --json` and `cockpit sweep --help`. Register the start with
    `cockpit sweep start --help`, then use its documented command.
 2. Read `cockpit inbox-settings`: the user's rules for ranking their work, and the places
-   to check for new work. Follow the sections it lists and leave out the ones the user
-   turned off. Check current items, linked sessions, failed messages and open steps.
+   to check for new work, each in the user's own words. Follow both. Check current items, linked sessions, failed messages and open steps.
    Inspect live GitHub, Linear, Slack or Notion state only through tools you actually
    have. A full sweep reads every place the settings list that you have, such as Slack messages the user should answer, Linear
    comments, Notion comments and mentions, and documents a teammate asks the user to
@@ -102,14 +101,16 @@ no obvious next step, tickets of theirs with nothing happening, replies they owe
 follow-ups that closed items named. The bar is low: any piece of work the user can do
 now, with a clear first action, goes in. Put one to three short, prepared steps.
 
-Then put three to five ideas for the user's next step with `cockpit ideas put --as
-sweep < ideas.json`, a JSON list of `{"text", "why", "project"}`: work they could
-start now that no item covers yet, best first. `text` is a to-do in their words (at
-most 120 characters), `why` one sentence on why now, `project` the checkout its
-session starts in ("" for the checkouts folder). Read `cockpit ideas list` first, keep
-the ideas that still hold, and offer nothing listed there as started or put aside. The
-page lists the ideas under the empty Inbox with Start and Not now. Do the same at the
-end of every full sweep. Finish with "ideas: <n>" in the summary.
+When fewer than two steps still wait for the user after that, and no urgent or high
+item is about to bring one, prepare one or two pieces of work they could start now
+that no item covers yet. Put a `note:idea-<slug>` item for each (skip a key that
+already exists: it was offered before), then start a session in its checkout with
+`cockpit send --new-in` that reads what the work needs, changes nothing yet, and puts
+an ordinary step asking whether to start it: what the work is and why now, what the
+session would do, what the user gets, and what it asks of them, with the answers
+"Start it" and "Not now". The user can also reply to it. Score these below every step
+something waits on. Do the same in a full sweep when the queue is that short. Finish
+with "prepared: <n>" in the summary.
 
 # Check
 

@@ -61,6 +61,9 @@
   --margin-line: oklch(0.9 0.02 78);
   --sepia: oklch(0.43 0.045 60);
   --accent: oklch(0.555 0.145 52);
+  /* The brand's dark glass and its amber glow, the same in both themes (UI-28). */
+  --hud-glass: radial-gradient(circle at 50% 42%, #2a251e, #0b0a08 78%);
+  --hud-amber: #ffc46b;
   --accent-hover: oklch(0.51 0.14 50);
   --accent-text: oklch(0.5 0.125 50);
   --accent-bg: oklch(0.965 0.03 75);
@@ -343,8 +346,9 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
-/* The brand: the jet on a tile, which turns amber while a step waits for the user (look.css draws the
-   tile). It stays still once lit. Every page sets
+/* The brand (UI-28): the head-up display's marker glowing amber on dark glass, a crisp mask over a blurred
+   copy in the tile's background. The tile lights in the accent while a step waits for the user
+   (look.css draws the tile). It stays still once lit. Every page sets
    body[data-waiting] from the state's count: app.js with each poll, spec.js when its page opens. */
 .brand-mark {
   display: inline-grid;
@@ -677,8 +681,8 @@ body[data-waiting] .brand-mark::after { background: var(--on-accent); }
 .button.icon-only { width: 30px; padding: 0; }
 .button.icon-only .icon { width: 16px; height: 16px; margin: 0; color: var(--text-2); }
 /* Good writing is green and writing that is hard to understand red, wherever the two show (FEEDBACK-8, step 766). */
-.icon.icon-writing-good, .button .icon.icon-writing-good { color: var(--ok); }
-.icon.icon-writing-bad, .button .icon.icon-writing-bad { color: var(--fail); }
+.icon.icon-writing-good, .button .icon.icon-writing-good, .menu-label .icon.icon-writing-good { color: var(--ok); }
+.icon.icon-writing-bad, .button .icon.icon-writing-bad, .menu-label .icon.icon-writing-bad { color: var(--fail); }
 .button.small.icon-only { width: 24px; }
 .link-button .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: 0; }
 /* The words sit on the baseline and the icon in the middle, so a hint or a switch beside the label
@@ -1275,15 +1279,15 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.waiting { --tag: var(--working); }
 /* An early look (SPEC NEXT-42): quiet grey, as it waits behind every other step. */
 .chip.early { --tag: var(--text-3); flex-shrink: 0; }
-/* Cockpit's own work (SPEC UI-43): the header's key in small, the jet on amber, in a ruled chip with the word,
-   unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
+/* Cockpit's own work (SPEC UI-43): the header's key in small, the amber marker on dark glass, in a ruled chip with
+   the word, unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
 .chip.cockpit { gap: 4px; padding: 0 6px 0 3px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-2); font-weight: 500; flex-shrink: 0; }
-.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--key-accent); }
+.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--hud-glass); }
 .cockpit-mark::after {
   content: "";
   width: 10px;
   height: 10px;
-  background: var(--on-accent);
+  background: var(--hud-amber);
   -webkit-mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
   mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
 }
@@ -1847,8 +1851,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .menu-key { display: inline-block; min-width: 18px; margin-right: 8px; padding: 0 4px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line); font: inherit; text-align: center; }
 /* The writing mark the step holds shows its check; one on its way to Cockpit shows faintly. */
 .step-menu [role="menuitemcheckbox"][aria-checked="true"] .menu-label { font-weight: 550; }
-.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-good .menu-label > .icon { color: var(--ok); }
-.step-menu [role="menuitemcheckbox"][aria-checked="true"].writing-bad .menu-label > .icon { color: var(--fail); }
 .step-menu .writing-pending { opacity: 0.6; }
 /* The ⋯ itself: a quiet square key at the end of the head's line. */
 .step-menu > summary.step-menu-key { width: 24px; height: 24px; min-height: 0; padding: 0; color: var(--text-3); }
@@ -2063,22 +2065,6 @@ details.menu:not([open]) > .menu-list { display: none; }
 .empty-card strong { grid-column: 2; color: var(--text); font-weight: 600; }
 .empty-more { grid-column: 2; font-size: var(--fs-meta); color: var(--text-3); }
 .empty-card > .button { grid-column: 3; grid-row: 1 / span 2; }
-/* The sweeper's ideas for a next step under the empty Inbox (NEXT-45): a quiet list on the page's ground, one idea a
-   line with its why under it, Start and Not now at its end; on a phone the keys go under the words. */
-.ideas { margin-top: 20px; padding: 0 4px; }
-.ideas-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
-.ideas-head .icon { width: 14px; height: 14px; color: var(--text-3); }
-.ideas-list { list-style: none; margin: 0; padding: 0; }
-.idea { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
-.idea-words { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.idea-text { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
-.idea-why { font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; }
-.idea-keys { display: flex; gap: 6px; flex: none; }
-@media (max-width: 600px) {
-  .idea { flex-direction: column; align-items: stretch; gap: 8px; }
-  .idea-keys { justify-content: flex-start; }
-}
-
 .note { font-size: var(--fs-meta); color: var(--text-2); }
 .group-caption, .section-caption { margin: 2px 0 6px; }
 
@@ -2857,8 +2843,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      a third tab would push the buttons onto a line of their own. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
-  /* The lamp sits inside the key's top right corner, as Update's does; on a lit key it takes the jet's colour. */
-  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
+  /* The lamp sits inside the key's top right corner, as Update's does, in the marker's amber; on a lit key it takes the
+     marker's colour. */
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hud-amber); }
   body[data-briefing-unread][data-waiting] .brand-mark::before { background: var(--on-accent); }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
@@ -3179,55 +3166,21 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .time-panel .button.ghost { background: transparent; box-shadow: none; color: var(--shield-label); }
 .time-panel .button.ghost:hover { background: var(--shield-hover); color: var(--shield-text); }
 .time-panel .button .icon { color: currentColor; }
-/* Inbox settings (SPEC UI-70): the instrument panel of the time dialogs, taller and scrolling, with a lamp switch per
-   section, lit amber while the sweeper follows it. */
+/* Inbox settings (SPEC UI-70): the instrument panel of the time dialogs, taller and scrolling, with a text well for
+   each part's words. */
 .inbox-settings-dialog { width: min(680px, calc(100vw - 32px)); }
 .inbox-panel { max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; }
 .inbox-part { margin-top: 20px; }
-.inbox-part h3 { margin: 0; color: var(--shield-lit); font: 600 15px/22px var(--sans); }
+.inbox-part-title { display: block; color: var(--shield-lit); font: 600 15px/22px var(--sans); }
 .inbox-part-note { margin: 2px 0 0; color: var(--shield-label); font-size: 13px; }
-.inbox-sections { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 0; padding: 0; list-style: none; }
-.inbox-section {
-  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: start;
-  padding: 7px 10px; border-radius: var(--radius-sm); background: var(--shield-well); box-shadow: var(--shield-well-in);
-}
-.inbox-switch {
-  appearance: none; position: relative; width: 30px; height: 16px; margin: 3px 0 0; border-radius: 8px; cursor: pointer;
-  background: var(--shield-key); box-shadow: inset 0 0 0 1px var(--shield-edge);
-}
-.inbox-switch::after {
-  content: ""; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%;
-  background: var(--shield-label); transition: transform .14s ease-out, background-color .14s ease-out, box-shadow .14s ease-out;
-}
-.inbox-switch:checked::after {
-  transform: translateX(14px); background: var(--lamp-amber);
-  box-shadow: 0 0 6px color-mix(in oklab, var(--lamp-amber), transparent 35%);
-}
-.inbox-switch:checked { background: color-mix(in oklab, var(--shield-key), var(--lamp-amber) 22%); }
-.inbox-switch:focus-visible { outline: 2px solid var(--shield-text); outline-offset: 2px; }
-.inbox-body > summary {
-  display: flex; align-items: baseline; gap: 8px; list-style: none; cursor: pointer;
-  color: var(--shield-text); font: 500 14px/22px var(--sans);
-}
-.inbox-body > summary::-webkit-details-marker { display: none; }
-.inbox-body > summary::after { content: "▸"; margin-left: auto; color: var(--shield-label); font-size: 9px; transition: transform .12s; }
-.inbox-body[open] > summary::after { transform: rotate(90deg); }
-.inbox-body > summary:hover .inbox-title { color: var(--shield-lit); }
-.inbox-section.off .inbox-title { color: var(--shield-label); }
-.inbox-changed { color: var(--lamp-amber); font-size: 12px; }
-.inbox-changed[hidden], .inbox-reset[hidden] { display: none; }
-.time-panel .inbox-text, .time-panel .inbox-own-title {
-  width: 100%; margin-top: 6px; padding: 7px 10px; border-radius: var(--radius-xs);
-  background: var(--shield); box-shadow: inset 0 0 0 1px var(--shield-edge);
+.time-panel .inbox-text {
+  width: 100%; margin-top: 8px; padding: 9px 12px; border-radius: var(--radius-sm);
+  background: var(--shield-well); box-shadow: var(--shield-well-in), inset 0 0 0 1px var(--field-line);
   color: var(--shield-text); caret-color: var(--shield-text); font: 400 14px/21px var(--sans);
+  min-height: 132px; max-height: 50vh; field-sizing: content; resize: vertical;
 }
-.time-panel .inbox-text { min-height: 66px; max-height: 40vh; field-sizing: content; resize: vertical; }
-.inbox-section-keys { display: flex; gap: 6px; margin-top: 4px; }
-.inbox-section-keys:not(:has(button:not([hidden]))) { display: none; }
-.inbox-add { margin-top: 6px; }
-@media (prefers-reduced-motion: reduce) {
-  .inbox-switch::after, .inbox-body > summary::after { transition: none; }
-}
+.inbox-reset { margin-top: 4px; }
+.inbox-reset[hidden] { display: none; }
 /* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }

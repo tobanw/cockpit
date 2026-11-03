@@ -125,7 +125,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
 
     found = history.item_history(conn, item["id"], NOW, set())
     first, second = found["entries"]
-    assert first["you"]["text"] == LONG and first["you"]["summary"] is None
+    assert first["you"] == {"kind": "message", "text": LONG}
     assert first["answer"]["kind"] == "step"
     assert first["answer"]["text"] == "Pick the first subticket"
     assert second["answer"] == {
@@ -134,9 +134,10 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     }
     # From the first message to the second: the agent's turn, then the rewritten step waits on the user.
     assert first["after"]["time"]["seconds"] == {"you": 0, "agent": 1140, "waiting_on_you": 2400, "waiting": 60}
-    # The long message and the long step that answered it wait for a summary; the short ones show whole.
+    # The long step waits for a summary; the short texts show whole, and the user's message always shows in its own
+    # words (to-do 512).
     waiting = [record["ref"] for record in conn.execute("SELECT ref FROM summaries WHERE ref NOT LIKE 'story:%' ORDER BY ref")]
-    assert waiting == ["message:1", "version:2"]
+    assert waiting == ["version:2"]
 
     def ask(kind: str, text: str) -> str:
         return f"{kind}: {text[:20]}"
@@ -144,8 +145,22 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     while history.summarize_next(conn, ask) is not None:
         pass
     again = history.item_history(conn, item["id"], NOW, set())
-    assert again["entries"][0]["you"]["summary"] == f"message: {LONG[:20]}"
+    assert again["entries"][0]["you"] == {"kind": "message", "text": LONG}
     assert again["entries"][0]["answer"]["summary"] == "version: Pick the first subti"
+
+
+def test_the_users_message_shows_in_their_own_words(world: World) -> None:
+    # The user wants their actual message, not an AI summary (to-do 512); a started idea keeps the sweeper's
+    # attribution too (to-do 496).
+    item = put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    for at, text in (("2026-10-14T09:00:00Z", LONG), ("2026-10-14T10:00:00Z", history.STARTED_IDEA + LONG)):
+        message(conn, item["id"], step["id"], text, at)
+    entries = history.item_history(conn, item["id"], NOW, set())["entries"]
+    assert [entry["you"] for entry in entries] == [{"kind": "message", "text": LONG},
+                                                   {"kind": "message", "text": history.STARTED_IDEA + LONG}]
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'message:%'").fetchone()[0] == 0
 
 
 def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(world: World) -> None:
@@ -355,7 +370,6 @@ def test_an_install_without_claude_asks_for_no_story_or_summary(world: World, mo
     message(conn, item["id"], step["id"], "Merge it", "2026-10-14T10:00:00Z")
     found = history.item_history(conn, item["id"], NOW, set())
     assert found["story"] is None
-    assert [entry["you"]["summary"] for entry in found["entries"]] == [None, None]
     assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
 
 
@@ -397,8 +411,10 @@ def test_a_story_without_its_summary_line_first_is_not_kept(world: World) -> Non
 
 def test_a_failed_summary_is_kept_with_its_error_and_not_asked_again(world: World) -> None:
     item = put_item(world)
+    step = put_step(world, body=LONG)["step"]
     conn = connect(world)
-    message(conn, item["id"], None, LONG, "2026-10-14T09:00:00Z")
+    backdate(conn, step["id"], "2026-10-14T09:30:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T09:00:00Z")
     history.item_history(conn, item["id"], NOW, set())
 
     def broken(kind: str, text: str) -> str:
@@ -439,9 +455,10 @@ def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assemb
     # A transaction around each item's assembly held the write lock for the whole backfill, one item after
     # another, so the other workers' writes waited past the busy timeout at every start (22 Oct 2026).
     item = put_item(world)
-    step = put_step(world)["step"]
+    step = put_step(world, body=LONG)["step"]
     conn = connect(world)
-    message(conn, item["id"], step["id"], LONG, "2026-10-14T09:00:00Z")
+    backdate(conn, step["id"], "2026-10-14T09:30:00Z")
+    message(conn, item["id"], step["id"], "Merge it", "2026-10-14T09:00:00Z")
     assembled = history.item_history
     writes: list[int] = []
 

@@ -239,6 +239,7 @@ function openWarning(key) {
 }
 
 function showOnCard(itemId, warningKey) {
+  ui.navigations++;
   // Showing another item takes the timer along, however the user got there (a row, Search, the keyboard): the step
   // left stops without a notice and starts again when it shows once more (TRACK-8, leaveTimedStep). Each showing
   // ends the hold on the step left before, so coming back to it starts it, however quickly.
@@ -287,6 +288,7 @@ function followQueue(step) {
 // card. Both keys sit on the card, so the card is already on screen.
 function showQueueTop() {
   if (!SIDEBAR) return;
+  ui.navigations++;
   keepSelected(null);
   for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
 }
@@ -312,8 +314,10 @@ function renderSelected(state, lists) {
   if (itemId !== null && !found && !items.has(itemId) && !closed) { keepSelected(null); itemId = null; }
   const warnings = warningList(state);
   // A warning that went, fixed or closed, leaves the card to the next warning, as warnings rank above every step.
+  // A snoozed warning shows when the user opened it from Waiting (SPEC UI-72).
   const opened = ui.warningOpen === null ? null
-    : warnings.find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
+    : warnings.find((warning) => warning.key === ui.warningOpen)
+      || snoozedWarnings(state).find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
   ui.warningOpen = opened ? opened.key : null;
   ui.shownWarning = null;
   const first = lists.queue[0];
@@ -456,7 +460,7 @@ function renderSidebar(state) {
   // ones should go in waiting but have a special icon").
   // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
   const mine = [
-    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow(state)], true, queueRows.length],
+    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow()], true, queueRows.length],
     ["ready", "Waiting next", stepRows(state.ready_next, "ready"), !RAIL_FOLDED.has("ready")],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -464,9 +468,13 @@ function renderSidebar(state) {
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
   // The steps each group lists as handed, for its heading's Undo after a Send (`handsHeading`).
   const handedIds = (group) => new Set(handed[group].map((row) => Number(row.dataset.step)));
-  const snoozed = [...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
-    .filter((step) => !step.left && take(step.item_id))
-    .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
+  // Snoozed warnings that still hold go among them by their time (SPEC UI-72).
+  const snoozed = [
+    ...[...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
+      .filter((step) => !step.left && take(step.item_id))
+      .map((step) => ({ until: step.snoozed_until, row: snoozedRow(step, items.get(step.item_id), sessions) })),
+    ...snoozedWarnings(state).map((warning) => ({ until: warning.snoozedUntil, row: snoozedWarningRow(warning) })),
+  ].sort((a, b) => a.until.localeCompare(b.until)).map((entry) => entry.row);
   snoozed.forEach((row) => { row.dataset.wait = "snoozed"; });
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
   // (to-do 425). Only rows that came into Busy in the last minute pulse (leadArrivals).
@@ -536,14 +544,14 @@ function renderSidebar(state) {
 // are waiting for"), in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
 const WAIT_PARTS = [
   ["nobody", "No next move", "No one has the next move; the sweeper gives it one"],
-  ["stopped", "Agent stopped", "Its agent stopped more than an hour ago"],
+  ["stopped", "Agent idle, no step", "The next move is its agent's, but the agent has done nothing for over an hour and left you no step or reason to wait. The sweeper wakes it unless the item is low priority"],
   ["person", "A person", "Another person's review, answer or work"],
   ["bot", "A bot", "A review bot such as IG-11"],
   ["staging", "On staging", "Shipped to staging; waits for the prod release"],
   ["dev", "On dev", "Shipped to dev; waits for the staging release"],
   ["release", "A release", "A release of another kind"],
   ["resumes", "Agent resumes later", "Its agent rests until a set time"],
-  ["snoozed", "Snoozed by you", "Your snoozed steps, which come back to your queue when they wake"],
+  ["snoozed", "Snoozed by you", "Your snoozed steps and warnings, which come back to your Inbox when they wake"],
 ];
 
 // Waiting's rows under a small heading per part (WAIT_PARTS), each part in the order its rows came. A row's part is
@@ -782,18 +790,14 @@ function warningRow(warning) {
 }
 
 // The empty Inbox's one row (to-do 433, 1 Nov: "when the inbox is empty after the last task it should still select
-// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked, and it names how
-// many ideas for a next step the card lists (SPEC NEXT-45).
-function inboxEmptyRow(state) {
+// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked.
+function inboxEmptyRow() {
   const selected = ui.shownItem === null && ui.shownWarning === null;
-  const ideas = state.ideas.length;
   return h("li", { class: `side-item inbox-empty${selected ? " sel" : ""}`, "data-glide": "inbox-empty" },
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: ideas ? `Nothing waits for you. ${plural(ideas, "idea", "ideas")} for a next step on the card.` : "Nothing waits for you",
-      onclick: () => showOnCard(null, null) },
+      title: "Nothing waits for you", onclick: () => showOnCard(null, null) },
     h("span", { class: "sidebar-lead" }, icon("check")),
-    h("span", { class: "sidebar-title", text: "Nothing waiting" }),
-    ideas > 0 && h("span", { class: "sidebar-age", text: plural(ideas, "idea", "ideas") })));
+    h("span", { class: "sidebar-title", text: "Nothing waiting" })));
 }
 
 // The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).
@@ -817,12 +821,12 @@ function sidebarRow(item, group, sessions) {
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
   const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
-    // A to-do on its way to the server has no item to open yet.
+    // A to-do on its way to the server opens once the server made it (`openWhenMade`).
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
-      onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
+      onclick: () => { if (typeof item.id === "number") selectItem(item.id); else openWhenMade(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
@@ -845,6 +849,21 @@ function snoozedRow(step, item, sessions) {
   time.textContent = untilWords(step.snoozed_until);
   time.before(h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")));
   return row;
+}
+
+// A snoozed warning's row in Waiting (SPEC UI-72), like a snoozed step's: its mark, its few words and a clock before
+// how long until it wakes. It opens the warning on the card, whose menu holds Unsnooze.
+function snoozedWarningRow(warning) {
+  const selected = ui.shownWarning === warning.key;
+  const wakes = `Snoozed until ${when(new Date(warning.snoozedUntil))}`;
+  return h("li", { class: `side-item snoozed warn-snoozed${selected ? " sel" : ""}`, "data-warning": warning.key,
+    "data-glide": `warning ${warning.key}` },
+  h("button", { class: "side-row", type: "button", title: `${warning.title}\n${wakes}`,
+    "aria-current": selected && !sessionView.id ? "true" : null, onclick: () => openWarning(warning.key) },
+  h("span", { class: "sidebar-lead" }, icon(warning.mark)),
+  h("span", { class: "sidebar-title", text: warning.short }),
+  h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")),
+  h("span", { class: "sidebar-age", text: untilWords(warning.snoozedUntil) })));
 }
 
 // How long until a moment, as short as `age` puts how long ago: "5m", "3h", "2d".
@@ -1069,6 +1088,7 @@ function slideView(direction, change) {
 }
 
 function openSessionView(sessionId, itemId) {
+  ui.navigations++;
   // From a session's line in the phone's list: the conversation shows on the item screen.
   const fromList = onPhone() && phoneListAsked();
   // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
@@ -1101,6 +1121,8 @@ function closeSessionView(redraw) {
   ui.leftStepId = null;
   fill("session-view");
   if (!redraw) return;
+  // Back from the conversation: the user went to the card (`openWhenMade`).
+  ui.navigations++;
   render(false);
   // The control that opened it: the session's button, or the ⋯ of the step menu it was opened from (`stepMenu`).
   const opener = [...document.querySelectorAll(`#next [data-opens="${CSS.escape(id)}"], #next [data-sessions~="${CSS.escape(id)}"], #sidebar [data-opens="${CSS.escape(id)}"]`)]
