@@ -208,21 +208,27 @@ async function press(page, check, work, named, kind, key, next, force) {
     on.every((s) => s.duration >= 650 && s.duration <= 2500 && s.time <= s.duration + 50), shown(on.at(-1)));
 }
 
-// The shade darkens the whole page (to-do 495): a pixel of the card's empty part, of the margin left of the column and
-// of the header, each with the shade held at full strength over it and with the shade gone. Starts the shade on the
-// card shown, with no close over it.
+// The shade darkens the whole page (to-do 495): a pixel of the card's empty part, of the margins left and right of the
+// card, and of the rail at the left (the page at / has no header; the rail holds what the header held), each with the
+// shade held at full strength over it and with the shade gone. Starts the shade on the card shown, with no close over
+// it.
 async function shades(page, check, named) {
   const spots = await page.evaluate(() => {
     const card = document.querySelector("#next > .next-card").getBoundingClientRect();
-    const column = document.querySelector(".layout").getBoundingClientRect();
-    const header = document.querySelector(".top").getBoundingClientRect();
+    const rail = document.querySelector(".rail").getBoundingClientRect();
     const pixel = (x, y) => ({ x: Math.round(x), y: Math.round(y), width: 1, height: 1 });
+    const y = card.top + card.height * 0.6;
     return {
-      card: pixel(card.right - 40, card.top + card.height * 0.6),
-      margin: pixel(Math.max(2, column.left / 2), card.top + card.height * 0.6),
-      header: pixel(innerWidth - 4, header.top + header.height / 2),
+      card: pixel(card.right - 40, y),
+      "left margin": card.left - rail.right > 8 ? pixel((rail.right + card.left) / 2, y) : null,
+      "right margin": innerWidth - card.right > 8 ? pixel((card.right + innerWidth) / 2, y) : null,
+      rail: rail.width > 0 && rail.height > 0 ? pixel(rail.left + rail.width / 2, rail.bottom - 120) : null,
     };
   });
+  for (const [name, spot] of Object.entries(spots)) {
+    if (!spot) check(named(`the page shows the ${name} to test`), false, JSON.stringify(spots));
+  }
+  for (const name of Object.keys(spots)) if (!spots[name]) delete spots[name];
   const held = await page.evaluate(() => {
     Motion.coverNext();
     const layer = document.querySelector(".arrive-shade");
@@ -248,7 +254,12 @@ async function shades(page, check, named) {
 // A press anywhere while the shade is on lifts it within a moment (Undo, another item: the section may show another
 // thing), and it leaves no listener behind.
 async function lifts(page, check, named) {
-  await page.evaluate(() => Motion.coverNext());
+  // Held at full strength, so only the press can end it within the wait: on its own it would end after 1.1 s.
+  await page.evaluate(() => {
+    Motion.coverNext();
+    const layer = document.querySelector(".arrive-shade");
+    if (layer) for (const anim of layer.getAnimations()) anim.pause();
+  });
   await page.mouse.click(1100, 600);
   const gone = await page.waitForFunction(() => !document.querySelector(".arrive-shade"), null, { timeout: 3000 })
     .then(() => true, () => false);
