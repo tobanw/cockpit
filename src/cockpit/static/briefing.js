@@ -16,7 +16,7 @@ function h(tag, props, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (name === "class") el.className = value;
     else if (name === "text") el.textContent = value;
-    else if (name === "html") el.innerHTML = value;
+    else if (name === "html") { el.innerHTML = value; Icons.markMentions(el); }
     else el.setAttribute(name, value === true ? "" : String(value));
   }
   for (const child of children.flat(Infinity)) {
@@ -177,8 +177,10 @@ async function load() {
     shownListing = key;
     return;
   }
-  const shown = await api("GET", `/api/briefings/${shownId}`);
+  // The briefing's mentions of other items lead with their project's logo (SPEC UI-74), from the project list.
+  const [shown, projects] = await Promise.all([api("GET", `/api/briefings/${shownId}`), api("GET", "/api/projects")]);
   if (number !== loadNumber) return;
+  Icons.setProjects(projects);
   document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
   Loading.settle(article);

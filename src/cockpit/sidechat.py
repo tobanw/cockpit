@@ -120,7 +120,8 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
             (since,),
         ).fetchall()
     )
-    return [chat | {"answer_html": render.markdown_html(chat["answer"]) if chat["answer"] else ""} for chat in chats]
+    refs = store.mention_refs(conn)
+    return [chat | {"answer_html": render.markdown_html(chat["answer"], refs) if chat["answer"] else ""} for chat in chats]
 
 
 def prompt(conn: sqlite3.Connection, chat: dict[str, Any]) -> str:

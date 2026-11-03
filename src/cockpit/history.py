@@ -41,7 +41,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, sessions
+from cockpit import config, db, render, sessions, store
 from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
@@ -346,6 +346,7 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     if item is None:
         raise LookupError(f"item {item_id} does not exist")
     end_of_all = _iso(now)
+    refs = store.mention_refs(conn)
     steps = {
         record["id"]: dict(record)
         for record in conn.execute(
@@ -451,7 +452,9 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
                       "text": closed["note"] or ("Done" if closed["action"] == "done" else "Dismissed"),
                       "action": closed["action"], "summary": None}
         elif turn is not None and turn["ended_at"] <= end:
+            # The whole reply shows its mentions of other items as links (SPEC UI-74).
             answer = {"kind": "reply", "at": turn["ended_at"], "session_id": turn["session_id"], "text": turn["reply"],
+                      "text_html": render.mentions_html(turn["reply"], refs),
                       "summary": _summary(conn, f"turn:{turn['id']}", turn["ended_at"], turn["reply"])}
         else:
             # The user's own Done or Dismiss waits for no answer.

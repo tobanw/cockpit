@@ -361,3 +361,9 @@ a:is(.src-github, .src-linear)::before {
 }
 a.src-github::before { --glyph: var(--mark-github); }
 a.src-linear::before { --glyph: var(--mark-linear); }
+
+/* A mention of another item in text (SPEC UI-74): a link that leads with its project's mark at the mark's own size,
+   the Cockpit key on Cockpit's work, and names the item on hover. The mark and the words stay on one line. */
+a.item-ref { white-space: nowrap; }
+a.item-ref > .ref-mark { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; }
+a.item-ref > img.ref-mark { display: inline-block; }

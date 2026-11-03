@@ -2183,7 +2183,7 @@ def create_app(
     # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
     # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
-    def read_session_log(session_id: SessionId) -> Any:
+    def read_session_log(session_id: SessionId, conn: Conn) -> Any:
         # A Codex thread's conversation is Codex's to give (CODEX-141); a Claude session's is its transcript.
         if deliverer.codex is not None and deliverer.codex.owns(session_id):
             try:
@@ -2192,7 +2192,8 @@ def create_app(
                 return _error(502, str(exc))
         else:
             log = session_log(session_id)
-        log["parts"] = [part | {"html": render.markdown_html(part["text"])} if part["kind"] == "says" else part for part in log["parts"]]
+        refs = store.mention_refs(conn)
+        log["parts"] = [part | {"html": render.markdown_html(part["text"], refs)} if part["kind"] == "says" else part for part in log["parts"]]
         return log
 
     @app.post("/api/sessions/{session_id}/close")

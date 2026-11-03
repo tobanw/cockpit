@@ -303,7 +303,7 @@ def test_a_long_briefing_is_cut_to_the_step_s_limits_with_a_link() -> None:
 
 
 def test_the_link_to_the_whole_briefing_shows_as_a_link() -> None:
-    assert '<a href="https://cockpit.example.test/briefing?id=7"' in render.step_markdown_html(LINK, {})
+    assert '<a href="https://cockpit.example.test/briefing?id=7"' in render.step_markdown_html(LINK, {}, render.NO_REFS)
 
 
 def test_ids_leave_the_summary_but_link_addresses_stay_whole() -> None:

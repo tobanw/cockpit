@@ -227,5 +227,27 @@
     return letter;
   }
 
-  window.Icons = Object.freeze({ icon, cockpitTag, setProjects, projectMark });
+  // A mention of another item in text the server rendered (SPEC UI-74) is a link that names the item on hover and
+  // carries its project (render.py); its project's mark leads it here: Cockpit's key for Cockpit's work, otherwise
+  // the project's logo or letter as projectMark draws it. The link's own tooltip names the item, so the mark gives
+  // none of its own.
+  function markMentions(root) {
+    for (const link of root.querySelectorAll("a.item-ref[data-project]")) {
+      if (link.querySelector(".ref-mark")) continue;
+      const project = link.dataset.project;
+      let mark;
+      if (project === "cockpit") {
+        mark = document.createElement("span");
+        mark.className = "cockpit-mark";
+      } else {
+        mark = projectMark(project);
+      }
+      mark.classList.add("ref-mark");
+      mark.removeAttribute("title");
+      mark.setAttribute("aria-hidden", "true");
+      link.prepend(mark);
+    }
+  }
+
+  window.Icons = Object.freeze({ icon, cockpitTag, setProjects, projectMark, markMentions });
 })();

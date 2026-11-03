@@ -583,7 +583,7 @@ function h(tag, props, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (name === "class") el.className = value;
     else if (name === "text") el.textContent = value;
-    else if (name === "html") el.innerHTML = value;
+    else if (name === "html") { el.innerHTML = value; Icons.markMentions(el); }
     else if (name === "value") el.value = value;
     else if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
     else el.setAttribute(name, value === true ? "" : String(value));
@@ -8996,8 +8996,8 @@ function taskFold(item, step, state) {
     // The task's project shows in More, so the fold leaves it out (item 350).
     h("div", { class: "task-body" },
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
-      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
-      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
+      item.summary && item.summary !== item.title && h("p", { class: "item-note" }, summaryWords(item, "summary")),
+      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), summaryWords(item, "agent_summary")),
       sessionList(itemSessions(item).map((sessionId) => [sessionId, sessions.get(sessionId)]), item, step, state),
       itemControls(item, state, `${item.id}:step:${step.id}`)), false));
 }
@@ -9094,15 +9094,16 @@ function longest(seconds) {
   return span(Math.floor(seconds / 60));
 }
 
-// A text: whole when short, else its summary (or first words) with Show all.
-function historyText(key, text, summary) {
-  if (text.length <= HISTORY_SHORT) return h("span", { class: "hist-text", text });
-  const whole = ui.expanded.has(key);
+// A text: whole when short, else its summary (or first words) with Show all. Shown whole, a session's reply is
+// `html`, the server's rendering with its mentions of other items as links (SPEC UI-74); other texts pass null.
+function historyText(key, text, summary, html) {
+  const whole = text.length <= HISTORY_SHORT || ui.expanded.has(key);
+  if (text.length <= HISTORY_SHORT) return h("span", html ? { class: "hist-text", html } : { class: "hist-text", text });
   // Until Claude summarised it, a text shows its first words, with markdown links as their labels.
   const plain = () => text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[`*]/g, "").replace(/\s+/g, " ");
   const shown = whole ? text : clip(summary || plain(), summary ? 2 * HISTORY_SHORT : HISTORY_SHORT);
   return h("span", { class: `hist-text${whole ? " whole" : ""}` },
-    shown, " ",
+    whole && html ? h("span", { html }) : shown, " ",
     h("button", { class: "link-button hist-more", type: "button", onclick: (event) => { event.stopPropagation(); toggle(key); } },
       whole ? "Show less" : "Show all"));
 }
@@ -9119,14 +9120,14 @@ function answerLine(key, entry, data, whole) {
   let who = "Step";
   let text;
   if (answer.kind === "step") {
-    text = historyText(`${key}:answer`, [answer.text, answer.why].filter(Boolean).join(" "), answer.summary);
+    text = historyText(`${key}:answer`, [answer.text, answer.why].filter(Boolean).join(" "), answer.summary, null);
   } else if (answer.kind === "closed") {
     who = answer.action === "done" ? "Closed" : "Dismissed";
-    text = historyText(`${key}:answer`, answer.text, null);
+    text = historyText(`${key}:answer`, answer.text, null, null);
   } else if (answer.kind === "reply") {
     who = "Reply";
-    text = whole && answer.text ? h("span", { class: "hist-text whole", text: answer.text })
-      : historyText(`${key}:answer`, answer.text || "Ended its turn without a reply", answer.summary);
+    text = whole && answer.text ? h("span", { class: "hist-text whole", html: answer.text_html })
+      : historyText(`${key}:answer`, answer.text || "Ended its turn without a reply", answer.summary, answer.text ? answer.text_html : null);
   } else {
     who = "";
     text = h("span", { class: "hist-text quiet", text: ANSWER_WORDS[answer.kind] });
@@ -9140,7 +9141,7 @@ function answerLine(key, entry, data, whole) {
 function youLine(key, entry, latest) {
   return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
-    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, null) : h("span", { class: "hist-text", text: entry.you.text }));
+    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, null, null) : h("span", { class: "hist-text", text: entry.you.text }));
 }
 
 function stepTag(entry, data) {
@@ -9418,8 +9419,8 @@ function itemRow(item, state, sessions, line) {
   return h("div", { class: `row open${raised}`, "data-item": item.id, "data-drop-item": item.todo ? item.id : null }, head,
     h("div", { class: "row-body" },
       item.project && h("p", { class: "item-project", title: item.key, text: item.project }),
-      item.summary && item.summary !== item.title && h("p", { class: "item-note", text: item.summary }),
-      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), item.agent_summary),
+      item.summary && item.summary !== item.title && h("p", { class: "item-note" }, summaryWords(item, "summary")),
+      item.agent_summary && h("p", { class: "item-status" }, h("span", { class: "item-status-label", text: "Latest from the session" }), summaryWords(item, "agent_summary")),
       thumbs(shownImages(item), "small"),
       historyBlock(item, state, null, null),
       linkList(key, itemLinks(item, null), ""),
@@ -9567,9 +9568,10 @@ function holdsWords(words, ...texts) {
   return words.every((word) => text.includes(word));
 }
 
-// The same words the server searches in closed work (store.find_closed).
+// The same words the server searches in closed work (store.find_closed); "#253" is item 253 (UI-74).
 function itemMatches(item, words) {
-  return holdsWords(words, item.title, item.summary, item.agent_summary, item.key, item.project);
+  return words.every((word) => (/^#\d+$/.test(word) ? word === `#${item.id}`
+    : holdsWords([word], item.title, item.summary, item.agent_summary, item.key, item.project)));
 }
 
 // A session by its own words and the words of the work it is on, as the command menu finds it.
@@ -10375,7 +10377,7 @@ function sendMore(target, key, sent, choice, staged, putWordsBack) {
     await ui.addsRunning.get(itemId);
     await Promise.all(staged.map((entry) => sendImage(itemId, entry)));
     try {
-      await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}` } : one) }),
+      await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}`, summary_html: undefined } : one) }),
         () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent, choice }),
         () => { back = putWordsBack() !== false; });
     } catch (error) {
@@ -12533,8 +12535,45 @@ window.CockpitKeys?.connect({
   ],
 });
 
+// A mention of another item in a step's or a session's words opens that item (SPEC UI-74): its step or its row, as
+// Search opens it; an item the page does not list, closed a while ago, shows through the filter with closed work,
+// found by its id ("#253"). A press with a modifier key opens the page anew in a tab of its own, as any link does.
+async function openMention(itemId) {
+  const listed = ui.state && ui.state.items.find((item) => item.id === itemId);
+  const shown = await window.openInWork?.(itemId, listed?.group);
+  if (shown) { window.CockpitKeys?.highlight(shown); return; }
+  setFind(`#${itemId}`, true, itemId, true);
+}
+
+// An item's summary or its session's latest status (`field`), with its mentions of other items as links (UI-74):
+// the server's HTML, or the words as they are on an item the page has drawn before the server answered.
+function summaryWords(item, field) {
+  const html = item[`${field}_html`];
+  return html === undefined ? item[field] : h("span", { html });
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("a.item-ref");
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const match = link.getAttribute("href").match(/^\/#item\/(\d+)$/);
+  if (!match) return;
+  event.preventDefault();
+  openMention(Number(match[1]));
+});
+
+// #item/<id>: a mention's link from another page, or opened in a tab of its own.
+function followItem() {
+  const match = location.hash.match(/^#item\/(\d+)$/);
+  if (!match) return;
+  history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+  const open = () => openMention(Number(match[1]));
+  if (ui.state) open(); else document.addEventListener("cockpit:redraw", open, { once: true });
+}
+
 followFind();
+followItem();
 window.addEventListener("hashchange", followFind);
+window.addEventListener("hashchange", followItem);
 // A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
 window.addEventListener("cockpit:page-closed", () => refresh());
 // A comment left on a page shown beside its step's card shows above the card's reply box at once (to-do 452).

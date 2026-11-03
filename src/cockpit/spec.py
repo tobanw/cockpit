@@ -219,17 +219,17 @@ def page_blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
     shown = []
     for block in blocks(markdown, prefix):
         if block["kind"] == "row":
-            block["cells_html"] = [render.markdown_inline_html(cell) for cell in block["cells"]]
+            block["cells_html"] = [render.markdown_inline_html(cell, render.NO_REFS) for cell in block["cells"]]
         elif block["kind"] == "item":
             # The page numbers a numbered item itself, so its text renders without the number.
             numbered = NUMBERED.match(block["text"])
             block["number"] = int(numbered.group(1)) if numbered else None
-            block["html"] = render.markdown_html(block["text"][numbered.end():] if numbered else block["text"].removeprefix("- "))
+            block["html"] = render.markdown_html(block["text"][numbered.end():] if numbered else block["text"].removeprefix("- "), render.NO_REFS)
         elif block["kind"] == "code":
             fenced = block["text"] if render.FENCE.match(block["text"]) else f"```\n{block['text']}\n```"
-            block["html"] = render.markdown_html(fenced)
+            block["html"] = render.markdown_html(fenced, render.NO_REFS)
         elif block["kind"] == "paragraph":
-            block["html"] = render.markdown_html(block["text"])
+            block["html"] = render.markdown_html(block["text"], render.NO_REFS)
         shown.append(block)
     return shown
 
