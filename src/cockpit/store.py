@@ -3905,6 +3905,8 @@ def _step_markdown(step: dict[str, Any]) -> str:
         parts.append(f"## Draft\n\n{step['draft']}")
     if step["closes"]:
         parts.append("## Close these tasks\n\n" + "\n".join(f"- Item {entry['item_id']}: {entry['why']}" for entry in step["closes"]))
+    if step["reply_hint"]:
+        parts.append(f"## Reply hint\n\n{step['reply_hint']}")
     return "\n\n".join(part for part in parts if part)
 
 

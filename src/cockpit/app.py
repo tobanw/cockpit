@@ -900,7 +900,7 @@ class ProjectAssign(Body):
 
 
 class InboxSettingsIn(Body):
-    rules: str
+    rules: list[str]
     sources: str
 
 
@@ -2349,7 +2349,7 @@ def create_app(
 
     @app.put("/api/inbox-settings", dependencies=[Depends(user_only)])
     def put_inbox_settings(body: InboxSettingsIn, conn: Conn) -> dict[str, Any]:
-        saved = inbox_settings.put(conn, body.model_dump())
+        saved = inbox_settings.put(conn, body.rules, body.sources)
         sweeper.request(conn, "user", "changed the Inbox settings")
         return saved
 

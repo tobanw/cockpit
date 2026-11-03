@@ -219,6 +219,17 @@ def test_the_session_s_question_drops_the_handed_step_s_tasks_to_close(world: Wo
     assert (shown["ask"], shown["closes"]) == ("Pick A or B", None)
 
 
+def test_the_session_s_question_drops_the_handed_step_s_reply_hint(world: World) -> None:
+    """The reply hint described the answer to the earlier ask, so the question takes the box's plain placeholder."""
+    put_item(world, "note:a", [SESSION_A])
+    fields = {"need": "check", "ask": "Did the deploy work?", "reply_hint": "Paste the tested URL"}
+    step = handed_step(world, fields, SESSION_B)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
+    sync(world)
+    [shown] = [each for each in state(world)["queue"] if each["id"] == step["id"]]
+    assert (shown["ask"], shown["reply_hint"]) == ("Pick A or B", "")
+
+
 def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
     """CODEX-50: a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
     put_item(world, "note:a", [SESSION_A])

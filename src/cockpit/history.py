@@ -46,7 +46,7 @@ from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
-VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes")
+VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command", "permission", "closes", "reply_hint")
 VERSION_JSON = ("details", "answers", "command", "permission", "closes")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140

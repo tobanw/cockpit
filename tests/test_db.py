@@ -825,7 +825,7 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
             (version, at, ask, json.dumps(details), draft),
         )
     old_text = store._step_markdown(
-        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None}
+        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": ""}
     )
     for example, text in ((5, old_text), (6, "# Marked before step history")):
         old.execute(

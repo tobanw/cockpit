@@ -194,7 +194,8 @@ const ui = {
   open: new Set(reopened.open),
   // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
   confirmSnooze: new Map(),
-  // Warning snoozes on their way to Cockpit (`snoozeWarning`): key → until, or null for an Undo.
+  // Warning snoozes on their way to Cockpit (`setWarningSnooze`): key → { until (null to unsnooze), confirmed }. One stays
+  // until a state asked after Cockpit confirmed it (`refresh`), so an older poll does not undo it on the page.
   snoozing: new Map(),
   closed: new Set(reopened.closed),
   // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
@@ -826,6 +827,7 @@ async function refresh() {
     for (const [key, change] of ui.pending) {
       if (change.confirmed !== null && change.confirmed < asked) { ui.pending.delete(key); dropped = true; }
     }
+    for (const [key, change] of ui.snoozing) if (change.confirmed !== null && change.confirmed < asked) ui.snoozing.delete(key);
     // Claude usage changes on most polls; it redraws only its own pill in the header (UI-16).
     const { now, usage, ...rest } = state;
     const fingerprint = JSON.stringify(rest);
@@ -6376,6 +6378,7 @@ function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
   showQueueTop();
+  leaveTimerFor(step);
   act(step, "take");
   scrollToId("next");
 }
@@ -6387,9 +6390,18 @@ function takeBack(step) {
   ui.order = [];
   // A second press while a Take back is on its way does nothing (`act`), so it leaves the Undo to the first.
   const again = ui.inFlight.get(step.id)?.undoing === true;
+  leaveTimerFor(step);
   const acting = act(step, "return");
   if (!again) for (const hold of [...ui.handsHeld]) if (hold.stepId === step.id) hold.takingBack(acting);
   render(false);
+}
+
+// Take it and Take back put the step on the sidebar page's card unless the card shows another item, so a timer on
+// another step stops as it does when the user shows another item (TRACK-8, leaveTimedStep), and the step starts its own.
+function leaveTimerFor(step) {
+  if (!SIDEBAR || (ui.selItem !== null && ui.selItem !== step.item_id)) return;
+  const timer = ui.state && drawn(ui.state).timer;
+  if (timer && timer.step_id !== step.id) leaveTimedStep(timer);
 }
 
 function reorder(step) {
@@ -6876,7 +6888,7 @@ function gcloudTip(status, left, words) {
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = startSignIn();
+  const started = startSignIn("gcloud");
   return run("gcloud", async () => {
     let url;
     try {
@@ -6941,7 +6953,7 @@ function claudeSignInWarning(entry) {
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = startSignIn();
+  const started = startSignIn(`claude:${account}`);
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6972,13 +6984,16 @@ function startClaudeSignIn(account) {
 // back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
 // from the warning or the gcloud light.
 let signInStarts = 0;
+// The warning key of the sign-in pressed last, which a snooze of that warning drops while it starts (`snoozeWarning`).
+let signInStarting = null;
 
 // A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
-function startSignIn() {
+function startSignIn(key) {
   if (ui.signIn && !ui.signIn.sending) {
     ui.signIn = null;
     render(false);
   }
+  signInStarting = key;
   return ++signInStarts;
 }
 
@@ -7221,7 +7236,7 @@ function snoozedWarnings(state) {
 // Until when a warning is snoozed, or null. A snooze or Undo on its way counts already, so a poll answered before
 // Cockpit has it does not move the row back; a sign-in the user started brings the warning back at once.
 function warningSnoozedUntil(state, key) {
-  const until = ui.snoozing.has(key) ? ui.snoozing.get(key) : (state.snoozed_warnings || {})[key];
+  const until = ui.snoozing.has(key) ? ui.snoozing.get(key).until : (state.snoozed_warnings || {})[key];
   if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key)) return null;
   return until;
 }
@@ -7323,8 +7338,6 @@ function warningMenu(warning) {
 // long: "for 2 hours", "until Fri 09:00". The card then shows what it would with the warning gone, as after a step's
 // snooze.
 function snoozeWarning(warning, until, phrase) {
-  // A sign-in waiting on this warning's card ends: the user chose to leave it for now.
-  if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
   if (ui.warningOpen === warning.key) ui.warningOpen = null;
   const snoozed = setWarningSnooze(warning, until);
   toast(`Snoozed “${warning.short}” ${phrase}`, false, { label: "Undo", run: () => setWarningSnooze(warning, null) });
@@ -7343,20 +7356,33 @@ const warningSnoozeSends = new Map();
 let warningSnoozeCount = 0;
 
 // Each change waits for the one before it on the same warning, so an Unsnooze pressed while its snooze is on its way
-// reaches Cockpit after it, and the last press is the one Cockpit keeps.
+// reaches Cockpit after it, and the last press is the one Cockpit keeps. While a change waits in the page's memory
+// only, leaving the page asks first. A confirmed change stays in `ui.snoozing` until a state asked after it arrives
+// (`refresh`), so an older poll does not move the row back.
 function setWarningSnooze(warning, until) {
-  ui.snoozing.set(warning.key, until);
+  // A snooze, also an Unsnooze's Undo, ends a sign-in waiting on this warning's card: the user chose to leave it for
+  // now. One still starting is dropped too, so its late answer does not open the card again (`startSignIn`).
+  if (until) {
+    if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
+    if (signInStarting === warning.key) { signInStarts++; signInStarting = null; }
+  }
+  const change = { until, confirmed: null };
+  ui.snoozing.set(warning.key, change);
   render(false);
   warningSnoozeCount += 1;
   const id = warningSnoozeCount;
-  const sent = (warningSnoozeSends.get(warning.key) || Promise.resolve()).then(() => run(`snooze:${warning.key}:${id}`, async () => {
+  const before = warningSnoozeSends.get(warning.key);
+  const sent = (before || Promise.resolve()).then(() => run(`snooze:${warning.key}:${id}`, async () => {
     try {
       const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until });
       ui.state.snoozed_warnings = answer.snoozed_warnings;
-    } finally {
-      if (ui.snoozing.get(warning.key) === until) ui.snoozing.delete(warning.key);
+      change.confirmed = ++ui.tick;
+    } catch (error) {
+      if (ui.snoozing.get(warning.key) === change) ui.snoozing.delete(warning.key);
+      throw error;
     }
   }));
+  if (before) holdLeave(sent);
   warningSnoozeSends.set(warning.key, sent);
   sent.then(() => { if (warningSnoozeSends.get(warning.key) === sent) warningSnoozeSends.delete(warning.key); });
   return sent;
@@ -10253,19 +10279,15 @@ function openGoalsEditor() {
 }
 
 // Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
-// Inbox's heading opens them: two text boxes, each holding the words the sweeper reads, Cockpit's own until the user
-// writes theirs. Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also
-// have a setting witch will open a modal with two sections one rules on how to generally prioritize (should have some
-// default sections that most users don't want to change often) and also what to regularly check for new items
-// (messages on slack PRs PR comments linear etc)"; and on 3 Nov: "I was more thinking those could be free text, just
-// two text boxes?"
-const INBOX_PARTS = [
-  { part: "rules", title: "How to rank your work",
-    note: "The sweeper weighs these together when it orders your Inbox." },
-  { part: "sources", title: "What to check for new work",
-    note: "On each sweep it checks these for work that needs you, and adds a task for each it finds." },
-];
-
+// Inbox's heading opens them. How to rank is a list of factors, most important first, that the user drags into order,
+// edits, adds to and removes; what to check is one text box. Each starts as Cockpit's own until the user changes it.
+// Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also have a setting
+// witch will open a modal with two sections one rules on how to generally prioritize (should have some default
+// sections that most users don't want to change often) and also what to regularly check for new items (messages on
+// slack PRs PR comments linear etc)"; on 3 Nov: "I was more thinking those could be free text, just two text boxes?";
+// and later that day: "each of those are competing judge them youself but from highest to lowest [...] it should also
+// be possible to reload the default, and to move some up and down easy, maybe each point should be draggable changing
+// importance to some degree".
 function inboxSettingsDialog() {
   return document.getElementById("inbox-settings-dialog");
 }
@@ -10301,7 +10323,8 @@ async function openInboxSettings() {
   },
   h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
   h("p", { class: "time-note", text: "The sweeper follows these words when it fills your Inbox. Write them as you would to someone sorting your work for you." }),
-  INBOX_PARTS.map((part) => inboxPart(part, draft[part.part])),
+  inboxRules(draft.rules),
+  inboxSources(draft.sources),
   h("div", { class: "time-actions" },
     h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
     h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
@@ -10310,25 +10333,126 @@ async function openInboxSettings() {
   dialog.querySelector(".inbox-panel").focus();
 }
 
-// One part: its heading, a line on what the sweeper does with it, and its text box. Once the words differ from
-// Cockpit's, a key below the box puts Cockpit's words back.
-function inboxPart({ part, title, note }, settings) {
-  const id = `inbox-${part}`;
-  const changed = () => settings.text.trim() !== settings.default_text;
+// A key that puts Cockpit's own words back. It stays in view, and does nothing while the words are Cockpit's.
+function inboxReset(onReset) {
+  return h("button", { class: "button small ghost inbox-reset", type: "button", onclick: onReset },
+    icon("back"), h("span", { class: "label", text: "Cockpit's default" }));
+}
+
+// How to rank: the factors in order of importance, numbered. Each point has a grip to drag it, or to move it with the
+// arrow keys while the grip has focus; its words in a box that grows with them; and a key to remove it. Enter in a
+// point starts a new point below it. The list, not each box, is the draft, read again after every change.
+function inboxRules(settings) {
+  const list = h("ol", { class: "inbox-points", "aria-labelledby": "inbox-rules-title" });
+  const boxes = () => [...list.querySelectorAll(".inbox-point-text")];
+  const sync = () => {
+    settings.points = boxes().map((box) => box.value);
+    [...list.children].forEach((row, index) => {
+      const n = index + 1;
+      row.querySelector(".inbox-rank").textContent = `${n}.`;
+      row.querySelector(".inbox-point-text").setAttribute("aria-label", `Point ${n}`);
+      row.querySelector(".inbox-grip").setAttribute("aria-label", `Move point ${n}: drag it, or press the up and down arrows`);
+      row.querySelector(".inbox-remove").setAttribute("aria-label", `Remove point ${n}`);
+    });
+    reset.disabled = JSON.stringify(settings.points.map((point) => point.trim()).filter(Boolean)) === JSON.stringify(settings.default_points);
+  };
+  const move = (row, by) => {
+    const to = by < 0 ? row.previousElementSibling : row.nextElementSibling?.nextElementSibling ?? null;
+    if (by < 0 && !to) return;
+    if (by > 0 && !row.nextElementSibling) return;
+    list.insertBefore(row, to);
+    sync();
+  };
+  // The drag listens on the document: moving the row in the list would end a pointer capture on its grip.
+  const drag = (row, event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    row.classList.add("dragging");
+    const follow = (moved) => {
+      if (moved.pointerId !== event.pointerId) return;
+      const before = [...list.children].find((other) => other !== row && moved.clientY < other.getBoundingClientRect().top + other.offsetHeight / 2) ?? null;
+      if (before === row.nextElementSibling) return;
+      list.insertBefore(row, before);
+      sync();
+    };
+    const end = (ended) => {
+      if (ended.pointerId !== event.pointerId) return;
+      row.classList.remove("dragging");
+      document.removeEventListener("pointermove", follow);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+      sync();
+    };
+    document.addEventListener("pointermove", follow);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  };
+  const point = (words) => {
+    const box = h("textarea", { class: "field inbox-point-text", rows: 1, spellcheck: "true", oninput: sync });
+    box.value = words;
+    box.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      event.preventDefault();
+      const next = point("");
+      row.after(next);
+      sync();
+      next.querySelector(".inbox-point-text").focus();
+    });
+    const grip = h("button", { class: "button small ghost icon-only inbox-grip", type: "button",
+      onpointerdown: (event) => drag(row, event),
+      onkeydown: (event) => {
+        const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!by) return;
+        event.preventDefault();
+        move(row, by);
+        grip.focus();
+      } }, icon("grip"));
+    const remove = h("button", { class: "button small ghost icon-only inbox-remove", type: "button",
+      onclick: () => {
+        const focus = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        sync();
+        (focus?.querySelector(".inbox-point-text") || add).focus();
+      } }, icon("x"));
+    const row = h("li", { class: "inbox-point" }, grip, h("span", { class: "inbox-rank", "aria-hidden": "true" }), box, remove);
+    return row;
+  };
+  const add = h("button", { class: "button small ghost", type: "button",
+    onclick: () => {
+      const row = point("");
+      list.append(row);
+      sync();
+      row.querySelector(".inbox-point-text").focus();
+    } }, icon("plus"), h("span", { class: "label", text: "Add a point" }));
+  const reset = inboxReset(() => {
+    list.replaceChildren(...settings.default_points.map(point));
+    sync();
+    list.querySelector(".inbox-point-text").focus();
+  });
+  list.replaceChildren(...settings.points.map(point));
+  sync();
+  return h("section", { class: "inbox-part" },
+    h("h3", { class: "inbox-part-title", id: "inbox-rules-title", text: "How to rank your work" }),
+    h("p", { class: "inbox-part-note", text: settings.lead }),
+    list,
+    h("div", { class: "inbox-part-actions" }, add, reset));
+}
+
+// What to check: one text box.
+function inboxSources(settings) {
   const words = h("textarea", {
-    id, class: "field inbox-text", rows: 8, spellcheck: "true",
-    "aria-describedby": `${id}-note`,
-    oninput: () => { settings.text = words.value; reset.hidden = !changed(); },
+    id: "inbox-sources", class: "field inbox-text", rows: 8, spellcheck: "true",
+    "aria-describedby": "inbox-sources-note",
+    oninput: () => { settings.text = words.value; reset.disabled = settings.text.trim() === settings.default_text; },
   });
   words.value = settings.text;
-  const reset = h("button", { class: "button small ghost inbox-reset", type: "button", hidden: !changed(),
-    onclick: () => { settings.text = settings.default_text; words.value = settings.text; reset.hidden = true; words.focus(); } },
-  icon("back"), h("span", { class: "label", text: "Cockpit's words" }));
+  const reset = inboxReset(() => { settings.text = settings.default_text; words.value = settings.text; reset.disabled = true; words.focus(); });
+  reset.disabled = settings.text.trim() === settings.default_text;
   return h("section", { class: "inbox-part" },
-    h("label", { class: "inbox-part-title", for: id, text: title }),
-    h("p", { class: "inbox-part-note", id: `${id}-note`, text: note }),
+    h("label", { class: "inbox-part-title", for: "inbox-sources", text: "What to check for new work" }),
+    h("p", { class: "inbox-part-note", id: "inbox-sources-note", text: "On each sweep it checks these for work that needs you, and adds a task for each it finds." }),
     words,
-    reset);
+    h("div", { class: "inbox-part-actions" }, reset));
 }
 
 // The page sends both texts; the server keeps only one that differs from Cockpit's own. If it refuses, the editor
@@ -10341,7 +10465,7 @@ function saveInboxSettings(draft) {
     holdLeave(ui.inboxSent);
     return null;
   }
-  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].text]));
+  const body = { rules: draft.rules.points, sources: draft.sources.text };
   ui.inboxSaving = draft;
   ui.inboxSent = run("inbox-settings:set", async () => {
     try {

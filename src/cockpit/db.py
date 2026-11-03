@@ -1289,6 +1289,13 @@ MIGRATIONS: list[str] = [
         checked_at TEXT NOT NULL
     );
     """,
+    # A step's reply hint (NEXT-51) is part of its text, so a rewrite of only the hint is a new version and a verdict
+    # on the earlier text stays with that text. Each step's latest version takes the hint the step holds now.
+    """
+    ALTER TABLE step_versions ADD COLUMN reply_hint TEXT NOT NULL DEFAULT '';
+    UPDATE step_versions SET reply_hint = (SELECT reply_hint FROM steps WHERE steps.id = step_versions.step_id)
+        WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
