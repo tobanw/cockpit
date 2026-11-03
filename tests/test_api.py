@@ -16,6 +16,8 @@ from cockpit import sessions as sessions_module
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
+LOOK_AGAIN = "2026-11-05T00:00:00Z"
+
 
 def agent_client(world: World) -> TestClient:
     return TestClient(world.client.app, base_url=ORIGIN)
@@ -475,22 +477,22 @@ def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: W
     # Feedback 281: an item read as waiting on the user while their queue was empty (SPEC STATE-1).
     item = put_item(world, key="note:x", title="Debug 99% attractiveness")
     for who in ("Sam", "sam", " Sam ", "Sam: review of algo#1", "Sam (review)", "Sam - review", "you", "the user"):
-        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": who}]}
         response = agent_client(world).put("/api/items", json=body, headers=world.agent())
         assert response.status_code == 400, who
         assert "Put Sam's part in a step with `cockpit step put`, and leave Sam out of waiting_on" in response.text
     patch = agent_client(world).patch(
-        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.agent()
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": "Sam"}]}, headers=world.agent()
     )
     assert patch.status_code == 400
     # A teammate who shares the user's first name, and entries of other kinds, stay; so does the user's own write.
-    teammate = [{"kind": "person", "who": "Samantha"}, {"kind": "person", "who": "Sam Lee"},
-                {"kind": "agent", "who": SESSION_A}, {"kind": "bot", "who": "you"}]
+    teammate = [{"kind": "person", "until": LOOK_AGAIN, "who": "Samantha"}, {"kind": "person", "until": LOOK_AGAIN, "who": "Sam Lee"},
+                {"kind": "agent", "who": SESSION_A}, {"kind": "bot", "until": LOOK_AGAIN, "who": "you"}]
     response = agent_client(world).put("/api/items", json={"key": "note:x", "waiting_on": teammate}, headers=world.agent())
     assert response.status_code == 200
     assert response.json()["waiting_on"] == teammate
     mine = world.client.patch(
-        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.user()
+        f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": "Sam"}]}, headers=world.user()
     )
     assert mine.status_code == 200, mine.text
 
@@ -499,7 +501,7 @@ def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch
     monkeypatch.setattr(store, "user_name", lambda: "Sam Example")
     put_item(world, key="note:x", title="Debug 99% attractiveness")
     for who, status in (("Sam Example", 400), ("Sam", 400), ("Sam Lee", 200)):
-        body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
+        body = {"key": "note:x", "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": who}]}
         assert agent_client(world).put("/api/items", json=body, headers=world.agent()).status_code == status, who
 
 
@@ -1169,7 +1171,7 @@ def test_an_added_item_waits_for_the_sweeper_until_something_moves_it(world: Wor
     assert state_item(world, added["id"])["untriaged"] is True  # the sweeper decides what comes next
 
     # The sweeper updates it by its key, as any item; only Add makes a todo- item.
-    waiting = [{"kind": "person", "who": "Cody"}]
+    waiting = [{"kind": "person", "until": LOOK_AGAIN, "who": "Cody"}]
     put = agent.put("/api/items", json={"key": added["key"], "waiting_on": waiting}, headers=world.agent())
     assert put.status_code == 200 and put.json()["waiting_on"] == waiting
     assert state_item(world, added["id"])["untriaged"] is False
@@ -1633,10 +1635,10 @@ def test_a_read_step_leaves_the_work_with_the_agents_and_a_step_that_asks_puts_i
 
 
 def test_work_waiting_on_a_release_waits_for_a_merge_and_a_person_still_comes_first(world: World) -> None:
-    release = {"kind": "release", "who": "admin-portal prod release"}
+    release = {"kind": "release", "until": LOOK_AGAIN, "who": "admin-portal prod release"}
     item = put_item(world, stage="review", waiting_on=[release])
     assert state_item(world, item["id"])["ball"] == "merge"
-    put_item(world, waiting_on=[release, {"kind": "person", "who": "Cody"}])
+    put_item(world, waiting_on=[release, {"kind": "person", "until": LOOK_AGAIN, "who": "Cody"}])
     assert state_item(world, item["id"])["ball"] == "people"
 
 
@@ -1702,9 +1704,9 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
         "waiting", "agent “Judge rerun” resumes", sooner)
     world.cache.sessions = [working]
     assert group(waiting_on=[{"kind": "agent", "who": SESSION_B, "until": later, "why": "recount the questions"}])[0] == "busy"
-    assert group(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "review: Tony", None)
-    assert group(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "IG-11", None)
-    assert group(waiting_on=[{"kind": "release", "who": "admin-portal prod release"}], stage="staging") == ("waiting", "on staging", None)
+    assert group(waiting_on=[{"kind": "person", "until": LOOK_AGAIN, "who": "Tony", "what": "review"}]) == ("waiting", "review: Tony", None)
+    assert group(waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "IG-11"}]) == ("waiting", "IG-11", None)
+    assert group(waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "admin-portal prod release"}], stage="staging") == ("waiting", "on staging", None)
     assert group(waiting_on=[], stage="dev") == ("waiting", "on dev", None)
     state = world.client.get("/api/state").json()
     assert state["counts"]["waiting"] == 1 and state["counts"]["busy"] == 0
@@ -1725,11 +1727,11 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "resumes")
     assert wait(waiting_on=[]) == ("waiting", "stopped")
-    assert wait(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "person")
-    assert wait(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "bot")
-    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="staging") == ("waiting", "staging")
+    assert wait(waiting_on=[{"kind": "person", "until": LOOK_AGAIN, "who": "Tony", "what": "review"}]) == ("waiting", "person")
+    assert wait(waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "IG-11"}]) == ("waiting", "bot")
+    assert wait(waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "algo release"}], stage="staging") == ("waiting", "staging")
     assert wait(waiting_on=[], stage="dev") == ("waiting", "dev")
-    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="review") == ("waiting", "release")
+    assert wait(waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "algo release"}], stage="review") == ("waiting", "release")
     assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "nobody")
     assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
 
@@ -1762,7 +1764,7 @@ def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(worl
 
 def test_the_sweep_reviews_waiting_work_unchanged_for_a_day(world: World) -> None:
     """SPEC SWEEP-21: `cockpit get` lists the waiting work no one touched for a day, longest first."""
-    item = put_item(world, stage="staging", waiting_on=[{"kind": "release", "who": "admin-portal prod release"}])
+    item = put_item(world, stage="staging", waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "admin-portal prod release"}])
     assert "Waiting work unchanged" not in cli.summary(world.client.get("/api/state").json())
     conn = db.connect(world.db_path)
     try:
@@ -1811,8 +1813,8 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00", "why": "run ends"}])
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
-        "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
-    assert refused.status_code == 400 and "until goes on an agent" in refused.text
+        "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later, "why": "review"}]})
+    assert refused.status_code == 400 and "why and by_user go with until, on an agent" in refused.text
     # Work cannot rest past the user's last day at Keeper (SPEC SWEEP-22).
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
         "key": "gh:Keeper-Dating/algo#1",
@@ -1825,7 +1827,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     world.cache.sessions = [stopped]
     put_item(world, sessions=[SESSION_A, SESSION_B])
     assert state_item(world, item["id"])["stalled_since"] is None
-    put_item(world, sessions=[SESSION_A], waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    put_item(world, sessions=[SESSION_A], waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "IG-11"}])
     assert state_item(world, item["id"])["stalled_since"] is None
     assert "Agent work that stalled" not in cli.summary(world.client.get("/api/state").json())
 

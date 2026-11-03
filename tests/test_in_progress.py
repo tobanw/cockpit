@@ -11,6 +11,8 @@ from cockpit import cli, store
 from tests.conftest import ORIGIN, World
 from tests.test_cli import route_cli_to
 
+LOOK_AGAIN = "2026-11-05T00:00:00Z"
+
 
 def put_item(world: World, key: str, **fields) -> int:
     agent = TestClient(world.client.app, base_url=ORIGIN)
@@ -31,8 +33,8 @@ def shown(world: World) -> list[dict]:
 
 def test_the_list_shows_in_order_until_its_work_closes_or_comes_to_the_user(world: World) -> None:
     assert shown(world) == []
-    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "who": "IG-11"}])
-    release = put_item(world, "note:release", stage="staging", waiting_on=[{"kind": "release", "who": "prod release"}])
+    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "IG-11"}])
+    release = put_item(world, "note:release", stage="staging", waiting_on=[{"kind": "release", "until": LOOK_AGAIN, "who": "prod release"}])
     entries = [{"item_id": release, "line": "Waits on Tuesday's prod release"}, {"item_id": review, "line": " IG-11 reviews it "}]
     assert put_list(world, entries) == (200, {"entries": [entries[0], {"item_id": review, "line": "IG-11 reviews it"}]})
     assert shown(world) == [entries[0], {"item_id": review, "line": "IG-11 reviews it"}]
@@ -76,7 +78,7 @@ def test_a_put_names_what_is_wrong_and_keeps_the_list(world: World) -> None:
 
 
 def test_the_cli_puts_the_list_from_stdin_and_prints_it(world: World, monkeypatch, capsys) -> None:
-    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "who": "IG-11"}])
+    review = put_item(world, "note:review", stage="review", waiting_on=[{"kind": "bot", "until": LOOK_AGAIN, "who": "IG-11"}])
     route_cli_to(world, monkeypatch)
     monkeypatch.setattr("sys.stdin", io.StringIO(f'[{{"item_id": {review}, "line": "IG-11 reviews it"}}]'))
     assert cli.main(["progress", "put", "--as", "sweep"]) == 0

@@ -12,6 +12,8 @@ from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
 
+LOOK_AGAIN = "2026-11-05T00:00:00Z"
+
 ITEM = "gh:Keeper-Dating/algo#9"
 CLOSING = {"text": "I've sent it myself; close", "closes": True}
 
@@ -23,7 +25,7 @@ def _agent(world: World) -> TestClient:
 def _item(world: World) -> int:
     body = {
         "key": ITEM, "title": "PR 9", "stage": "review", "sessions": [SESSION_A],
-        "waiting_on": [{"kind": "person", "who": "Ana"}],
+        "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": "Ana"}],
     }
     response = _agent(world).put("/api/items", json=body, headers=world.agent())
     assert response.status_code == 200, response.text
@@ -290,7 +292,7 @@ def test_undo_puts_the_item_and_its_steps_back_and_calls_off_the_archive(world: 
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["send"] is None
     item = _item_state(world, item_id)
-    assert (item["stage"], item["waiting_on"]) == ("review", [{"kind": "person", "who": "Ana"}])
+    assert (item["stage"], item["waiting_on"]) == ("review", [{"kind": "person", "until": LOOK_AGAIN, "who": "Ana"}])
     reopened_step = _step_state(world, step["id"])
     assert (reopened_step["status"], reopened_step["handoff_message_id"]) == ("open", None)
     # The answer still waited for Take back: it is set aside unsent.

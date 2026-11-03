@@ -13,6 +13,8 @@ from tests.conftest import SESSION_A, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
 
+LOOK_AGAIN = "2026-11-05T00:00:00Z"
+
 
 def _put(world: World, **fields: Any) -> dict[str, Any]:
     response = _agent(world).put("/api/items", json={"key": ITEM} | fields, headers=world.agent())
@@ -372,7 +374,7 @@ def test_shipped_work_with_no_next_move_waits_for_the_agent_s_finish_step(world:
 def test_shipped_work_that_something_holds_goes_through(world: World) -> None:
     _item(world)
     # Waiting on a release, or with a step open, someone has the next move.
-    release = [{"kind": "release", "who": "admin-portal prod release"}]
+    release = [{"kind": "release", "until": LOOK_AGAIN, "who": "admin-portal prod release"}]
     assert _put(world, stage="prod", waiting_on=release)["finish_step"] is None
     try_it = _step(world, "try:prod", [])
     assert _put(world, waiting_on=[])["finish_step"] is None
