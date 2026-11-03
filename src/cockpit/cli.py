@@ -118,11 +118,13 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               an item whose PR has merged closes it with no finish step, when no other step is open on it.
               So does "stage": "done" with a note on a to-do $user added as fire and forget.
 Once $user sets priority, goal_id, blocks or archived on the page, your value for that
-field is ignored. The response lists the fields it left alone in "kept"."""
+field is ignored. The response lists the fields it left alone in "kept".
+An item $user completed stays done: a put that moves it to another stage is refused (HTTP 409)."""
 
 STEP_FIELDS = """\
 JSON fields (left-out fields keep their value; a done or dismissed step stays closed):
-  item_id or item_key   required: the item
+  item_id or item_key   required: the item. An item $user completed or closed takes no new step
+              (HTTP 409): put the result on the item $user asked on, or on a new item.
   need        required: a stable name for the ask, unique per item, such as merge, decide:fallback, review:<sha>
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
               question under the item's title, such as "Change the attractiveness scoring job order?"
