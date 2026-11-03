@@ -105,7 +105,11 @@ async function main() {
       const row = (item) => page.locator(`#sidebar li.side-item[data-item="${item.id}"]`).first();
       await row(withLogo).waitFor({ state: "attached", timeout: 90e3 });
       // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
+      // On a slow machine the item screen can come up after the row is in the list, so wait for one of the two screens.
+      await page.waitForFunction((id) => [document.querySelector(`#sidebar li.side-item[data-item="${id}"]`),
+        document.querySelector(".phone-back")].some((el) => el && el.checkVisibility()), withLogo.id);
       if (await page.locator(".phone-back").isVisible()) await page.locator(".phone-back").click();
+      await row(withLogo).waitFor({ state: "visible" });
       const logo = row(withLogo).locator(".sidebar-lead img.project-logo");
       await logo.waitFor({ state: "visible" }).catch(() => {});
       await logo.evaluate((el) => el.complete || new Promise((resolve) => { el.onload = resolve; el.onerror = resolve; })).catch(() => {});
