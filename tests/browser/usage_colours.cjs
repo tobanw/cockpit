@@ -2,7 +2,7 @@
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
 // dimmed, no bar changes width (UI-16), and each family's mark sits right beside its lane with a hairline between
-// Claude and Codex.
+// Claude and Codex and another between Codex and the devbox.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -80,6 +80,7 @@ function usageNow() {
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
     families,
     divided: !codex || Boolean(codex.previousElementSibling?.matches(".fam-sep")),
+    dividedAfter: !codex || !document.querySelector("#usage .machine-lamp") || Boolean(codex.nextElementSibling?.matches(".fam-sep")),
     windows: [...document.querySelectorAll("#usage .lane.claude .wk")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
       lit: paceOf(bar),
@@ -188,6 +189,7 @@ async function main() {
         check(`usage ${where}: each mark beside its lane (${usage.families.map((fam) => `${fam.family} ${fam.gap.toFixed(1)} px`).join(", ")})`,
           usage.families.length >= 1 && usage.families.every((fam) => fam.gap >= 0 && fam.gap <= 6), JSON.stringify(usage.families));
         check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
+        check(`usage ${where}: a hairline between Codex and the devbox`, usage.dividedAfter, "no .fam-sep after Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
         const stale = !round.name.startsWith("fresh");

@@ -3353,7 +3353,7 @@ function sendFeedback(key, body, reopen) {
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
 // header, before the whole page (feedback 231).
-const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h1, h2, h3, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .rail-keys, .key-tray, [data-tip], [data-time]";
+const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h1, h2, h3, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
 
@@ -6676,11 +6676,20 @@ function weekLane(family, weeks, scale) {
   const startOf = (week) => (week && Number.isFinite(week.elapsed) ? Math.max(0, 50 - weekGone(week)) : 0);
   const from = Math.min(...weeks.map(({ week }) => startOf(week)));
   const lane = h("span", { class: `lane ${family}` });
+  lane.dataset.units = String(100 - from);
   lane.style.setProperty("--lane", `${Math.round(scale * (100 - from))}px`);
   lane.style.setProperty("--now", `${(((50 - from) / (100 - from)) * 100).toFixed(2)}%`);
   for (const { week, stale } of weeks) lane.append(laneBar(week, stale, from, startOf(week)));
   lane.append(h("span", { class: "lane-now" }));
   return lane;
+}
+
+// A family's mark beside its lane. The group carries the lane's span in week percent as --units, so in the rail's foot,
+// where the lanes stretch to fill the line, both lanes keep one length per percent.
+function family(name, mark, lane) {
+  const group = h("span", { class: `fam ${name}` }, mark, lane);
+  group.style.setProperty("--units", lane.dataset.units);
+  return group;
 }
 
 // The share of a week gone, in percent, held to 0–100 however the meter reports it.
@@ -6921,10 +6930,11 @@ function usageCaps(accounts, codex, machine) {
   ].filter(Boolean).join("; ");
   // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
   const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
-    lines.length > 0 && h("span", { class: "fam claude" }, claudeMark(), weekLane("claude", lines.map((account) => ({ week: weekOf(account), stale: usageStale(account) })), scale)),
+    lines.length > 0 && family("claude", claudeMark(), weekLane("claude", lines.map((account) => ({ week: weekOf(account), stale: usageStale(account) })), scale)),
     ending && h("span", { class: "acct-key" }, icon("key")),
     lines.length > 0 && codex.length > 0 && h("span", { class: "fam-sep" }),
-    codex.length > 0 && h("span", { class: "fam codex" }, codexMark(), weekLane("codex", codex.map(({ week }) => ({ week, stale: !week || usageStale(week) })), scale)),
+    codex.length > 0 && family("codex", codexMark(), weekLane("codex", codex.map(({ week }) => ({ week, stale: !week || usageStale(week) })), scale)),
+    machine && (lines.length > 0 || codex.length > 0) && h("span", { class: "fam-sep" }),
     machineLamp(machine));
   pill.tipCard = () => usageCard(lines, starting, codex);
   return pill;
