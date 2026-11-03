@@ -126,7 +126,8 @@
     logout: `<path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/>`,
 
     // Marks that lead a section, a group or a row
-    brand: filled("M8 .8c.75 0 1.2 1.3 1.2 2.8v2.7l5.5 3.4v1.6L9.2 9.6v2.5l1.9 1.5v1.4L8 14.1 4.9 15v-1.4l1.9-1.5V9.6L1.3 11.3V9.7l5.5-3.4V3.6C6.8 2.1 7.25.8 8 .8z"),
+    // The head-up display's flight path marker: a ring with wings and a fin (UI-28).
+    brand: `<g stroke-width="1.75"><circle cx="8" cy="9.25" r="2.4"/><path d="M1.25 9.25h4.35M10.4 9.25h4.35M8 6.85V3"/></g>`,
     mail: `${softRect(1.75, 3.25, 12.5, 9.5, 1.5)}<path d="M2.5 4.5L8 8.75l5.5-4.25"/>`,
     chart: `<path d="M2 13.5h12M4.5 11V8M8 11V3.5M11.5 11V6"/>`,
     hourglass: `<path d="M4 2h8M4 14h8M5.25 2v1.75L8 8l2.75-4.25V2M5.25 14v-1.75L8 8l2.75 4.25V14"/>`,
@@ -173,8 +174,8 @@
   }
 
   // The Cockpit tag (SPEC UI-43, feedback 350) on an item about Cockpit itself and on each of its steps, the same on
-  // every page: the header's key in small, the jet on amber, and the word, so a card about the tool reads apart from
-  // the work's. `project` is the item's project as the list carries it; other work gets null.
+  // every page: the header's key in small (the amber marker on dark glass) and the word, so a card about the tool reads
+  // apart from the work's. `project` is the item's project as the list carries it; other work gets null.
   function cockpitTag(project) {
     if (project !== "cockpit") return null;
     const tag = document.createElement("span");

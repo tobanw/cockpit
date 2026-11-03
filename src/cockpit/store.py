@@ -348,8 +348,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     `finish_step`; without an open one the put is refused (`_require_finish_step`, SPEC
     CONTROL-19). `note` becomes a merged close's note or a returned finish step's check note; a
     note on any other put is refused. An agent's put
-    that leaves shipped work with no next move gets a finish step Cockpit writes (`_shipped_untended`, SPEC STATE-5);
-    `finish_how` says which of these asked. An agent's move to stage done of an item whose PR merged closes it with
+    that leaves shipped work with no next move is refused until the agent puts the finish step (`_refuse_untended`,
+    SPEC STATE-5); `finish_how` says which close asked. An agent's move to stage done of an item whose PR merged closes it with
     no finish step (`_merged_pull`, SPEC CONTROL-15): the response names the PR in `merged`, and the user's next
     step shows a line on it (`merged_closes`). So does an agent's move to stage done, with a note, of a to-do the
     user added as fire and forget (SPEC CONTROL-24): the response's `alone` is true. `pinned` is
@@ -362,9 +362,9 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     merged = _merged_pull(conn, fields, actor)
     with db.transaction(conn):
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
-        # Only a put that leaves shipped work with no next move asks (SPEC STATE-5): one that finds it so asks nothing,
-        # so a finish step the user dismissed is not asked again on every put.
-        untended = existing is not None and _shipped_untended(conn, existing)
+        # Only a put that leaves shipped work with no next move is refused (SPEC STATE-5): one that finds it so goes
+        # through, so a finish step the user dismissed is not asked for again on every put.
+        untended = existing is not None and _shipped_untended(conn, existing, None)
         changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
         if (changes.get("project") or "").strip().casefold() in COCKPIT_PROJECT_SPELLINGS:
             changes["project"] = COCKPIT_PROJECT
@@ -461,9 +461,10 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         elif alone:
             _close_by_agent(conn, item_id, "item.finished_alone", {"note": note}, actor, note, now)  # ty: ignore[invalid-argument-type]
         item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
-        if finishes is None and actor != "user" and not untended and _shipped_untended(conn, item):
-            finishes = "shipped"
-        finish_step = _ask_to_finish(conn, item, finishes, actor, note, now) if finishes else None
+        if finishes is None and actor.startswith("agent:") and not untended and _shipped_untended(conn, item, None):
+            what = f"This put leaves new item {item['key']}" if existing is None else f"This put leaves item {item_id}"
+            _refuse_untended(conn, item, what, existing is None)
+        finish_step = _ask_to_finish(conn, item, actor, note, now) if finishes else None
         # The user's close in All work ends the timer on the item's step, as Close item does (SPEC CONTROL-17).
         archived_now = item["archived"] and not (existing and existing["archived"])
         on = running_step(conn) if archived_now and actor == "user" else None
@@ -520,8 +521,7 @@ def _require_finish_step(conn: sqlite3.Connection, item: dict[str, Any] | None) 
     finishing = [step for step in steps if rank.finishing(step)]
     if any(step["status"] == "open" and not step["withdrawn_at"] for step in finishing):
         return
-    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
-    need = withdrawn or _free_finish_need({step["need"] for step in finishing})
+    need = _finish_need(finishing)
     first = ("No finish step is open on this item. Put it first:" if item is not None else
              "This item does not exist yet, so it has no finish step. Put the item first at the stage its work is"
              " in, then")
@@ -562,10 +562,16 @@ def finish_step_for(conn: sqlite3.Connection, item_id: int, why: str, actor: str
     ready = next((step["id"] for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
     if ready is not None:
         return ready
-    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
-    need = withdrawn or _free_finish_need({step["need"] for step in finishing})
+    need = _finish_need(finishing)
     fields = {"item_id": item_id, "need": need, "ask": "Is this task done?", "body": why}
     return upsert_step(conn, fields, actor)["step"]["id"]
+
+
+def _finish_need(finishing: list[dict[str, Any]]) -> str:
+    """The need an agent puts an item's finish step on, given its finish steps: a withdrawn one's, to write it
+    again, or else the first one free."""
+    withdrawn = next((step["need"] for step in finishing if step["status"] == "open"), None)
+    return withdrawn or _free_finish_need({step["need"] for step in finishing})
 
 
 def _free_finish_need(taken: set[str]) -> str:
@@ -637,27 +643,50 @@ def _close_by_agent(
         patterns.record_step(conn, "done", actor, get_step(conn, step["id"]))
 
 
-def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any]) -> bool:
+def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any], closing: int | None) -> bool:
     """Shipped work with no next move (SPEC STATE-5): the item is on prod, open, with nothing in `waiting_on` and no
-    open step. When an agent's item put or close of a step leaves it so, the user finishes it on a finish step, so it
-    does not sit under "no one has the next move" until a sweep. The user, 2026-10-22 (feedback 293), on twelve
-    items there, ten of them on prod with nothing left to ship: "what is with these? they will stay here forever?"."""
+    open step but step `closing`, which an agent is closing. A step whose close or withdraw is held until the user's
+    timer stops counts as closed, so the close of another step that would leave none is refused now, not that held
+    close when it replays. An agent's put or close that leaves it so is refused
+    (`_refuse_untended`), so it does not sit under "no one has the next move" until a sweep. The user, 2026-10-22
+    (feedback 293), on twelve items there, ten of them on prod with nothing left to ship: "what is with these? they
+    will stay here forever?"."""
     if item["stage"] != "prod" or item["archived"] or item["waiting_on"]:
         return False
-    return conn.execute(f"SELECT 1 FROM steps s WHERE s.item_id = ? AND {OPEN}", (item["id"],)).fetchone() is None
+    return conn.execute(
+        f"SELECT 1 FROM steps s WHERE s.item_id = ? AND s.id IS NOT ? AND {OPEN} AND NOT EXISTS (SELECT 1 FROM"
+        " held_changes h WHERE h.step_id = s.id AND h.kind = 'step_action'"
+        " AND json_extract(h.data, '$.action') IN ('done', 'dismiss', 'withdraw'))",
+        (item["id"], closing),
+    ).fetchone() is None
 
 
-# The ask and why of the finish step Cockpit puts for shipped work left with no next move (`_shipped_untended`):
-# the ask names the change, then the next move (SPEC STATE-5). Every other finish step is written by the session
-# that closes the task (SPEC CONTROL-19).
-SHIPPED_NEXT = "; check it and close"
-SHIPPED_LIVE = "{title} is live"
-SHIPPED_WHY = "{who} reports this is on prod and waiting on no one. Press Task done to close it."
+# Why an agent's put or close that leaves shipped work with no next move is refused (SPEC STATE-5).
+UNTENDED = (
+    "{what} on prod with nothing in waiting_on and no open step, so no one would have its next move. {first} its"
+    " finish step on need {need}, written as the cockpit skill's \"The last step of finished work\""
+    " says: an ask that names the change in plain words, where {user} sees it, how you checked it, and a closing"
+    " answer. Then do this again. When work is left, put a step or waiting_on that holds it instead."
+)
 # The why of a returned finish step whose reply is one sentence.
 REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
 # Where the first sentence of an agent's note ends: at a full stop, question or exclamation mark before a space, or
 # at a line break.
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\s*\n\s*")
+
+
+def _refuse_untended(conn: sqlite3.Connection, item: dict[str, Any], what: str, new: bool) -> None:
+    """An agent's put or close that would leave shipped work with no next move is refused until the agent puts the
+    item's finish step (SPEC STATE-5): the session that shipped the work knows what changed, and Cockpit only has its
+    status to quote. Raised inside the caller's transaction, so nothing of the put or close is kept. The user,
+    2026-11-03 (to-do 490), on the finish step Cockpit wrote from the session's status instead: "maybe this is the
+    issue, cockit shoud write something better? either way it seems to require a fix"."""
+    finishing = [
+        step for step in db.rows(conn.execute("SELECT need, status FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
+        if rank.finishing(step)
+    ]
+    first = "Put the item first at the stage before prod, then put" if new else "First put"
+    raise Invalid(UNTENDED.format(what=what, first=first, need=_finish_need(finishing), user=user_name()))
 
 
 def _clip(text: str, limit: int) -> str:
@@ -677,60 +706,6 @@ def _stands(item: dict[str, Any]) -> str:
     # On a to-do the user added, the summary is the user's own words and the session's status is kept apart.
     stands = ((item["agent_summary"] if _asked_by_user(item) else item["summary"]) or "").strip()
     return "" if stands == item["title"] else stands
-
-
-def _shipped_ask(item: dict[str, Any], last: dict[str, Any] | None) -> tuple[str, bool]:
-    """The ask of the finish step for shipped work (SPEC STATE-5): what changed, then "check it and close". The
-    change is the first sentence of the session's status; without a status, the part before the semicolon of the
-    last closed step's ask; without that, the task's title. A semicolon inside the change becomes a comma, as the
-    page greys the ask up to its first semicolon, and a link shows as its label, since an ask is a plain line.
-    Also returns whether the ask holds the whole status, so the body
-    need not repeat it. The user, 2026-11-02 (to-do 490), on steps 1000 and 1003, whose ask was "On prod and waiting
-    on no one": "Make Cockpit's automatic shipped step name the change ... it gave a card that does not say what to
-    look at"."""
-    def plain(text: str) -> str:
-        return " ".join(_visible_text(text).replace(";", ",").split()).removesuffix(".")
-
-    stands = _stands(item)
-    what = ""
-    if stands:
-        what = plain(SENTENCE_END.split(stands, maxsplit=1)[0])
-    elif last is not None:
-        what = plain(last["ask"].split(";", 1)[0])
-    what = what or SHIPPED_LIVE.format(title=item["title"])
-    ask = _clip(what, TEXT_LIMITS["ask"] - len(SHIPPED_NEXT)) + SHIPPED_NEXT
-    # The body may drop the status only when the ask shows it word for word: no cut, no link, no semicolon changed.
-    return ask, bool(stands) and ask == " ".join(stands.split()).removesuffix(".") + SHIPPED_NEXT
-
-
-def _shipped_text(conn: sqlite3.Connection, item: dict[str, Any], who: str) -> dict[str, str]:
-    """The ask, why and body of the finish step Cockpit puts for shipped work left with no next move (SPEC STATE-5):
-    the ask names the change (`_shipped_ask`); the body gives where the task stands, when the ask could not hold all
-    of it, and the item's last closed step, its status, closer and note each on a line."""
-    # Who closed a step last is its latest close event; only an agent's close records a closure with a note.
-    closed = conn.execute(
-        "SELECT s.need, s.ask, s.status, s.closed_at, s.updated_by, e.actor AS closed_by,"
-        " (SELECT c.note FROM closures c WHERE c.kind = 'step' AND c.ref_id = s.id AND c.closed_by = e.actor"
-        "  ORDER BY c.id DESC LIMIT 1) AS note"
-        " FROM steps s LEFT JOIN events e ON e.id = ("
-        "  SELECT MAX(id) FROM events WHERE step_id = s.id AND kind IN ('step.done', 'step.dismiss'))"
-        " WHERE s.item_id = ? AND s.status != 'open' ORDER BY s.closed_at DESC, s.id DESC",
-        (item["id"],),
-    ).fetchall()
-    last = next((step for step in closed if not rank.finishing(step)), None)
-    ask, whole = _shipped_ask(item, last)
-    lines = [] if whole else _task_lines(item)
-    if last is not None:
-        closer = last["closed_by"] or last["updated_by"]
-        by = "you" if closer == "user" else closer.removeprefix("agent:")
-        moment = rank.parse_time(last["closed_at"])
-        when = f" on {moment.day} {moment:%b}" if moment else ""
-        how_closed = "closed as done" if last["status"] == "done" else "dismissed"
-        parts = [f"**Last step:** {_clip(last['ask'], 250)}", f"- Status: {how_closed}", f"- Closed by: {by}{when}"]
-        if last["note"]:
-            parts.append(f"- Last note: {_clip(last['note'], 250)}")
-        lines.append("\n".join(parts))
-    return {"ask": ask, "why": SHIPPED_WHY.format(who=who), "body": "\n\n".join(lines)}
 
 
 def _returned_finish_text(item: dict[str, Any], who: str, note: str, asked: dict[str, Any]) -> dict[str, str]:
@@ -815,53 +790,27 @@ def _keep_handed_finish(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
     )
 
 
-def _ask_to_finish(
-    conn: sqlite3.Connection, item: dict[str, Any], how: str, actor: str, note: str, now: str
-) -> int:
-    """An agent would have closed the item (`how`: complete or close), or left shipped work with no next move
-    (`how` shipped, SPEC STATE-5): the user finishes it on a finish step instead (SPEC CONTROL-17). The item's
-    open finish step stays as it is, unless the user handed it to an agent ("not done yet"): then it comes back to
-    the user, with the note as its check note, which an agent's close must give (`_require_done_note`). An agent's
-    close always finds one open, since `upsert_item` refuses it otherwise (SPEC CONTROL-19). For shipped work with
-    none, Cockpit puts one, as the agent's (`_shipped_text`), under the first finish need the item has free (a
-    closed need stays closed). Either way it takes a place by its score, as any step does (SPEC RANK-18). Returns
-    the step's id."""
-    finishing = [
-        step for step in db.rows(conn.execute("SELECT * FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
+def _ask_to_finish(conn: sqlite3.Connection, item: dict[str, Any], actor: str, note: str, now: str) -> int:
+    """An agent would have closed the item: the user finishes it on the item's open finish step instead (SPEC
+    CONTROL-17), which `upsert_item` makes sure is there (SPEC CONTROL-19). It stays as it is, unless the user handed
+    it to an agent ("not done yet"): then it comes back to the user, with the note as its check note, which an
+    agent's close must give (`_require_done_note`). Returns the step's id."""
+    shown = next(
+        step for step in db.rows(conn.execute(
+            "SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL ORDER BY id", (item["id"],)
+        ).fetchall())
         if rank.finishing(step)
-    ]
-    shown = next((step for step in finishing if step["status"] == "open" and not step["withdrawn_at"]), None)
-    if shown is not None:
-        if shown["handoff_message_id"] is not None:
-            if how != "shipped":
-                _require_done_note(conn, shown, note)
-                _answer_on_step(conn, shown, actor, note, now)
-            conn.execute(
-                "UPDATE steps SET handoff_message_id = NULL, checked_at = ?, checked_by = ?, check_note = ?,"
-                " updated_at = ?, updated_by = ? WHERE id = ?",
-                (now, actor, note, now, actor, shown["id"]),
-            )
-            patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
-        return shown["id"]
-    assert how == "shipped", f"an agent's close of item {item['id']} found no finish step open"
-    sent = _shipped_text(conn, item, actor.removeprefix("agent:")) | {"size": "small"}
-    stamp = {"updated_at": now, "updated_by": actor, "prepared_at": now, "prepared_by": actor,
-             "checked_at": now, "checked_by": actor, "check_note": ""}
-    withdrawn = next((step for step in finishing if step["status"] == "open"), None)
-    if withdrawn is not None:
-        step_id = withdrawn["id"]
-        values = _encode(STEP_DEFAULTS | sent, STEP_JSON) | stamp | {"withdrawn_at": None, "created_at": now}
-        assignments = ", ".join(f"{name} = ?" for name in values)
-        conn.execute(f"UPDATE steps SET {assignments} WHERE id = ?", (*values.values(), step_id))
-    else:
-        need = _free_finish_need({step["need"] for step in finishing})
-        values = _encode(sent, STEP_JSON) | stamp | {"item_id": item["id"], "need": need, "created_at": now}
-        columns = ", ".join(values)
-        marks = ", ".join("?" for _ in values)
-        step_id = conn.execute(f"INSERT INTO steps ({columns}) VALUES ({marks})", tuple(values.values())).lastrowid
-    history.record_version(conn, step_id, actor, now)  # ty: ignore[invalid-argument-type]
-    patterns.record_step(conn, "created", actor, get_step(conn, step_id))  # ty: ignore[invalid-argument-type]
-    return step_id  # ty: ignore[invalid-return-type]
+    )
+    if shown["handoff_message_id"] is not None:
+        _require_done_note(conn, shown, note)
+        _answer_on_step(conn, shown, actor, note, now)
+        conn.execute(
+            "UPDATE steps SET handoff_message_id = NULL, checked_at = ?, checked_by = ?, check_note = ?,"
+            " updated_at = ?, updated_by = ? WHERE id = ?",
+            (now, actor, note, now, actor, shown["id"]),
+        )
+        patterns.record_step(conn, "return", actor, get_step(conn, shown["id"]))
+    return shown["id"]
 
 
 def item_by_key(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
@@ -903,6 +852,12 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
+def clip_title(text: str) -> str:
+    """The title Add gives a to-do: the text's first line, clipped to TITLE_CHARS."""
+    first_line = text.split("\n", 1)[0].strip()
+    return first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+
+
 def add_item(
     conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None],
     fire_and_forget: bool,
@@ -933,8 +888,7 @@ def add_item(
     priority = next(
         (name for name, words in ADD_PRIORITY_WORDS if any(words.fullmatch(clause) for clause in clauses)), None
     )
-    first_line = text.split("\n", 1)[0].strip()
-    title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+    title = clip_title(text)
     attached = ""
     if part is not None:
         quote = " ".join(part["quote"].split())
@@ -2471,7 +2425,6 @@ def step_action(
     # How many page comments the stopped message carried after the user's words (SPEC NEXT-38).
     carried = 0
     returned = False
-    finish_step = None
     with db.transaction(conn):
         step = get_step(conn, step_id)
         finishing = rank.finishing(step) and step["status"] == "open" and not step["withdrawn_at"]
@@ -2493,6 +2446,12 @@ def step_action(
                 "UPDATE steps SET checked_at = ?, checked_by = ?, check_note = ? WHERE id = ?",
                 (now, actor, body.get("note", ""), step_id),
             )
+        # An agent's close of the item's last open step that would leave shipped work with no next move is refused
+        # before it is held, so the agent hears it (SPEC STATE-5). A withdrawn step held nothing.
+        if actor.startswith("agent:") and action in ("done", "dismiss") and step["status"] == "open" and not step["withdrawn_at"]:
+            item = get_item(conn, step["item_id"])
+            if _shipped_untended(conn, item, step_id):
+                _refuse_untended(conn, item, f"Closing step {step_id} leaves item {item['id']}", False)
         if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's
@@ -2572,24 +2531,15 @@ def step_action(
             _stop_timer(conn, step_id, action, now)
         conn.execute("UPDATE steps SET updated_at = ?, updated_by = ? WHERE id = ?", (now, actor, step_id))
         patterns.record_step(conn, action, actor, get_step(conn, step_id))
-        # An agent's close of the item's last open step can leave shipped work with no next move (SPEC STATE-5). A
-        # withdrawn step held nothing, so closing one asks nothing. The finish step is written once the close is on
-        # record, so its body names this close as the last step.
-        if actor != "user" and action in ("done", "dismiss") and not step["withdrawn_at"]:
-            item = get_item(conn, step["item_id"])
-            if _shipped_untended(conn, item):
-                finish_step = _ask_to_finish(conn, item, "shipped", actor, "", now)
         if actor == "user" and (action in ("done", "dismiss") or (action == "snooze" and body["until"] is not None)):
             _resort_after_close(conn, now_moment, _in_queue(step, now_moment))
         else:
             fill_queue(conn, now_moment)
-        if (action == "return" and actor != "user") or finish_step is not None:
+        if action == "return" and actor != "user":
             _swap_places(conn, now_moment)
         step = get_step(conn, step_id)
     if actor == "user":
         release_held(conn)
-    if finish_step is not None:
-        step |= {"finish_step": finish_step, "finish_how": "shipped"}
     if returned:
         step["returned"] = (
             f"step {step_id} is back in {user_name()}'s queue. Only {user_name()} finishes item {step['item_id']}, by"

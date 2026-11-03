@@ -390,6 +390,9 @@ const ui = {
   // Adds still running, by the new item's id: Add more on that item waits for its Add, whose first message carries
   // the text it was made with (CONTROL-18).
   addsRunning: new Map(),
+  // Counts each time the user went to an item or a session, so a click that opens an item later knows whether the
+  // user went elsewhere meanwhile (`openWhenMade`).
+  navigations: 0,
   // Image ids the user removed on the page.
   removedImages: new Set(),
   // Blocked cards past the first three show only after "+N more".
@@ -2664,6 +2667,22 @@ function sendMessage(key, context, where, label, step) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
   if (!text) return null;
+  // A to-do the user added has no session until its first message started one. Words sent meanwhile to the box's
+  // default, a new session, go as Add more's do: they join that first message while it waits, rather than start a
+  // second session without the to-do's text (to-do 504). Another checkout, or picks for the new session, start one.
+  const todo = where.new_cwd && !step && !ui.starts.has(key) && drawn(ui.state).items.find((one) => one.id === context.item_id);
+  if (todo && todo.todo && todo.key.startsWith("todo-") && !todo.sessions.length
+    && where.new_cwd === defaultCheckout(todo.project || null, ui.state.checkouts)) {
+    const wasOpen = ui.expanded.has(key);
+    const choice = ui.choices.get(key) || null;
+    takeDraft(key);
+    ui.expanded.delete(key);
+    return sendMore(todo, key, sent, choice, [], () => {
+      const back = putBack(key, sent, choice, null);
+      if (back && wasOpen) ui.expanded.add(key);
+      return back;
+    });
+  }
   const at = new Date().toISOString();
   const local = {
     id: `local-${++ui.sendCount}`, author: "user", text, state: "sending", created_at: at, detail: "",
@@ -7523,39 +7542,10 @@ function emptyNotice(state) {
     older && iconButton("retry", "Update", { class: "button small ghost", onclick: update }));
 }
 
-// The sweeper's ideas for a next step under the empty Inbox (SPEC NEXT-45, to-do 433, 1 Nov: "have it prepare ideas
-// somewhere for what might be a next step in case not busy"). Each says why; Start makes it a to-do whose session
-// starts at once, and Not now takes it off the list for good. Null with no ideas.
-function ideasList(state) {
-  if (!state.ideas.length) return null;
-  return h("section", { class: "ideas", "aria-label": "Ideas for a next step" },
-    h("h3", { class: "ideas-head" }, icon("stack"), h("span", { text: "Ideas for a next step" })),
-    h("ul", { class: "ideas-list" }, state.ideas.map((idea) => h("li", { class: "idea", "data-idea": idea.id },
-      h("div", { class: "idea-words" }, h("strong", { class: "idea-text", text: idea.text }), idea.why && h("span", { class: "idea-why", text: idea.why })),
-      h("div", { class: "idea-keys" },
-        h("button", { class: "button small primary", type: "button", title: "A session starts on it now",
-          onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "label", text: "Start" })),
-        h("button", { class: "button small ghost", type: "button", title: "Not offered again",
-          onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
-}
-
-// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does.
-function takeIdea(idea, how) {
-  return run(`idea:${idea.id}`, async () => {
-    try {
-      await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
-        () => api("POST", `/api/ideas/${idea.id}/${how}`, {}));
-    } catch (error) {
-      throw refused(how === "start" ? "Not started" : "Not put aside", error);
-    }
-    if (how === "start") toast(`Started: ${clip(idea.text, 60)}. A session starts on it.`);
-  }, null);
-}
-
 function renderNext(step, state) {
   // The keys act on the step Next up shows, not on a kept one.
   ui.next = step && !step.left ? step : null;
-  if (!step) { fill("next", emptyNotice(state), ideasList(state)); return; }
+  if (!step) { fill("next", emptyNotice(state)); return; }
   // data-parts: a poll's redraw keeps the part the user reads in place (motion.js).
   // A to-do's step takes pasted and dropped images, as the item's row did before it showed only as its steps.
   const full = stepItem(step, state);
@@ -8985,10 +8975,11 @@ function answerLine(key, entry, data, whole) {
 }
 
 // `latest`: this is the user's latest message on the item, which stands out in the user's colour (VIEW-15).
+// The user's message shows in their own words: its first words with Show all, never a summary (to-do 512).
 function youLine(key, entry, latest) {
   return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
-    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, entry.you.summary) : h("span", { class: "hist-text", text: entry.you.text }));
+    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, null) : h("span", { class: "hist-text", text: entry.you.text }));
 }
 
 function stepTag(entry, data) {
@@ -10038,17 +10029,22 @@ function addItem(fireAndForget) {
   const box = document.querySelector("#add-box .add-panel, #add-box textarea");
   const from = box && box.getBoundingClientRect();
   closeAddBox();
-  const added = { id: local.id, title: local.title };
+  // `made` settles with the server's id once it made the item, or with null after Undo or a refusal; `item` is the
+  // server's item from its answer.
+  let madeAs;
+  const added = { id: local.id, title: local.title, localId: local.id, item: null, made: new Promise((resolve) => { madeAs = resolve; }) };
   const outgoing = { added, title: local.title.slice(0, 200), known: new Set(ui.state ? drawn(ui.state).items.map((one) => one.id) : []), at: Date.now() };
   // While an Add is on its way, all are kept, however old: a poll may bring its item before the answer, and the answered
   // ids of the others keep it from taking theirs (addedItemIn).
   const onItsWay = ui.addsSent.some((one) => typeof one.added.id !== "number");
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
   // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
-  // local one.
-  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, local] });
+  // local one. Once the server answered, its item shows until a state holds it, so the row opens at once rather than
+  // after the next poll, which a busy server can take seconds to bring (to-do 504).
+  const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, added.item || local] });
   // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
   const putBack = () => {
+    madeAs(null);
     ui.uploading.delete(local.id);
     ui.addsSent = ui.addsSent.filter((one) => one !== outgoing);
     if (ui.arrived && ui.arrived.sent === outgoing) ui.arrived = null;
@@ -10075,7 +10071,10 @@ function addItem(fireAndForget) {
         throw refused("Not added", error);
       }
       added.id = item.id;
+      added.item = item;
+      madeAs(item.id);
       ui.addsRunning.set(item.id, adding);
+      safeRender();
       // The images go up now that the item exists.
       ui.uploading.delete(local.id);
       if (staged.length) ui.uploading.set(item.id, staged);
@@ -10154,6 +10153,15 @@ function whenAdded(added, then) {
   added.known.then((known) => { if (known) then(added.id); });
 }
 
+// A row whose Add is on its way to the server has no item to open yet: a click on it opens the item as soon as the
+// server made it, unless the user went to an item or a session meanwhile, or clicked another such row (to-do 504).
+function openWhenMade(localId) {
+  const sent = ui.addsSent.find((one) => one.added.localId === localId);
+  if (!sent) return;
+  const at = ++ui.navigations;
+  sent.added.made.then((id) => { if (id !== null && ui.navigations === at) selectItem(id); });
+}
+
 function offerAddMore(shown, added) {
   // A notice that waits behind an open follow-up box gets its button once it shows.
   const waiting = ui.toastWaiting;
@@ -10178,33 +10186,43 @@ function addMore() {
   const itemId = target.id;
   const key = addMoreKey(itemId);
   const sent = ui.drafts.get(key) || "";
-  const text = sent.trim();
-  if (!text) return;
+  if (!sent.trim()) return;
   const staged = ui.addImages;
   ui.drafts.delete(key);
   saveDrafts();
   ui.addImages = [];
   closeAddBox();
+  sendMore(target, key, sent, null, staged, () => {
+    restoreDraft(key, sent);
+    ui.addTo = target;
+    ui.adding = true;
+    renderAddBox();
+  });
+}
+
+// `target`: the to-do, {id, title}; `key`: the box the words came from; `sent`: the words as written; `choice`: that
+// box's To when sent, or null for the Add box, which has none; `putWordsBack`: puts
+// them back in that box when the server refuses, and returns false when it could not.
+function sendMore(target, key, sent, choice, staged, putWordsBack) {
+  const itemId = target.id;
+  const text = sent.trim();
   toast(`Added to ${clip(target.title, 60)}. Its session gets your words.`, false, { label: "Open", run: () => openAdded(itemId) });
   if (staged.length) ui.uploading.set(itemId, staged);
+  let back = true;
   const adding = run(`add-more:${itemId}:${++ui.sendCount}`, async () => {
     // The images go first, so the session finds them on the item when the words reach it.
     await ui.addsRunning.get(itemId);
     await Promise.all(staged.map((entry) => sendImage(itemId, entry)));
     try {
       await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}` } : one) }),
-        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent }),
-        () => {
-          restoreDraft(key, sent);
-          ui.addTo = target;
-          ui.adding = true;
-          renderAddBox();
-        });
+        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent, choice }),
+        () => { back = putWordsBack() !== false; });
     } catch (error) {
-      throw refused(staged.length ? "Images added, words not" : "Not added", error);
+      throw keptInNotice(refused(staged.length ? "Images added, words not" : "Not added", error), back, text);
     }
   }, null);
   if (staged.length) holdLeave(adding);
+  return adding;
 }
 
 // The user's priorities (SPEC CONTROL-12, UI-65): one line at the top of the rail, above Search, reading
@@ -10260,17 +10278,17 @@ function openGoalsEditor() {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-// Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The gear on
-// Inbox's heading opens them: two parts, each a list of sections with a switch, a title and the words the sweeper
-// reads. Cockpit's own sections start folded, as most users leave them as they are; a section of the user's own
-// opens with its title and words to fill in. Save writes both parts at once and wakes the sweeper. The user, 2026-11-02
-// (to-do 480): "inbox should also have a setting witch will open a modal with two sections one rules on how to
-// generally prioritize (should have some default sections that most users don't want to change often) and also what
-// to regularly check for new items (messages on slack PRs PR comments linear etc)".
+// Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
+// Inbox's heading opens them: two text boxes, each holding the words the sweeper reads, Cockpit's own until the user
+// writes theirs. Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also
+// have a setting witch will open a modal with two sections one rules on how to generally prioritize (should have some
+// default sections that most users don't want to change often) and also what to regularly check for new items
+// (messages on slack PRs PR comments linear etc)"; and on 3 Nov: "I was more thinking those could be free text, just
+// two text boxes?"
 const INBOX_PARTS = [
-  { part: "rules", title: "How to rank your work", add: "Add a rule",
-    note: "The sweeper weighs these together, in this order, when it orders your Inbox." },
-  { part: "sources", title: "What to check for new work", add: "Add a place to check",
+  { part: "rules", title: "How to rank your work",
+    note: "The sweeper weighs these together when it orders your Inbox." },
+  { part: "sources", title: "What to check for new work",
     note: "On each sweep it checks these for work that needs you, and adds a task for each it finds." },
 ];
 
@@ -10302,15 +10320,14 @@ async function openInboxSettings() {
     close();
     saveInboxSettings(draft);
   };
-  const parts = INBOX_PARTS.map((part) => inboxPart(part, draft));
   dialog.replaceChildren(h("form", {
     class: "time-panel inbox-panel", tabindex: "-1",
     onsubmit: (event) => { event.preventDefault(); save(); },
     onkeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); } },
   },
   h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
-  h("p", { class: "time-note", text: "What the sweeper follows when it fills your Inbox. A section switched off is left out." }),
-  parts,
+  h("p", { class: "time-note", text: "The sweeper follows these words when it fills your Inbox. Write them as you would to someone sorting your work for you." }),
+  INBOX_PARTS.map((part) => inboxPart(part, draft[part.part])),
   h("div", { class: "time-actions" },
     h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
     h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
@@ -10319,62 +10336,30 @@ async function openInboxSettings() {
   dialog.querySelector(".inbox-panel").focus();
 }
 
-function inboxPart({ part, title, note, add }, draft) {
-  const list = h("ol", { class: "inbox-sections", "aria-label": title });
-  const draw = () => list.replaceChildren(...draft[part].map((section) => inboxSection(section, () => {
-    draft[part] = draft[part].filter((one) => one !== section);
-    draw();
-  })));
-  draw();
-  const adding = () => {
-    draft[part].push({ id: null, title: "", text: "", on: true, default: false, default_text: null, fresh: true });
-    draw();
-    list.lastElementChild.querySelector(".inbox-own-title").focus();
-  };
-  return h("section", { class: "inbox-part" },
-    h("h3", { text: title }),
-    h("p", { class: "inbox-part-note", text: note }),
-    list,
-    h("button", { class: "button small ghost inbox-add", type: "button", onclick: adding }, icon("plus"), h("span", { class: "label", text: add })));
-}
-
-// One section: its switch, then its title, which opens its words. A default section whose words the user changed
-// says so and offers its own words back.
-function inboxSection(section, remove) {
-  const changed = () => section.default && section.text.trim() !== section.default_text;
-  const row = h("li", { class: `inbox-section${section.on ? "" : " off"}${section.default ? "" : " own"}` });
-  const mark = h("span", { class: "inbox-changed", text: "Your words", hidden: !changed() });
+// One part: its heading, a line on what the sweeper does with it, and its text box. Once the words differ from
+// Cockpit's, a key below the box puts Cockpit's words back.
+function inboxPart({ part, title, note }, settings) {
+  const id = `inbox-${part}`;
+  const changed = () => settings.text.trim() !== settings.default_text;
   const words = h("textarea", {
-    class: "field inbox-text", rows: 3, spellcheck: "true", maxlength: 1500,
-    "aria-label": section.default ? `${section.title}: what the sweeper reads` : "What the sweeper reads",
-    placeholder: section.default ? "" : "Say it as you would to someone ranking your work for you.",
-    oninput: () => { section.text = words.value; mark.hidden = !changed(); reset.hidden = !changed(); },
+    id, class: "field inbox-text", rows: 8, spellcheck: "true",
+    "aria-describedby": `${id}-note`,
+    oninput: () => { settings.text = words.value; reset.hidden = !changed(); },
   });
-  words.value = section.text;
+  words.value = settings.text;
   const reset = h("button", { class: "button small ghost inbox-reset", type: "button", hidden: !changed(),
-    onclick: () => { section.text = section.default_text; words.value = section.text; mark.hidden = true; reset.hidden = true; words.focus(); } },
+    onclick: () => { settings.text = settings.default_text; words.value = settings.text; reset.hidden = true; words.focus(); } },
   icon("back"), h("span", { class: "label", text: "Cockpit's words" }));
-  const name = section.default ? null : h("input", {
-    class: "field inbox-own-title", type: "text", maxlength: 80, placeholder: "Title", "aria-label": "Title",
-    oninput: () => { section.title = name.value; label.textContent = name.value || "New section"; },
-  });
-  if (name) name.value = section.title;
-  const label = h("span", { class: "inbox-title", text: section.title || "New section" });
-  const toggle = h("input", { type: "checkbox", class: "inbox-switch", "aria-label": `Follow ${section.title || "this section"}`,
-    onchange: () => { section.on = toggle.checked; row.classList.toggle("off", !section.on); } });
-  toggle.checked = section.on;
-  const open = !section.default && (section.fresh || !section.title || !section.text);
-  row.append(toggle, h("details", { class: "inbox-body", open },
-    h("summary", {}, label, mark),
-    name, words,
-    h("div", { class: "inbox-section-keys" }, reset,
-      !section.default && h("button", { class: "button small ghost inbox-remove", type: "button", onclick: remove }, icon("x"), h("span", { class: "label", text: "Remove" })))));
-  return row;
+  return h("section", { class: "inbox-part" },
+    h("label", { class: "inbox-part-title", for: id, text: title }),
+    h("p", { class: "inbox-part-note", id: `${id}-note`, text: note }),
+    words,
+    reset);
 }
 
-// The page sends each section's id, title, words and switch; the server keeps only what differs from Cockpit's own.
-// If it refuses, the editor opens again on the refused words. A save made while the last one is on its way goes once
-// that one is done, and until then it lives only in this page, so leaving the page asks first.
+// The page sends both texts; the server keeps only one that differs from Cockpit's own. If it refuses, the editor
+// opens again on the refused words. A save made while the last one is on its way goes once that one is done, and
+// until then it lives only in this page, so leaving the page asks first.
 function saveInboxSettings(draft) {
   ui.inboxUnsaved = null;
   if (ui.busy.has("inbox-settings:set")) {
@@ -10382,8 +10367,7 @@ function saveInboxSettings(draft) {
     holdLeave(ui.inboxSent);
     return null;
   }
-  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].map((section) => ({
-    ...(section.id ? { id: section.id } : {}), title: section.title, text: section.text, on: section.on }))]));
+  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].text]));
   ui.inboxSaving = draft;
   ui.inboxSent = run("inbox-settings:set", async () => {
     try {

@@ -639,8 +639,8 @@ def fill_text(full_due: bool) -> str:
         f"Cockpit fill: {name}'s queue is about to run dry: it holds at most one step besides early looks, and"
         f" {name} has Cockpit open. Read"
         f" {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
-        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready, and put"
-        f" fresh ideas for a next step with `cockpit ideas put`."
+        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready, and"
+        f" prepare new work as a step when little else is coming."
     )
 
 

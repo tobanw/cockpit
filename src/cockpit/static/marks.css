@@ -307,7 +307,7 @@ a:is(.src-github, .src-linear)::before {
 .top-inner .key-tray .button.icon-only { width: 24px; }
 .top-inner .key-tray .button.update { width: 24px; }
 .top-inner .key-tray .sweep-summary { width: 20px; }
-/* Add is a square amber key with its plus at 16 px, the header's right bookend to the jet's key on the left
+/* Add is a square amber key with its plus at 16 px, the header's right bookend to the brand key on the left
    (UI-32); its words are in the tooltip. */
 #add { justify-content: center; width: 28px; padding: 0; }
 #add .icon { width: 16px; height: 16px; }
@@ -327,7 +327,7 @@ a:is(.src-github, .src-linear)::before {
   .brand-menu { padding-top: calc((var(--header-h) - 36px) / 2); }
 }
 @media (max-width: 640px) {
-  /* The first line's parts are 32 px tall, as the second line's are, so the jet and Add stand no
+  /* The first line's parts are 32 px tall, as the second line's are, so the brand key and Add stand no
      taller than the tabs between them (UI-33). Each key's tap area reaches the line's full height. */
   .brand { padding: 0; margin-left: 0; }
   .brand-mark { width: 32px; height: 32px; }
@@ -338,7 +338,7 @@ a:is(.src-github, .src-linear)::before {
   .top-inner .key-tray :is(.button, summary.button) { height: 32px; min-width: 0; }
   .top-inner .key-tray .button.update { width: 28px; }
   .top-inner .key-tray .sweep-summary { width: 24px; }
-  /* The second line is as wide as the first, from the jet's left edge to Add's right edge: the counts
+  /* The second line is as wide as the first, from the brand key's left edge to Add's right edge: the counts
      and the usage; on Spec, its filters first. */
   .top-inner { column-gap: 0; }
   .brand-menu { margin-right: 8px; }
