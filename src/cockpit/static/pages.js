@@ -136,10 +136,10 @@ async function api(path) {
 }
 
 // A write: tried again through a restart while it is fresh, and done once (the action key, CODE-5).
-async function write(path, body) {
+async function write(path, body, words) {
   return answer(await sendAction(path, {
     method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  }, TRY_MS, null));
+  }, TRY_MS, words));
 }
 
 function answer({ response, data }) {
@@ -496,6 +496,17 @@ function keepReply(key, text) {
   }
 }
 
+// A return replayed after a reload can finish after this page read its draft. Put its unsent words into the
+// page's copy too, ahead of any newer writing, so the next redraw keeps them (errors.js, CODE-5).
+addEventListener("cockpit:left-answered", (event) => {
+  const { words, back } = event.detail;
+  if (words.key !== null || !words.store.startsWith("cockpit.pages.reply:")) return;
+  event.preventDefault();
+  keepReply(words.store, [back, savedReply(words.store)].filter(Boolean).join("\n\n"));
+  if (words.store === replyKey(true)) commenting = true;
+  reload();
+});
+
 // Under the page: the step's reply box, whose Send takes the user's words and their page comments on the step,
 // and Add as new item, which makes a to-do of the comments on this page. Without a step that takes them, Send takes
 // the words and the comments on this page to the session working on the page's item, when the item has one.
@@ -585,9 +596,9 @@ async function send() {
     const text = savedReply(replyKey(true));
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
     await CockpitChoices.settled(step.id);
-    const message = await write(`/api/steps/${step.id}/hand-off`, { text });
-    keepReply(replyKey(true), "");
-    sent = { message, text };
+    const message = await write(`/api/steps/${step.id}/hand-off`, { text }, null);
+    if (savedReply(replyKey(true)) === text) keepReply(replyKey(true), "");
+    sent = { message };
     // The message waits for Take back (SPEC MSG-8); once the notice goes, it goes at once.
     sent.releaseAt = Date.now() + TAKE_BACK_SHOWN_MS;
     sent.timer = setTimeout(release, TAKE_BACK_SHOWN_MS);
@@ -606,7 +617,7 @@ async function release() {
   renderReply();
   if (!message) return;
   try {
-    await write(`/api/messages/${message.id}/release`, {});
+    await write(`/api/messages/${message.id}/release`, {}, null);
   } catch (error) {
     // Cockpit's own loop sends it once Take back's minute is over.
     logError("releasing an answer from a page", error);
@@ -618,12 +629,12 @@ async function takeBack() {
   busy = true;
   // The notice's timer would release the message while Take back is on its way.
   clearTimeout(sent.timer);
-  const words = sent.text;
   renderReply();
   try {
-    await write(`/api/steps/${stepId}/return`, {});
-    // The words come back into the box, and the comments come back unsent, in the column.
-    keepReply(replyKey(true), words);
+    const result = await write(`/api/steps/${stepId}/return`, {}, { store: replyKey(true), key: null, text: "" });
+    // The server returns only the words it stopped, including follow-ups joined since Send.
+    if (result.unsent) keepReply(replyKey(true), [result.unsent, savedReply(replyKey(true))].filter(Boolean).join("\n\n"));
+    if (!result.stopped) notice("Your answer already reached the session; it was not taken back.");
     sent = null;
     commenting = true;
   } catch (error) {
@@ -648,7 +659,7 @@ async function sendToItem() {
   replyError = "";
   renderReply();
   try {
-    await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) });
+    await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) }, null);
     keepReply(key, "");
     notice(`Sent to the session working on ${page.item_title}.`);
   } catch (error) {
@@ -671,11 +682,11 @@ async function addAsItem() {
     // The new item's session starts in Cockpit's first checkout, which Cockpit's state names.
     if (!state) await loadState();
     if (!state) throw new Error("Cockpit could not read its state, so it cannot start the new item's session");
-    const item = await write(`/api/item-pages/${shown}/comments/item`, { comment_ids: ids });
+    const item = await write(`/api/item-pages/${shown}/comments/item`, { comment_ids: ids }, null);
     try {
       await write("/api/messages", {
         text: item.summary, target: { item_id: item.id, step_id: null, session_id: null, new_cwd: state.checkouts[0] },
-      });
+      }, null);
       replyError = "";
       notice(`Added as item ${item.id}. A session starts on it.`);
     } catch (error) {

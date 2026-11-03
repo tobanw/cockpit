@@ -8,6 +8,7 @@
 const POLL_MS = 60e3;
 const icon = (name) => Icons.icon(name);
 let shownListing = "";
+let loadNumber = 0;
 
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -152,8 +153,10 @@ function renderDays(listing, shownId) {
 }
 
 async function load() {
+  const number = ++loadNumber;
   const savesAtRead = team.saves;
   const listing = await api("GET", "/api/briefings");
+  if (number !== loadNumber) return;
   renderTeam(listing.team, savesAtRead);
   const wanted = Number(new URLSearchParams(location.search).get("id")) || null;
   const key = JSON.stringify([listing, wanted]);
@@ -175,6 +178,7 @@ async function load() {
     return;
   }
   const shown = await api("GET", `/api/briefings/${shownId}`);
+  if (number !== loadNumber) return;
   document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
   Loading.settle(article);
@@ -189,6 +193,7 @@ async function load() {
   // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again. An
   // older briefing whose read step is still open is marked read again, which completes that step.
   if (shown.id > listing.read_id || shown.to_read) await api("POST", `/api/briefings/${shown.id}/read`);
+  if (number !== loadNumber) return;
   shownListing = key;
 }
 
@@ -204,7 +209,12 @@ async function loadWaiting() {
 }
 
 function refresh() {
-  load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
+  const loading = load();
+  const number = loadNumber;
+  loading.then(() => {
+    if (number === loadNumber) document.getElementById("banner").replaceChildren();
+  }).catch((error) => {
+    if (number !== loadNumber) return;
     logError("loading the briefing", error);
     Loading.failed(document.getElementById("briefing"));
     showError(`Cockpit could not load the briefing: ${error.message}`);

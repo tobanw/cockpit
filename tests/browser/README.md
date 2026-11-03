@@ -27,6 +27,23 @@ PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/
 `BROWSER_EXECUTABLE` also works here. The checked-in editor bundle is ready to test; after
 editing its source, run `npm ci && npm run build` in `frontend/` first.
 
+## Page review races and recovery
+
+`page_review.cjs` uses the isolated keyboard fixture to check the 3 November page findings (P1–P9 but P3, whose
+warning snooze fix the deploy branch made another way): queued finishes and choices guard leaving, answers wait
+for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the server's unsent words and
+recovers them after reload, Narrower terminates on stale picks, and overlapping briefing loads keep the latest.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_review.cjs
+node tests/browser/page_review_state.cjs
+```
+
+The companion state script executes the page's functions with controlled requests and DOM/storage substitutes,
+so queue and recovery checks also run where the sandbox blocks Chromium. An optional static-source directory
+argument runs those checks against an earlier copy of the JavaScript. The browser script accepts a finding id
+(for example `P6`) to run that check alone and supports `BROWSER_EXECUTABLE` as the keyboard check does.
+
 ## Keyboard navigation
 
 `keyboard.cjs` starts its own fixture with a temporary database and fake sessions. It does

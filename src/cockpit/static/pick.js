@@ -117,10 +117,14 @@ const Pick = (() => {
 
   // Narrower: the part inside `el` on the way back to `from`, the part the user clicked; null where the way ends.
   function toward(el, from, pickable) {
-    if (el === from || !el.contains(from)) return null;
-    let part = from;
-    while (around(part, pickable) !== el) part = around(part, pickable);
-    return part;
+    if (!el.isConnected || !from.isConnected || el === from || !el.contains(from)) return null;
+    for (let part = from; part !== document.body;) {
+      const next = around(part, pickable);
+      if (next === el) return part;
+      if (next === part) return null;
+      part = next;
+    }
+    return null;
   }
 
   // Whether the user can see an element: rendered, and neither it nor a part around it transparent or hidden.

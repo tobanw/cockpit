@@ -835,6 +835,10 @@ async function refresh() {
     const usagePrint = JSON.stringify(usage);
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
+    // Once Delete settled, a refreshed absence leaves nothing to retry, also after a failed request.
+    for (const id of commentDeletions.keys()) {
+      if (!ui.busy.has(`page-comment:${id}`) && !state.page_comments.some((comment) => comment.id === id)) commentDeletions.delete(id);
+    }
     ui.stateAskedAt = askedAt;
     ui.clockOffset = Date.parse(now) - Date.now();
     ui.fingerprint = fingerprint;
@@ -1434,6 +1438,8 @@ function finishItem(step, how, answer, note, reason, words, pressed) {
       throw refused(how === "complete" ? "Not completed" : "Not closed", error);
     }
   }, () => { ui.finishing.delete(step.item_id); });
+  // A finish can wait in inTurn before it has an outbox entry, after Task done took its words from the draft.
+  holdLeave(finishing);
   track(step.id, sent, false);
   const verb = how === "complete" ? "Completed" : "Closed";
   const steps = others ? ` and its ${plural(others + 1, "step", "steps")}` : "";
@@ -1622,6 +1628,7 @@ function closeListed(step, items, card, pressed) {
       if (ui.closesSkip) ui.closesSkip.delete(step.id);
     }
   });
+  holdLeave(finishing);
   const tip = `Completed ${plural(tasks.length, "task", "tasks")}:\n${items.map((item) => `- ${item.title}`).join("\n")}`;
   // The Undo in Finished this week covers the tasks this close ended; once the server answered, only those it closed.
   const held = tasks.map((task) => task.item_id);
@@ -2861,7 +2868,20 @@ function handOffDraft(key, step, where, label) {
 // them, Send, Task done and a secret alike (CODEX-176), and refuses with the reason while one made for this step
 // failed to save. Leaving asks first while they save, as the answer is not on its way yet.
 async function choicesSaved(step) {
-  const choices = CockpitChoices.settled(step.id);
+  const choices = (async () => {
+    // A comment hidden by Delete is still on the server until that request lands. Check again after each wait,
+    // since more deletions or choices can arrive while the other kind saves.
+    const pending = () => [...commentDeletions.values()].filter((entry) => entry.stepId === step.id);
+    let deletions = pending();
+    for (;;) {
+      if ((await Promise.all(deletions.map((entry) => entry.sent))).some((done, index) => !done && pending().includes(deletions[index]))) {
+        throw new Error("A page comment was not deleted; delete it again, then send");
+      }
+      await CockpitChoices.settled(step.id);
+      deletions = pending();
+      if (!deletions.length) return;
+    }
+  })();
   holdLeave(choices.catch(() => {}));
   await choices;
 }
@@ -2981,6 +3001,11 @@ function handedNotice(step, label, sent, gone) {
 // The notice waits while the box is open, and so does the message on the server (FOLLOW_HOLD_MS). The follow-up
 // joins the first message while that waits for the notice; once the first went, it goes after it.
 const FOLLOW_HOLD_MS = 20 * 1000;
+// This box belongs to the notice and has no stored draft. Leaving asks while it holds words still being written.
+addEventListener("beforeunload", (event) => {
+  const box = document.querySelector("#toast:not([hidden]) .toast-follow textarea");
+  if (box?.value.trim()) event.preventDefault();
+});
 function offerFollowUp(shown, handing, mark, label, stepId) {
   const waiting = ui.toastWaiting;
   if (waiting && waiting.id === shown) {
@@ -3085,7 +3110,10 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
   const pressing = run(`${path}:${step.id}`, async () => {
     try {
       await optimistic((state) => handedOff(state, shown, handoff),
-        () => api("POST", `/api/steps/${step.id}/${path}`, body));
+        async () => {
+          await choicesSaved(step);
+          return api("POST", `/api/steps/${step.id}/${path}`, body);
+        });
     } catch (error) {
       throw refused(refusal, error);
     }
@@ -4601,16 +4629,23 @@ function pendingChoices(step, choices) {
       h("span", { class: "page-comment-text", text: shown(choice) })))));
 }
 
+const commentDeletions = new Map();
 function deletePageComment(comment) {
-  return run(`page-comment:${comment.id}`, async () => {
+  const key = `page-comment:${comment.id}`;
+  if (ui.busy.has(key)) return commentDeletions.get(comment.id).sent;
+  const sent = run(key, async () => {
     try {
       await optimistic((state) => ({ ...state, page_comments: state.page_comments.filter((entry) => entry.id !== comment.id) }),
         () => api("DELETE", `/api/page-comments/${comment.id}`), null);
-      dispatchEvent(new CustomEvent("cockpit:page-comments-changed"));
     } catch (error) {
-      throw refused("Comment not deleted", error);
+      if (error.status !== 404) throw refused("Comment not deleted", error);
     }
+    dispatchEvent(new CustomEvent("cockpit:page-comments-changed"));
   }, null);
+  commentDeletions.set(comment.id, { stepId: comment.step_id, sent });
+  // A refused deletion stays until Delete is tried again or refresh finds the comment gone.
+  sent.then((done) => { if (done && commentDeletions.get(comment.id)?.sent === sent) commentDeletions.delete(comment.id); });
+  return sent;
 }
 
 // A delivery state as a mark: a dot while it goes out, a green check once delivered,

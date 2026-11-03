@@ -73,6 +73,8 @@
         waiting.delete(key);
       })();
       running.add(work);
+      // Later keystrokes wait only in memory until the earlier save finishes; keep leaving guarded through the loop.
+      holdLeave(work);
       work.finally(() => running.delete(work));
     }
   })();
