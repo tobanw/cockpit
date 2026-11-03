@@ -6,7 +6,7 @@
 //   in the text colour (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on
 //   one clock that a redraw keeps;
 // - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
-//   the rows head Inbox; Waiting next (the ready-next steps) starts folded;
+//   the rows head Inbox; the ready-next steps fold into its "N more" row;
 // - once the user is on a step, the rows stay above that step's row and the change-order arrows on Next up are dark red
 //   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
 //   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
@@ -166,12 +166,12 @@ async function main() {
       check(card.ask.startsWith("The work Claude account is signed out") && card.button === "Sign in to work",
         `${at}: Next up shows the first warning with its fix ${JSON.stringify(card)}`);
       check(card.firstRow && card.sel.startsWith(ROWS[0]), `${at}: the rows head Inbox, the shown one picked`);
-      const waitingNext = await page.evaluate(() => {
-        const group = document.querySelector("#sidebar .sidebar-group.ready");
-        return group ? { name: group.querySelector(".sidebar-group-name")?.textContent, open: group.open } : null;
-      });
-      check(waitingNext === null || (waitingNext.name === "Waiting next" && !waitingNext.open),
-        `${at}: the ready-next steps are a folded group called Waiting next ${JSON.stringify(waitingNext)}`);
+      const waitingNext = await page.evaluate(() => ({
+        group: Boolean(document.querySelector("#sidebar .sidebar-group.ready")),
+        more: document.querySelector("#sidebar .sidebar-group.queue li.sidebar-more")?.textContent || null,
+      }));
+      check(!waitingNext.group && (waitingNext.more === null || /^\d+ more$/.test(waitingNext.more)),
+        `${at}: the ready-next steps fold into Inbox's "N more" row ${JSON.stringify(waitingNext)}`);
       await page.screenshot({ path: path.join(work, `queue-warnings-${width}-next.png`) });
 
       if (card.steps === 0) check(false, `${at}: the preview's queue has a step to stand on`);

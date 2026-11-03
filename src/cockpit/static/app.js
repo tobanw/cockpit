@@ -6291,9 +6291,9 @@ function reorderButton(step, state, isNext) {
   if (!waiting && state.queue.findIndex((other) => other.id === step.id) === ui.order.indexOf(step.id)) return null;
   const first = waiting || state.queue[0];
   const name = `"${first.item.title}"${waiting ? ` (score ${waiting.score})` : ""}`;
-  const news = waiting ? `${name} waits in Waiting next` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
+  const news = waiting ? `${name} waits in Inbox below your four places` : first.id === step.id ? "this step now ranks first" : `${name} now ranks first`;
   const words = `Resorted: ${news}. This step keeps its place because you opened it.\n`
-    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits in Waiting next.`
+    + (waiting ? `Press to take ${name} to Next up; the last step you are not on waits below your four places.`
       : "Press to put it in its ranked place and show the first-ranked step.");
   const props = { class: "button small ghost reorder resorted",
     onclick: (event) => { event.stopPropagation(); if (waiting) takeStep(waiting); else reorder(step); } };
@@ -10312,7 +10312,7 @@ function openGoalsEditor() {
 }
 
 // Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
-// Inbox's heading opens them. How to rank is a list of factors, most important first, that the user drags into order,
+// Inbox's heading opens them. How the inbox is ranked is a list of factors, most important first, that the user drags into order,
 // edits, adds to and removes; what to check is one text box. Each starts as Cockpit's own until the user changes it.
 // Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also have a setting
 // witch will open a modal with two sections one rules on how to generally prioritize (should have some default
@@ -10372,7 +10372,7 @@ function inboxReset(onReset) {
     icon("back"), h("span", { class: "label", text: "Cockpit's default" }));
 }
 
-// How to rank: the factors in order of importance, numbered. Each point has a grip to drag it, or to move it with the
+// How your inbox is ranked: the factors in order of importance, numbered. Each point has a grip to drag it, or to move it with the
 // arrow keys while the grip has focus; its words in a box that grows with them; and a key to remove it. Enter in a
 // point starts a new point below it. The list, not each box, is the draft, read again after every change.
 function inboxRules(settings) {
@@ -10465,7 +10465,7 @@ function inboxRules(settings) {
   list.replaceChildren(...settings.points.map(point));
   sync();
   return h("section", { class: "inbox-part" },
-    h("h3", { class: "inbox-part-title", id: "inbox-rules-title", text: "How to rank your work" }),
+    h("h3", { class: "inbox-part-title", id: "inbox-rules-title", text: "How your inbox is ranked" }),
     h("p", { class: "inbox-part-note", text: settings.lead }),
     list,
     h("div", { class: "inbox-part-actions" }, add, reset));

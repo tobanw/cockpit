@@ -416,14 +416,13 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// Waiting next, Busy, Waiting and Finished this week start folded: the user does nothing with them
-// (layout 4 on step 758; the user on step 864: "busy and waiting should also be collapsed by default"; on item 380,
-// 1 Nov: "ready next should be collapsed by default and called waiting next").
-const RAIL_FOLDED = new Set(["ready", "busy", "waiting", "done"]);
+// Busy, Waiting and Finished this week start folded: the user does nothing with them (layout 4 on step 758; the user
+// on step 864: "busy and waiting should also be collapsed by default").
+const RAIL_FOLDED = new Set(["busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
 // (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
-  emergency: "alert", queue: "person", ready: "stack",
+  emergency: "alert", queue: "stack",
   busy: "terminal", waiting: "hourglass", done: "done",
 };
 
@@ -454,15 +453,15 @@ function renderSidebar(state) {
   const queue = state.queue;
   // The warnings head Inbox, above the step the user is on (SPEC UI-52).
   const queueRows = [...warningList(state).map(warningRow), ...stepRows(queue, "queue")];
-  // Every item shows once, in its first group: the queue, Waiting next (ready-next steps), the steps handed to agents
+  // Every item shows once, in its first group: Inbox (the queue, then the ready-next steps), the steps handed to agents
   // (first in Busy), the snoozed steps (in Waiting, after its handed steps, the soonest to wake first), then Busy and
   // Waiting by the item's group. A snoozed step takes its item before Busy and Waiting do (to-do 460, 2 Nov: "snoozed
   // ones should go in waiting but have a special icon").
   // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
-  const mine = [
-    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow()], true, queueRows.length],
-    ["ready", "Waiting next", stepRows(state.ready_next, "ready"), !RAIL_FOLDED.has("ready")],
-  ];
+  // Inbox counts its own rows and the ready-next steps folded under them.
+  const readyRows = stepRows(state.ready_next, "ready");
+  const mine = [["queue", "Inbox", [...(queueRows.length ? queueRows : [inboxEmptyRow()]), ...moreRows(readyRows)],
+    true, queueRows.length + readyRows.length]];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
   const handedIn = (group) => stepRows(state.with_agents.filter((step) => (items.get(step.item_id)?.group === "waiting") === (group === "waiting")), group);
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
@@ -532,7 +531,7 @@ function renderSidebar(state) {
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
       holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count }),
       // Inbox's settings (SPEC UI-70): how the sweeper ranks the work, and what it checks for new work.
-      key === "queue" && iconButton("tune", "Inbox settings\nHow the sweeper ranks your work, and what it checks for new work",
+      key === "queue" && iconButton("tune", "Inbox settings\nHow your inbox is ranked, and what the sweeper checks for new work",
         { class: "button small ghost inbox-settings-open", "aria-haspopup": "dialog",
           onclick: (event) => { event.preventDefault(); openInboxSettings(); } })],
       h("ul", { class: "sidebar-list" }, rows), open);
@@ -545,6 +544,26 @@ function renderSidebar(state) {
     return group;
   })));
   showArrived();
+}
+
+// The ready-next steps: ranked work that waits for one of the user's four places. They show under Inbox's own rows,
+// folded into one "N more" row that shows them all; the same row at their end folds them again. While folded, the
+// picked item's row stays, so search and links still find it. The user, 3 Nov
+// (step 1018): "I would also call waiting next as 5 more that can be clicked to show all; and inbox logo should be what
+// currently is waiting next logo; those two sections should not really be different".
+function moreRows(rows) {
+  if (!rows.length) return [];
+  const open = ui.open.has("sidebar:more");
+  const shown = open ? rows : rows.filter((row) => row.classList.contains("sel"));
+  const more = h("li", { class: "sidebar-more", "data-glide": "sidebar more" },
+    // The name stays the same when the row opens or folds, so focus stays on it after the redraw (restoreFocus).
+    h("button", { class: "side-row", type: "button", "aria-expanded": String(open), "aria-label": `${rows.length} more steps`,
+      title: "Ranked steps that wait for one of your four places",
+      onclick: () => {
+        if (open) ui.open.delete("sidebar:more"); else ui.open.add("sidebar:more");
+        render(false);
+      } }, h("span", { class: "sidebar-more-words", text: open ? "Show fewer" : `${rows.length - shown.length} more` })));
+  return shown.length === rows.length && !open ? shown : [...shown, more];
 }
 
 // The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things

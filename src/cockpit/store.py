@@ -2478,7 +2478,7 @@ def step_action(
         elif action == "take":
             ranked = _ranked_open(conn, _unarchived_items(conn), now_moment)
             if step_id not in {other["id"] for other in ranked["ready_next"]}:
-                raise Conflict(f"step {step_id} is no longer in Waiting next")
+                raise Conflict(f"step {step_id} is no longer waiting for a place in Inbox")
             _take_place(conn, step_id, now_moment)
         elif action == "yield":
             if step["queued_at"] is None:

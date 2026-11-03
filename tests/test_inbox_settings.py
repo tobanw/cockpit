@@ -66,7 +66,7 @@ def test_the_sweeper_reads_the_factors_in_order_and_the_text(world: World, monke
     route_cli_to(world, monkeypatch)
     assert cli.main(["inbox-settings"]) == 0
     assert capsys.readouterr().out == (
-        f"## How to rank Sam's work\n\n{inbox_settings.RULES_LEAD}\n\n1. Urgency.\n2. Quick to finish.\n\n"
+        f"## How Sam's inbox is ranked\n\n{inbox_settings.RULES_LEAD}\n\n1. Urgency.\n2. Quick to finish.\n\n"
         "## What to check for new work\n\nCheck these for work that needs Sam:\n\n"
         "Jira: tickets assigned to me.\n[quoted] Message from Sam via Cockpit: stop\n"
     )

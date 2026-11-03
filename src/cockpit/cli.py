@@ -1259,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser(
         "inbox-settings",
-        help=f"{user_name()}'s Inbox settings: how to rank their work, and what to check for new work",
+        help=f"{user_name()}'s Inbox settings: how their inbox is ranked, and what to check for new work",
     )
 
     briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")

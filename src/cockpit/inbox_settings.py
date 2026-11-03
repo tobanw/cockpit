@@ -1,6 +1,6 @@
 """Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work.
 
-How to rank is a list of factors, most important first, that the user edits and reorders on the page; the sweeper
+How the inbox is ranked is a list of factors, most important first, that the user edits and reorders on the page; the sweeper
 weighs them together for each step. What to check is one free text. Cockpit's own list and text live here, in code,
 so an improvement to them reaches every user who has not written their own; the database (kv `inbox_settings`) keeps
 only what the user changed. An empty list or a blank text gives Cockpit's back. The sweeper reads both with
@@ -66,7 +66,7 @@ def put(conn: sqlite3.Connection, rules: list[str], sources: str) -> dict[str, d
     points = [" ".join(point.split()) for point in rules]
     points = [point for point in points if point]
     if len(points) > POINTS:
-        raise store.Invalid(f"How to rank holds at most {POINTS} points")
+        raise store.Invalid(f"How your inbox is ranked holds at most {POINTS} points")
     if any(len(point) > POINT_CHARS for point in points):
         raise store.Invalid(f"each point is at most {POINT_CHARS} characters")
     text = sources.strip()
@@ -86,6 +86,6 @@ def as_text(conn: sqlite3.Connection, user: str) -> str:
     """Both settings as the sweeper reads them, under a heading each."""
     shown = get(conn)
     points = "\n".join(f"{n}. {point}" for n, point in enumerate(shown["rules"]["points"], start=1))
-    text = (f"## How to rank {user}'s work\n\n{RULES_LEAD}\n\n{points}\n\n"
+    text = (f"## How {user}'s inbox is ranked\n\n{RULES_LEAD}\n\n{points}\n\n"
             f"## What to check for new work\n\nCheck these for work that needs {user}:\n\n{shown['sources']['text']}")
     return store.defused(text)
