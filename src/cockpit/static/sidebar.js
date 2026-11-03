@@ -312,8 +312,10 @@ function renderSelected(state, lists) {
   if (itemId !== null && !found && !items.has(itemId) && !closed) { keepSelected(null); itemId = null; }
   const warnings = warningList(state);
   // A warning that went, fixed or closed, leaves the card to the next warning, as warnings rank above every step.
+  // A snoozed warning shows when the user opened it from Waiting (SPEC UI-72).
   const opened = ui.warningOpen === null ? null
-    : warnings.find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
+    : warnings.find((warning) => warning.key === ui.warningOpen)
+      || snoozedWarnings(state).find((warning) => warning.key === ui.warningOpen) || warnings[0] || null;
   ui.warningOpen = opened ? opened.key : null;
   ui.shownWarning = null;
   const first = lists.queue[0];
@@ -464,9 +466,13 @@ function renderSidebar(state) {
   const handed = { busy: handedIn("busy"), waiting: handedIn("waiting") };
   // The steps each group lists as handed, for its heading's Undo after a Send (`handsHeading`).
   const handedIds = (group) => new Set(handed[group].map((row) => Number(row.dataset.step)));
-  const snoozed = [...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
-    .filter((step) => !step.left && take(step.item_id))
-    .map((step) => snoozedRow(step, items.get(step.item_id), sessions));
+  // Snoozed warnings that still hold go among them by their time (SPEC UI-72).
+  const snoozed = [
+    ...[...state.snoozed].sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until))
+      .filter((step) => !step.left && take(step.item_id))
+      .map((step) => ({ until: step.snoozed_until, row: snoozedRow(step, items.get(step.item_id), sessions) })),
+    ...snoozedWarnings(state).map((warning) => ({ until: warning.snoozedUntil, row: snoozedWarningRow(warning) })),
+  ].sort((a, b) => a.until.localeCompare(b.until)).map((entry) => entry.row);
   snoozed.forEach((row) => { row.dataset.wait = "snoozed"; });
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
   // (to-do 425). Only rows that came into Busy in the last minute pulse (leadArrivals).
@@ -536,14 +542,14 @@ function renderSidebar(state) {
 // are waiting for"), in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
 const WAIT_PARTS = [
   ["nobody", "No next move", "No one has the next move; the sweeper gives it one"],
-  ["stopped", "Agent stopped", "Its agent stopped more than an hour ago"],
+  ["stopped", "Agent idle, no step", "The next move is its agent's, but the agent has done nothing for over an hour and left you no step or reason to wait. The sweeper wakes it unless the item is low priority"],
   ["person", "A person", "Another person's review, answer or work"],
   ["bot", "A bot", "A review bot such as IG-11"],
   ["staging", "On staging", "Shipped to staging; waits for the prod release"],
   ["dev", "On dev", "Shipped to dev; waits for the staging release"],
   ["release", "A release", "A release of another kind"],
   ["resumes", "Agent resumes later", "Its agent rests until a set time"],
-  ["snoozed", "Snoozed by you", "Your snoozed steps, which come back to your queue when they wake"],
+  ["snoozed", "Snoozed by you", "Your snoozed steps and warnings, which come back to your Inbox when they wake"],
 ];
 
 // Waiting's rows under a small heading per part (WAIT_PARTS), each part in the order its rows came. A row's part is
@@ -845,6 +851,21 @@ function snoozedRow(step, item, sessions) {
   time.textContent = untilWords(step.snoozed_until);
   time.before(h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")));
   return row;
+}
+
+// A snoozed warning's row in Waiting (SPEC UI-72), like a snoozed step's: its mark, its few words and a clock before
+// how long until it wakes. It opens the warning on the card, whose menu holds Unsnooze.
+function snoozedWarningRow(warning) {
+  const selected = ui.shownWarning === warning.key;
+  const wakes = `Snoozed until ${when(new Date(warning.snoozedUntil))}`;
+  return h("li", { class: `side-item snoozed warn-snoozed${selected ? " sel" : ""}`, "data-warning": warning.key,
+    "data-glide": `warning ${warning.key}` },
+  h("button", { class: "side-row", type: "button", title: `${warning.title}\n${wakes}`,
+    "aria-current": selected && !sessionView.id ? "true" : null, onclick: () => openWarning(warning.key) },
+  h("span", { class: "sidebar-lead" }, icon(warning.mark)),
+  h("span", { class: "sidebar-title", text: warning.short }),
+  h("span", { class: "sidebar-snoozed", role: "img", "aria-label": wakes }, icon("clock")),
+  h("span", { class: "sidebar-age", text: untilWords(warning.snoozedUntil) })));
 }
 
 // How long until a moment, as short as `age` puts how long ago: "5m", "3h", "2d".

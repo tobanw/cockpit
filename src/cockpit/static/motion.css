@@ -244,17 +244,6 @@
   background: radial-gradient(circle at 35% 30%, oklch(0.78 0.12 318), var(--complete) 55%, var(--complete-edge));
   box-shadow: inset 0 0 0 2px oklch(1 0 0 / .35), 0 2px 6px oklch(0.3 0.1 318 / .35);
 }
-.close-reels {
-  position: absolute; display: flex; padding: 12px; box-sizing: border-box; border-radius: 12px; background: var(--complete);
-  box-shadow: 0 0 0 1px var(--complete-edge), 0 12px 30px -10px oklch(0.3 0.12 318 / .5);
-}
-.close-reel {
-  position: relative; width: 64px; height: 64px; overflow: hidden; border-radius: 6px; background: var(--surface);
-  box-shadow: inset 0 6px 8px -6px oklch(0 0 0 / .35), inset 0 -6px 8px -6px oklch(0 0 0 / .35);
-}
-.close-reel-strip { position: absolute; left: 0; top: 0; width: 100%; will-change: transform; }
-.close-glyph { height: 64px; display: grid; place-items: center; font: 800 38px/1 var(--sans); color: var(--text-3); }
-.close-glyph.landed { color: var(--complete-text); }
 /* Clipped, not a scroll box, so the card's sticky keys stay where they are in each slice. */
 .close-slice { overflow: clip; contain: strict; }
 .close-portal {
