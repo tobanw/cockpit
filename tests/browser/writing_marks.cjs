@@ -4,7 +4,7 @@
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
 // - a press on each keeps the step as an example with that verdict, with no notice (feedback 366);
 // - a press shows at once: the entry is checked while Cockpit has the request, settles once it kept the mark, with
-//   Good writing's icon in green and Hard to understand's in red, and the other verdict replaces it (one example per
+//   Good writing's icon in green and Hard to understand's in red (checked or not), and the other verdict replaces it (one example per
 //   step text); choosing the checked entry again clears the mark (feedback 366); a refused press comes back unchecked
 //   with an error; after a reload the kept verdict shows checked (feedback 358, at 390 and 1280 px);
 // - the page does not scroll sideways, and has no page errors.
@@ -83,6 +83,9 @@ async function main() {
       page.setDefaultTimeout(180e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // as the user would, so it does not cover the menu.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click());
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
@@ -187,6 +190,9 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   };
   // The step holds Good writing (or no verdict, on the first width): press Hard to understand first, then Good writing.
   const start = (await kept()).map((example) => example.verdict);
+  // Both icons have their colour also while unchecked (to-do 497).
+  const unchecked = await look(start.length ? bad : good);
+  check(`${at}: the unchecked entry's icon has its colour too`, unchecked.pressed === "false" && unchecked.themed, JSON.stringify(unchecked));
   holding = true;
   await choose(card, bad);
   const pending = await until(async () => { const shown = await look(bad); return shown.pressed === "true" && shown.pending; }, 3e3);
@@ -304,11 +310,14 @@ async function showsNow(target) {
   return target.evaluate((el) => {
     if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
     const own = el.getBoundingClientRect();
+    // A fixed box, such as the menu's sheet on a phone, is clipped by no box around it: the walk stops there.
     for (let at = el.parentElement; at; at = at.parentElement) {
       const style = getComputedStyle(at);
-      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const box = at.getBoundingClientRect();
-      if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) return false;
+      if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        const box = at.getBoundingClientRect();
+        if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) return false;
+      }
+      if (style.position === "fixed") break;
     }
     return true;
   });
@@ -343,11 +352,13 @@ async function describe(target) {
     let clip = null;
     for (let at = el.parentElement; at && !clip; at = at.parentElement) {
       const style = getComputedStyle(at);
-      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const box = at.getBoundingClientRect();
-      if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) {
-        clip = { cls: at.className, box };
+      if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        const box = at.getBoundingClientRect();
+        if (own.left < box.left - 0.5 || own.right > box.right + 0.5 || own.top < box.top - 0.5 || own.bottom > box.bottom + 0.5) {
+          clip = { cls: at.className, box };
+        }
       }
+      if (style.position === "fixed") break;
     }
     return JSON.stringify({ box: own, seen: el.checkVisibility(), clip });
   });

@@ -503,6 +503,12 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .sidebar-list li.warn-row.sel .sidebar-lead > .icon { color: var(--picked-text); }
 .sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--fail); outline-offset: -2px; }
 
+/* An idea for a next step fills an Inbox with no step in it (SPEC NEXT-45): a plain row led by the ideas' mark, its
+   words a step quieter than a step's title, since nothing waits on the user yet. */
+.sidebar-list li.idea-row .sidebar-lead > .icon { width: 13px; height: 13px; color: var(--text-3); }
+.sidebar-list li.idea-row:not(.sel) .sidebar-title { color: var(--text-2); }
+.sidebar-list li.idea-row.sel .sidebar-lead > .icon { color: var(--picked-text-2); }
+
 /* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
    with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move
    onto its button without the card closing. */
