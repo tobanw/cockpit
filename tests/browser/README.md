@@ -31,8 +31,9 @@ editing its source, run `npm ci && npm run build` in `frontend/` first.
 
 `page_review.cjs` uses the isolated keyboard fixture to check the 3 November page findings (P1–P9 but P3, whose
 warning snooze fix the deploy branch made another way): queued finishes and choices guard leaving, answers wait
-for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the server's unsent words and
-recovers them after reload, Narrower terminates on stale picks, and overlapping briefing loads keep the latest.
+for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the
+server's unsent words and recovers them after reload, Narrower terminates on stale picks, and overlapping briefing
+loads keep the latest.
 
 ```bash
 PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_review.cjs
