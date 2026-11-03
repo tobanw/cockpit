@@ -103,8 +103,10 @@ def test_after_the_user_s_finish_a_new_close_takes_the_next_finish_need(world: W
     assert _put(world, stage="done", note="merged")["finish_step"] == first
     assert _finish(world, item_id, first, "complete", None, "").status_code == 200
     assert _item_state(world, item_id)["stage"] == "done"
-    # The agent finds work left and brings the task back: that is its own to do.
-    assert _put(world, stage="building", summary="A follow-up fix")["stage"] == "building"
+    # The user finds work left and brings the task back; an agent may not (SPEC CONTROL-27).
+    refused = _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    assert refused.status_code == 409, refused.text
+    assert world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user()).status_code == 200
     assert "need complete:2," in _refused_close(world, stage="done", note="fix merged")
     again = _write_finish(world, need="complete:2", ask="Follow-up fix merged")
     assert _put(world, stage="done", note="fix merged")["finish_step"] == again
@@ -503,13 +505,15 @@ def test_the_merge_line_shows_each_item_once_and_goes_on_a_take(world: World, me
     item_id = _item(world)
     merged_pulls.add("Keeper-Dating/algo#9")
     assert _put(world, stage="done", note="algo#9 merged")["merged"]
-    # The agent takes the item back to work and closes it again: one line, for the latest close.
-    assert _put(world, stage="building", summary="A follow-up")["stage"] == "building"
+    # The user takes the item back to work and the agent closes it again: one line, for the latest close.
+    assert world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user()).status_code == 200
     assert _put(world, stage="done", note="algo#9 merged, follow-up included")["merged"]
     assert [entry["item_id"] for entry in world.client.get("/api/state").json()["merged_closes"]] == [item_id]
     # Taking a ready-next step to the top is an action on a step too.
     for n in range(5):
-        _agent(world).post("/api/steps", json={"item_key": ITEM, "need": f"other:{n}", "ask": "X?"}, headers=world.agent())
+        other = {"key": f"note:other-{n}", "title": f"Other {n}"}
+        assert _agent(world).put("/api/items", json=other, headers=world.agent()).status_code == 200
+        _agent(world).post("/api/steps", json={"item_key": other["key"], "need": "look", "ask": "X?"}, headers=world.agent())
     ready = queue_ids(world)[1]
     assert world.client.post(f"/api/steps/{ready[0]}/take", json={}, headers=world.user()).status_code == 200
     assert world.client.get("/api/state").json()["merged_closes"] == []
