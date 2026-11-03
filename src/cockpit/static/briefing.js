@@ -197,14 +197,13 @@ async function load() {
   shownListing = key;
 }
 
-// The brand key lights amber while a step waits for the user, as on the other pages. The page reads the
-// state when it opens and when it comes back into view: a read of the state counts as the user looking.
-async function loadWaiting() {
+// The page reads the state when it opens and when it comes back into view: a read of the state counts as the user
+// looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
+async function markSeen() {
   try {
-    const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
+    await api("GET", "/api/state");
   } catch (error) {
-    logError("reading whether a step waits for you", error);
+    logError("telling Cockpit you are looking", error);
   }
 }
 
@@ -222,7 +221,7 @@ function refresh() {
 }
 
 refresh();
-loadWaiting();
+markSeen();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 // A connection that comes back shows the latest briefing at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => refresh());
@@ -231,5 +230,5 @@ addEventListener("cockpit:sent-left", () => refresh());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   refresh();
-  loadWaiting();
+  markSeen();
 });

@@ -6548,8 +6548,6 @@ function showMessages() {
 // user, an unread briefing and feedback no sweep has picked up.
 function renderCounts(state) {
   const counts = state.counts;
-  // The brand key lights amber while a step waits for the user (style.css); the spec and skills pages set it too.
-  document.body.toggleAttribute("data-waiting", counts.waiting_on_user > 0);
   // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
   // shows it on the brand key from the body's attribute (style.css).
   const unread = Boolean(state.briefing && state.briefing.unread);

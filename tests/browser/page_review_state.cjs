@@ -221,7 +221,7 @@ check("P9", async () => {
         return { id, day: String(id), body_html: String(id) };
       } });
     w.run('let shownListing = ""; let loadNumber = 0;');
-    w.run(part("briefing.js", "async function load()", "// The brand key lights amber"));
+    w.run(part("briefing.js", "async function load()", "// The page reads the state when it opens"));
     const old = w.run("load()");
     await tick();
     await w.run("load()");

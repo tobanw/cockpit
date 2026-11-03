@@ -764,11 +764,9 @@ async function load() {
   renderPreview();
 }
 
-// The brand key lights amber while a step waits for the user, as on the other pages.
 async function loadState() {
   try {
     state = await api("/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
   } catch (error) {
     logError("reading Cockpit's state", error);
   }

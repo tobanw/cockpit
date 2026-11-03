@@ -1094,28 +1094,27 @@ narrow.addEventListener("change", () => {
   showSection(true);
 });
 
-// The brand key lights amber while a step waits for the user, as on the Cockpit page. This page reads the
-// state when it opens and when it comes back into view, not with every poll: a read of the state
-// counts as the user looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
-async function loadWaiting() {
+// The Briefing light, as on the Cockpit page. This page reads the state when it opens and when it comes back
+// into view, not with every poll: a read of the state counts as the user looking at the board, which keeps the
+// automatic checks going (TECH section 7, Checks).
+async function loadBriefingLight() {
   try {
     const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
     // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
     // shows it on the brand key from the body's attribute (style.css).
     const unread = Boolean(state.briefing && state.briefing.unread);
     document.body.toggleAttribute("data-briefing-unread", unread);
     for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
   } catch (error) {
-    logError("reading whether a step waits for you", error);
+    logError("reading whether a briefing is unread", error);
   }
 }
 
 load();
-loadWaiting();
+loadBriefingLight();
 setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
 // A connection that comes back shows the latest spec at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => load());
 // Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5).
 addEventListener("cockpit:sent-left", () => load());
-document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWaiting(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadBriefingLight(); });

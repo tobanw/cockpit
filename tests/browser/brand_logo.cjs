@@ -1,10 +1,10 @@
 // The brand (SPEC UI-28): the head-up display's marker glowing amber on dark glass. Checks, in both schemes at
 // desktop width and on a phone:
 // - the header key shows the marker (icons.js's brand mask) on the dark glass with its glow;
-// - while a step waits for the user, the key lights in the accent and the marker takes the accent's text colour;
+// - the key keeps the logo's colours while steps wait for the user (to-do 516): the copy of the live database has
+//   some, and the check says so;
 // - on the rail, pointing at the key turns it into the menu's three lines, without the glow behind them;
-// - on a phone the list screen's key is the menu's three lines in amber on the dark glass, without the glow, and lights
-//   in the accent while a step waits;
+// - on a phone the list screen's key is the menu's three lines in amber on the dark glass, without the glow;
 // - the tab icon is the HUD drawing;
 // - the Cockpit tag (UI-43) shows the amber marker on the dark glass;
 // - no page errors.
@@ -46,6 +46,8 @@ async function main() {
     check("the tab icon is the HUD drawing", icon.includes("#ffc46b") && icon.includes("<circle"), icon.slice(0, 120));
     const glow = await fetch(`${info.origin}/static/brand-glow.svg`).then((response) => response.status);
     check("the glow drawing is served", glow === 200, `HTTP ${glow}`);
+    const counts = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json()).then((state) => state.counts);
+    check("steps wait for the user while the key is read", counts.waiting_on_user > 0, JSON.stringify(counts));
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1440, "light"], [1440, "dark"], [390, "dark"], [390, "light"]]) {
@@ -74,18 +76,6 @@ async function main() {
         const box = await key.boundingBox();
         await page.screenshot({ path: path.join(work, `brand-${tag}-${name}.png`), clip: { x: Math.max(0, box.x - 10), y: Math.max(0, box.y - 10), width: 200, height: box.height + 20 } });
       };
-      // app.js sets or clears data-waiting with each poll; hold the state the check reads.
-      const hold = (waiting) => page.evaluate((on) => {
-        window.__brandWaiting = on;
-        const apply = () => { if (document.body.hasAttribute("data-waiting") !== window.__brandWaiting) document.body.toggleAttribute("data-waiting", window.__brandWaiting); };
-        if (!window.__brandHeld) {
-          window.__brandHeld = true;
-          new MutationObserver(apply).observe(document.body, { attributes: true, attributeFilter: ["data-waiting"] });
-        }
-        apply();
-      }, waiting);
-      await hold(false);
-      await sleep(250);
       const quiet = await look();
       if (width > 640) {
         check(`${tag}: the key is dark glass with the glow`, quiet.image.includes("radial-gradient") && quiet.image.includes("brand-glow.svg"), quiet.image);
@@ -94,22 +84,7 @@ async function main() {
       }
       check(`${tag}: the marker is amber`, quiet.glyph === "rgb(255, 196, 107)", quiet.glyph);
       await shoot("quiet");
-      await hold(true);
-      await sleep(250);
-      const lit = await look();
-      const accent = await page.evaluate(() => {
-        const probe = document.createElement("span");
-        probe.style.cssText = "background: var(--accent); color: var(--on-accent)";
-        document.body.append(probe);
-        const style = getComputedStyle(probe);
-        const colours = { background: style.backgroundColor, text: style.color };
-        probe.remove();
-        return colours;
-      });
-      check(`${tag}: a waiting step lights the key in the accent`, lit.image === "none" && lit.color === accent.background && lit.glyph === accent.text, JSON.stringify({ lit, accent }));
-      await shoot("waiting");
       if (width > 640 && await page.locator(".rail .brand").count()) {
-        await hold(false);
         await page.locator(".rail .brand").hover({ force: true });
         await sleep(250);
         const hover = await look();
