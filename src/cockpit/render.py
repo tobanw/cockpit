@@ -30,7 +30,7 @@ LINK_SOURCES = {"github.com": "src-github", "linear.app": "src-linear"}
 DETAILS_OPEN = re.compile(r"\s*<details>\s*(?:<summary>(.*?)</summary>)?\s*", re.IGNORECASE)
 SUMMARY = re.compile(r"\s*<summary>(.*?)</summary>\s*", re.IGNORECASE)
 DETAILS_CLOSE = re.compile(r"\s*</details>\s*", re.IGNORECASE)
-FENCE = re.compile(r"\s{0,3}(```|~~~)")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 QUOTE = re.compile(r" {0,3}>")
 # A figure's target: one of the item's shared pages or images (an id SQLite can hold).
 FIGURE = re.compile(r"(page|image):(\d{1,9})")
@@ -132,17 +132,27 @@ for _renderer in (_md, _step_md):
     _renderer.add_render_rule("td_open", _cell_open)
 
 
+def _fence_after(fence: str | None, line: str) -> str | None:
+    """The code fence open after `line` (its marker), given the one open before it: CommonMark's rule, under which
+    only a marker of the same character, at least as long and with nothing after it, closes a fence (CODEX-195)."""
+    marker = FENCE.match(line)
+    if not marker:
+        return fence
+    run, rest = marker.group(1), marker.group(2)
+    if fence is None:
+        # A backtick fence's info string has no backtick: "```a```" is inline code, not a fence.
+        return None if run[0] == "`" and "`" in rest else run
+    return None if run[0] == fence[0] and len(run) >= len(fence) and not rest.strip(" \t\r") else fence
+
+
 def _details_end(lines: list[str], start: int) -> int | None:
     """The line closing the block opened at `start`, counting nested blocks and skipping code fences."""
     depth = 0
     fence = None
     for index in range(start, len(lines)):
         line = lines[index]
-        marker = FENCE.match(line)
-        if marker:
-            fence = None if fence == marker.group(1) else (fence or marker.group(1))
-            continue
-        if fence:
+        before, fence = fence, _fence_after(fence, line)
+        if before or fence:
             continue
         if DETAILS_OPEN.fullmatch(line):
             depth += 1
@@ -180,9 +190,7 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
     quoted = False
     while index < len(lines):
         line = lines[index]
-        marker = FENCE.match(line)
-        if marker:
-            fence = None if fence == marker.group(1) else (fence or marker.group(1))
+        fence = _fence_after(fence, line)
         opened = None if fence else DETAILS_OPEN.fullmatch(line)
         end = _details_end(lines, index) if opened else None
         if end is None:

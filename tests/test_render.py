@@ -28,6 +28,22 @@ def test_other_html_stays_escaped_and_unclosed_or_fenced_blocks_stay_text() -> N
     assert "&lt;details&gt;" in fenced
 
 
+def test_a_longer_fence_holds_a_shorter_one_and_its_details_stay_text() -> None:
+    # CODEX-195: a four-backtick fence showing a three-backtick one ends only at four backticks.
+    text = "````\n```\n<details>\nx\n</details>\n```\n````"
+    html = markdown_html(text)
+    assert html == "<pre><code>```\n&lt;details&gt;\nx\n&lt;/details&gt;\n```\n</code></pre>\n"
+    # A closing run with words after it is text inside the fence, not its end.
+    assert "<details>" not in markdown_html("```\n``` not the end\n<details>\nx\n</details>\n```")
+    # Only spaces and tabs may follow a closing run; a no-break space keeps the fence open, as in CommonMark.
+    assert "<details>" not in markdown_html("```\n```\u00a0\n<details>\nx\n</details>\n```")
+    # Only spaces indent a fence: a tab or a no-break space before the run makes it text, as in CommonMark.
+    assert "<details>" not in markdown_html("```\n\t```\n<details>\nx\n</details>\n```")
+    assert "<details>" not in markdown_html("```\n\u00a0```\n<details>\nx\n</details>\n```")
+    # A closing run at the end of a CRLF line still closes its fence.
+    assert "<details>" in markdown_html("```\r\nx\r\n```\r\n<details>\r\n<summary>s</summary>\r\nx\r\n</details>\r\n")
+
+
 def test_a_quote_ends_at_its_last_quoted_line() -> None:
     text = "**What changes.** Jake wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
     html = markdown_html(text)

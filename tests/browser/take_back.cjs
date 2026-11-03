@@ -5,6 +5,9 @@
 //   notice says the message was not sent and its words are back in the box;
 // - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
 // - Send from the box again hands the step off with the added words.
+// - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its
+//   receipt kept (CODEX-190); its notice keeps Take back, and says so when the Take back found the earlier message
+//   already gone.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -105,6 +108,89 @@ async function main() {
       const handed = (await user("GET", "/api/state")).with_agents.find((step) => step.id === id);
       check(`${width}: Send again hands the step off with the added words`,
         handed && handed.handoff.text === `${words} and add a link to the PR.`, JSON.stringify(handed && handed.handoff.text));
+
+      // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (CODEX-190).
+      let slowed = false;
+      let returned = false;
+      await page.route(`**/api/steps/${id}/return`, async (route) => {
+        if (slowed) return route.fallback();
+        slowed = true;
+        await sleep(3000);
+        returned = true;
+        await route.fallback();
+      });
+      await page.locator("#toast button", { hasText: "Take back" }).click();
+      // While the Take back is on its way, the step is back under Ready next, folded; opening it shows its reply box.
+      const row = page.locator(`#queue [data-step="${id}"]`).first();
+      await row.waitFor({ state: "attached" });
+      await row.evaluate((el) => el.closest("details").querySelector("summary").click());
+      const quick = row.locator(`textarea[data-key="msg:step:${id}"]`);
+      await quick.waitFor();
+      await quick.fill(`Sent before the Take back landed ${width}`);
+      const releases = [];
+      const onRelease = (request) => { if (/\/api\/messages\/\d+\/release$/.test(request.url())) releases.push(request.url()); };
+      page.on("request", onRelease);
+      await row.locator(".composer:not(.feedback-box) button.send").first().click();
+      check(`${width}: the Send goes while the Take back is on its way`, !returned, "the Take back had already answered");
+      await sleep(4000);
+      // The Take back's own notice leaves the Send's in place, so the Send can still be taken back (CODEX-190 port review).
+      const notice = await page.locator("#toast").evaluate((el) => !el.hidden && [...el.querySelectorAll("button")].some((button) => button.textContent === "Take back"));
+      check(`${width}: the Send that waited keeps its notice with Take back`, notice && releases.length === 0,
+        `notice with Take back: ${notice}; releases: ${releases.join(", ")}`);
+      page.off("request", onRelease);
+      const quickly = (await user("GET", "/api/state")).with_agents.find((step) => step.id === id);
+      const refusal = await page.locator("#toast .toast-text").textContent().catch(() => "");
+      check(`${width}: Send pressed while Take back is on its way waits for it and hands the step off`,
+        quickly && quickly.handoff.text.includes(`Sent before the Take back landed ${width}`) && !/Not sent/.test(refusal),
+        `${JSON.stringify(quickly && quickly.handoff.text)}; notice: ${refusal}`);
+      // The Take back it waited for leaves the Send's receipt in place (CODE-3 round 1).
+      const mark = await page.evaluate((stepId) => { const sent = ui.sent.get(stepId); return sent ? sent.text : null; }, id);
+      check(`${width}: the Send that waited keeps its receipt for when the step comes back`,
+        mark === `Sent before the Take back landed ${width}`, JSON.stringify(mark));
+      await page.unroute(`**/api/steps/${id}/return`);
+
+      // A Take back that finds its message already gone, answering after a newer Send: the newer notice keeps Take back
+      // and adds that the earlier message had gone (CODEX-190 port review, round 2). The page gets Cockpit's answer with
+      // `stopped` false, as when the message reached its session before the Take back.
+      let answeredLate = false;
+      await page.route(`**/api/steps/${id}/return`, async (route) => {
+        const response = await route.fetch();
+        const answer = await response.json();
+        await sleep(3000);
+        answeredLate = true;
+        await route.fulfill({ response, json: { ...answer, stopped: false, unsent: null, unsent_to: null } });
+      });
+      const lateReleases = [];
+      const onLateRelease = (request) => { if (/\/api\/messages\/\d+\/release$/.test(request.url())) lateReleases.push(request.url()); };
+      page.on("request", onLateRelease);
+      await page.locator("#toast button", { hasText: "Take back" }).click();
+      await row.waitFor({ state: "attached" });
+      await row.evaluate((el) => { const group = el.closest("details"); if (!group.open) group.querySelector("summary").click(); });
+      const again = row.locator(`textarea[data-key="msg:step:${id}"]`);
+      await again.waitFor();
+      await again.fill(`A correction ${width}`);
+      await row.locator(".composer:not(.feedback-box) button.send").first().click();
+      check(`${width}: the correction goes while the Take back is on its way`, !answeredLate, "the Take back had already answered");
+      await sleep(4000);
+      const lateNotice = await page.locator("#toast").evaluate((el) => ({
+        shown: !el.hidden, text: (el.querySelector(".toast-text") || {}).textContent || "",
+        tip: (el.querySelector(".toast-text") || { dataset: {} }).dataset.tip || "",
+        takeBack: [...el.querySelectorAll("button")].some((button) => button.textContent === "Take back"),
+      }));
+      check(`${width}: the correction's notice keeps Take back and its tooltip, and says the earlier message had gone`,
+        lateNotice.shown && lateNotice.takeBack && lateNotice.text.includes("Your earlier message had already gone to the session.")
+          && lateNotice.tip.startsWith("Your message goes once this notice is gone") && lateReleases.length === 0, JSON.stringify({ ...lateNotice, lateReleases }));
+      // Add more rewords the notice, and the sentence stays (CODE-3 round 8).
+      await page.locator("#toast button.toast-more").click();
+      await page.locator("#toast .toast-follow textarea").fill(`More for the correction ${width}`);
+      await page.locator("#toast button.toast-follow-send").click();
+      await sleep(500);
+      const reworded = await page.locator("#toast .toast-text").textContent();
+      check(`${width}: after Add more the notice still says the earlier message had gone`,
+        reworded.includes("Added for") && reworded.includes("; it goes with your message once this notice is gone. Your earlier message had already gone to the session.")
+          && lateReleases.length === 0, JSON.stringify({ reworded, lateReleases }));
+      page.off("request", onLateRelease);
+      await page.unroute(`**/api/steps/${id}/return`);
 
       check(`${width}: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();

@@ -342,7 +342,16 @@ function preferenceRow(accounts) {
     chosen && h("button", { type: "button", class: "link-button", text: "Back to the usual order", onclick: () => prefer(null, 0) }));
 }
 
-async function prefer(account, minutes) {
+// One choice goes at a time, in the order made, so a retried earlier one cannot land after a later one (CODEX-194).
+let preferring = Promise.resolve();
+// A choice waiting here is in no outbox yet, so leaving asks first until it went.
+function prefer(account, minutes) {
+  preferring = preferring.then(() => sendPreference(account, minutes));
+  holdLeave(preferring);
+  return preferring;
+}
+
+async function sendPreference(account, minutes) {
   try {
     const { response, data } = await sendAction("/api/accounts/prefer", {
       method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },

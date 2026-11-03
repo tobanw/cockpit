@@ -195,6 +195,8 @@ const ui = {
   toastGone: null,
   // The toast that waits while the shown one's Add more box is open ({id, text, fail, action, tip, setups}), or null.
   toastWaiting: null,
+  // What `addToToast` added to each toast, by its number, {words, tip}: `retoast` keeps it when it rewords that toast.
+  toastAdded: new Map(),
   // Set when a redraw removed the box the user was typing in: keys they go on
   // typing must not trigger the d/x/z shortcuts. Cleared by their next click or focus.
   focusLost: false,
@@ -389,7 +391,8 @@ function putBack(key, sent, choice) {
 }
 
 function saveSent() {
-  writeStored(SENT_KEY, [...ui.sent]);
+  // A receipt's link to the send before it, whether Cockpit refused it, and its notice live only in this page.
+  writeStored(SENT_KEY, [...ui.sent].map(([id, { earlier, refused, notice, ...mark }]) => [id, mark]));
 }
 
 // DOM
@@ -826,6 +829,8 @@ function act(step, action, body = {}) {
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
+  // The sent mark of the message a Take back undoes, as the press found it.
+  const takenMark = action === "return" ? ui.sent.get(step.id) : undefined;
   // Settles with whether Cockpit took this press, before the redraw that follows it: the next press waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
@@ -848,7 +853,7 @@ function act(step, action, body = {}) {
       if (!(ui.drafts.get(key) || "").includes(following)) restoreDraft(key, following);
       throw Object.assign(failure, { tip: `${failure.tip}\nYour words, not sent: ${following}` });
     }
-  }, action === "return" ? () => tookBack(step, outcome.answer, following) : null);
+  }, action === "return" ? () => tookBack(step, outcome.answer, following, takenMark) : null);
   track(step.id, sent, undoing);
   if (before) holdLeave(sent);
   actToast(step, action, body, acting, outcome);
@@ -863,7 +868,7 @@ function act(step, action, body = {}) {
 // Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
 // and any in an open Add more box (`following`), go back into the step's reply box, open, to add to and send
 // again, and the receipt of the failed send goes. One that had already gone stays with the session.
-function tookBack(step, answer, following) {
+function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
   const words = [answer.unsent, following].filter(Boolean).join("\n\n");
   if (words) {
@@ -873,11 +878,25 @@ function tookBack(step, answer, following) {
     ui.expanded.add(key);
     ui.expanded.add(`step:${step.id}`);
   }
-  if (answer.stopped) {
-    ui.sent.delete(step.id);
-    saveSent();
+  // A Send made while this Take back was on its way (`handOffStep`, CODEX-190) has its own receipt and its own notice
+  // with Take back; this notice would take that one's place, and so let the newer message go at once.
+  const later = ui.sent.get(step.id);
+  const sentSince = Boolean(later) && later !== takenMark && !later.refused;
+  // The message it stopped was not sent: its receipt goes, and a Send made since (`handOffStep`) keeps its own,
+  // and on a refusal goes back past the stopped one.
+  if (answer.stopped && takenMark) {
+    takenMark.refused = true;
+    if (ui.sent.get(step.id) === takenMark) {
+      ui.sent.delete(step.id);
+      saveSent();
+    }
   }
   const back = following ? "; what you added is in the step's reply box" : "";
+  // While that Send's notice still shows, what the user still needs to know from this Take back joins it instead.
+  if (sentSince) {
+    const more = answer.stopped ? "" : "Your earlier message had already gone to the session.";
+    if (more ? addToToast(later.notice, more, "") : toastShows(later.notice)) return;
+  }
   if (answer.unsent) {
     toast("Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.",
       false, null, `Your words: ${clip(words, 300)}`);
@@ -1766,20 +1785,30 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   ui.removedByUser.set(step.id, Date.now());
   // The receipt under the box, for when the step comes back: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
-  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}` };
+  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, earlier };
   ui.sent.set(step.id, mark);
   saveSent();
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
+  // A Take back still on its way goes first, as a press after it waits for it (`act`, CODEX-190).
+  const before = ui.inFlight.get(step.id);
   let back = true;
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
       const message = await optimistic((state) => handedOff(state, step, handoff),
-        () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })),
+        async () => {
+          if (before) await before.request;
+          return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
+        },
         () => {
           if (undo) back = undo() !== false;
-          if (earlier) ui.sent.set(step.id, earlier); else ui.sent.delete(step.id);
+          // As in `sendMessage`: back to the latest earlier send that went, while the mark is still this one's.
+          mark.refused = true;
+          let previous = earlier;
+          while (previous?.refused) previous = previous.earlier;
+          if (ui.sent.get(step.id) !== mark) return;
+          if (previous) ui.sent.set(step.id, previous); else ui.sent.delete(step.id);
           saveSent();
         });
       answered(true);
@@ -1792,9 +1821,11 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
     }
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
+  if (before) holdLeave(sent);
   const shown = toast(`Sent to ${label}; the step comes back only if it needs you`, false,
     { label: "Take back", run: () => act(step, "return"), gone: () => releaseHandOff(handing, mark) },
     "Your message goes once this notice is gone; until then Take back stops it for certain.");
+  mark.notice = shown;
   offerFollowUp(shown, handing, mark, label, step.id);
   flyToAgents(step, fromRect);
   return handing;
@@ -2376,6 +2407,7 @@ function toast(text, fail = false, action = null, tip = "") {
   if (!el.hidden && el.classList.contains("following")) {
     const passed = ui.toastWaiting;
     ui.toastWaiting = { id, text, fail, action, tip, setups: [] };
+    if (passed) ui.toastAdded.delete(passed.id);
     if (passed && passed.action && passed.action.gone) passed.action.gone();
     return id;
   }
@@ -2400,6 +2432,7 @@ function showToast(id, text, fail, action, tip) {
 
 // The shown toast leaves without its button pressed: its `gone` runs, once.
 function leaveToast() {
+  ui.toastAdded.delete(ui.toastShown);
   const gone = ui.toastGone;
   ui.toastGone = null;
   if (gone) gone();
@@ -2407,6 +2440,11 @@ function leaveToast() {
 
 // Completes the words of a toast that still shows, in place: no second entrance, and it stays its full time.
 function retoast(shown, text, tip) {
+  const added = ui.toastAdded.get(shown);
+  if (added) {
+    text = withSentence(text, added.words);
+    tip = [tip, added.tip].filter(Boolean).join("\n");
+  }
   const waiting = ui.toastWaiting;
   if (waiting && waiting.id === shown) {
     Object.assign(waiting, { text, tip });
@@ -2423,6 +2461,35 @@ function retoast(shown, text, tip) {
   bar.style.animation = "";
   ui.toastLeft = TOAST_MS;
   runToast();
+}
+
+// Adds a sentence to a toast that still shows or waits, keeping its time and its button; returns whether it did.
+function addToToast(shown, words, tip) {
+  if (!toastShows(shown)) return false;
+  const before = ui.toastAdded.get(shown) || { words: "", tip: "" };
+  ui.toastAdded.set(shown, { words: [before.words, words].filter(Boolean).join(" "), tip: [before.tip, tip].filter(Boolean).join("\n") });
+  const waiting = ui.toastWaiting;
+  const el = document.getElementById("toast");
+  if (waiting && waiting.id === shown) {
+    Object.assign(waiting, { text: withSentence(waiting.text, words), tip: [waiting.tip, tip].filter(Boolean).join("\n") });
+    return true;
+  }
+  const text = el.querySelector(".toast-text");
+  text.textContent = withSentence(text.textContent, words);
+  // motion.js has moved the tooltip from `title` to `data-tip` by now.
+  if (tip) text.title = [text.dataset.tip || text.title, tip].filter(Boolean).join("\n");
+  return true;
+}
+
+// Whether toast number `shown` still shows, or waits to show.
+function toastShows(shown) {
+  if (shown === null || shown === undefined) return false;
+  return ui.toastWaiting?.id === shown || (shown === ui.toastShown && !document.getElementById("toast").hidden);
+}
+
+// A toast's words with one more sentence after them.
+function withSentence(text, words) {
+  return `${text.replace(/\.$/, "")}. ${words}`;
 }
 
 // Runs the shown toast's time left, unless the pointer rests on it or its button has focus.

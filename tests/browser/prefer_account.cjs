@@ -2,6 +2,7 @@
 // meters says where new sessions start; pressing "2 h" for work makes it say work is the user's choice until a time,
 // and the hover card in the header says the same; "Back to the usual order" clears it. Nothing is wider than the
 // window, and the header's usage card has no line explaining the bars (feedback 297).
+// Of two choices made in a row, the first slow to reach Cockpit, the later one stays (CODEX-194).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check, saves the row at each width as prefer-<width>.png in
@@ -73,6 +74,30 @@ async function main() {
       await page.getByRole("button", { name: "Back to the usual order" }).click();
       await page.waitForFunction(() => /usual order/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
       check(`${width} px: back to the usual order`, /by the usual order/.test(await status()), await status());
+      if (width === 1280) {
+        // Two choices in a row, the first slow to reach Cockpit: the later one is what stays (CODEX-194).
+        let slowed = false;
+        await page.route("**/api/accounts/prefer", async (route) => {
+          if (slowed) return route.fallback();
+          slowed = true;
+          await sleep(1500);
+          await route.fallback();
+        });
+        await page.getByRole("group", { name: "Prefer work for" }).getByRole("button", { name: "2 h" }).click();
+        await page.getByRole("group", { name: "Prefer personal for" }).getByRole("button", { name: "30 min" }).click();
+        // The later choice waits behind the first, in no outbox yet, so leaving asks first (CODE-3 round 1).
+        const asks = await page.evaluate(() => {
+          const leaving = new Event("beforeunload", { cancelable: true });
+          dispatchEvent(leaving);
+          return leaving.defaultPrevented;
+        });
+        check(`${width} px: leaving while the later choice waits asks first`, asks, "leaving did not ask");
+        await sleep(5000);
+        check(`${width} px: of two choices made in a row, the later one stays`, /^New sessions start on personal, your choice/.test(await status()), await status());
+        await page.unroute("**/api/accounts/prefer");
+        await page.getByRole("button", { name: "Back to the usual order" }).click();
+        await page.waitForFunction(() => /usual order/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
+      }
       await context.close();
     }
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));

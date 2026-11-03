@@ -3,6 +3,8 @@
 // - a notice that comes while the Add more box is open waits for the box;
 // - a priority reworded twice while its first save waits saves both, in order, also when the first one fails;
 // - a spec editor takes no input while its save waits;
+// - two chip choices on a spec row, the second made while the first one's save waits, are both saved (CODEX-191);
+//   one made during the reload after a save is saved too, and a waiting one can go back to the row's value;
 // - a briefing whose text failed to load is asked again on the next poll;
 // - on Usage, a period's late answer gives way to the period picked after it.
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_races.cjs.
@@ -306,6 +308,83 @@ let browser;
     release();
     await page.locator("#doc .spec-box, #doc .row-edit").first().waitFor({ state: "detached" });
     await page.unroute("**/api/spec/part");
+  });
+
+  // Two chip choices on one row, the second while the first one's save waits: both are saved (CODEX-191).
+  await check("Two chip choices on a row while the first save waits save both", async () => {
+    await page.goto(origin + "/spec");
+    const bodies = [];
+    let release;
+    await page.route("**/api/spec/part", async (route) => {
+      bodies.push(JSON.parse(route.request().postData()));
+      if (bodies.length === 1) await new Promise((resolve) => { release = resolve; });
+      await route.continue();
+    });
+    const key = await page.locator("#doc .req").first().getAttribute("data-block");
+    const pick = async (name) => {
+      const menu = page.locator(`#doc .req[data-block="${key}"] .choice-menu`).filter({ has: page.locator(`summary[aria-label^="${name}:"]`) });
+      await menu.locator("summary").click();
+      const option = menu.locator('button[aria-checked="false"]').first();
+      const text = (await option.textContent()).trim();
+      await option.click();
+      return text;
+    };
+    const strength = await pick("Strength");
+    for (let at = 0; !release && at < 40; at++) await delay(100);
+    const status = await pick("Status");
+    const asks = await page.evaluate(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(leaving);
+      return leaving.defaultPrevented;
+    });
+    assert.ok(asks, "leaving did not ask while the second choice waited");
+    release();
+    for (let at = 0; bodies.length < 2 && at < 50; at++) await delay(100);
+    assert.equal(bodies.length, 2, "the second choice was not sent");
+    assert.ok(bodies[1].new.includes(`| ${strength} |`) && bodies[1].new.includes(status), bodies[1].new);
+    await page.waitForFunction(() => !ui.busy);
+    await page.unroute("**/api/spec/part");
+  });
+
+  // A chip choice made while the reload after a save waits goes onto the row as the reload shows it, and a waiting
+  // choice can go back to the row's value (CODE-3 round 3).
+  await check("A chip choice during the reload after a save is saved, and a waiting one can go back", async () => {
+    await page.goto(origin + "/spec");
+    const key = await page.locator("#doc .req").first().getAttribute("data-block");
+    const menuOf = (name) => page.locator(`#doc .req[data-block="${key}"] .choice-menu`).filter({ has: page.locator(`summary[aria-label^="${name}:"]`) });
+    const valueOf = async (name) => (await menuOf(name).locator("summary").getAttribute("aria-label")).split(": ")[1];
+    const choose = async (name, text) => {
+      await menuOf(name).locator("summary").click();
+      const option = text ? menuOf(name).locator("button", { hasText: text }) : menuOf(name).locator('button[aria-checked="false"]').first();
+      const chosen = (await option.textContent()).trim();
+      await option.click();
+      return chosen;
+    };
+    const answers = [];
+    page.on("response", (response) => { if (response.url().endsWith("/api/spec/part")) answers.push(response.status()); });
+    // The reload after the first save waits until released.
+    let releaseLoad;
+    let saves = 0;
+    await page.route("**/api/spec/part", async (route) => { saves += 1; await route.continue(); });
+    await page.route(/\/api\/spec$/, async (route) => {
+      if (saves === 1 && !releaseLoad) await new Promise((resolve) => { releaseLoad = resolve; });
+      await route.continue();
+    });
+    await choose("Strength");
+    for (let at = 0; !releaseLoad && at < 50; at++) await delay(100);
+    assert.ok(releaseLoad, "the reload after the save did not start");
+    const original = await valueOf("Status");
+    const other = await choose("Status");
+    // Back to the row's value while that choice waits: the waiting choice changes the menu, so this one goes too.
+    await choose("Status", original);
+    releaseLoad();
+    for (let at = 0; answers.length < 3 && at < 80; at++) await delay(100);
+    await page.waitForFunction(() => !ui.busy && !ui.cellsNext.length);
+    assert.deepEqual(answers, [200, 200, 200], `answers ${JSON.stringify(answers)} (Status ${original}, then ${other})`);
+    await page.unroute("**/api/spec/part");
+    await page.unroute(/\/api\/spec$/);
+    await page.reload();
+    assert.equal(await valueOf("Status"), original);
   });
 
   // A briefing whose text failed to load once.
