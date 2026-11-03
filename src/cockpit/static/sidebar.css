@@ -73,17 +73,26 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
   padding: 0 0 8px;
 }
 
-/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload. At the
-   rail's 280 px they fit on it, with 5 px to spare; they wrap below only while Claude's usage cannot be read and its
-   error pill fills the line. */
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload. They wrap below
+   only while Claude's usage cannot be read and its error pill fills the line. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
-.rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
-.rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
+.rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 32px; }
+.rail-line > #usage { display: flex; flex: 1 1 140px; flex-wrap: wrap; align-items: center; row-gap: 6px; margin: 0; background: none; box-shadow: none; }
+:root .rail-line > #usage { gap: 10px; }
 .rail-line > #usage > .usage { flex: 1 1 0; }
-/* The lanes and the devbox rack keep their own width, so gcloud follows the rack at the gap it has in the top bar. */
-.rail-line > #usage > .usage.caps { flex: none; }
-.rail-keys { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
+/* The foot's parts stand one 10 px gap apart, the dividers included, and the two lanes stretch to fill the rest of
+   the line. Each family grows by its lane's span in week percent (--units, app.js family), so both
+   lanes keep one length per percent; its 20 px base is the mark and the gap to its lane. A lane keeps at least 40 px:
+   while Claude's usage cannot be read, its error pill and the rest wrap onto two rows rather than squeeze a lane. The light and Reload join
+   the line's own gaps; the light shows only when the connection is down. gcloud's 28 px key reaches 5 px into the
+   gaps on each side, so its 18 px cloud stands the same 10 px from its neighbours as everything else. */
+.rail-line > #usage > .usage.caps { gap: 10px; }
+.rail-foot .fam { flex: var(--units) 1 20px; }
+.rail-foot .lane { flex: 1 1 0; width: auto; min-width: 40px; }
+:root .rail-foot #usage .gcloud-chip { margin: 0 -5px; }
+.rail-keys { display: contents; }
 .rail-keys > .live-dot { margin: 0 4px; }
+.rail-keys > .live-dot.ok { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
 /* Notices sit just above the foot, as wide as the list (to-do 449): "N waiting to send" lowest, the toast (an Undo,
    a send's notice) above it. They cover the list's last rows; the waiting note lets clicks through. The rail keeps

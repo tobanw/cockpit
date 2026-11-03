@@ -73,16 +73,38 @@ async function main() {
           lamp.laneMiddle === null || Math.abs(lamp.middle - lamp.laneMiddle) < 1, JSON.stringify(lamp));
         check(`${where}: header fits the page`, lamp.headerWidth <= lamp.pageWidth, `${lamp.headerWidth} > ${lamp.pageWidth}`);
         if (size === "desktop") {
-          // The rail's foot stays one line with everything in it, Reload included.
-          const foot = await page.evaluate(() => {
+          // The rail's foot stays one line with everything in it, Reload included, and its parts stand evenly apart
+          // across the whole line, with Reload and without: the gaps between the visible marks, dividers, rack, cloud
+          // and Reload are equal, and the last part ends at the line's end.
+          const feet = await page.evaluate(() => {
             const reload = document.getElementById("reload");
             const hidden = reload.hidden;
-            reload.hidden = false;
-            const height = document.querySelector(".rail-line").getBoundingClientRect().height;
+            const measure = (showing) => {
+              reload.hidden = !showing;
+              const line = document.querySelector(".rail-line").getBoundingClientRect();
+              // A family runs from its mark to its lane's end, so a collapsed lane shows in its width.
+              const lanes = [...document.querySelectorAll(".rail-foot .lane")].map((lane) => Math.round(lane.getBoundingClientRect().width));
+              const parts = [...document.querySelectorAll(".rail-foot :is(.fam, .fam-sep, .machine-rack, .gcloud-cloud), #reload:not([hidden])")]
+                .map((el) => {
+                  const box = el.getBoundingClientRect();
+                  const lane = el.matches(".fam") && el.querySelector(".lane").getBoundingClientRect();
+                  return lane ? { left: el.querySelector(".fam-mark").getBoundingClientRect().left, right: lane.right, width: lane.right - box.left } : box;
+                }).filter((box) => box.width > 0);
+              const gaps = parts.slice(1).map((box, i) => Math.round((box.left - parts[i].right) * 10) / 10);
+              return { showing, height: line.height, lanes, gaps, end: Math.round((line.right - parts[parts.length - 1].right) * 10) / 10 };
+            };
+            const out = [measure(true), measure(false)];
             reload.hidden = hidden;
-            return height;
+            return out;
           });
-          check(`${where}: the rail's foot is one line with Reload showing (${foot} px)`, foot <= 34, String(foot));
+          for (const foot of feet) {
+            const label = foot.showing ? "with Reload" : "without Reload";
+            if (foot.showing) check(`${where}: the rail's foot is one line with Reload showing (${foot.height} px)`, foot.height <= 34, String(foot.height));
+            check(`${where}: the foot's parts evenly spaced ${label} (${foot.gaps.join(", ")})`,
+              foot.gaps.length >= 4 && foot.gaps.every((gap) => Math.abs(gap - foot.gaps[0]) <= 1), JSON.stringify(foot));
+            check(`${where}: the foot fills its line ${label} (${foot.end} px left)`, Math.abs(foot.end) <= 1, JSON.stringify(foot));
+            check(`${where}: the lanes keep their length ${label} (${foot.lanes.join(", ")} px)`, foot.lanes.length >= 1 && foot.lanes.every((width) => width >= 40), JSON.stringify(foot));
+          }
         }
         check(`${where}: label names the readings`, /Processor/.test(lamp.label) && /Memory/.test(lamp.label) && /Disk/.test(lamp.label), lamp.label);
         await page.locator("#usage").screenshot({ path: path.join(work, `header-${scheme}-${size}.png`) });
