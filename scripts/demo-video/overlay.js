@@ -22,9 +22,8 @@
   #demo-card.on { opacity: 1; }
   #demo-card .inner { text-align: center; transform: translateY(10px); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
   #demo-card.on .inner { transform: none; }
-  #demo-card .logo { width: 84px; height: 84px; border-radius: 20px; background: #b4541b; display: inline-grid; place-items: center;
-    box-shadow: 0 10px 30px rgba(180,84,27,.35); margin-bottom: 26px; }
-  #demo-card .logo svg { width: 48px; height: 48px; }
+  #demo-card .logo { width: 96px; height: 96px; border-radius: 24px; display: block; margin: 0 auto 26px;
+    box-shadow: 0 12px 32px rgba(20,14,8,.35); }
   #demo-card h1 { font: 600 64px/1.1 Georgia, "Source Serif 4", serif; color: #2b2420; margin: 0 0 14px; letter-spacing: -.5px; }
   #demo-card p { font: 400 26px/1.4 Inter, system-ui, sans-serif; color: #7a6d63; margin: 0; }
   html.demo-notips .tip { display: none !important; }
@@ -101,7 +100,7 @@
     card(title, sub, list) {
       if (!title) { card.classList.remove("on"); return; }
       const items = (list || []).map((line) => `<li>${line}</li>`).join("");
-      card.innerHTML = `<div class="inner"><div class="logo"><svg viewBox="0 0 24 24" fill="#fff"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg></div><h1>${title}</h1><p>${sub || ""}</p>${items ? `<ul>${items}</ul>` : ""}</div>`;
+      card.innerHTML = `<div class="inner"><img class="logo" src="/static/icon.svg" alt=""><h1>${title}</h1><p>${sub || ""}</p>${items ? `<ul>${items}</ul>` : ""}</div>`;
       card.classList.add("on");
     },
     // Cockpit's hover tooltips cover what the video shows; they show only where a scene asks for them.
