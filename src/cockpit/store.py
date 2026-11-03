@@ -903,6 +903,12 @@ def unlinked_warnings(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
+def clip_title(text: str) -> str:
+    """The title Add gives a to-do: the text's first line, clipped to TITLE_CHARS."""
+    first_line = text.split("\n", 1)[0].strip()
+    return first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+
+
 def add_item(
     conn: sqlite3.Connection, text: str, part: dict[str, str] | None, pinned: bool, start: dict[str, str | None],
     fire_and_forget: bool,
@@ -933,8 +939,7 @@ def add_item(
     priority = next(
         (name for name, words in ADD_PRIORITY_WORDS if any(words.fullmatch(clause) for clause in clauses)), None
     )
-    first_line = text.split("\n", 1)[0].strip()
-    title = first_line if len(first_line) <= TITLE_CHARS else first_line[: TITLE_CHARS - 1] + "…"
+    title = clip_title(text)
     attached = ""
     if part is not None:
         quote = " ".join(part["quote"].split())

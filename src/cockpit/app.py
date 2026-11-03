@@ -2552,8 +2552,14 @@ def create_app(
         sweeper.resume(conn, "started an idea")
         with db.transaction(conn):
             idea = ideas.take(conn, idea_id, "started")
-            item = store.add_item(conn, idea["text"] + (f"\n\n{idea['why']}" if idea["why"] else ""), None, False,
-                                  dict.fromkeys(("provider", *store.START_OPTION_KEYS)), False)
+            # The words are the sweeper's. The to-do and the message that starts its session say so, so that neither
+            # the page, which shows them as the user's, nor the session takes them for the user's own.
+            text = f"{history.STARTED_IDEA}{idea['text']}" + (
+                f"\n\nThe sweeper's reason: {idea['why']}" if idea["why"] else ""
+            )
+            item = store.add_item(conn, text, None, False, dict.fromkeys(("provider", *store.START_OPTION_KEYS)), False)
+            item["title"] = store.clip_title(idea["text"])
+            conn.execute("UPDATE items SET title = ? WHERE id = ?", (item["title"], item["id"]))
             folders = store.checkouts(settings.checkouts_dir)
             cwd = next((folder for folder in folders[1:] if idea["project"] and Path(folder).name == idea["project"]), folders[0])
             message = store.create_message(
