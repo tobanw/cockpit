@@ -188,6 +188,12 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
+  // On the sidebar page with nothing else in Inbox (SPEC NEXT-45): the idea the user opened from its row, the one the
+  // card shows (renderSelected), and whether the user went to the ideas, which then keep the card from a step kept
+  // as "Left your queue" until the user picks something else (showOnCard).
+  ideaOpen: null,
+  shownIdea: null,
+  onIdeas: false,
   // A sign-in waiting for the code its page shows, on its warning (waitForCode).
   signIn: null,
   expanded: new Set(reopened.expanded),
@@ -1812,7 +1818,7 @@ function sendSecret(step, replyKey, key, name, value, target) {
 // close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
 // press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
 // or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
-// confetti, turned into coins, spun on slot reels, poured into a portal, or, on the GPU (close-gpu.js), burnt from
+// confetti, turned into coins, poured into a portal, or, on the GPU (close-gpu.js), burnt from
 // the key, burnt by flames climbing from the bottom, blown away as dust, drained into the key or blasted apart.
 // Copies do the moving, so the page redraws underneath at once, and the CSS ones mostly move only transform and
 // opacity, so the compositor runs them. The key
@@ -1820,7 +1826,7 @@ function sendSecret(step, replyKey, key, name, value, target) {
 // step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
 const GPU_CLOSES = ["burn", "ignite", "snap", "vortex", "blast"];
 const CLOSES = {
-  tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal,
+  tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, portal: closePortal,
   ...Object.fromEntries(GPU_CLOSES.map((name) => [name, GpuCloses[name]])),
 };
 const CLOSE_IN = "cubic-bezier(0.5, 0, 0.75, 0)";
@@ -2223,48 +2229,6 @@ function closeCoin(close) {
       noticePop(mark, delay + fly - 20, i ? 1.35 : 1.7);
     }
   });
-}
-
-// Reels: four slot-machine reels open over the card, spin, and stop one after another on D-O-N-E with a
-// little overshoot; a beat on the word, then the card drops away.
-function closeReels(close) {
-  const { from, pressIn } = close;
-  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
-  const word = "DONE";
-  const cell = 64;
-  const gap = 8;
-  const boxWidth = word.length * cell + (word.length - 1) * gap + 24;
-  const boxHeight = cell + 24;
-  const fit = Math.min(1, (from.height - 8) / boxHeight, (from.width - 16) / boxWidth);
-  const box = h("div", { class: "close-reels" });
-  Object.assign(box.style, { left: `${(from.width - boxWidth) / 2}px`, top: `${(from.height - boxHeight) / 2}px`, width: `${boxWidth}px`, height: `${boxHeight}px`, gap: `${gap}px` });
-  const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789★";
-  const rows = 7;
-  const strips = [...word].map((letter) => {
-    const strip = h("div", { class: "close-reel-strip" },
-      ...Array.from({ length: rows }, (_, row) => h("div", { class: row === rows - 1 ? "close-glyph landed" : "close-glyph",
-        text: row === rows - 1 ? letter : glyphs[Math.floor(Math.random() * glyphs.length)] })));
-    box.append(h("div", { class: "close-reel" }, strip));
-    return strip;
-  });
-  sheet.append(box);
-  box.animate([{ transform: `scale(${0.6 * fit})`, opacity: 0 }, { transform: `scale(${1.04 * fit})`, opacity: 1, offset: 0.7 }, { transform: `scale(${fit})`, opacity: 1 }],
-    { duration: 140, delay: pressIn, easing: EASE_OUT, fill: "both" });
-  let land = 0;
-  strips.forEach((strip, i) => {
-    const spin = 170 + i * 35;
-    const end = -(rows - 1) * cell;
-    strip.animate([{ transform: "translateY(0)" }, { transform: `translateY(${end - 10}px)`, offset: 0.85 }, { transform: `translateY(${end}px)` }],
-      { duration: spin, delay: pressIn + 60, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)", fill: "both" });
-    land = Math.max(land, pressIn + 60 + spin);
-    box.children[i].animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
-      { duration: 160, delay: pressIn + 40 + spin, easing: EASE_OUT });
-  });
-  closeEnd(sheet.animate([
-    { transform: "none", opacity: 1 },
-    { transform: "translateY(-6px) scale(1.01)", offset: 0.25, opacity: 1 },
-    { transform: "translateY(50px) scale(0.94)", opacity: 0 },
-  ], { duration: 260, delay: land + 110, easing: CLOSE_IN, fill: "both" }), sheet);
 }
 
 // Portal: a plum portal opens at the key and the card pours into it like cloth through a ring: slices of it
@@ -4979,7 +4943,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
         onclick: () => { close(); act(step, "snooze", { until: isoUtc(snoozeTimes()[index][1]) }); },
       }, h("span", { class: "menu-label", text: words }),
       h("span", { class: "when" }, isNext && words === "2 hours" && h("kbd", { class: "menu-key", text: "Z" }), when(date)))),
-      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step); } },
+      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step.item.title, null, (until) => act(step, "snooze", { until })); } },
         h("span", { class: "menu-label", text: "Other time…" })));
     const opener = h("button", {
       type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
@@ -5074,7 +5038,8 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
 // Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
 // snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
 // time keep the dialog open with the reason.
-function openSnoozeWords(step) {
+// `title` names what snoozes; `note`, or null, says more under it; `snooze` takes the time read.
+function openSnoozeWords(title, note, snooze) {
   const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
     maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
     placeholder: "friday morning, in 40 minutes" });
@@ -5098,7 +5063,7 @@ function openSnoozeWords(step) {
       // Cancelled while Claude read the words: nothing snoozes.
       if (!field.isConnected || !timeDialog().open) return;
       timeDialog().close();
-      act(step, "snooze", { until });
+      snooze(until);
     } catch (error) {
       if (!field.isConnected) return;
       show(`Not snoozed: ${error.message}`, true);
@@ -5112,7 +5077,8 @@ function openSnoozeWords(step) {
     }
   } },
   h("h2", { id: "time-dialog-title", text: "Snooze until" }),
-  h("p", { class: "time-item", text: step.item.title }),
+  h("p", { class: "time-item", text: title }),
+  note && h("p", { class: "time-note", text: note }),
   h("div", { class: "time-well" }, field),
   hint,
   h("div", { class: "time-actions" }, set,
@@ -7229,6 +7195,26 @@ function dismissWrongModel(wrong) {
 const WARN_TONES = ["fail", "soon", "question"];
 
 function warningList(state) {
+  return allWarnings(state).filter((warning) => !warningSnoozedUntil(state, warning.key));
+}
+
+// The warnings that still hold but that the user snoozed (SPEC UI-72), the soonest to wake first, each with its
+// `snoozedUntil`: Waiting lists them under Snoozed by you, as it does snoozed steps.
+function snoozedWarnings(state) {
+  return allWarnings(state).map((warning) => ({ ...warning, snoozedUntil: warningSnoozedUntil(state, warning.key) }))
+    .filter((warning) => warning.snoozedUntil).sort((a, b) => a.snoozedUntil.localeCompare(b.snoozedUntil));
+}
+
+// Until when a warning is snoozed, or null. A snooze or Undo on its way counts already, so a poll answered before
+// Cockpit has it does not move the row back; a sign-in the user started brings the warning back at once.
+function warningSnoozedUntil(state, key) {
+  const until = ui.snoozing.has(key) ? ui.snoozing.get(key) : (state.snoozed_warnings || {})[key];
+  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key)) return null;
+  return until;
+}
+
+// Every warning that holds now, snoozed or not.
+function allWarnings(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
   if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
@@ -7246,20 +7232,16 @@ function warningList(state) {
     extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
-  // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile. A snooze
-  // or Undo on its way counts already, so a poll answered before Cockpit has it does not bring the row back.
-  const snoozed = { ...(state.snoozed_warnings || {}), ...Object.fromEntries(ui.snoozing) };
-  const now = Date.now();
-  const shown = list.filter((warning) => !(snoozed[warning.key] && new Date(snoozed[warning.key]).getTime() > now
-    && !(ui.signIn && ui.signIn.key === warning.key)));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return shown.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
 // A warning's ⋯ menu on its card (SPEC UI-72; to-do 493, 3 Nov: "There is no way to snooze this, maybe it should have
-// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"). It holds
-// Snooze with a step's times; a time asks once more in the menu, saying what stays broken meanwhile, before the
-// warning leaves Inbox. A blocked call's card has its own controls and no menu.
+// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"; then "it
+// should have the same options as the normal snooze, and behave basically the same, but it in waiting -> snoozed").
+// It holds Snooze with a step's times and "Other time…"; a time asks once more in the menu, saying what stays broken
+// meanwhile, before the warning moves to Waiting's Snoozed by you. A snoozed warning's menu holds Unsnooze, as a
+// snoozed step's does. A blocked call's card has its own controls and no menu.
 function warningMenu(warning) {
   const key = `menu:warning:${warning.key}`;
   const snoozeKey = `${key}:snooze`;
@@ -7277,14 +7259,17 @@ function warningMenu(warning) {
   const fill = () => {
     const hours = ui.confirmSnooze.get(key);
     let snooze;
-    if (hours !== undefined) {
+    if (warning.snoozedUntil) {
+      snooze = [h("button", { type: "button", role: "menuitem", onclick: () => { close(); unsnoozeWarning(warning); } },
+        h("span", { class: "menu-label" }, icon("clock"), "Unsnooze"))];
+    } else if (hours !== undefined) {
       const [words] = snoozeTimes()[hours];
       snooze = [h("div", { class: "warn-snooze-confirm", role: "group", "aria-label": "Confirm the snooze" },
         h("p", { class: "menu-note", text: `Hide this warning for ${words}? ${warning.more || "The problem stays until it is fixed."}` }),
         h("div", { class: "warn-snooze-keys" },
           // Counted from the confirming press, not from the first.
           h("button", { type: "button", class: "button small primary", role: "menuitem",
-            onclick: () => { close(); snoozeWarning(warning, isoUtc(snoozeTimes()[hours][1]), words); } }, `Snooze ${words}`),
+            onclick: () => { close(); snoozeWarning(warning, isoUtc(snoozeTimes()[hours][1]), `for ${words}`); } }, `Snooze ${words}`),
           h("button", { type: "button", class: "button small ghost", role: "menuitem",
             onclick: () => { ui.confirmSnooze.delete(key); fill(); list.querySelector(".menu-choices [role=menuitem]")?.focus(); } }, "Cancel")))];
     } else {
@@ -7293,7 +7278,13 @@ function warningMenu(warning) {
         snoozeTimes().map(([words, date], index) => h("button", {
           type: "button", role: "menuitem", title: `Until ${when(date)}`,
           onclick: () => { ui.confirmSnooze.set(key, index); fill(); list.querySelector(".warn-snooze-confirm .primary")?.focus(); },
-        }, h("span", { class: "menu-label", text: words }), h("span", { class: "when", text: when(date) }))));
+        }, h("span", { class: "menu-label", text: words }), h("span", { class: "when", text: when(date) }))),
+        // The dialog, which names what stays broken, is the confirmation here.
+        h("button", { type: "button", role: "menuitem", onclick: () => {
+          close();
+          openSnoozeWords(warning.short, `The warning moves to Waiting until then. ${warning.more || "The problem stays until it is fixed."}`,
+            (until) => snoozeWarning(warning, until, `until ${when(new Date(until))}`));
+        } }, h("span", { class: "menu-label", text: "Other time…" })));
       const opener = h("button", {
         type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
         onclick: () => {
@@ -7308,30 +7299,54 @@ function warningMenu(warning) {
     list.replaceChildren(h("div", { class: "menu-group", role: "none" }, snooze));
   };
   fill();
-  el.append(h("summary", { class: "button icon-only step-menu-key", title: "Snooze and more", "aria-label": "Snooze and more" }, icon("more")), list);
+  // A menu closed without a redraw opens again with Snooze's times folded, as `forget` dropped their key.
+  el.addEventListener("toggle", () => { if (!el.open) fill(); });
+  const name = warning.snoozedUntil ? "Unsnooze" : "Snooze";
+  el.append(h("summary", { class: "button icon-only step-menu-key", title: name, "aria-label": name }, icon("more")), list);
   return el;
 }
 
-// Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast.
-function snoozeWarning(warning, until, words) {
-  const set = (value) => {
-    ui.snoozing.set(warning.key, value);
-    render(false);
-    return run(`snooze:${warning.key}`, async () => {
-      try {
-        const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
-        ui.state.snoozed_warnings = answer.snoozed_warnings;
-      } finally {
-        if (ui.snoozing.get(warning.key) === value) ui.snoozing.delete(warning.key);
-      }
-    });
-  };
+// Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast; `phrase` says how
+// long: "for 2 hours", "until Fri 09:00". The card then shows what it would with the warning gone, as after a step's
+// snooze.
+function snoozeWarning(warning, until, phrase) {
   // A sign-in waiting on this warning's card ends: the user chose to leave it for now.
   if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
-  // Undo waits for the snooze it undoes to reach Cockpit.
-  const snoozed = set(until);
-  toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => snoozed.then(() => set(null)) });
+  if (ui.warningOpen === warning.key) ui.warningOpen = null;
+  const snoozed = setWarningSnooze(warning, until);
+  toast(`Snoozed “${warning.short}” ${phrase}`, false, { label: "Undo", run: () => setWarningSnooze(warning, null) });
   return snoozed;
+}
+
+// Brings a snoozed warning back to Inbox now; the card stays on it.
+function unsnoozeWarning(warning) {
+  const woken = setWarningSnooze(warning, null);
+  toast(`Unsnoozed “${warning.short}”`, false, { label: "Undo", run: () => setWarningSnooze(warning, warning.snoozedUntil) });
+  return woken;
+}
+
+// The last change sent for each warning, and a count that names each change's action.
+const warningSnoozeSends = new Map();
+let warningSnoozeCount = 0;
+
+// Each change waits for the one before it on the same warning, so an Unsnooze pressed while its snooze is on its way
+// reaches Cockpit after it, and the last press is the one Cockpit keeps.
+function setWarningSnooze(warning, until) {
+  ui.snoozing.set(warning.key, until);
+  render(false);
+  warningSnoozeCount += 1;
+  const id = warningSnoozeCount;
+  const sent = (warningSnoozeSends.get(warning.key) || Promise.resolve()).then(() => run(`snooze:${warning.key}:${id}`, async () => {
+    try {
+      const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until });
+      ui.state.snoozed_warnings = answer.snoozed_warnings;
+    } finally {
+      if (ui.snoozing.get(warning.key) === until) ui.snoozing.delete(warning.key);
+    }
+  }));
+  warningSnoozeSends.set(warning.key, sent);
+  sent.then(() => { if (warningSnoozeSends.get(warning.key) === sent) warningSnoozeSends.delete(warning.key); });
+  return sent;
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -7362,6 +7377,7 @@ function warningCard(warning) {
     h("div", { class: "warn-step-head" }, warningMenu(warning)),
     h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
     warning.more && h("p", { class: "why", text: warning.more }),
+    warning.snoozedUntil && h("p", { class: "warn-snoozed-note" }, icon("clock"), `Snoozed until ${when(new Date(warning.snoozedUntil))}`),
     warning.extra && h("div", { class: "warn-extra" }, warning.extra),
     (warning.fix || warning.close) && h("div", { class: "answers", role: "group", "aria-label": "Answers" },
       warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
@@ -7503,8 +7519,31 @@ function ideasList(state) {
           onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
 }
 
-// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does.
+// An idea on the card when it fills the empty Inbox (SPEC NEXT-45, to-do 500, 3 Nov: "those should autopopulate the
+// inbox if nothing else there"), laid out as a step: an Idea tag and its project where a step has its context, the
+// idea where a step has its ask, why now where a step has its why, and Start and Not now as its answers.
+function ideaCard(idea) {
+  return h("article", { class: "card next-card idea-step", "data-idea": idea.id, "data-glide": `idea ${idea.id}` },
+    h("div", { class: "step-context" },
+      idea.project && h("span", { class: "item-title item-project-name" },
+        idea.project !== "cockpit" && Icons.projectMark(idea.project), idea.project),
+      h("span", { class: "context-tags" }, h("span", { class: "chip idea-chip", title: IDEA_TITLE },
+        icon("stack"), h("span", { class: "chip-words", text: "Idea" })))),
+    h("h1", { class: "ask" }, h("span", { class: "ask-text", text: idea.text })),
+    idea.why && h("p", { class: "why", text: idea.why }),
+    h("div", { class: "answers", role: "group", "aria-label": "Answers" },
+      h("button", { class: "button answer", type: "button", title: "A session starts on it now",
+        onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "answer-words", text: "Start" })),
+      h("button", { class: "button answer", type: "button", title: "Not offered again",
+        onclick: () => takeIdea(idea, "set-aside") }, h("span", { class: "answer-words", text: "Not now" }))));
+}
+
+const IDEA_TITLE = "Idea for a next step: the sweeper prepared it while nothing waits for you. Start makes it a to-do whose session starts at once.";
+
+// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does. The card
+// goes on to the next idea in Inbox.
 function takeIdea(idea, how) {
+  if (ui.ideaOpen === idea.id) ui.ideaOpen = null;
   return run(`idea:${idea.id}`, async () => {
     try {
       await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
@@ -10224,17 +10263,17 @@ function openGoalsEditor() {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-// Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The gear on
-// Inbox's heading opens them: two parts, each a list of sections with a switch, a title and the words the sweeper
-// reads. Cockpit's own sections start folded, as most users leave them as they are; a section of the user's own
-// opens with its title and words to fill in. Save writes both parts at once and wakes the sweeper. The user, 2026-11-02
-// (to-do 480): "inbox should also have a setting witch will open a modal with two sections one rules on how to
-// generally prioritize (should have some default sections that most users don't want to change often) and also what
-// to regularly check for new items (messages on slack PRs PR comments linear etc)".
+// Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
+// Inbox's heading opens them: two text boxes, each holding the words the sweeper reads, Cockpit's own until the user
+// writes theirs. Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also
+// have a setting witch will open a modal with two sections one rules on how to generally prioritize (should have some
+// default sections that most users don't want to change often) and also what to regularly check for new items
+// (messages on slack PRs PR comments linear etc)"; and on 3 Nov: "I was more thinking those could be free text, just
+// two text boxes?"
 const INBOX_PARTS = [
-  { part: "rules", title: "How to rank your work", add: "Add a rule",
-    note: "The sweeper weighs these together, in this order, when it orders your Inbox." },
-  { part: "sources", title: "What to check for new work", add: "Add a place to check",
+  { part: "rules", title: "How to rank your work",
+    note: "The sweeper weighs these together when it orders your Inbox." },
+  { part: "sources", title: "What to check for new work",
     note: "On each sweep it checks these for work that needs you, and adds a task for each it finds." },
 ];
 
@@ -10266,15 +10305,14 @@ async function openInboxSettings() {
     close();
     saveInboxSettings(draft);
   };
-  const parts = INBOX_PARTS.map((part) => inboxPart(part, draft));
   dialog.replaceChildren(h("form", {
     class: "time-panel inbox-panel", tabindex: "-1",
     onsubmit: (event) => { event.preventDefault(); save(); },
     onkeydown: (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); } },
   },
   h("h2", { id: "inbox-settings-title", text: "Inbox settings" }),
-  h("p", { class: "time-note", text: "What the sweeper follows when it fills your Inbox. A section switched off is left out." }),
-  parts,
+  h("p", { class: "time-note", text: "The sweeper follows these words when it fills your Inbox. Write them as you would to someone sorting your work for you." }),
+  INBOX_PARTS.map((part) => inboxPart(part, draft[part.part])),
   h("div", { class: "time-actions" },
     h("button", { class: "button primary", type: "submit", "data-key": "Ctrl+Enter" }, "Save"),
     h("button", { class: "button ghost", type: "button", onclick: close }, "Cancel"))));
@@ -10283,62 +10321,30 @@ async function openInboxSettings() {
   dialog.querySelector(".inbox-panel").focus();
 }
 
-function inboxPart({ part, title, note, add }, draft) {
-  const list = h("ol", { class: "inbox-sections", "aria-label": title });
-  const draw = () => list.replaceChildren(...draft[part].map((section) => inboxSection(section, () => {
-    draft[part] = draft[part].filter((one) => one !== section);
-    draw();
-  })));
-  draw();
-  const adding = () => {
-    draft[part].push({ id: null, title: "", text: "", on: true, default: false, default_text: null, fresh: true });
-    draw();
-    list.lastElementChild.querySelector(".inbox-own-title").focus();
-  };
-  return h("section", { class: "inbox-part" },
-    h("h3", { text: title }),
-    h("p", { class: "inbox-part-note", text: note }),
-    list,
-    h("button", { class: "button small ghost inbox-add", type: "button", onclick: adding }, icon("plus"), h("span", { class: "label", text: add })));
-}
-
-// One section: its switch, then its title, which opens its words. A default section whose words the user changed
-// says so and offers its own words back.
-function inboxSection(section, remove) {
-  const changed = () => section.default && section.text.trim() !== section.default_text;
-  const row = h("li", { class: `inbox-section${section.on ? "" : " off"}${section.default ? "" : " own"}` });
-  const mark = h("span", { class: "inbox-changed", text: "Your words", hidden: !changed() });
+// One part: its heading, a line on what the sweeper does with it, and its text box. Once the words differ from
+// Cockpit's, a key below the box puts Cockpit's words back.
+function inboxPart({ part, title, note }, settings) {
+  const id = `inbox-${part}`;
+  const changed = () => settings.text.trim() !== settings.default_text;
   const words = h("textarea", {
-    class: "field inbox-text", rows: 3, spellcheck: "true", maxlength: 1500,
-    "aria-label": section.default ? `${section.title}: what the sweeper reads` : "What the sweeper reads",
-    placeholder: section.default ? "" : "Say it as you would to someone ranking your work for you.",
-    oninput: () => { section.text = words.value; mark.hidden = !changed(); reset.hidden = !changed(); },
+    id, class: "field inbox-text", rows: 8, spellcheck: "true",
+    "aria-describedby": `${id}-note`,
+    oninput: () => { settings.text = words.value; reset.hidden = !changed(); },
   });
-  words.value = section.text;
+  words.value = settings.text;
   const reset = h("button", { class: "button small ghost inbox-reset", type: "button", hidden: !changed(),
-    onclick: () => { section.text = section.default_text; words.value = section.text; mark.hidden = true; reset.hidden = true; words.focus(); } },
+    onclick: () => { settings.text = settings.default_text; words.value = settings.text; reset.hidden = true; words.focus(); } },
   icon("back"), h("span", { class: "label", text: "Cockpit's words" }));
-  const name = section.default ? null : h("input", {
-    class: "field inbox-own-title", type: "text", maxlength: 80, placeholder: "Title", "aria-label": "Title",
-    oninput: () => { section.title = name.value; label.textContent = name.value || "New section"; },
-  });
-  if (name) name.value = section.title;
-  const label = h("span", { class: "inbox-title", text: section.title || "New section" });
-  const toggle = h("input", { type: "checkbox", class: "inbox-switch", "aria-label": `Follow ${section.title || "this section"}`,
-    onchange: () => { section.on = toggle.checked; row.classList.toggle("off", !section.on); } });
-  toggle.checked = section.on;
-  const open = !section.default && (section.fresh || !section.title || !section.text);
-  row.append(toggle, h("details", { class: "inbox-body", open },
-    h("summary", {}, label, mark),
-    name, words,
-    h("div", { class: "inbox-section-keys" }, reset,
-      !section.default && h("button", { class: "button small ghost inbox-remove", type: "button", onclick: remove }, icon("x"), h("span", { class: "label", text: "Remove" })))));
-  return row;
+  return h("section", { class: "inbox-part" },
+    h("label", { class: "inbox-part-title", for: id, text: title }),
+    h("p", { class: "inbox-part-note", id: `${id}-note`, text: note }),
+    words,
+    reset);
 }
 
-// The page sends each section's id, title, words and switch; the server keeps only what differs from Cockpit's own.
-// If it refuses, the editor opens again on the refused words. A save made while the last one is on its way goes once
-// that one is done, and until then it lives only in this page, so leaving the page asks first.
+// The page sends both texts; the server keeps only one that differs from Cockpit's own. If it refuses, the editor
+// opens again on the refused words. A save made while the last one is on its way goes once that one is done, and
+// until then it lives only in this page, so leaving the page asks first.
 function saveInboxSettings(draft) {
   ui.inboxUnsaved = null;
   if (ui.busy.has("inbox-settings:set")) {
@@ -10346,8 +10352,7 @@ function saveInboxSettings(draft) {
     holdLeave(ui.inboxSent);
     return null;
   }
-  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].map((section) => ({
-    ...(section.id ? { id: section.id } : {}), title: section.title, text: section.text, on: section.on }))]));
+  const body = Object.fromEntries(INBOX_PARTS.map(({ part }) => [part, draft[part].text]));
   ui.inboxSaving = draft;
   ui.inboxSent = run("inbox-settings:set", async () => {
     try {
@@ -12173,8 +12178,8 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
-  // A warning takes no reply: it has only its fix and close buttons.
-  if (row.dataset.warning) return;
+  // A warning or an idea takes no reply: a warning has only its fix and close buttons, an idea Start and Not now.
+  if (row.dataset.warning || row.dataset.idea) return;
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
     phoneOpen(true);

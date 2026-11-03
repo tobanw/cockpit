@@ -53,8 +53,13 @@ def test_start_makes_the_idea_a_to_do_whose_session_starts_in_its_checkout(world
     body = started.json()
     assert body["item"]["key"].startswith("todo-")
     assert body["item"]["title"] == "Review Tony's dating pool PR"
-    assert body["item"]["summary"] == "Review Tony's dating pool PR\n\nIt waits on you since Thursday."
+    # The words are the sweeper's, and the to-do and the message that starts its session say so.
+    said = "Started the sweeper's idea: Review Tony's dating pool PR\n\nThe sweeper's reason: It waits on you since Thursday."
+    assert body["item"]["summary"] == said
+    stored = world.client.get("/api/items", params={"key": body["item"]["key"]}).json()
+    assert stored["title"] == "Review Tony's dating pool PR" and stored["summary"] == said
     assert body["message"]["author"] == "user" and body["message"]["new_cwd"] == str(world.checkout)
+    assert body["message"]["text"] == said
     assert [idea["id"] for idea in world.client.get("/api/state").json()["ideas"]] == [2]
 
     # An idea without a checkout starts in the checkouts folder itself.

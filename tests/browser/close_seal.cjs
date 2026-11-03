@@ -134,7 +134,7 @@ async function main() {
       await sleep(120);
       const seen = await page.evaluate(() => window.__close);
       check(`${name}: a ring leaves the key`, seen.ring, JSON.stringify(seen));
-      const kinds = ["tear", "stamp", "slingshot", "confetti", "coin", "reels", "portal", "burn", "ignite", "snap", "vortex", "blast"];
+      const kinds = ["tear", "stamp", "slingshot", "confetti", "coin", "portal", "burn", "ignite", "snap", "vortex", "blast"];
       check(`${name}: one close animation plays`, seen.names.length === 1 && kinds.includes(seen.names[0]), JSON.stringify(seen));
       check(`${name}: no checkmark`, !seen.seal, JSON.stringify(seen));
       check(`${name}: its pieces are gone within three seconds`,

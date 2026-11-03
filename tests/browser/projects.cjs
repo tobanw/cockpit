@@ -1,9 +1,9 @@
 // Projects and Inbox settings (SPEC VIEW-34, UI-70). Checks, at 390 and 1280 px in the light and the dark theme:
 // - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
 //   logo the project has (loaded, 14 px), else the project's first letter;
-// - the Inbox heading's settings key opens a dialog with two parts, Cockpit's sections in each, folded;
-// - a section switched off, a default's words changed and a section of the user's own reach the server on Save, and
-//   the dialog shows them when it opens again, the changed words marked "Your words";
+// - the Inbox heading's settings key opens a dialog with two text boxes, each holding Cockpit's words;
+// - words the user wrote reach the server on Save, and the box shows them when it opens again, with a key that puts
+//   Cockpit's words back;
 // - two presses on the key while the settings load open one editor, which keeps the words typed in it (CODEX-183);
 // - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (CODEX-182);
 // - the page does not scroll sideways, and has no page errors.
@@ -35,6 +35,16 @@ const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect 
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What read() gives once done() holds of it, or after 20 s, so a slow machine fails no check that only took longer.
+async function settled(read, done) {
+  const end = Date.now() + 20e3;
+  for (;;) {
+    const got = await read();
+    if (done(got) || Date.now() > end) return got;
+    await sleep(250);
+  }
+}
 
 async function main() {
   const work = workFolder("projects-");
@@ -78,15 +88,28 @@ async function main() {
       const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(8000);
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
+      // A minute without the mouse fades the idle veil in over the page; a move clears it.
+      let moves = 0;
+      await page.addLocatorHandler(page.locator("#idle-veil"), () => page.mouse.move(5 + (moves++ % 2), 5)
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
+      page.setDefaultTimeout(90000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") console.error("console:", message.text().slice(0, 300)); });
       await page.goto(`${info.origin}/`);
       const row = (item) => page.locator(`#sidebar li.side-item[data-item="${item.id}"]`).first();
-      await row(withLogo).waitFor({ state: "attached", timeout: 30e3 });
+      await row(withLogo).waitFor({ state: "attached", timeout: 90e3 });
       // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
+      // On a slow machine the item screen can come up after the row is in the list, so wait for one of the two screens.
+      await page.waitForFunction((id) => [document.querySelector(`#sidebar li.side-item[data-item="${id}"]`),
+        document.querySelector(".phone-back")].some((el) => el && el.checkVisibility()), withLogo.id);
       if (await page.locator(".phone-back").isVisible()) await page.locator(".phone-back").click();
+      await row(withLogo).waitFor({ state: "visible" });
       const logo = row(withLogo).locator(".sidebar-lead img.project-logo");
       await logo.waitFor({ state: "visible" }).catch(() => {});
       await logo.evaluate((el) => el.complete || new Promise((resolve) => { el.onload = resolve; el.onerror = resolve; })).catch(() => {});
@@ -101,39 +124,37 @@ async function main() {
       const open = await page.locator(".sidebar-group.queue").evaluate((el) => el.open);
       await key.click();
       const dialog = page.locator("#inbox-settings-dialog");
-      await dialog.locator(".inbox-section").first().waitFor();
+      await dialog.locator(".inbox-text").first().waitFor();
       check(`${at}: the key leaves Inbox as it was`, await page.locator(".sidebar-group.queue").evaluate((el) => el.open) === open, "toggled");
       const parts = await dialog.locator(".inbox-part").evaluateAll((all) => all.map((part) => ({
-        title: part.querySelector("h3").textContent, count: part.querySelectorAll(".inbox-section").length,
-        folded: [...part.querySelectorAll(".inbox-section:not(.own) details")].every((details) => !details.open),
+        title: part.querySelector(".inbox-part-title").textContent, words: part.querySelector("textarea").value,
       })));
-      check(`${at}: the dialog has the two parts, Cockpit's sections folded`,
+      // The first pass sees Cockpit's words; later passes see the words the checks before them saved.
+      const kept = await user("GET", "/api/inbox-settings");
+      check(`${at}: the dialog has the two text boxes, holding the stored words`,
         parts.length === 2 && parts[0].title === "How to rank your work" && parts[1].title === "What to check for new work"
-        && parts[0].count >= 9 && parts[1].count >= 7 && parts.every((part) => part.folded), JSON.stringify(parts));
+        && parts[0].words === kept.rules.text && parts[1].words === kept.sources.text
+        && (saved || parts[0].words.includes("Urgent first")), JSON.stringify(parts));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       check(`${at}: no sideways scroll`, !sideways, "scrolls");
 
       if (!saved) {
-        const rules = dialog.locator(".inbox-part").nth(0);
-        const sources = dialog.locator(".inbox-part").nth(1);
-        await sources.locator(".inbox-section").last().locator(".inbox-switch").uncheck();
-        await rules.locator(".inbox-section").first().locator("summary").click();
-        await rules.locator(".inbox-section").first().locator("textarea").fill("Production problems first.");
-        await sources.locator(".inbox-add").click();
-        await sources.locator(".inbox-section.own .inbox-own-title").last().fill("Jira");
-        await sources.locator(".inbox-section.own textarea").last().fill("Tickets assigned to me.");
+        const sources = dialog.locator(".inbox-part").nth(1).locator("textarea");
+        const theirs = `${await sources.inputValue()}\n- Jira: tickets assigned to me.`;
+        await sources.fill(theirs);
         await page.screenshot({ path: path.join(work, `inbox-settings-edit-${width}-${scheme}.png`) });
         await dialog.locator("button[type=submit]").click();
-        await sleep(2000);
-        const stored = await user("GET", "/api/inbox-settings");
-        const own = stored.sources.find((section) => section.title === "Jira");
-        check(`${at}: Save stores the change, the switch and the own section`,
-          stored.rules[0].text === "Production problems first." && stored.sources[6].on === false && own && own.text === "Tickets assigned to me.",
-          JSON.stringify({ rule: stored.rules[0].text, notion: stored.sources[6].on, own }));
+        const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.sources.text === theirs);
+        check(`${at}: Save stores the words written`,
+          stored.sources.text === theirs && stored.rules.text === stored.rules.default_text, JSON.stringify(stored.sources));
         await key.click();
-        await dialog.locator(".inbox-section").first().waitFor();
-        const marked = await dialog.locator(".inbox-part").nth(0).locator(".inbox-section").first().locator(".inbox-changed").isVisible();
-        check(`${at}: a default's changed words say "Your words"`, marked, "no mark");
+        await dialog.locator(".inbox-text").first().waitFor();
+        const shown = await dialog.locator(".inbox-part").nth(1).evaluate((part) => ({
+          words: part.querySelector("textarea").value, reset: !part.querySelector(".inbox-reset").hidden,
+          rulesReset: !document.querySelector(".inbox-part .inbox-reset").hidden,
+        }));
+        check(`${at}: the box shows the words written, with Cockpit's words a press away`,
+          shown.words === theirs && shown.reset && !shown.rulesReset, JSON.stringify(shown));
         saved = true;
       }
       await page.screenshot({ path: path.join(work, `inbox-settings-${width}-${scheme}.png`) });
@@ -141,23 +162,26 @@ async function main() {
 
       if (!raced) {
         raced = true;
-        const firstRule = () => dialog.locator(".inbox-part").nth(0).locator(".inbox-section").first();
+        const rules = () => dialog.locator(".inbox-part").nth(0).locator("textarea");
+        // The first answer waits until both presses are in; a second request would wait until the words are typed.
         let gets = 0;
+        let letFirst = null;
         let letGet = null;
         await page.route("**/api/inbox-settings", async (route) => {
           if (route.request().method() !== "GET") return route.fallback();
           gets += 1;
-          if (gets === 1) await sleep(400);
+          if (gets === 1) await new Promise((resolve) => { letFirst = resolve; });
           else await new Promise((resolve) => { letGet = resolve; });
           return route.fallback();
         });
         await key.click();
         await key.click();
-        await firstRule().locator("summary").click();
-        await firstRule().locator("textarea").fill("Typed while it loads.");
+        await settled(async () => letFirst, Boolean);
+        letFirst();
+        await rules().fill("Typed while it loads.");
         if (letGet) letGet();
         await sleep(800);
-        const typed = await firstRule().locator("textarea").inputValue();
+        const typed = await rules().inputValue();
         check(`${at}: two presses while the settings load open one editor, which keeps the words typed`,
           gets === 1 && typed === "Typed while it loads.", JSON.stringify({ gets, typed }));
         await page.keyboard.press("Escape");
@@ -175,20 +199,19 @@ async function main() {
           return leaving.defaultPrevented;
         });
         await key.click();
-        await firstRule().locator("summary").click();
-        await firstRule().locator("textarea").fill("First save.");
+        await rules().fill("First save.");
         await dialog.locator("button[type=submit]").click();
         await key.click();
-        await firstRule().locator("summary").click();
-        await firstRule().locator("textarea").fill("Second save.");
+        await rules().fill("Second save.");
         await dialog.locator("button[type=submit]").click();
         const asked = await asks();
+        await settled(async () => letPut, Boolean);
         letPut();
-        await sleep(2000);
-        const stored = await user("GET", "/api/inbox-settings");
+        const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.rules.text === "Second save.");
+        await page.waitForFunction(() => !ui.busy.has("inbox-settings:set"));
         const after = await asks();
         check(`${at}: a Save behind another makes leaving ask, then goes`,
-          asked && !after && stored.rules[0].text === "Second save.", JSON.stringify({ asked, after, text: stored.rules[0].text }));
+          asked && !after && stored.rules.text === "Second save.", JSON.stringify({ asked, after, text: stored.rules.text }));
         await page.unroute("**/api/inbox-settings");
       }
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
@@ -213,7 +236,7 @@ async function call(origin, headers, method, url, body) {
 
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -223,7 +246,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {

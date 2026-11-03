@@ -148,6 +148,18 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     assert again["entries"][0]["answer"]["summary"] == "version: Pick the first subti"
 
 
+def test_a_started_idea_shows_whole_so_its_words_stay_the_sweepers(world: World) -> None:
+    # A summary is written in the user's voice and would drop "Started the sweeper's idea" (to-do 496).
+    item = put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    text = history.STARTED_IDEA + LONG
+    message(conn, item["id"], step["id"], text, "2026-10-14T09:00:00Z")
+    entry = history.item_history(conn, item["id"], NOW, set())["entries"][0]
+    assert entry["you"]["text"] == text and entry["you"]["summary"] is None
+    assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'message:%'").fetchone()[0] == 0
+
+
 def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(world: World) -> None:
     item = put_item(world)
     step = put_step(world)["step"]

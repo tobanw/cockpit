@@ -503,6 +503,12 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .sidebar-list li.warn-row.sel .sidebar-lead > .icon { color: var(--picked-text); }
 .sidebar-list li.warn-row > .side-row:focus-visible { outline: 2px solid var(--fail); outline-offset: -2px; }
 
+/* An idea for a next step fills an Inbox with no step in it (SPEC NEXT-45): a plain row led by the ideas' mark, its
+   words a step quieter than a step's title, since nothing waits on the user yet. */
+.sidebar-list li.idea-row .sidebar-lead > .icon { width: 13px; height: 13px; color: var(--text-3); }
+.sidebar-list li.idea-row:not(.sel) .sidebar-title { color: var(--text-2); }
+.sidebar-list li.idea-row.sel .sidebar-lead > .icon { color: var(--picked-text-2); }
+
 /* The arrows in the Resorted key's place on Next up's top edge, and under them, on hover or focus, a small card
    with the next warning's few words and its fix. The card meets the key's lower edge, so the pointer can move
    onto its button without the card closing. */
@@ -542,6 +548,9 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 /* Its ⋯ menu sits at the card's top right, where a step's sits (SPEC UI-72). A snooze asks once more inside the menu. */
 .warn-step > .warn-step-head { position: absolute; top: 18px; right: 18px; }
 .warn-step > .warn-step-head + .ask { padding-right: 28px; }
+.warn-step > .warn-snoozed-note { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--accent-text); font-size: var(--fs-meta); }
+.warn-step > .warn-snoozed-note .icon { width: 14px; height: 14px; }
+.sidebar-list li.warn-snoozed .sidebar-lead { color: var(--text-3); }
 .warn-menu .warn-snooze-confirm { display: flex; flex-direction: column; gap: 8px; padding: 6px 4px 8px; max-width: 300px; }
 .warn-menu .warn-snooze-confirm > .menu-note { margin: 0; padding: 0 4px; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 .warn-menu .warn-snooze-keys { display: flex; gap: 6px; padding: 0 4px; }

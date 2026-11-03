@@ -3,8 +3,7 @@
 1. Read `cockpit get --json` and `cockpit sweep --help`. Register the start with
    `cockpit sweep start --help`, then use its documented command.
 2. Read `cockpit inbox-settings`: the user's rules for ranking their work, and the places
-   to check for new work. Follow the sections it lists and leave out the ones the user
-   turned off. Check current items, linked sessions, failed messages and open steps.
+   to check for new work, each in the user's own words. Follow both. Check current items, linked sessions, failed messages and open steps.
    Inspect live GitHub, Linear, Slack or Notion state only through tools you actually
    have. A full sweep reads every place the settings list that you have, such as Slack messages the user should answer, Linear
    comments, Notion comments and mentions, and documents a teammate asks the user to
@@ -107,8 +106,9 @@ sweep < ideas.json`, a JSON list of `{"text", "why", "project"}`: work they coul
 start now that no item covers yet, best first. `text` is a to-do in their words (at
 most 120 characters), `why` one sentence on why now, `project` the checkout its
 session starts in ("" for the checkouts folder). Read `cockpit ideas list` first, keep
-the ideas that still hold, and offer nothing listed there as started or put aside. The
-page lists the ideas under the empty Inbox with Start and Not now. Do the same at the
+the ideas that still hold, and offer nothing listed there as started or put aside.
+While Inbox holds no step, the ideas fill it as rows, each a card with Start and Not
+now. Do the same at the
 end of every full sweep. Finish with "ideas: <n>" in the summary.
 
 # Check

@@ -96,7 +96,8 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               shows "review: Tony" when $user hovers the item in Waiting.
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
-              30 minutes after it the work counts as stalled, and the sweeper wakes urgent and high work.
+              30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
+              item is low priority.
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words
@@ -421,8 +422,8 @@ def summary(state: dict[str, Any]) -> str:
     if stalled:
         lines.append("")
         lines.append(
-            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of the"
-            " urgent and high ones, as the sweep procedure says under 'Stalled work':"
+            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of all"
+            " but the low ones, as the sweep procedure says under 'Stalled work':"
         )
         states = {session["session_id"]: session["state"] for session in state["sessions"]}
         for item in stalled:
@@ -1225,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
     ideas = commands.add_parser(
-        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, shown under the empty Inbox"
+        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, which fill Inbox while it holds no step"
     )
     ideas_commands = ideas.add_subparsers(dest="action", required=True)
     ideas_list = ideas_commands.add_parser("list", help="the ideas, and the ones put aside or started, newest first")
