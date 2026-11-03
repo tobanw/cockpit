@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pillow==11.3.0", "imageio-ffmpeg==0.6.0"]
+# dependencies = ["pillow==11.3.0", "imageio-ffmpeg==0.6.0", "numpy==2.3.3", "scipy==1.16.2"]
 # ///
 """Turns a take from record.cjs into the shareable 1080p mp4: the camera moves and the captions go on here.
 
@@ -10,7 +10,8 @@ A take holds frames/*.jpg with frames.json (the screen as Chrome drew it, with t
 (camera moves and captions, timed by the same clock) and captions/*.png. Each output frame shows the frame drawn last
 before its time, cropped to where the camera is then and scaled to 1920x1080, with the caption of that moment at the
 bottom. A camera frame may reach past the screen's edge; the part beyond it is a plain background.
-Also writes poster.jpg beside the mp4, from the first seconds.
+The soundtrack comes from make_audio.py, timed by the same events, and goes in at -15 LUFS.
+Also writes poster.jpg and soundtrack.wav beside the mp4.
 """
 
 import bisect
@@ -22,6 +23,8 @@ from pathlib import Path
 
 import imageio_ffmpeg
 from PIL import Image
+
+import make_audio
 
 SCREEN_W, SCREEN_H = 1152, 648  # record.cjs's screen, in CSS pixels; camera rectangles use them
 OUT_W, OUT_H = 1920, 1080
@@ -123,10 +126,15 @@ def main() -> None:
     first = Image.open(take / "frames" / frames[0]["name"])
     scale = first.width / SCREEN_W
 
+    sound = out.with_name("soundtrack.wav")
+    make_audio.write_wav(make_audio.soundtrack(events, origin, length), sound)
+    print(f"wrote {sound}", flush=True)
     encoder = subprocess.Popen(
         [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
-         "-pix_fmt", "rgb24", "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow",
-         "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)],
+         "-pix_fmt", "rgb24", "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS), "-i", "-", "-i", str(sound),
+         "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p",
+         "-af", "loudnorm=I=-15:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-shortest",
+         "-movflags", "+faststart", str(out)],
         stdin=subprocess.PIPE,
     )
     source_at, source = -1, None

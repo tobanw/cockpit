@@ -90,12 +90,8 @@
 /* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
 
-/* gcloud: its gauge or sign, and its name beside it from 1280 px. The name's box is a fixed 40 px. */
+/* gcloud: its cloud alone, at every width (UI-73). */
 :root .gcloud-chip { border-radius: var(--radius-sm); }
-@media (min-width: 1280px) {
-  :root #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
-  :root #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
-}
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }

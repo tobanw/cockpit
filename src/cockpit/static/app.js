@@ -6733,13 +6733,14 @@ function drawing(markup, cls) {
   return svg;
 }
 
+// Claude's mark: its rays filled solid in Claude's orange (style.css .fam-mark.claude).
 function claudeMark() {
   let rays = "";
   for (let k = 0; k < 8; k++) {
     const long = k % 2 === 0, r1 = long ? 2.5 : 3.1, r2 = long ? 7.4 : 6;
     rays += `<rect x="${(8 + r1).toFixed(2)}" y="7.05" width="${(r2 - r1).toFixed(2)}" height="1.9" rx=".95" transform="rotate(${k * 45 - 90} 8 8)"/>`;
   }
-  return drawing(`<g fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width=".9">${rays}</g><circle cx="8" cy="8" r="1.15" fill="currentColor"/>`, "fam-mark claude");
+  return drawing(`<g fill="currentColor" stroke="currentColor" stroke-width=".9">${rays}</g><circle cx="8" cy="8" r="1.15" fill="currentColor"/>`, "fam-mark claude");
 }
 
 const codexMark = () => drawing(`<rect x="1.8" y="2.3" width="12.4" height="11.4" rx="3" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1"/><path d="M4.9 5.9 7 7.8 4.9 9.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><rect x="8.1" y="9.2" width="3.5" height="1.6" rx=".8" fill="currentColor"/>`, "fam-mark codex");
@@ -7004,8 +7005,8 @@ function machineRows(machine) {
 // left. Full and green just after a sign-in, it empties from the top as the hours pass, turning towards orange on the
 // devbox's smooth scale (rampColour); red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
 // its token, the cloud holds a red exclamation mark and blinks. A sign-in Cockpit did not see start has
-// no known end, so its gauge shows full. The time left heads its hover card; look.css also writes the
-// name beside it where the header has room. Pressing it signs in again; a new sign-in starts a new count.
+// no known end, so its gauge shows full. The cloud stands alone, at every width and on phones; the time left heads
+// its hover card. Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 2 * 60 * 60 * 1000;
 
 function gcloudChip(status) {
@@ -7021,7 +7022,7 @@ function gcloudChip(status) {
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, sign, h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
+  }, sign);
 }
 
 // The cloud, filled with fine stripes like the bars up to the share of the sign-in left, so it drains from the top;
@@ -9026,7 +9027,11 @@ function historyVersion(itemId, state) {
     .filter((step) => step.item_id === itemId)
     .sort((a, b) => a.id - b.id)
     .map((step) => `${step.id}:${step.updated_at}:${step.handoff_message_id}`);
-  return [item ? item.updated_at : "", ...steps].join("|");
+  // The user's messages on the item, so one they just sent shows at once, again with the words Add more joins to
+  // it, and again when it reaches the session (to-do 529).
+  const said = state.messages.filter((message) => message.author === "user" && message.item_id === itemId)
+    .map((message) => `${message.id}:${message.state}:${message.text}`);
+  return [item ? item.updated_at : "", ...steps, ...said].join("|");
 }
 
 function historyOf(itemId, version) {
@@ -9111,6 +9116,7 @@ function historyText(key, text, summary, html) {
 const ANSWER_WORDS = {
   waiting: "No answer yet",
   none: "No answer before your next action",
+  unsent: "Not with the session yet",
 };
 
 // `whole`: the answer to the step card's current exchange, whose reply shows whole, since the user waits for it

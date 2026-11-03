@@ -118,7 +118,6 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 }
 /* gcloud in the foot is its cloud alone, a 28 px key at every width, so the light and Reload keep the foot's one
    line beside the usage (to-do 494). */
-:root .rail-foot #usage .gcloud-word { display: none; }
 :root .rail-foot #usage .gcloud-chip { width: 28px; padding: 0; }
 
 /* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the

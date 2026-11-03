@@ -483,3 +483,83 @@ def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assemb
     assert history.backfill(conn, NOW) == 1
     assert writes == [item["id"]]
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE summary IS NULL").fetchone()[0] == 1
+
+
+def test_a_message_waiting_for_its_session_shows_at_once_and_leaves_the_turn_under_way_to_the_one_before(
+    world: World, transcripts: Path
+) -> None:
+    """To-do 529: the user's message showed in the history only once it reached the busy session, 49 s later."""
+    item = put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    message(conn, item["id"], step["id"], "Wait for the monitoring panel", "2026-10-14T09:00:00Z")
+    conn.execute(
+        "INSERT INTO messages (author, item_id, session_id, step_id, text, state, created_at)"
+        " VALUES ('user', ?, ?, ?, 'Merge it into main', 'queued', '2026-10-14T11:00:00Z')",
+        (item["id"], SESSION_A, step["id"]),
+    )
+    path = transcript(
+        transcripts,
+        reply("2026-10-14T11:30:00.000Z", "Monitoring panel added.", "m1"),
+        turn("2026-10-14T11:30:05.000Z", 9_000_000),
+    )
+    history.read_turns(conn, SESSION_A, path)
+
+    first, second = history.item_history(conn, item["id"], datetime(2026, 10, 14, 11, 31, tzinfo=UTC), set())["entries"]
+    assert first["answer"]["kind"] == "reply"
+    assert first["answer"]["text"] == "Monitoring panel added."
+    assert second["at"] == "2026-10-14T11:00:00Z"
+    assert second["you"] == {"kind": "message", "text": "Merge it into main"}
+    assert second["answer"]["kind"] == "unsent"
+    # The time runs on in the exchange before it, to now; the waiting message holds none until delivered.
+    assert (first["after"]["time"]["from"], first["after"]["time"]["to"]) == ("2026-10-14T09:00:00Z", "2026-10-14T11:31:00Z")
+    assert sum(second["after"]["time"]["seconds"].values()) == 0
+
+    conn.execute("UPDATE messages SET state = 'sent', sent_at = '2026-10-14T11:30:06Z' WHERE state = 'queued'")
+    _, delivered = history.item_history(conn, item["id"], datetime(2026, 10, 14, 11, 31, tzinfo=UTC), set())["entries"]
+    assert delivered["at"] == "2026-10-14T11:30:06Z"
+    assert delivered["answer"]["kind"] == "waiting"
+
+
+def test_a_message_taken_back_before_it_went_out_stays_out_of_the_history(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    conn = connect(world)
+    conn.execute(
+        "INSERT INTO messages (author, item_id, session_id, text, state, created_at, dismissed_at)"
+        " VALUES ('user', ?, ?, 'Never mind', 'failed', '2026-10-14T11:00:00Z', '2026-10-14T11:00:05Z')",
+        (item["id"], SESSION_A),
+    )
+    assert history.item_history(conn, item["id"], NOW, set())["entries"] == []
+
+
+def test_a_press_after_a_waiting_message_folds_into_the_delivered_exchange_and_stays_in_the_story(world: World) -> None:
+    item = put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    conn = connect(world)
+    backdate(conn, step["id"], "2026-10-14T08:00:00Z")
+    message(conn, item["id"], step["id"], "Why is this needed?", "2026-10-14T09:00:00Z")
+    conn.execute(
+        "INSERT INTO messages (author, item_id, session_id, step_id, text, state, created_at)"
+        " VALUES ('user', ?, ?, ?, 'Merge it into main', 'queued', '2026-10-14T09:30:00Z')",
+        (item["id"], SESSION_A, step["id"]),
+    )
+    conn.execute(
+        "INSERT INTO events (at, actor, kind, item_id, step_id) VALUES ('2026-10-14T10:00:00Z', 'user', 'step.ran', ?, ?)",
+        (item["id"], step["id"]),
+    )
+    conn.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
+        " VALUES ('step', ?, ?, 'done', 'agent:sweep', '2026-10-14T10:05:00Z', 'posted in the thread')",
+        (step["id"], item["id"]),
+    )
+    found = history.item_history(conn, item["id"], NOW, set())
+    first, waiting = found["entries"]
+    assert first["notes"] == ["Then you ran the step's command, and the step closed as done: posted in the thread"]
+    assert (first["after"]["time"]["from"], first["after"]["time"]["to"]) == ("2026-10-14T09:00:00Z", "2026-10-14T12:00:00Z")
+    assert first["after"]["time"]["seconds"]["waiting_on_you"] == 6900
+    assert waiting["answer"]["kind"] == "unsent"
+    steps = {step["id"]: db.rows(conn.execute("SELECT * FROM steps WHERE id = ?", (step["id"],)).fetchall())[0]}
+    delivered = [entry for entry in found["entries"] if entry["answer"]["kind"] != "unsent"]
+    told = history.story_text(conn, store.get_item(conn, item["id"]), None, delivered, steps)
+    assert "ran the step's command" in told and "Merge it into main" not in told

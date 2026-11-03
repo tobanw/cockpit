@@ -319,7 +319,6 @@ a:is(.src-github, .src-linear)::before {
 }
 /* gcloud is its gauge or sign alone, the usage's last part; the time left heads its hover card. */
 .gcloud-chip { justify-content: center; width: 28px; padding: 0; }
-.gcloud-word { display: none; }
 @media (min-width: 1001px) and (max-width: 1279px) {
   .gcloud-chip.ok { display: inline-flex; }
 }
