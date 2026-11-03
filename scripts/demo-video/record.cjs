@@ -322,20 +322,27 @@ const SCENES = [
   ["foot", async () => {
     // The sidebar's foot: the weekly-usage lanes, the devbox rack and gcloud's cloud, each with its own hover card.
     await demo("tips", true);
-    const foot = await box(".rail-foot");
-    await cam({ x: foot.x, y: foot.y - 40, width: foot.width, height: foot.height + 40 }, { pad: 12, most: 3.2 });
+    await cam(["#usage .usage", ".gcloud-chip"], { pad: 20, most: 4 });
     say("Usage, devbox load and gcloud, always in view.");
     await wait(2600);
+    // Each part: what to hover, the words its card holds, and the caption. The usage card is tall, so its shot is the
+    // card's two accounts alone (its top two thirds); the others frame the part together with its card.
     const parts = [
-      ["#usage .usage", "Each account's week at a glance. Hover for the numbers."],
-      [".machine-lamp", "The devbox: processor, memory and disk."],
-      [".gcloud-chip", "gcloud's sign-in, and how long it has left."],
+      ["#usage .usage", "@example.com", "Each account's week at a glance. Hover for the numbers."],
+      [".machine-lamp", "Devbox", "The devbox: processor, memory and disk."],
+      [".gcloud-chip", "gcloud", "gcloud's sign-in, and how long it has left."],
     ];
-    for (const [target, words] of parts) {
+    for (const [target, words, caption] of parts) {
       await moveTo(target, 700);
-      await wait(600);
-      await cam([".rail-foot", page.locator(".tip").first()], { pad: 14, most: 2.6 });
-      say(words);
+      await page.waitForFunction((words) => {
+        const tip = document.querySelector(".tip");
+        return tip && tip.getBoundingClientRect().height > 0 && tip.textContent.includes(words);
+      }, words, { timeout: 5000 });
+      await wait(400);
+      const tip = await box(page.locator(".tip").first());
+      const accounts = { x: tip.x, y: tip.y, width: tip.width, height: tip.height * 0.66 };
+      await cam(target === "#usage .usage" ? [accounts] : [target, tip], { pad: 14, most: 3 });
+      say(caption);
       await wait(3000);
     }
     await page.mouse.move(W * 0.7, H * 0.4);
