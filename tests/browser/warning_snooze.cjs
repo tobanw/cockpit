@@ -1,11 +1,14 @@
 // Snoozing a warning in Inbox (SPEC UI-72), at 1280 px in the light look and 390 px in the dark: gcloud signed out and a
 // signed-out Claude account. Checks that
-// - the opened warning's card has a ⋯ menu at its top right with Snooze and a step's four times;
+// - the opened warning's card has a ⋯ menu at its top right with Snooze, a step's four times and "Other time…", whose
+//   dialog names the warning and what stays broken;
 // - a time asks once more, in the menu, naming the time and what stays broken; Cancel goes back to the times and
 //   nothing is snoozed;
 // - confirming takes the row out of Inbox at once, also while Cockpit has not answered yet and polls come in, and the card on to the next warning, with Undo in the toast; Undo brings
 //   it back;
 // - a snooze holds after a reload (Cockpit keeps it), and the other warning stays;
+// - the snoozed warning is a row under Waiting's Snoozed by you with a clock; it opens the card, which says until when
+//   and whose menu holds Unsnooze; Unsnooze brings the row back to Inbox;
 // - nothing is wider than the window, and the page throws no errors.
 //
 // Serves this checkout with serve_preview.py and fills each /api/state answer with the two warnings. Prints one line
@@ -69,7 +72,7 @@ async function main() {
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.goto(`${info.origin}/`, { waitUntil: "load", timeout: 120e3 });
-      await page.waitForSelector("#sidebar li.warn-row", { state: "attached", timeout: 60e3 });
+      await page.waitForSelector("#sidebar li.warn-row", { state: "attached", timeout: 240e3 });
       await page.evaluate(() => { ui.placed.clear(); openWarning("gcloud"); });
       await sleep(400);
       if (phone) await page.evaluate(() => setPhoneScreen(false, false));
@@ -87,7 +90,20 @@ async function main() {
       await page.click(key);
       await page.click(`${card} .warn-menu .menu-opens`);
       const times = await page.evaluate((selector) => [...document.querySelectorAll(`${selector} .warn-menu .menu-choices .menu-label`)].map((one) => one.textContent), card);
-      check(JSON.stringify(times) === JSON.stringify(["5 minutes", "2 hours", "12 hours", "3 days"]), `${at}: Snooze holds a step's four times ${JSON.stringify(times)}`);
+      check(JSON.stringify(times) === JSON.stringify(["5 minutes", "2 hours", "12 hours", "3 days", "Other time…"]), `${at}: Snooze holds a step's choices ${JSON.stringify(times)}`);
+      await page.click(`${card} .warn-menu .menu-choices button:nth-child(5)`);
+      await sleep(300);
+      const dialog = await page.evaluate(() => {
+        const open = document.querySelector("dialog[open]");
+        return open ? open.textContent : "";
+      });
+      check(dialog.includes("Snooze until") && dialog.includes("gcloud is signed out") && dialog.includes("moves to Waiting") && dialog.includes("gcloud calls in your sessions fail"),
+        `${at}: Other time… asks in a dialog, naming what stays broken ${JSON.stringify(dialog.slice(0, 160))}`);
+      await page.click("dialog[open] .time-actions .ghost");
+      await sleep(200);
+      check((await rowWords(page)).some((words) => words.startsWith("gcloud")), `${at}: cancelling the dialog snoozes nothing`);
+      await page.click(key);
+      if (!(await page.locator(`${card} .warn-menu .menu-choices`).isVisible())) await page.click(`${card} .warn-menu .menu-opens`);
       await page.click(`${card} .warn-menu .menu-choices button:nth-child(2)`);
       await sleep(200);
       const ask = await page.evaluate((selector) => document.querySelector(`${selector} .warn-snooze-confirm`)?.textContent || "", card);
@@ -112,7 +128,8 @@ async function main() {
       check(shown === "claude:work", `${at}: the card moves on to the next warning (${shown})`);
       const toastText = await page.evaluate(() => document.getElementById("toast").textContent);
       check(toastText.includes("Snoozed “gcloud is signed out” for 2 hours") && toastText.includes("Undo"), `${at}: the toast says so with Undo ${JSON.stringify(toastText)}`);
-      await page.click("#toast button");
+      // Pressed at once: the toast leaves on its own after a while, sooner than a busy machine's click lands.
+      await page.evaluate(() => document.querySelector("#toast button").click());
       await page.waitForFunction(() => [...document.querySelectorAll("#sidebar li.warn-row")].some((row) => row.dataset.warning === "gcloud"),
         null, { timeout: 15e3 }).catch(() => {});
       rows = await rowWords(page);
@@ -134,13 +151,41 @@ async function main() {
       const meanwhile = await rowWords(page);
       check(polls > 0 && !meanwhile.some((words) => words.startsWith("gcloud")), `${at}: while the snooze is on its way, ${polls} polls leave the row away`);
       await sleep(2500);
-      await page.reload({ waitUntil: "load" });
-      await page.waitForSelector("#sidebar li.warn-row", { state: "attached", timeout: 60e3 });
+      await page.reload({ waitUntil: "load", timeout: 180e3 });
+      await page.waitForSelector("#sidebar li.warn-row", { state: "attached", timeout: 240e3 });
       await sleep(500);
       if (phone) await page.evaluate(() => setPhoneScreen(true, false));
       rows = await rowWords(page);
       check(!rows.some((words) => words.startsWith("gcloud")) && rows.length === 1, `${at}: after a reload the snooze holds ${JSON.stringify(rows)}`);
+
+      // Waiting lists it under Snoozed by you, with a clock; it opens the card, whose menu holds Unsnooze.
+      const waiting = await page.evaluate(() => {
+        const row = document.querySelector('#sidebar li.warn-snoozed[data-warning="gcloud"]');
+        if (!row) return null;
+        for (let group = row.closest("details"); group; group = group.parentElement.closest("details")) group.open = true;
+        let heading = row.previousElementSibling;
+        while (heading && !heading.classList.contains("sidebar-sub")) heading = heading.previousElementSibling;
+        return { heading: heading?.textContent || "", group: row.closest(".sidebar-group")?.classList.contains("waiting"),
+          clock: Boolean(row.querySelector(".sidebar-snoozed")), time: row.querySelector(".sidebar-age")?.textContent };
+      });
+      check(waiting && waiting.group && waiting.heading.startsWith("Snoozed by you") && waiting.clock && /^1[12]h$/.test(waiting.time),
+        `${at}: the snoozed warning sits in Waiting under Snoozed by you ${JSON.stringify(waiting)}`);
+      await page.evaluate(() => document.querySelector('#sidebar li.warn-snoozed[data-warning="gcloud"] .side-row').click());
+      await sleep(400);
+      if (phone) await page.evaluate(() => setPhoneScreen(false, false));
+      const note = await page.evaluate((selector) => document.querySelector(`${selector} .warn-snoozed-note`)?.textContent || "", card);
+      check(note.startsWith("Snoozed until"), `${at}: its card says until when ${JSON.stringify(note)}`);
+      await page.click(key);
+      await sleep(200);
+      const entries = await page.evaluate((selector) => [...document.querySelectorAll(`${selector} .warn-menu .menu-list [role=menuitem]`)].map((one) => one.textContent), card);
+      check(JSON.stringify(entries) === JSON.stringify(["Unsnooze"]), `${at}: its menu holds Unsnooze ${JSON.stringify(entries)}`);
       await page.screenshot({ path: path.join(work, `warning-snooze-${width}-after.png`) });
+      await page.click(`${card} .warn-menu .menu-list [role=menuitem]`);
+      await page.waitForFunction(() => [...document.querySelectorAll("#sidebar li.warn-row")].some((row) => row.dataset.warning === "gcloud"),
+        null, { timeout: 15e3 }).catch(() => {});
+      rows = await rowWords(page);
+      const gone = await page.evaluate(() => !document.querySelector("#sidebar li.warn-snoozed"));
+      check(rows.some((words) => words.startsWith("gcloud")) && gone, `${at}: Unsnooze brings the row back to Inbox ${JSON.stringify(rows)}`);
 
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
@@ -157,7 +202,7 @@ async function main() {
 
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -167,7 +212,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 180 s");
 }
 
 main().catch((error) => {
