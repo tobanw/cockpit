@@ -61,6 +61,9 @@
   --margin-line: oklch(0.9 0.02 78);
   --sepia: oklch(0.43 0.045 60);
   --accent: oklch(0.555 0.145 52);
+  /* The brand's dark glass and its amber glow, the same in both themes (UI-28). */
+  --hud-glass: radial-gradient(circle at 50% 42%, #2a251e, #0b0a08 78%);
+  --hud-amber: #ffc46b;
   --accent-hover: oklch(0.51 0.14 50);
   --accent-text: oklch(0.5 0.125 50);
   --accent-bg: oklch(0.965 0.03 75);
@@ -343,8 +346,9 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
-/* The brand: the jet on a tile, which turns amber while a step waits for the user (look.css draws the
-   tile). It stays still once lit. Every page sets
+/* The brand (UI-28): the head-up display's marker glowing amber on dark glass, a crisp mask over a blurred
+   copy in the tile's background. The tile lights in the accent while a step waits for the user
+   (look.css draws the tile). It stays still once lit. Every page sets
    body[data-waiting] from the state's count: app.js with each poll, spec.js when its page opens. */
 .brand-mark {
   display: inline-grid;
@@ -1276,15 +1280,15 @@ summary.button::-webkit-details-marker { display: none; }
 /* An early look (SPEC NEXT-42): quiet grey, as it waits behind every other step. */
 .chip.early { --tag: var(--text-3); flex-shrink: 0; }
 .chip.idea-chip { --tag: var(--text-3); flex-shrink: 0; }
-/* Cockpit's own work (SPEC UI-43): the header's key in small, the jet on amber, in a ruled chip with the word,
-   unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
+/* Cockpit's own work (SPEC UI-43): the header's key in small, the amber marker on dark glass, in a ruled chip with
+   the word, unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
 .chip.cockpit { gap: 4px; padding: 0 6px 0 3px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-2); font-weight: 500; flex-shrink: 0; }
-.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--key-accent); }
+.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--hud-glass); }
 .cockpit-mark::after {
   content: "";
   width: 10px;
   height: 10px;
-  background: var(--on-accent);
+  background: var(--hud-amber);
   -webkit-mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
   mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
 }
@@ -2856,8 +2860,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      a third tab would push the buttons onto a line of their own. */
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
-  /* The lamp sits inside the key's top right corner, as Update's does; on a lit key it takes the jet's colour. */
-  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--lamp-amber); }
+  /* The lamp sits inside the key's top right corner, as Update's does, in the marker's amber; on a lit key it takes the
+     marker's colour. */
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hud-amber); }
   body[data-briefing-unread][data-waiting] .brand-mark::before { background: var(--on-accent); }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
