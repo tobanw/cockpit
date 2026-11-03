@@ -2348,15 +2348,14 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's priorities (UI-65): one line, the word Priorities and then the list run together, cut off with an
-   ellipsis, or "[empty]"; a click opens the editor over the page. It has Search's height but no white field: it
-   takes the colour of what it sits on and shades on hover, as a row of the list does (to-do 450). */
+/* The user's priorities (UI-65): the word Priorities and then the list run together, or "[empty]"; a click opens
+   the editor over the page. The words wrap onto up to three lines, so a short list shows whole in the narrow rail,
+   and a longer one ends in an ellipsis (to-do 520). One line is Search's height. It has no white field: it takes the
+   colour of what it sits on and shades on hover, as a row of the list does (to-do 450). */
 .goals-box {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: block;
   width: 100%;
-  height: 32px;
+  min-height: 32px;
   padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-sm, 6px);
@@ -2366,11 +2365,17 @@ details.menu:not([open]) > .menu-list { display: none; }
   font-size: var(--fs-meta);
   line-height: 20px;
   text-align: left;
-  white-space: nowrap;
   cursor: pointer;
 }
-.goals-label { flex: none; color: var(--text-2); font-weight: 600; }
-.goals-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.goals-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.goals-label { margin-right: 4px; color: var(--text-2); font-weight: 600; }
 .goals-box.empty .goals-text { color: var(--text-3); }
 .goals-box:hover { background: var(--hover); }
 .goals-dialog { width: min(560px, calc(100vw - 32px)); }

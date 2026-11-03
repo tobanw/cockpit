@@ -10369,10 +10369,11 @@ function sendMore(target, key, sent, choice, staged, putWordsBack) {
   return adding;
 }
 
-// The user's priorities (SPEC CONTROL-12, UI-65): one line at the top of the rail, above Search, reading
-// "Priorities" and then the list run together, most important first, cut off with an ellipsis where the line ends,
-// or "[empty]" while there is none. Its hover holds the whole list, one per line. A click opens the editor, one text
-// area with one priority per line; Save writes the whole list at once and wakes the sweeper.
+// The user's priorities (SPEC CONTROL-12, UI-65): a line at the top of the rail, above Search, reading
+// "Priorities" and then the list run together, most important first, or "[empty]" while there is none. The words
+// wrap onto up to three lines, so a short list shows whole in the narrow rail, and only a longer one is cut off with
+// an ellipsis (to-do 520). Its hover holds the whole list, one per line. A click opens the editor, one text area with
+// one priority per line; Save writes the whole list at once and wakes the sweeper.
 function renderGoals(state) {
   const lines = state.goals.map((goal) => goal.text);
   fill("goals",
@@ -10382,8 +10383,10 @@ function renderGoals(state) {
       title: lines.length ? lines.map((line, index) => `${index + 1}. ${clip(line, 60)}`).join("\n") : "What matters in your work; press to edit",
       onclick: openGoalsEditor,
     },
-    h("span", { class: "goals-label", text: "Priorities" }),
-    h("span", { class: "goals-text", text: lines.length ? lines.join("; ") : "[empty]" })));
+    h("span", { class: "goals-line" },
+      h("span", { class: "goals-label", text: "Priorities" }),
+      " ",
+      h("span", { class: "goals-text", text: lines.length ? lines.join("; ") : "[empty]" }))));
 }
 
 function goalsDialog() {
