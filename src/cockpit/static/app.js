@@ -6733,13 +6733,14 @@ function drawing(markup, cls) {
   return svg;
 }
 
+// Claude's mark: its rays filled solid in Claude's orange (style.css .fam-mark.claude).
 function claudeMark() {
   let rays = "";
   for (let k = 0; k < 8; k++) {
     const long = k % 2 === 0, r1 = long ? 2.5 : 3.1, r2 = long ? 7.4 : 6;
     rays += `<rect x="${(8 + r1).toFixed(2)}" y="7.05" width="${(r2 - r1).toFixed(2)}" height="1.9" rx=".95" transform="rotate(${k * 45 - 90} 8 8)"/>`;
   }
-  return drawing(`<g fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width=".9">${rays}</g><circle cx="8" cy="8" r="1.15" fill="currentColor"/>`, "fam-mark claude");
+  return drawing(`<g fill="currentColor" stroke="currentColor" stroke-width=".9">${rays}</g><circle cx="8" cy="8" r="1.15" fill="currentColor"/>`, "fam-mark claude");
 }
 
 const codexMark = () => drawing(`<rect x="1.8" y="2.3" width="12.4" height="11.4" rx="3" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1"/><path d="M4.9 5.9 7 7.8 4.9 9.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><rect x="8.1" y="9.2" width="3.5" height="1.6" rx=".8" fill="currentColor"/>`, "fam-mark codex");
