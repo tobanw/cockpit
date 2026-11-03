@@ -361,8 +361,9 @@ function itemCard(item, state, handed) {
   const primary = linked[0];
   // On an item the user added, the summary is the user's own words and the session's latest status says where it
   // stands (VIEW-16); on other items the summary says where it stands.
-  const stands = item.agent_summary || (item.summary !== item.title ? item.summary : "");
-  const own = item.agent_summary && item.summary && item.summary !== item.title ? item.summary : "";
+  const standsField = item.agent_summary ? "agent_summary" : item.summary !== item.title ? "summary" : null;
+  const stands = standsField && item[standsField] ? summaryWords(item, standsField) : null;
+  const own = item.agent_summary && item.summary && item.summary !== item.title ? summaryWords(item, "summary") : null;
   const ended = item.ball === "done" || (item.stage === "done" && item.ended) ? endedHow(item, state) : null;
   return [
     h("div", { class: "step-context" },
@@ -374,9 +375,9 @@ function itemCard(item, state, handed) {
       h("span", { class: "context-marks" }, itemStageChip(item, sessions),
         h("span", { class: "row-age", "data-time": item.updated_at, title: `Updated by ${actorWords(item.updated_by)}`, text: age(item.updated_at) }))),
     h("h1", { class: "ask" }, h("span", { class: "ask-text", text: item.title })),
-    ended ? h("p", { class: "why" }, endedLine(ended)) : stands && h("p", { class: "why", text: stands }),
+    ended ? h("p", { class: "why" }, endedLine(ended)) : stands && h("p", { class: "why" }, stands),
     handed && handedNote(handed, state),
-    own && h("p", { class: "item-note", text: own }),
+    own && h("p", { class: "item-note" }, own),
     thumbs(shownImages(item), "small"),
     historyBlock(item, state, null, false),
     linkList(`item:${item.id}`, itemLinks(item, null), ""),

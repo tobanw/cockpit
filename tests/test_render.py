@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
+from cockpit.render import NO_REFS, Refs, markdown_html, markdown_inline_html, mentions_html, step_figures, step_markdown_html
 
 PLAN = "-> Aggregate: sum(x)\n    -> Filter: (a = b)"
 
 
 def test_a_collapsible_block_renders_as_details_with_markdown_inside() -> None:
     text = f"Before.\n\n<details><summary>Full **EXPLAIN** output</summary>\n\n```\n{PLAN}\n```\n\n</details>\n\nAfter."
-    html = markdown_html(text)
+    html = markdown_html(text, NO_REFS)
     assert "<details><summary>Full <strong>EXPLAIN</strong> output</summary>" in html
     assert "<pre><code>-&gt; Aggregate: sum(x)\n    -&gt; Filter: (a = b)\n</code></pre>" in html
     assert html.index("<p>Before.</p>") < html.index("<details>") < html.index("</details>") < html.index("<p>After.</p>")
@@ -16,14 +16,14 @@ def test_a_collapsible_block_renders_as_details_with_markdown_inside() -> None:
 
 def test_a_summary_on_its_own_line_and_nested_blocks() -> None:
     text = "<details>\n<summary>Outer</summary>\n\n<details>\n\nInner text\n\n</details>\n\n</details>"
-    html = markdown_html(text)
+    html = markdown_html(text, NO_REFS)
     assert html == "<details><summary>Outer</summary><details><summary>Details</summary><p>Inner text</p>\n</details>\n</details>\n"
 
 
 def test_other_html_stays_escaped_and_unclosed_or_fenced_blocks_stay_text() -> None:
-    assert "&lt;script&gt;" in markdown_html("<details><summary><script>x()</script></summary>\n\nbody\n\n</details>")
-    assert "<details>" not in markdown_html("<details>\n\nno end")
-    fenced = markdown_html("```\n<details>\nx\n</details>\n```")
+    assert "&lt;script&gt;" in markdown_html("<details><summary><script>x()</script></summary>\n\nbody\n\n</details>", NO_REFS)
+    assert "<details>" not in markdown_html("<details>\n\nno end", NO_REFS)
+    fenced = markdown_html("```\n<details>\nx\n</details>\n```", NO_REFS)
     assert "<details>" not in fenced
     assert "&lt;details&gt;" in fenced
 
@@ -31,30 +31,30 @@ def test_other_html_stays_escaped_and_unclosed_or_fenced_blocks_stay_text() -> N
 def test_a_longer_fence_holds_a_shorter_one_and_its_details_stay_text() -> None:
     # CODEX-195: a four-backtick fence showing a three-backtick one ends only at four backticks.
     text = "````\n```\n<details>\nx\n</details>\n```\n````"
-    html = markdown_html(text)
+    html = markdown_html(text, NO_REFS)
     assert html == "<pre><code>```\n&lt;details&gt;\nx\n&lt;/details&gt;\n```\n</code></pre>\n"
     # A closing run with words after it is text inside the fence, not its end.
-    assert "<details>" not in markdown_html("```\n``` not the end\n<details>\nx\n</details>\n```")
+    assert "<details>" not in markdown_html("```\n``` not the end\n<details>\nx\n</details>\n```", NO_REFS)
     # Only spaces and tabs may follow a closing run; a no-break space keeps the fence open, as in CommonMark.
-    assert "<details>" not in markdown_html("```\n```\u00a0\n<details>\nx\n</details>\n```")
+    assert "<details>" not in markdown_html("```\n```\u00a0\n<details>\nx\n</details>\n```", NO_REFS)
     # Only spaces indent a fence: a tab or a no-break space before the run makes it text, as in CommonMark.
-    assert "<details>" not in markdown_html("```\n\t```\n<details>\nx\n</details>\n```")
-    assert "<details>" not in markdown_html("```\n\u00a0```\n<details>\nx\n</details>\n```")
+    assert "<details>" not in markdown_html("```\n\t```\n<details>\nx\n</details>\n```", NO_REFS)
+    assert "<details>" not in markdown_html("```\n\u00a0```\n<details>\nx\n</details>\n```", NO_REFS)
     # A closing run at the end of a CRLF line still closes its fence.
-    assert "<details>" in markdown_html("```\r\nx\r\n```\r\n<details>\r\n<summary>s</summary>\r\nx\r\n</details>\r\n")
+    assert "<details>" in markdown_html("```\r\nx\r\n```\r\n<details>\r\n<summary>s</summary>\r\nx\r\n</details>\r\n", NO_REFS)
 
 
 def test_a_quote_ends_at_its_last_quoted_line() -> None:
     text = "**What changes.** Jake wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
-    html = markdown_html(text)
+    html = markdown_html(text, NO_REFS)
     assert "<blockquote>\n<p>Did the labels help?\nAnything else?</p>\n</blockquote>" in html
     assert html.index("</blockquote>") < html.index("The draft says yes.") < html.index("<strong>Ready.</strong>")
-    fenced = markdown_html("```\n> not a quote\n```")
+    fenced = markdown_html("```\n> not a quote\n```", NO_REFS)
     assert fenced == "<pre><code>&gt; not a quote\n</code></pre>\n"
 
 
 def test_table_alignment_is_a_class_since_the_page_blocks_inline_styles() -> None:
-    html = markdown_html("| Raters | Model |\n| --- | --: |\n| all | 0.341 |")
+    html = markdown_html("| Raters | Model |\n| --- | --: |\n| all | 0.341 |", NO_REFS)
     assert "style=" not in html
     assert '<th class="align-right">Model</th>' in html
     assert '<td class="align-right">0.341</td>' in html
@@ -63,7 +63,7 @@ def test_table_alignment_is_a_class_since_the_page_blocks_inline_styles() -> Non
 
 def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image() -> None:
     text = "![Weekly <b>signups</b>](page:12)\n\n![The \"old\" page](image:7) ![x](https://example.com/x.png) [open](page:12)"
-    html = step_markdown_html(text, {12: 3})
+    html = step_markdown_html(text, {12: 3}, NO_REFS)
     assert ('<span class="figure"><iframe class="figure-frame" src="/pages/12/figure?v=3" sandbox="allow-scripts allow-popups '
             'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;signups&lt;/b&gt;"></iframe>'
             '<span class="figure-caption">Weekly &lt;b&gt;signups&lt;/b&gt;</span></span>') in html
@@ -73,7 +73,7 @@ def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image(
     assert '<a href="https://example.com/x.png" target="_blank" rel="noopener noreferrer">x</a>' in html
     assert '<a href="/pages/12" target="_blank" rel="noopener noreferrer">open</a>' in html
     # Other text, such as a draft or a briefing, shows no figures.
-    assert "<iframe" not in markdown_html(text) and "<img" not in markdown_html(text)
+    assert "<iframe" not in markdown_html(text, NO_REFS) and "<img" not in markdown_html(text, NO_REFS)
 
 
 def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
@@ -81,41 +81,80 @@ def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
     for text in ('![x](page:5 "title")', "![x][r]\n\n[r]: page:5", "![x](<page:5>)", "![a [b] c](page:5)",
                  "<details><summary>More</summary>\n\n![x](page:5)\n\n</details>"):
         assert step_figures(text) == {("page", 5)}, text
-        assert 'src="/pages/5/figure?v=gone"' in step_markdown_html(text, {}), text
+        assert 'src="/pages/5/figure?v=gone"' in step_markdown_html(text, {}, NO_REFS), text
     assert step_figures("![x](image:7) and ![y](page:5)") == {("image", 7), ("page", 5)}
     # Code shows as code, and an id longer than SQLite holds shows as words.
     for text in ("`![x](page:5)`", "    ![x](page:5)", "![x](page:9223372036854775808)"):
         assert step_figures(text) == set(), text
-        assert "<iframe" not in step_markdown_html(text, {}), text
+        assert "<iframe" not in step_markdown_html(text, {}, NO_REFS), text
 
 
 def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None:
     # Step 415's dev link ended its sentence with a full stop and showed as plain text (feedback 260).
     address = "https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&amp;match_user=2185393"
-    html = step_markdown_html("Dev link: https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393. (user 16222)", {})
+    html = step_markdown_html("Dev link: https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393. (user 16222)", {}, NO_REFS)
     assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 16222)' in html
-    html = markdown_html("See (https://x.example/a_b), https://github.com/a/b/pull/7! and https://x.example/q?a=1;")
+    html = markdown_html("See (https://x.example/a_b), https://github.com/a/b/pull/7! and https://x.example/q?a=1;", NO_REFS)
     assert '(<a href="https://x.example/a_b" target="_blank" rel="noopener noreferrer">https://x.example/a_b</a>),' in html
     assert ('<a href="https://github.com/a/b/pull/7" target="_blank" rel="noopener noreferrer" class="src-github">'
             "https://github.com/a/b/pull/7</a>!") in html
     assert ">https://x.example/q?a=1</a>;" in html
-    assert markdown_inline_html("Ask on https://example.com/x.") == (
+    assert markdown_inline_html("Ask on https://example.com/x.", NO_REFS) == (
         'Ask on <a href="https://example.com/x" target="_blank" rel="noopener noreferrer">https://example.com/x</a>.')
     # Only addresses with http:// or https://: a file name, an email address or a bare host stays text, and so
     # does an address in code. A Markdown link stays one link.
-    html = markdown_html("render.py, a@b.com, www.example.com, `https://in.code/x`, [PR](https://github.com/a/b/pull/7)")
+    html = markdown_html("render.py, a@b.com, www.example.com, `https://in.code/x`, [PR](https://github.com/a/b/pull/7)", NO_REFS)
     assert html.count("<a ") == 1 and "<code>https://in.code/x</code>" in html
     # mailto: and ftp: addresses stay text unless a Markdown link names them; HTTPS in capitals is a link.
-    html = markdown_html("mailto:a@b.com ftp://x.example/y HTTPS://X.EXAMPLE/a [mail](mailto:a@b.com)")
+    html = markdown_html("mailto:a@b.com ftp://x.example/y HTTPS://X.EXAMPLE/a [mail](mailto:a@b.com)", NO_REFS)
     assert html.count("<a ") == 2 and 'href="HTTPS://X.EXAMPLE/a"' in html and 'href="mailto:a@b.com"' in html
     # An image from elsewhere opens its address when it has no words, and one with another scheme stays text.
-    html = step_markdown_html("![](https://x.example/y.png) ![ ](https://x.example/z.png) ![bad](javascript:alert(1))", {})
+    html = step_markdown_html("![](https://x.example/y.png) ![ ](https://x.example/z.png) ![bad](javascript:alert(1))", {}, NO_REFS)
     assert '<a href="https://x.example/y.png" target="_blank" rel="noopener noreferrer">https://x.example/y.png</a>' in html
     assert ">https://x.example/z.png</a>" in html
     assert "javascript" not in html.replace("![bad](javascript:alert(1))", "") and html.count("<a ") == 2
     # Inside a link, an image's words open that link.
-    html = step_markdown_html("[![shot](https://image.example/x.png)](https://destination.example/view)", {})
+    html = step_markdown_html("[![shot](https://image.example/x.png)](https://destination.example/view)", {}, NO_REFS)
     assert html.count("<a ") == 1 and 'href="https://destination.example/view"' in html and ">shot</a>" in html
     for words in ("", " "):
-        html = step_markdown_html(f"[![{words}](https://image.example/x.png)](https://destination.example/view)", {})
+        html = step_markdown_html(f"[![{words}](https://image.example/x.png)](https://destination.example/view)", {}, NO_REFS)
         assert html.count("<a ") == 1 and ">https://image.example/x.png</a>" in html
+
+
+REFS = Refs({253: ("AutoQuant research", "autoquant"), 404: ("Scatter QA", "admin-portal"), 405: ("Your type", ""),
+             501: ("Staging QA <now>", "cockpit")}, {1028: 501, 5: 253})
+
+
+def test_a_mention_of_another_item_links_to_it_with_its_title_and_project() -> None:
+    """SPEC UI-74: "item N", "to-do N", a key and a step's id link to the item; lists link each number."""
+    html = markdown_html("Per step 1028, the coordinator (item 253) and items 404, 405 and 501 wait; todo-501.", REFS)
+    assert '(<a href="/#item/253" class="item-ref" title="AutoQuant research" data-project="autoquant">item 253</a>)' in html
+    assert 'Per <a href="/#item/501" class="item-ref" title="Staging QA &lt;now&gt;" data-project="cockpit">step 1028</a>' in html
+    assert '>items 404</a>, <a href="/#item/405" class="item-ref" title="Your type">405</a> and <a href="/#item/501"' in html
+    assert '>todo-501</a>.' in html
+    assert 'target="_blank"' not in html
+
+
+def test_unknown_numbers_ordinals_code_and_links_stay_as_they_are() -> None:
+    html = step_markdown_html("Step 5, item 999, `item 253`, [the plan](https://x.example/p) item 253x and steps 1028–404.", {}, REFS)
+    assert "Step 5, item 999, <code>item 253</code>" in html
+    assert "item 253x" in html
+    assert '>steps 1028</a>–404' in html
+    assert markdown_html("[item 253](https://x.example/p)", REFS).count("<a ") == 1
+    assert "item-ref" not in markdown_html("item 253", NO_REFS)
+
+
+def test_a_summary_and_a_short_line_link_their_mentions() -> None:
+    assert mentions_html("waits on item 253 <b>", REFS) == (
+        'waits on <a href="/#item/253" class="item-ref" title="AutoQuant research" data-project="autoquant">item 253</a> &lt;b&gt;'
+    )
+    assert 'class="item-ref"' in markdown_inline_html("answered on to-do 404; close", REFS)
+
+
+def test_a_mention_is_one_whole_number_and_lists_follow_a_plural() -> None:
+    """A number with a decimal or thousands mark names no item, and only "items", "to-dos" or "steps" start a list, so
+    "item 253 and 404 errors" links 253 alone; a number too long for an id stays text."""
+    assert "item-ref" not in mentions_html("step 1028.5 and step 1,028", REFS)
+    assert mentions_html("item 253 and 404 errors", REFS).count("item-ref") == 1
+    assert mentions_html("items 253 and 404", REFS).count("item-ref") == 2
+    assert "item-ref" not in mentions_html("item " + "1" * 5000, REFS)

@@ -1970,6 +1970,8 @@ def test_search_finds_closed_work_by_every_word(world: World) -> None:
     assert [(entry["id"], entry["action"]) for entry in found] == [(archived["id"], "archived"), (old["id"], "stage done")]
     assert found[1]["closed_at"] == "2026-01-02T00:00:00Z"
     assert world.client.get("/api/items/closed", params={"q": "csv nightly cleanup"}).json()["items"] == []
+    # A mention's link opens a closed task by its id (UI-74).
+    assert [entry["id"] for entry in world.client.get("/api/items/closed", params={"q": f"#{old['id']}"}).json()["items"]] == [old["id"]]
     assert world.client.get("/api/items/closed", params={"q": ""}).status_code == 400
 
 
