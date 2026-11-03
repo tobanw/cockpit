@@ -272,7 +272,6 @@ def test_a_message_that_reaches_the_session_while_usage_is_read_takes_the_place_
                 store.create_message(conn, "cockpit", "moved; continue", {"session_id": SESSION_A}, world.checkout.parent)
         finally:
             conn.close()
-        return None
 
     monkeypatch.setattr(limits, "last_answer", meanwhile)
     assert sync(world) == []
