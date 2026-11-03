@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -369,3 +370,31 @@ def test_done_archives_only_the_session_the_page_showed(world: World) -> None:
     done = world.client.post(f"/api/steps/{step_id}/done", json={"session_id": SESSION_B}, headers=world.user())
     assert done.status_code == 200, done.text
     assert [archive["session_id"] for archive in _archives(world)] == [SESSION_B]
+
+
+def test_a_put_that_moves_the_step_cannot_land_between_done_s_check_and_its_close(world: World, monkeypatch) -> None:
+    # Done checked the step's session against the page's, then a put moved the step to B before the close: Done
+    # would close B's step and archive A. The check and the close are one transaction, so the put cannot land
+    # between them (CODEX-236).
+    world.cache.sessions = [*world.cache.sessions, make_session(SESSION_B, pid=None)]
+    step_id = _step(world, "review", SESSION_A)
+    moved: list[str] = []
+    check = store.check_seen_target
+
+    def check_then_move(step: int, session_id: str | None, seen: str | None) -> None:
+        check(step, session_id, seen)
+        other = sqlite3.connect(world.db_path, timeout=0)
+        try:
+            other.execute("UPDATE steps SET session_id = ? WHERE id = ?", (SESSION_B, step))
+            other.commit()
+            moved.append("moved")
+        except sqlite3.OperationalError as error:
+            moved.append(str(error))
+        finally:
+            other.close()
+
+    monkeypatch.setattr(store, "check_seen_target", check_then_move)
+    done = world.client.post(f"/api/steps/{step_id}/done", json={"session_id": SESSION_A}, headers=world.user())
+    assert done.status_code == 200, done.text
+    assert moved == ["database is locked"]
+    assert [archive["session_id"] for archive in _archives(world)] == [SESSION_A]

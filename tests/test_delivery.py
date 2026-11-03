@@ -1460,3 +1460,27 @@ def test_a_later_message_whose_worker_runs_first_waits_for_the_older_one(world: 
     assert (message(world, first["id"])["state"], message(world, second["id"])["state"]) == ("sent", "sent")
     [resume] = [args for args, _ in world.runner.calls if "--resume" in args]
     assert resume[-1].index("First") < resume[-1].index("Second")
+
+
+def test_a_message_takes_no_later_one_past_cockpit_s_prompt_whose_worker_has_not_run(world: World, monkeypatch) -> None:
+    # The user's message, then Cockpit's prompt, then the user's next message, which waits. Cockpit's prompt goes
+    # alone and its worker has not run yet: the first message goes without the third, so the third does not
+    # overtake Cockpit's prompt (CODEX-237).
+    session = replace(make_session(SESSION_A, pid=None, state="done"), status="")
+    stops_and_resumes(world, session, monkeypatch)
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            first = store.create_message(conn, "user", "First", {"session_id": SESSION_A}, world.settings.checkouts_dir)
+            middle = store.create_message(conn, "cockpit", "Middle", {"session_id": SESSION_A}, world.settings.checkouts_dir)
+            conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (middle["id"],))
+            third = store.create_message(conn, "user", "Third", {"session_id": SESSION_A}, world.settings.checkouts_dir)
+    finally:
+        conn.close()
+    world.deliverer.send(third["id"])
+    assert message(world, third["id"])["state"] == "queued"
+    world.deliverer.send(first["id"])
+    assert message(world, first["id"])["state"] == "sent"
+    assert message(world, third["id"])["state"] == "queued"
+    [resume] = [args for args, _ in world.runner.calls if "--resume" in args]
+    assert "First" in resume[-1] and "Third" not in resume[-1]

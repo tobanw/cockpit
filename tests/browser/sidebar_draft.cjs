@@ -141,7 +141,7 @@ async function main() {
     check("emptying the box takes the pencil away", JSON.stringify(cleared) === "[false,false]", JSON.stringify(cleared));
 
     // Words kept from before, in the close reason and in the session's conversation view.
-    // The conversation view keeps one box per item it was opened for (CODEX-234): its words mark that item alone.
+    // The conversation view keeps one box per item it was opened for (CODEX-233): its words mark that item alone.
     for (const [what, key, want] of [
       ["a close reason", `close:${first.id}`, [true, false]],
       ["the session's conversation view opened for the first item", `msg:view:${SESSION_B}:${first.item_id}`, [true, false]],
@@ -153,6 +153,21 @@ async function main() {
       const shown = await settle(want);
       check(`words left in ${what} show the pencil on that item`, JSON.stringify(shown) === JSON.stringify(want), JSON.stringify(shown));
     }
+    // Words kept under the key from before the view's box was per item (CODEX-233) still mark the item the session
+    // leads, and the view opened for that item takes them over.
+    await page.evaluate((key) => localStorage.setItem("cockpit.drafts", JSON.stringify([[key, "Older thought"]])), `msg:view:${SESSION_B}`);
+    await page.reload();
+    await box.waitFor({ timeout: 30e3 });
+    const old = await settle([true, false]);
+    check("words under the old key show the pencil on the item the session leads", JSON.stringify(old) === "[true,false]", JSON.stringify(old));
+    await page.evaluate(([session, itemId]) => window.openSessionView(session, itemId), [SESSION_B, first.item_id]);
+    const adopted = await waitFor(() => page.evaluate(() => {
+      const area = document.querySelector("#session-composer textarea");
+      return { box: area ? area.value : null, stored: JSON.parse(localStorage.getItem("cockpit.drafts") || "[]") };
+    }), (seen) => seen.box === "Older thought", 30e3);
+    check("the view opened for that item takes the old words over",
+      adopted.box === "Older thought" && JSON.stringify(adopted.stored.map(([key]) => key)) === JSON.stringify([`msg:view:${SESSION_B}:${first.item_id}`]),
+      JSON.stringify(adopted));
     await page.evaluate(() => localStorage.setItem("cockpit.drafts", "[]"));
 
     check("no page errors", errors.length === 0, errors.join(" | "));

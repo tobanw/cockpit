@@ -1,8 +1,9 @@
-// A message to a session waits for a hand-off to that session still on its way (CODEX-235), and Done sends the
-// session the page showed as the step's target (CODEX-238). Puts two steps for the harness's second fake session,
+// A message to a session waits for a hand-off to that session still on its way (CODEX-234), and Done sends the
+// session the page showed as the step's target (CODEX-236). Puts three steps for the harness's second fake session,
 // then checks:
-// - with the first step's hand-off held back before its request (its page choices still saving), a message sent
-//   to the same session meanwhile goes only after the hand-off went and Cockpit answered it;
+// - with the first step's hand-off held back before its request (its page choices still saving) and a second
+//   step's hand-off to the same session going at once, a message sent to that session meanwhile goes only after
+//   Cockpit answered both hand-offs;
 // - Done on the second step sends `session_id`, the session its card showed;
 // - no page errors.
 //
@@ -48,6 +49,8 @@ async function main() {
       body: "Hand-off order check.", score: 60, session_id: SESSION_B });
     const { step: second } = await agent("POST", "/api/steps", { item_key: key, need: "decide:second", ask: "second question?",
       body: "Done check.", score: 50, session_id: SESSION_B });
+    const { step: other } = await agent("POST", "/api/steps", { item_key: key, need: "decide:other", ask: "other question?",
+      body: "Second hand-off.", score: 40, session_id: SESSION_B });
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
@@ -67,20 +70,26 @@ async function main() {
 
     await page.goto(`${info.origin}/`);
     await page.waitForFunction((ids) => typeof ui !== "undefined" && ui.state
-      && ids.every((id) => [...ui.state.queue, ...ui.state.ready_next].some((one) => one.id === id)), [first.id, second.id]);
+      && ids.every((id) => [...ui.state.queue, ...ui.state.ready_next].some((one) => one.id === id)), [first.id, second.id, other.id]);
 
-    // The first step's page choices still save: its hand-off request waits for them.
-    await page.evaluate(() => {
+    // The first step's page choices still save: its hand-off request waits for them. The other step's hand-off to
+    // the same session goes at once, and Cockpit answers it before the message is sent.
+    await page.evaluate((firstId) => {
       window.releaseChoices = null;
       const held = new Promise((resolve) => { window.releaseChoices = resolve; });
-      window.choicesSaved = () => held;
-    });
-    await page.evaluate(([id, session]) => {
-      const step = [...ui.state.queue, ...ui.state.ready_next].find((one) => one.id === id);
-      handOffStep(step, "Hand-off words (order check)", { session_id: session }, "the test session", null, null, null);
+      window.choicesSaved = (step) => (step.id === firstId ? held : Promise.resolve());
+    }, first.id);
+    await page.evaluate(([id, otherId, session]) => {
+      const steps = [...ui.state.queue, ...ui.state.ready_next];
+      handOffStep(steps.find((one) => one.id === id), "Hand-off words (order check)", { session_id: session }, "the test session", null, null, null);
+      handOffStep(steps.find((one) => one.id === otherId), "Other hand-off (order check)", { session_id: session }, "the test session", null, null, null);
+    }, [first.id, other.id, SESSION_B]);
+    const otherEnd = Date.now() + 20000;
+    while (Date.now() < otherEnd && !events.some((one) => one.what === "answer" && one.where === `/api/steps/${other.id}/hand-off`)) await page.waitForTimeout(200);
+    await page.evaluate((session) => {
       ui.drafts.set("order-check", "Follow-up words (order check)");
       sendMessage("order-check", {}, { session_id: session }, "the test session", null);
-    }, [first.id, SESSION_B]);
+    }, SESSION_B);
     await page.waitForTimeout(1500);
     const early = events.filter((one) => one.what === "request" && one.where === "/api/messages").length;
     check("the message waits while the hand-off waits for its choices", early === 0, JSON.stringify(events));
@@ -89,7 +98,8 @@ async function main() {
     while (Date.now() < end && !events.some((one) => one.what === "request" && one.where === "/api/messages")) await page.waitForTimeout(200);
     const handAnswer = events.findIndex((one) => one.what === "answer" && one.where === `/api/steps/${first.id}/hand-off`);
     const message = events.findIndex((one) => one.what === "request" && one.where === "/api/messages");
-    check("the message goes after Cockpit answered the hand-off", handAnswer >= 0 && message > handAnswer, JSON.stringify(events));
+    const otherAnswer = events.findIndex((one) => one.what === "answer" && one.where === `/api/steps/${other.id}/hand-off`);
+    check("the message goes after Cockpit answered both hand-offs", handAnswer >= 0 && otherAnswer >= 0 && message > handAnswer && message > otherAnswer, JSON.stringify(events));
 
     // Done on the second step sends the session its card showed.
     await page.evaluate((id) => {

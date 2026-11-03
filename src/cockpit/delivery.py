@@ -1272,6 +1272,14 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
     claimed: list[dict] = []
     # One transaction: a failure part way claims none of them.
     with db.transaction(conn):
+        # An older prompt that goes alone and is still queued, also one whose worker has not run yet: the claim takes
+        # no message past it, so none overtakes it (CODEX-237).
+        barrier = conn.execute(
+            "SELECT MIN(id) FROM messages WHERE session_id = ? AND id != ? AND as_prompt = 1 AND state = 'queued'"
+            " AND (author != 'user' OR take_back_until IS NOT NULL)"
+            " AND id NOT IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)",
+            (message["session_id"], message["id"]),
+        ).fetchone()[0]
         rows = [
             dict(row) for row in conn.execute(
                 "SELECT id, author, take_back_until FROM messages WHERE session_id = ? AND id != ? AND as_prompt = 1"
@@ -1282,6 +1290,8 @@ def _claim_waiting(conn, message: dict) -> list[dict]:
         # In the prompt's order, so an Ask's answer that came in later but was asked earlier goes too.
         for row in _in_order(conn, rows) if rows else []:
             if row["author"] != "user" or row["take_back_until"] is not None:
+                break
+            if barrier is not None and row["id"] > barrier and not _from_ask(conn, row["id"]):
                 break
             if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
                 # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.

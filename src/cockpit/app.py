@@ -1834,14 +1834,15 @@ def create_app(
         seen = fields.pop("session_id", None)
         user_done = action == "done" and request.state.actor == "user"
         session_id = None
-        if user_done:
-            # Resolved before the step closes, and refused when it is no longer the one the page showed, so Done
-            # archives the session the card named.
-            current = store.get_step(conn, step_id)
-            session_id = store.target_session(conn, current["item_id"], step_id)
-            if "session_id" in body.model_fields_set and not store.is_read(current):
-                store.check_seen_target(step_id, session_id, seen)
-        step = store.step_action(conn, step_id, action, fields, request.state.actor)
+        # One transaction: Done resolves the step's session, refuses when it is no longer the one the page showed,
+        # and closes the step, so a put that moves the step to another session goes before or after all three.
+        with db.transaction(conn):
+            if user_done:
+                current = store.get_step(conn, step_id)
+                session_id = store.target_session(conn, current["item_id"], step_id)
+                if "session_id" in body.model_fields_set and not store.is_read(current):
+                    store.check_seen_target(step_id, session_id, seen)
+            step = store.step_action(conn, step_id, action, fields, request.state.actor)
         # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
         if user_done and not store.is_read(step):
             step["session_end"] = archive_after_done(conn, step, session_id, background)
