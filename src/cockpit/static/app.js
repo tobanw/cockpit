@@ -192,6 +192,8 @@ const ui = {
   signIn: null,
   expanded: new Set(reopened.expanded),
   open: new Set(reopened.open),
+  // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
+  confirmSnooze: new Map(),
   closed: new Set(reopened.closed),
   // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
   drafts: new Map(readStored(DRAFTS_KEY, []).filter(([key]) => !String(key).startsWith("fb:step:"))),
@@ -7242,8 +7244,84 @@ function warningList(state) {
     extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
+  // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile.
+  const snoozed = state.snoozed_warnings || {};
+  const now = Date.now();
+  const shown = list.filter((warning) => !(snoozed[warning.key] && new Date(snoozed[warning.key]).getTime() > now
+    && !(ui.signIn && ui.signIn.key === warning.key)));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return shown.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+}
+
+// A warning's ⋯ menu on its card (SPEC UI-72; to-do 493, 3 Nov: "There is no way to snooze this, maybe it should have
+// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"). It holds
+// Snooze with a step's times; a time asks once more in the menu, saying what stays broken meanwhile, before the
+// warning leaves Inbox. A blocked call's card has its own controls and no menu.
+function warningMenu(warning) {
+  const key = `menu:warning:${warning.key}`;
+  const snoozeKey = `${key}:snooze`;
+  const el = h("details", { class: "menu step-menu warn-menu" });
+  el.open = ui.open.has(key);
+  const forget = () => { ui.open.delete(key); ui.open.delete(snoozeKey); ui.confirmSnooze.delete(key); };
+  rememberOpen(el, (open) => { if (open) ui.open.add(key); else forget(); });
+  const close = () => {
+    forget();
+    el.open = false;
+    el.querySelector(":scope > summary")?.focus({ preventScroll: true });
+  };
+  const list = h("div", { class: "menu-list", role: "menu", "aria-label": "Snooze and more" });
+  // Only the list's contents change, so the page's outside-click check still finds the menu on the press's path.
+  const fill = () => {
+    const hours = ui.confirmSnooze.get(key);
+    let snooze;
+    if (hours !== undefined) {
+      const [words] = snoozeTimes()[hours];
+      snooze = [h("div", { class: "warn-snooze-confirm", role: "group", "aria-label": "Confirm the snooze" },
+        h("p", { class: "menu-note", text: `Hide this warning for ${words}? ${warning.more || "The problem stays until it is fixed."}` }),
+        h("div", { class: "warn-snooze-keys" },
+          // Counted from the confirming press, not from the first.
+          h("button", { type: "button", class: "button small primary", role: "menuitem",
+            onclick: () => { close(); snoozeWarning(warning, isoUtc(snoozeTimes()[hours][1]), words); } }, `Snooze ${words}`),
+          h("button", { type: "button", class: "button small ghost", role: "menuitem",
+            onclick: () => { ui.confirmSnooze.delete(key); fill(); list.querySelector(".menu-choices [role=menuitem]")?.focus(); } }, "Cancel")))];
+    } else {
+      const shown = ui.open.has(snoozeKey);
+      const choices = h("div", { class: "menu-choices", role: "group", "aria-label": "Snooze for", hidden: !shown },
+        snoozeTimes().map(([words, date], index) => h("button", {
+          type: "button", role: "menuitem", title: `Until ${when(date)}`,
+          onclick: () => { ui.confirmSnooze.set(key, index); fill(); list.querySelector(".warn-snooze-confirm .primary")?.focus(); },
+        }, h("span", { class: "menu-label", text: words }), h("span", { class: "when", text: when(date) }))));
+      const opener = h("button", {
+        type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
+        onclick: () => {
+          const open = choices.hidden;
+          choices.hidden = !open;
+          opener.setAttribute("aria-expanded", String(open));
+          if (open) ui.open.add(snoozeKey); else ui.open.delete(snoozeKey);
+        },
+      }, h("span", { class: "menu-label" }, icon("clock"), "Snooze"), h("span", { class: "when" }, icon("chevron-right")));
+      snooze = [opener, choices];
+    }
+    list.replaceChildren(h("div", { class: "menu-group", role: "none" }, snooze));
+  };
+  fill();
+  el.append(h("summary", { class: "button icon-only step-menu-key", title: "Snooze and more", "aria-label": "Snooze and more" }, icon("more")), list);
+  return el;
+}
+
+// Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast.
+function snoozeWarning(warning, until, words) {
+  const set = (value) => run(`snooze:${warning.key}`, async () => {
+    const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
+    ui.state.snoozed_warnings = answer.snoozed_warnings;
+    render(false);
+  });
+  ui.state.snoozed_warnings = { ...(ui.state.snoozed_warnings || {}), [warning.key]: until };
+  render(false);
+  // Undo waits for the snooze it undoes to reach Cockpit.
+  const snoozed = set(until);
+  toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => snoozed.then(() => set(null)) });
+  return snoozed;
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -7271,6 +7349,7 @@ function warningCard(warning) {
     return card;
   }
   return h("article", { class: "card next-card warn-step", "data-warning": warning.key, "data-glide": `warning ${warning.key}`, title: warning.tip },
+    h("div", { class: "warn-step-head" }, warningMenu(warning)),
     h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
     warning.more && h("p", { class: "why", text: warning.more }),
     warning.extra && h("div", { class: "warn-extra" }, warning.extra),

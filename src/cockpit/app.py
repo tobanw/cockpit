@@ -533,6 +533,15 @@ class WrongModelDismissal(Body):
     calls: int
 
 
+class WarningSnooze(Body):
+    nullable = frozenset({"until"})
+
+    key: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    until: str | None  # null wakes the warning
+
+    _until = field_validator("until")(_utc_time)
+
+
 class AccountPreference(Body):
     # The account folder new work goes to first (accounts.prefer); null clears the choice.
     nullable: ClassVar[frozenset[str]] = frozenset({"account"})
@@ -1471,6 +1480,7 @@ def create_app(
             for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
         ]
         result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
+        result["snoozed_warnings"] = store.snoozed_warnings(conn, now)
         waiting = claude_sign_in.waiting()
         result["claude_sign_ins"] = [
             entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
@@ -2245,6 +2255,15 @@ def create_app(
             conn, body.session_id, body.model, body.calls, datetime.now(UTC), spend.WRONG_MODEL_HOURS
         )
         return {"ok": True}
+
+    # The user's snooze on a warning in Inbox (SPEC UI-72): it stays away until its time, on every page.
+    @app.post("/api/warnings/snooze", dependencies=[Depends(user_only)])
+    def snooze_warning(body: WarningSnooze, conn: Conn) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        if body.until is not None and datetime.fromisoformat(body.until) <= now:
+            raise store.Invalid("a warning snoozes until a time still to come")
+        store.snooze_warning(conn, body.key, body.until, now)
+        return {"snoozed_warnings": store.snoozed_warnings(conn, now)}
 
     @app.post("/api/feedback", dependencies=[Depends(user_only)])
     def post_feedback(body: FeedbackIn, conn: Conn) -> dict[str, Any]:

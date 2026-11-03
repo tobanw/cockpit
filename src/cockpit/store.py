@@ -3647,6 +3647,26 @@ def not_dismissed(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> list[
     return [row for row in rows if not closed(row)]
 
 
+WARNINGS_SNOOZED_KEY = "warnings_snoozed"
+
+
+def snooze_warning(conn: sqlite3.Connection, key: str, until: str | None, now: datetime) -> None:
+    """The user's snooze on a warning in Inbox (SPEC UI-72), by the warning's key ("gcloud", "claude:work"):
+    it stays out of Inbox until `until`, on every page; None wakes it. Snoozes already over are dropped."""
+    with db.transaction(conn):
+        kept = db.kv_get(conn, WARNINGS_SNOOZED_KEY) or {}
+        snoozed = {name: end for name, end in kept.items() if datetime.fromisoformat(end) > now and name != key}
+        if until is not None:
+            snoozed[key] = until
+        db.kv_set(conn, WARNINGS_SNOOZED_KEY, snoozed)
+
+
+def snoozed_warnings(conn: sqlite3.Connection, now: datetime) -> dict[str, str]:
+    """The warnings snoozed now (snooze_warning): each key with the time it comes back."""
+    kept = db.kv_get(conn, WARNINGS_SNOOZED_KEY) or {}
+    return {key: until for key, until in kept.items() if datetime.fromisoformat(until) > now}
+
+
 def chosen_effort(conn: sqlite3.Connection, session_id: str) -> str | None:
     """The effort the user picked when `session_id` started (SPEC SESSION-22), or None for the default."""
     found = conn.execute(
