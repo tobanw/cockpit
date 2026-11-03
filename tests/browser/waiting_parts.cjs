@@ -73,7 +73,7 @@ async function main() {
               count: Number(li.querySelector(".group-count").textContent), rows: [] };
             parts.push(current);
           } else if (current) current.rows.push({ item: li.dataset.item, snoozed: li.classList.contains("snoozed"),
-            hover: li.querySelector(".side-row")?.title || "", clock: Boolean(li.querySelector(".sidebar-snoozed")) });
+            hover: li.querySelector(".side-row")?.dataset.tip || li.querySelector(".side-row")?.title || "", clock: Boolean(li.querySelector(".sidebar-snoozed")) });
           else stray.push(li.dataset.item);
         }
         return { parts, stray, total: Number(el.querySelector(":scope > summary .group-count").textContent) };
