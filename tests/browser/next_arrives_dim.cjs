@@ -2,8 +2,8 @@
 // animation and lightens into place (to-do 455, 2 Nov 2026: "when something is done or send, I want the page below
 // it to be more markedly different, one way could be to darken it slightly and just smoothly lighten it as it comes
 // into play"). On a copy of the live database, each round snoozes the steps there, puts three queued steps and, in
-// light and in dark, presses Task done on the first (a close: Reels in light, whose card stays longest; Tear in dark,
-// which builds its pieces late), then a one-press answer on the second (a Send). Checks:
+// light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late and keeps them in
+// sight longest), then a one-press answer on the second (a Send). Checks:
 // - the shade comes on at full strength over the whole window (to-do 495), with the leaving copy over it and the
 //   next step under it;
 // - clicks go through it;
@@ -98,9 +98,9 @@ async function round({ browser, info, user, call, check, work, scheme }) {
     await page.locator(`#next [data-step="${finish.id}"]`).waitFor({ timeout: 30000 });
     await page.mouse.move(640, 300);
     await sleep(1500);
-    // Reels keeps its card in sight longest from the press; Tear builds its pieces late, so its measure comes late.
+    // Tear builds its pieces late, so its measure comes late.
     await press(page, check, work, named, `close`, page.locator(`#next [data-step="${finish.id}"] .actions button.task-done`).first(), send.id,
-      scheme === "light" ? "reels" : "tear");
+      "tear");
     // The close's answer comes after 2 s and the page polls; then the Send.
     await sleep(6000);
     await page.locator(`#next [data-step="${send.id}"]`).waitFor({ timeout: 20000 });
@@ -194,8 +194,7 @@ async function press(page, check, work, named, kind, key, next, force) {
     && fade.easing !== "linear", JSON.stringify(fade));
   if (force) {
     const played = await page.evaluate(() => lastClose);
-    // Reels leave the card in sight until they land, about 0.8 s after the press, and Tear's pieces fly for over a
-    // second: the shade holds past the 0.6 s it takes when it cannot measure.
+    // Tear's pieces fly for over a second: the shade holds past the 0.6 s it takes when it cannot measure.
     const longest = Math.max(...on.map((s) => s.duration || 0));
     check(named(`${kind}: ${force} plays, and the shade waits for its card to leave`), played === force && longest >= 1200,
       `${played}; longest ${longest}`);

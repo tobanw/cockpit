@@ -1812,7 +1812,7 @@ function sendSecret(step, replyKey, key, name, value, target) {
 // close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
 // press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
 // or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
-// confetti, turned into coins, spun on slot reels, poured into a portal, or, on the GPU (close-gpu.js), burnt from
+// confetti, turned into coins, poured into a portal, or, on the GPU (close-gpu.js), burnt from
 // the key, burnt by flames climbing from the bottom, blown away as dust, drained into the key or blasted apart.
 // Copies do the moving, so the page redraws underneath at once, and the CSS ones mostly move only transform and
 // opacity, so the compositor runs them. The key
@@ -1820,7 +1820,7 @@ function sendSecret(step, replyKey, key, name, value, target) {
 // step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
 const GPU_CLOSES = ["burn", "ignite", "snap", "vortex", "blast"];
 const CLOSES = {
-  tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, reels: closeReels, portal: closePortal,
+  tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, portal: closePortal,
   ...Object.fromEntries(GPU_CLOSES.map((name) => [name, GpuCloses[name]])),
 };
 const CLOSE_IN = "cubic-bezier(0.5, 0, 0.75, 0)";
@@ -2223,48 +2223,6 @@ function closeCoin(close) {
       noticePop(mark, delay + fly - 20, i ? 1.35 : 1.7);
     }
   });
-}
-
-// Reels: four slot-machine reels open over the card, spin, and stop one after another on D-O-N-E with a
-// little overshoot; a beat on the word, then the card drops away.
-function closeReels(close) {
-  const { from, pressIn } = close;
-  const sheet = closePiece(close, from, close.copy, { transformOrigin: "50% 50%" });
-  const word = "DONE";
-  const cell = 64;
-  const gap = 8;
-  const boxWidth = word.length * cell + (word.length - 1) * gap + 24;
-  const boxHeight = cell + 24;
-  const fit = Math.min(1, (from.height - 8) / boxHeight, (from.width - 16) / boxWidth);
-  const box = h("div", { class: "close-reels" });
-  Object.assign(box.style, { left: `${(from.width - boxWidth) / 2}px`, top: `${(from.height - boxHeight) / 2}px`, width: `${boxWidth}px`, height: `${boxHeight}px`, gap: `${gap}px` });
-  const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789★";
-  const rows = 7;
-  const strips = [...word].map((letter) => {
-    const strip = h("div", { class: "close-reel-strip" },
-      ...Array.from({ length: rows }, (_, row) => h("div", { class: row === rows - 1 ? "close-glyph landed" : "close-glyph",
-        text: row === rows - 1 ? letter : glyphs[Math.floor(Math.random() * glyphs.length)] })));
-    box.append(h("div", { class: "close-reel" }, strip));
-    return strip;
-  });
-  sheet.append(box);
-  box.animate([{ transform: `scale(${0.6 * fit})`, opacity: 0 }, { transform: `scale(${1.04 * fit})`, opacity: 1, offset: 0.7 }, { transform: `scale(${fit})`, opacity: 1 }],
-    { duration: 140, delay: pressIn, easing: EASE_OUT, fill: "both" });
-  let land = 0;
-  strips.forEach((strip, i) => {
-    const spin = 170 + i * 35;
-    const end = -(rows - 1) * cell;
-    strip.animate([{ transform: "translateY(0)" }, { transform: `translateY(${end - 10}px)`, offset: 0.85 }, { transform: `translateY(${end}px)` }],
-      { duration: spin, delay: pressIn + 60, easing: "cubic-bezier(0.25, 0.1, 0.25, 1)", fill: "both" });
-    land = Math.max(land, pressIn + 60 + spin);
-    box.children[i].animate([{ transform: "scale(1)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
-      { duration: 160, delay: pressIn + 40 + spin, easing: EASE_OUT });
-  });
-  closeEnd(sheet.animate([
-    { transform: "none", opacity: 1 },
-    { transform: "translateY(-6px) scale(1.01)", offset: 0.25, opacity: 1 },
-    { transform: "translateY(50px) scale(0.94)", opacity: 0 },
-  ], { duration: 260, delay: land + 110, easing: CLOSE_IN, fill: "both" }), sheet);
 }
 
 // Portal: a plum portal opens at the key and the card pours into it like cloth through a ring: slices of it
