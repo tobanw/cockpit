@@ -9007,10 +9007,11 @@ function answerLine(key, entry, data, whole) {
 }
 
 // `latest`: this is the user's latest message on the item, which stands out in the user's colour (VIEW-15).
+// The user's message shows in their own words: its first words with Show all, never a summary (to-do 512).
 function youLine(key, entry, latest) {
   return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
-    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, entry.you.summary) : h("span", { class: "hist-text", text: entry.you.text }));
+    entry.you.kind === "message" ? historyText(`${key}:you`, entry.you.text, null) : h("span", { class: "hist-text", text: entry.you.text }));
 }
 
 function stepTag(entry, data) {
