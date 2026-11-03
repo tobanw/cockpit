@@ -37,6 +37,7 @@ from cockpit import (
     sessions,
     sidechat,
     spend,
+    stages,
     store,
     sweeper,
     updates,
@@ -370,6 +371,31 @@ def check_pulls_forever() -> None:
         time.sleep(github.CHECK_SECONDS)
 
 
+def check_stages_forever(deliverer: delivery.Deliverer) -> None:
+    """Every stages.CHECK_SECONDS, move the open items whose changes reached staging or prod and wake their sessions
+    (SPEC STATE-6)."""
+    failed: dict[str, datetime] = {}
+    while True:
+        sent: list[int] = []
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                sent = stages.check_once(
+                    conn, stages.ask_merge, stages.ask_holds, failed, config.setup().checkouts, datetime.now(UTC)
+                )
+            finally:
+                conn.close()
+        except Exception:
+            log.exception("checking which stage the open items' changes reached failed")
+        for message_id in sent:
+            log.info("told an item's session its changes reached a new stage, with message %s", message_id)
+            try:
+                deliverer.start(f"send-{message_id}", deliverer.send, message_id)
+            except Exception:
+                log.exception("starting the delivery of message %s failed", message_id)
+        time.sleep(stages.CHECK_SECONDS)
+
+
 def explain_forever(session_cache: codex_agent.ProviderSessions) -> None:
     """Have Claude explain each open call on the page once, newest first (SPEC PERM-3)."""
     while True:
@@ -574,6 +600,7 @@ def main() -> None:
     if setup.gcloud:
         threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
+    threading.Thread(target=check_stages_forever, args=(deliverer,), name="stage-arrivals", daemon=True).start()
     if "claude" in setup.providers:
         threading.Thread(target=explain_forever, args=(session_cache,), name="explain-calls", daemon=True).start()
         threading.Thread(target=read_turns_forever, name="item-turns", daemon=True).start()
