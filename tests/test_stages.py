@@ -162,7 +162,7 @@ def test_each_later_stage_is_checked_on_its_own_furthest_first() -> None:
     # Prod holds the merge commit; staging does not.
     assert stages.reached(REPO, merge("dev", "a1"), lambda r, b, c: b == "prod") == stages.Reached("prod", "", "")
     # A pull request into a feature branch is not on dev until a stage branch holds it.
-    feature = stages.Merge("fela/scatter", "f1", "2026-11-01T01:48:05Z", ())
+    feature = stages.Merge("feature/scatter", "f1", "2026-11-01T01:48:05Z", ())
     assert stages.reached(REPO, feature, lambda r, b, c: False).stage == "dev"
     assert stages.reached(REPO, feature, lambda r, b, c: b == "staging").stage == "staging"
     # No merge commit from GitHub: only the carriers count, and a carrier without one still names its stage.
