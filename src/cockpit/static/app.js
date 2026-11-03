@@ -194,7 +194,8 @@ const ui = {
   open: new Set(reopened.open),
   // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
   confirmSnooze: new Map(),
-  // Warning snoozes on their way to Cockpit (`snoozeWarning`): key → until, or null for an Undo.
+  // Warning snoozes on their way to Cockpit (`snoozeWarning`): key → { until (null for an Undo), confirmed }. One stays
+  // until a state asked after Cockpit confirmed it (`refresh`), so an older poll does not undo it on the page.
   snoozing: new Map(),
   closed: new Set(reopened.closed),
   // Drafts of the step feedback VIEW-29 removed ("fb:step:<id>") are dropped: nothing shows or sends them any more.
@@ -823,6 +824,7 @@ async function refresh() {
     for (const [key, change] of ui.pending) {
       if (change.confirmed !== null && change.confirmed < asked) { ui.pending.delete(key); dropped = true; }
     }
+    for (const [key, change] of ui.snoozing) if (change.confirmed !== null && change.confirmed < asked) ui.snoozing.delete(key);
     // Claude usage changes on most polls; it redraws only its own pill in the header (UI-16).
     const { now, usage, ...rest } = state;
     const fingerprint = JSON.stringify(rest);
@@ -6397,6 +6399,7 @@ function takeStep(step) {
   ui.placed.clear();
   ui.order = [];
   showQueueTop();
+  leaveTimerFor(step);
   act(step, "take");
   scrollToId("next");
 }
@@ -6408,9 +6411,18 @@ function takeBack(step) {
   ui.order = [];
   // A second press while a Take back is on its way does nothing (`act`), so it leaves the Undo to the first.
   const again = ui.inFlight.get(step.id)?.undoing === true;
+  leaveTimerFor(step);
   const acting = act(step, "return");
   if (!again) for (const hold of [...ui.handsHeld]) if (hold.stepId === step.id) hold.takingBack(acting);
   render(false);
+}
+
+// Take it and Take back put the step on the sidebar page's card unless the card shows another item, so a timer on
+// another step stops as it does when the user shows another item (TRACK-8, leaveTimedStep), and the step starts its own.
+function leaveTimerFor(step) {
+  if (!SIDEBAR || (ui.selItem !== null && ui.selItem !== step.item_id)) return;
+  const timer = ui.state && drawn(ui.state).timer;
+  if (timer && timer.step_id !== step.id) leaveTimedStep(timer);
 }
 
 function reorder(step) {
@@ -6897,7 +6909,7 @@ function gcloudTip(status, left, words) {
 function startGcloudSignIn() {
   if (ui.busy.has("gcloud")) return;
   const tab = window.open("", "_blank");
-  const started = startSignIn();
+  const started = startSignIn("gcloud");
   return run("gcloud", async () => {
     let url;
     try {
@@ -6962,7 +6974,7 @@ function claudeSignInWarning(entry) {
 function startClaudeSignIn(account) {
   if (ui.busy.has(`claude:${account}`)) return;
   const tab = window.open("", "_blank");
-  const started = startSignIn();
+  const started = startSignIn(`claude:${account}`);
   return run(`claude:${account}`, async () => {
     let url, attempt;
     try {
@@ -6993,13 +7005,16 @@ function startClaudeSignIn(account) {
 // back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
 // from the warning or the gcloud light.
 let signInStarts = 0;
+// The warning key of the sign-in pressed last, which a snooze of that warning drops while it starts (`snoozeWarning`).
+let signInStarting = null;
 
 // A new sign-in ends the one waiting at once: Cockpit ends its login process, so its code would only be refused.
-function startSignIn() {
+function startSignIn(key) {
   if (ui.signIn && !ui.signIn.sending) {
     ui.signIn = null;
     render(false);
   }
+  signInStarting = key;
   return ++signInStarts;
 }
 
@@ -7248,7 +7263,7 @@ function warningList(state) {
   })));
   // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile. A snooze
   // or Undo on its way counts already, so a poll answered before Cockpit has it does not bring the row back.
-  const snoozed = { ...(state.snoozed_warnings || {}), ...Object.fromEntries(ui.snoozing) };
+  const snoozed = { ...(state.snoozed_warnings || {}), ...Object.fromEntries([...ui.snoozing].map(([key, change]) => [key, change.until])) };
   const now = Date.now();
   const shown = list.filter((warning) => !(snoozed[warning.key] && new Date(snoozed[warning.key]).getTime() > now
     && !(ui.signIn && ui.signIn.key === warning.key)));
@@ -7315,22 +7330,31 @@ function warningMenu(warning) {
 // Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast.
 function snoozeWarning(warning, until, words) {
   const set = (value) => {
-    ui.snoozing.set(warning.key, value);
+    const change = { until: value, confirmed: null };
+    ui.snoozing.set(warning.key, change);
     render(false);
     return run(`snooze:${warning.key}`, async () => {
       try {
         const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
         ui.state.snoozed_warnings = answer.snoozed_warnings;
-      } finally {
-        if (ui.snoozing.get(warning.key) === value) ui.snoozing.delete(warning.key);
+        change.confirmed = ++ui.tick;
+      } catch (error) {
+        if (ui.snoozing.get(warning.key) === change) ui.snoozing.delete(warning.key);
+        throw error;
       }
     });
   };
-  // A sign-in waiting on this warning's card ends: the user chose to leave it for now.
+  // A sign-in waiting on this warning's card ends: the user chose to leave it for now. One still starting is
+  // dropped too, so its late answer does not open the card again (`startSignIn`).
   if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
-  // Undo waits for the snooze it undoes to reach Cockpit.
+  if (signInStarting === warning.key) { signInStarts++; signInStarting = null; }
+  // Undo waits for the snooze it undoes to reach Cockpit; while it waits in the page's memory only, leaving asks first.
   const snoozed = set(until);
-  toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => snoozed.then(() => set(null)) });
+  toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => {
+    const undone = snoozed.then(() => set(null));
+    holdLeave(undone);
+    return undone;
+  } });
   return snoozed;
 }
 

@@ -38,6 +38,14 @@ def test_a_put_that_changes_the_text_keeps_a_version_and_a_score_change_does_not
     assert kept[1]["actor"] == "agent:sweep"
 
 
+def test_a_put_that_changes_only_the_reply_hint_keeps_a_version(world: World) -> None:
+    put_item(world)
+    step = put_step(world, reply_hint="Say yes or no")["step"]
+    put_step(world, reply_hint="Say which PR to merge")
+    kept = versions(connect(world), step["id"])
+    assert [version["reply_hint"] for version in kept] == ["Say yes or no", "Say which PR to merge"]
+
+
 def backdate(conn: sqlite3.Connection, step_id: int, at: str) -> None:
     """The step was put, as its first version, at `at`."""
     conn.execute("UPDATE step_versions SET at = ? WHERE step_id = ?", (at, step_id))
