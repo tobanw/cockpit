@@ -65,7 +65,7 @@ from typing import Any
 from cockpit import accounts, config, db, limits, moves, patterns, rank, removals
 from cockpit.codex_agent import CodexAgent, CodexError
 from cockpit.config import Account, user_name
-from cockpit.sessions import Session, claude_command, last_model, turn_ended
+from cockpit.sessions import COCKPIT_BATCH_SEPARATOR, Session, claude_command, last_model, turn_ended
 from cockpit.store import (
     ARCHIVE_PENDING,
     Conflict,
@@ -761,7 +761,7 @@ class Deliverer:
                         raise Waiting("a copy of the session still answers a quick question, which goes with it")
                     batch = _in_order(conn, [message, *_claim_waiting(conn, message)])
                     ids = [each["id"] for each in batch]
-                    if len(batch) == 1 and message["as_prompt"] and not restart and _older_waits(conn, message):
+                    if message["as_prompt"] and not restart and _older_waits(conn, message):
                         raise Waiting(f"an older message of {user_name()}'s to this session waits")
                     if not restart and all(_from_ask(conn, each["id"]) for each in batch) and _holds_asks(self.lookup(message["session_id"])):
                         raise Waiting("an Ask's question and answer wait for the session's turn to end for good")
@@ -1212,10 +1212,14 @@ def _after_send(conn, message: dict, started: bool, new_session_id: str | None) 
 
 
 def _older_waits(conn, message: dict) -> bool:
-    """An older message of the user's to the same session waits for its turn; Cockpit's own goes after it."""
+    """An older prompt to the same session waits for its turn or Take back; later prompts go after it. An Ask's
+    question and answer is no such prompt: it waits for the turn to end however long it runs, goes with the user's
+    next message, and takes its place by when it was asked (`_in_order`)."""
     return (
         conn.execute(
-            "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND waits_since IS NOT NULL",
+            "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued'"
+            " AND as_prompt = 1 AND (waits_since IS NOT NULL OR take_back_until IS NOT NULL)"
+            " AND id NOT IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)",
             (message["session_id"], message["id"]),
         ).fetchone()
         is not None
@@ -1257,17 +1261,25 @@ def _in_order(conn, batch: list[dict]) -> list[dict]:
 
 def _claim_waiting(conn, message: dict) -> list[dict]:
     """The user's other messages that wait for the same session's turn, claimed to go in one prompt with this one
-    (SPEC MSG-7). Cockpit's own and the agents' messages go alone."""
+    (SPEC MSG-7). Cockpit's own and the agents' prompts go alone, and so does a hand-off held for Take back: the
+    claim stops at the first of them, so no message overtakes it (`_older_waits` then holds this one if it is
+    later)."""
     if message["author"] != "user" or not message["as_prompt"] or message["session_id"] is None:
         return []
     claimed: list[dict] = []
     # One transaction: a failure part way claims none of them.
     with db.transaction(conn):
-        for row in conn.execute(
-            "SELECT id FROM messages WHERE session_id = ? AND id != ? AND author = 'user' AND as_prompt = 1"
-            " AND state = 'queued' AND waits_since IS NOT NULL ORDER BY id",
-            (message["session_id"], message["id"]),
-        ).fetchall():
+        rows = [
+            dict(row) for row in conn.execute(
+                "SELECT id, author, take_back_until FROM messages WHERE session_id = ? AND id != ? AND as_prompt = 1"
+                " AND state = 'queued' AND (waits_since IS NOT NULL OR take_back_until IS NOT NULL)",
+                (message["session_id"], message["id"]),
+            )
+        ]
+        # In the prompt's order, so an Ask's answer that came in later but was asked earlier goes too.
+        for row in _in_order(conn, rows) if rows else []:
+            if row["author"] != "user" or row["take_back_until"] is not None:
+                break
             if conn.execute("UPDATE messages SET state = 'sending' WHERE id = ? AND state = 'queued'", (row["id"],)).rowcount:
                 # Read once claimed, so a follow-up (MSG-10) joined before the claim goes with it.
                 waiting = db.row(conn.execute("SELECT * FROM messages WHERE id = ?", (row["id"],)).fetchone())
@@ -1284,7 +1296,7 @@ def compose_batch(conn, batch: list[dict]) -> str:
             f"These {len(texts)} messages from {user_name()} waited for your turn to end. They come together, oldest"
             " first. Act on each of them."
         )
-    return "\n\n* * *\n\n".join(texts)
+    return COCKPIT_BATCH_SEPARATOR.join(texts)
 
 
 def _together(ids: list[int], message_id: int) -> str:
@@ -1319,16 +1331,18 @@ def background_only(session: Session) -> bool:
 
 
 def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
-    """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest one, which takes the others
-    along, once the session's turn is over (with or without background work running on, but no subagent), its
-    turn ended on a question for the user, it stopped, it left the listing (the delivery then fails and says so), or
+    """The waiting messages to send now (SPEC MSG-3, MSG-7): per session the oldest prompt, which takes the user's
+    others along, else the oldest agent message. They go once the session's turn is over (with or without background
+    work running on, but no subagent), its turn ended on a question for the user, it stopped, it left the listing
+    (the delivery then fails and says so), or
     one of its messages waited WAIT_LIMIT (an Ask's question and answer waits behind none, `waited_out`). None goes
     while a copy of the session answers an Ask, and an Ask's question and answer alone stop no session
     (`_holds_asks`, SPEC MSG-11)."""
     sessions = {session.session_id: session for session in listed}
     waiting: dict[str, list[dict]] = {}
     for row in conn.execute(
-        "SELECT id, session_id, waits_since FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL ORDER BY id"
+        "SELECT id, session_id, waits_since FROM messages WHERE state = 'queued' AND waits_since IS NOT NULL"
+        " ORDER BY as_prompt DESC, id"
     ):
         waiting.setdefault(row["session_id"], []).append(dict(row))
     due: list[int] = []
@@ -1347,14 +1361,17 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             or background_only(session)
             or any(waited_out(conn, row, now) for row in rows)
         ):
-            due.append(rows[0]["id"])
+            # While the turn runs, an Ask's question and answer would not go alone: the first other message goes.
+            first = next(row for row in rows if not (_holds_asks(session) and _from_ask(conn, row["id"])))
+            due.append(first["id"])
     return due
 
 
 def take_back_due(conn, now: datetime) -> list[int]:
     """Hand-offs whose wait for Take back reached its limit without the page releasing them (SPEC MSG-8): the
     page closed while its notice with Take back showed. Released here, to send now, unless the user's hold
-    started the wait again since this read (SPEC MSG-10)."""
+    started the wait again since this read (SPEC MSG-10). A released hand-off waits for its turn from then on
+    (`store.release_message`)."""
     due = [
         (row["id"], row["take_back_until"])
         for row in conn.execute(
@@ -1365,8 +1382,9 @@ def take_back_due(conn, now: datetime) -> list[int]:
     return [
         message_id for message_id, until in due
         if conn.execute(
-            "UPDATE messages SET take_back_until = NULL WHERE id = ? AND state = 'queued' AND take_back_until = ?",
-            (message_id, until),
+            "UPDATE messages SET take_back_until = NULL, waits_since = COALESCE(waits_since, ?)"
+            " WHERE id = ? AND state = 'queued' AND take_back_until = ?",
+            (db.now_iso(), message_id, until),
         ).rowcount == 1
     ]
 

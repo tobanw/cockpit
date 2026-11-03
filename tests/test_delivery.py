@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from cockpit import cli, config, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
-from tests.test_api import run_sql
+from tests.test_api import put_item, put_step, run_sql
 
 
 def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
@@ -228,6 +228,149 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
     assert waiting_due(world) == []
 
 
+def test_later_messages_wait_for_a_hand_off_held_for_take_back(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Deploy version A"},
+                               headers=world.user()).json()
+    later = []
+    for text in ("Deploy version B instead", "Check version B"):
+        later.append(send(world, {"session_id": SESSION_A}, text))
+        assert all(message(world, each["id"])["state"] == "queued" for each in later)
+        assert message(world, handed["id"])["take_back_until"] is not None
+        assert world.runner.calls == []
+
+    released = world.client.post(f"/api/messages/{handed['id']}/release", headers=world.user())
+    assert released.status_code == 200, released.text
+    assert all(message(world, each["id"])["state"] == "sent" for each in [handed, *later])
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("Deploy version A") < prompt.index("Deploy version B instead") < prompt.index("Check version B")
+
+
+def test_a_hand_off_released_at_its_limit_still_goes_before_a_later_prompt(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Deploy version A"},
+                               headers=world.user()).json()
+    later = send(world, {"session_id": SESSION_A}, "Deploy version B instead")
+    assert message(world, later["id"])["state"] == "queued"
+    # The wake loop reads the waiting messages first, then releases the hand-off whose wait for Take back ran out.
+    due = waiting_due(world)
+    conn = db.connect(world.db_path)
+    try:
+        due += delivery.take_back_due(conn, datetime.now(UTC) + store.TAKE_BACK_LIMIT)
+    finally:
+        conn.close()
+    assert due == [later["id"], handed["id"]]
+    for each in due:
+        world.deliverer.send(each)
+    assert [message(world, each["id"])["state"] for each in (handed, later)] == ["sent", "sent"]
+    prompts = [args[-1] for args, _ in world.runner.calls if args[1] == "--bg"]
+    assert len(prompts) == 1 and prompts[0].index("Deploy version A") < prompts[0].index("Deploy version B instead")
+
+
+def link_ask(world: World, message_id: int, after_message_id: int) -> None:
+    """Make the message the one that takes an answered Ask's question and answer to the session."""
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO side_chats (item_id, session_id, question, answer, state, asked_at, after_message_id,"
+            " sent_message_id) VALUES ((SELECT MIN(id) FROM items), ?, 'Which version?', 'B', 'answered', ?, ?, ?)",
+            (SESSION_A, db.now_iso(), after_message_id, message_id),
+        )
+    finally:
+        conn.close()
+
+
+def test_an_ask_answer_first_does_not_keep_overdue_prompts_waiting(world: World, tmp_path: Path, monkeypatch) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    answer = send(world, {"session_id": SESSION_A}, "The Ask's answer")
+    link_ask(world, answer["id"], 0)
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    long_ago = (datetime.now(UTC) - delivery.WAIT_LIMIT * 2).isoformat()
+    for each in (answer, cockpit, third):
+        set_waits_since(world, each["id"], long_ago)
+
+    # The turn runs on: the overdue Cockpit prompt goes, cutting it short; the Ask's answer keeps waiting.
+    assert waiting_due(world) == [cockpit["id"]]
+    world.deliverer.send(cockpit["id"])
+    assert [message(world, each["id"])["state"] for each in (answer, cockpit, third)] == ["queued", "sent", "queued"]
+    # Once that turn ends, the answer and the user's message go together.
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    for due in waiting_due(world):
+        world.deliverer.send(due)
+    assert [message(world, each["id"])["state"] for each in (answer, third)] == ["sent", "sent"]
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("The Ask's answer") < prompt.index("Third")
+
+
+def test_an_ask_answer_asked_before_a_message_goes_with_it_past_a_cockpit_prompt(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    first = send(world, {"session_id": SESSION_A}, "Do what the copy recommends")
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    # The Ask was asked before the user's message; its answer came in after both.
+    answer = send(world, {"session_id": SESSION_A}, "The Ask's answer")
+    link_ask(world, answer["id"], 0)
+
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    assert waiting_due(world) == [first["id"]]
+    world.deliverer.send(first["id"])
+    assert [message(world, each["id"])["state"] for each in (answer, first, cockpit)] == ["sent", "sent", "queued"]
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("The Ask's answer") < prompt.index("Do what the copy recommends")
+    assert "Sam closed the step." not in prompt
+
+
+def test_a_cockpit_prompt_between_two_of_the_user_s_keeps_its_place_and_all_go(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    first = send(world, {"session_id": SESSION_A}, "First")
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    assert [message(world, each["id"])["state"] for each in (first, cockpit, third)] == ["queued"] * 3
+
+    for _ in range(4):
+        # Each prompt's turn ends before the next check.
+        world.cache.sessions = [replace(busy, state="done", status="idle")]
+        for due in waiting_due(world):
+            world.deliverer.send(due)
+    assert [message(world, each["id"])["state"] for each in (first, cockpit, third)] == ["sent"] * 3
+    prompts = [args[-1] for args, _ in world.runner.calls if args[1] == "--bg"]
+    assert ["First" in prompts[0], "Sam closed the step." in prompts[1], "Third" in prompts[2]] == [True] * 3
+
+
 def test_a_failure_while_claiming_the_waiting_messages_leaves_none_sending(world: World, tmp_path: Path, monkeypatch) -> None:
     busy = live("working", "busy", str(tmp_path))
     stops_and_resumes(world, busy, monkeypatch)
@@ -425,6 +568,37 @@ def test_a_message_that_waited_less_keeps_waiting(world: World, tmp_path: Path, 
     world.deliverer.send(waiting["id"])
     assert message(world, waiting["id"])["state"] == "queued"
     assert world.runner.calls == []
+
+
+def test_an_older_agent_message_does_not_block_an_overdue_user_prompt_to_codex(world: World) -> None:
+    from cockpit.codex_agent import CodexAgent
+    from tests.test_codex_agent import FakeRpc, finish
+
+    agent = CodexAgent(world.db_path)
+    agent.rpc = FakeRpc(agent)
+    world.deliverer.codex = agent
+    agent.start(world.checkout, "test", "Do some work", "gpt-6.1-sol", "high")
+    world.cache.sessions = agent.sessions()
+    older = send_as_agent(world, {"session_id": SESSION_B}, "The checks passed")
+    user = send(world, {"session_id": SESSION_B}, "Change direction")
+    assert older["state"] == user["state"] == "queued"
+    set_waits_since(world, older["id"], "2026-10-07T09:00:00Z")
+    set_waits_since(world, user["id"], "2026-10-07T09:01:00Z")
+
+    due = waiting_due(world, datetime(2026, 10, 7, 9, 16, tzinfo=UTC))
+    assert due == [user["id"]]
+    world.deliverer.send(due[0])
+    assert message(world, user["id"])["state"] == "sent"
+    assert [method for method, _ in agent.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
+    prompt = agent.rpc.calls[-1][1]["input"][0]["text"]
+    assert "Change direction" in prompt and "The checks passed" not in prompt
+    assert message(world, older["id"])["state"] == "queued"
+
+    finish(agent)
+    world.cache.sessions = agent.sessions()
+    assert waiting_due(world) == [older["id"]]
+    world.deliverer.send(older["id"])
+    assert message(world, older["id"])["state"] == "sent"
 
 
 def test_agent_message_never_waits_behind_user_s(world: World, tmp_path: Path) -> None:

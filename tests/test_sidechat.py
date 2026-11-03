@@ -255,8 +255,8 @@ def test_an_answer_waits_for_a_busy_sessions_turn_however_long_and_goes_with_a_s
     assert message(world, reply["id"])["state"] == "queued"
     # The user's own message does wait out, and takes the answer along.
     set_waits_since(world, reply["id"], "2026-10-07T09:00:00Z")
-    assert waiting_due(world, datetime(2026, 10, 7, 12, 0, tzinfo=UTC)) == [waiting["id"]]
-    world.deliverer.send(waiting["id"])
+    assert waiting_due(world, datetime(2026, 10, 7, 12, 0, tzinfo=UTC)) == [reply["id"]]
+    world.deliverer.send(reply["id"])
     assert [message(world, each)["state"] for each in (waiting["id"], reply["id"])] == ["sent", "sent"]
     prompt = world.runner.calls[-1][0][-1]
     assert prompt.index("Is freezing enough?") < prompt.index("Then remove them all")

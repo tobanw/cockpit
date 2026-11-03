@@ -2590,11 +2590,14 @@ def hand_off_step(
 
 def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
     """End a hand-off's wait for Take back (SPEC MSG-8). True when the message is now free to go; false when
-    it no longer waited for Take back: the user took the step back, or it was released or sent now before."""
+    it no longer waited for Take back: the user took the step back, or it was released or sent now before. From
+    the release on it waits for its turn (`waits_since`), so a later prompt checked before it goes still waits
+    behind it (`delivery._older_waits`)."""
     get_message(conn, message_id)
     released = conn.execute(
-        "UPDATE messages SET take_back_until = NULL WHERE id = ? AND state = 'queued' AND take_back_until IS NOT NULL",
-        (message_id,),
+        "UPDATE messages SET take_back_until = NULL, waits_since = COALESCE(waits_since, ?)"
+        " WHERE id = ? AND state = 'queued' AND take_back_until IS NOT NULL",
+        (db.now_iso(), message_id),
     )
     return released.rowcount == 1
 

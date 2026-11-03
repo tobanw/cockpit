@@ -258,6 +258,37 @@ def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_conte
     assert sessions.last_instruction("44444444-4444-4444-8444-444444444444") is None
 
 
+def test_a_batched_instruction_keeps_every_reply_without_cockpits_context(world, transcripts: Path) -> None:
+    from cockpit import db, delivery, store
+    from tests.test_api import put_item, put_step
+
+    put_item(world, sessions=[SESSION_A])
+    first = put_step(world, need="first", ask="Deploy version A?")["step"]
+    second = put_step(world, need="second", ask="Ready to ship?")["step"]
+    replies = ["Use version B.\n\n* * *\n\nKeep the rollout small.", "Hold off until I approve.", "Check the logs first."]
+    conn = db.connect(world.db_path)
+    try:
+        batch = [
+            store.create_message(conn, "user", words, {"session_id": SESSION_A} | target, world.checkout.parent)
+            for words, target in zip(replies, [{"step_id": first["id"]}, {"step_id": second["id"]}, {}], strict=True)
+        ]
+        prompt = delivery.compose_batch(conn, batch)
+    finally:
+        conn.close()
+    transcripts.mkdir()
+    write_transcript(transcripts, [typed(STAMP, prompt)])
+    expected = "\n\n".join(replies)
+    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-10-09T13:21:07Z", "text": expected}
+    assert sessions.session_log(SESSION)["parts"][0]["text"] == expected
+    # A batch that cut the session's turn short ends with the stop's notice after the batch's note.
+    cut = sessions.instruction(prompt + "\n\n" + delivery.CUT_SHORT, STAMP, False)
+    assert cut is not None and cut["text"] == expected
+    # One message that quotes a sender line between rules is not a batch: every word of it stays.
+    quoted = "Quote:\n\n* * *\n\nMessage from Ana via Cockpit:\nold words\n\n* * *\n\nDo not deploy until I approve."
+    single = sessions.instruction("Message from Sam via Cockpit:\n\n" + quoted, STAMP, False)
+    assert single is not None and single["text"] == quoted
+
+
 @pytest.mark.parametrize(("entry", "author", "words"), [
     (typed(STAMP, "Message from Sam via Cockpit:\n\nPush it.\n\n---\nCockpit context:\nStep 9."), "user", "Push it."),
     (typed(STAMP, [text("Push it, please.")]), "user", "Push it, please."),

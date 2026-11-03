@@ -60,6 +60,13 @@ COCKPIT_HEADER = re.compile(
     r"Message from (?:(?P<cockpit>Cockpit itself)|agent (?P<agent>[a-z0-9-]+) via Cockpit|[^\n]+? via Cockpit:)[^\n]*\n+"
 )
 COCKPIT_CONTEXT = "\n---\nCockpit context:"
+COCKPIT_BATCH_SEPARATOR = "\n\n* * *\n\n"
+# The note `delivery.compose_batch` ends a batch of waiting messages with.
+COCKPIT_BATCH_END = re.compile(
+    r"\n\n\* \* \*\n\nThese \d+ messages from [^\n]+ waited for your turn to end\. They come together, oldest first\."
+    # After the note, a stop's notice to the session (delivery.CUT_SHORT, AFTER_TURN).
+    r" Act on each of them\.(?:\n\nCockpit stopped this session [^\n]+)?\s*$"
+)
 SCOPE = ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 
 
@@ -306,17 +313,28 @@ def _instruction(entry: Any) -> dict[str, str] | None:
 
 def instruction(text: str, at: str, peer: bool) -> dict[str, str] | None:
     """A prompt's words as an instruction (`_instruction`), for a Claude transcript and a Codex thread alike: who
-    gave it, by Cockpit's header, and its words without the header and Cockpit's context block. None for an empty
+    gave it, by Cockpit's header, and each message's words without its header and context block. None for an empty
     prompt or one Claude Code wrote in tags."""
     if not text.strip() or text.startswith("<"):
         return None
     header = COCKPIT_HEADER.match(text)
     if header is not None:
         author = "cockpit" if header["cockpit"] else f"agent:{header['agent']}" if header["agent"] else "user"
-        text = text[header.end():]
+        sections = [text[header.end():]]
+        batch_end = COCKPIT_BATCH_END.search(text)
+        if batch_end is not None:
+            # A batch: each message after its own separator and sender line, then the batch's note.
+            sections, start = [], header.end()
+            for following in COCKPIT_HEADER.finditer(text, start, batch_end.start()):
+                end = following.start() - len(COCKPIT_BATCH_SEPARATOR)
+                if text[end:following.start()] == COCKPIT_BATCH_SEPARATOR:
+                    sections.append(text[start:end])
+                    start = following.end()
+            sections.append(text[start:batch_end.start()])
+        words = "\n\n".join(section.split(COCKPIT_CONTEXT)[0].strip() for section in sections)
     else:
         author = "session" if peer else "user"
-    words = text.split(COCKPIT_CONTEXT)[0].strip()
+        words = text.split(COCKPIT_CONTEXT)[0].strip()
     return {"author": author, "at": at, "text": words[:INSTRUCTION_MAX]}
 
 
