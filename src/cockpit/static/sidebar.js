@@ -536,7 +536,7 @@ function renderSidebar(state) {
 // are waiting for"), in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
 const WAIT_PARTS = [
   ["nobody", "No next move", "No one has the next move; the sweeper gives it one"],
-  ["stopped", "Agent stopped", "Its agent stopped more than an hour ago"],
+  ["stopped", "Agent idle, no step", "The next move is its agent's, but the agent has done nothing for over an hour and left you no step or reason to wait. The sweeper wakes it unless the item is low priority"],
   ["person", "A person", "Another person's review, answer or work"],
   ["bot", "A bot", "A review bot such as IG-11"],
   ["staging", "On staging", "Shipped to staging; waits for the prod release"],
