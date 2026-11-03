@@ -7004,8 +7004,8 @@ function machineRows(machine) {
 // left. Full and green just after a sign-in, it empties from the top as the hours pass, turning towards orange on the
 // devbox's smooth scale (rampColour); red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
 // its token, the cloud holds a red exclamation mark and blinks. A sign-in Cockpit did not see start has
-// no known end, so its gauge shows full. The time left heads its hover card; look.css also writes the
-// name beside it where the header has room. Pressing it signs in again; a new sign-in starts a new count.
+// no known end, so its gauge shows full. The cloud stands alone, at every width and on phones; the time left heads
+// its hover card. Pressing it signs in again; a new sign-in starts a new count.
 const GCLOUD_WARN_MS = 2 * 60 * 60 * 1000;
 
 function gcloudChip(status) {
@@ -7021,7 +7021,7 @@ function gcloudChip(status) {
   return h("button", {
     class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
     "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, sign, h("span", { class: "gcloud-word", "aria-hidden": "true", text: "gcloud" }));
+  }, sign);
 }
 
 // The cloud, filled with fine stripes like the bars up to the share of the sign-in left, so it drains from the top;

@@ -1,7 +1,7 @@
 // The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73) in both themes: each Claude account's week bar
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
-// dimmed, no bar changes width (UI-16), Claude's mark is yellow, and each family's mark sits right beside its lane
+// dimmed, no bar changes width (UI-16), Claude's mark is in Claude's orange, and each family's mark sits right beside its lane
 // with a hairline between Claude and Codex and another between Codex and the devbox.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
@@ -190,13 +190,13 @@ async function main() {
         const { near, over, amber } = usage.tokens;
         check(`usage ${where}: each mark beside its lane (${usage.families.map((fam) => `${fam.family} ${fam.gap.toFixed(1)} px`).join(", ")})`,
           usage.families.length >= 1 && usage.families.every((fam) => fam.gap >= 0 && fam.gap <= 6), JSON.stringify(usage.families));
-        // Claude's mark is yellow (UI-73): an OKLab hue between 75 and 105 degrees, strong enough to read as yellow,
-        // and at 3:1 against the ground behind it.
+        // Claude's mark is in Claude's orange (UI-73): an OKLab hue between 30 and 60 degrees, strong enough to read as orange,
+        // and at 2.5:1 against the ground behind it: Claude's own #d97757 stands at 2.97:1 on the light top bar.
         const [, ma, mb] = oklab(usage.claudeMark.colour);
         const markHue = (Math.atan2(mb, ma) * 180) / Math.PI;
         const markRatio = contrast(usage.claudeMark.colour, usage.claudeMark.ground);
-        check(`usage ${where}: Claude's mark yellow (hue ${markHue.toFixed(0)}, ${markRatio.toFixed(2)}:1)`,
-          markHue >= 75 && markHue <= 105 && Math.hypot(ma, mb) >= 0.1 && markRatio >= 3, JSON.stringify(usage.claudeMark));
+        check(`usage ${where}: Claude's mark orange (hue ${markHue.toFixed(0)}, ${markRatio.toFixed(2)}:1)`,
+          markHue >= 30 && markHue <= 60 && Math.hypot(ma, mb) >= 0.1 && markRatio >= 2.5, JSON.stringify(usage.claudeMark));
         check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
         check(`usage ${where}: a hairline between Codex and the devbox`, usage.dividedAfter, "no .fam-sep after Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,

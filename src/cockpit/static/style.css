@@ -467,11 +467,8 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .usage.caps { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; border-radius: var(--radius-sm); }
 .fam { display: inline-flex; flex: none; align-items: center; gap: 4px; }
 .fam-mark { flex: none; width: 16px; height: 16px; color: var(--text-2); }
-/* Claude's mark is yellow (UI-73), a deeper yellow on the light page so its outline holds on white. */
-.fam-mark.claude { color: oklch(0.62 0.13 84); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .fam-mark.claude { color: oklch(0.86 0.16 95); }
-}
+/* Claude's mark is in Claude's own orange (UI-73), which stands out on both themes' grounds. */
+.fam-mark.claude { color: #d97757; }
 .fam-sep { flex: none; width: 1px; height: 18px; background: var(--margin-line); }
 .lane { position: relative; display: grid; flex: none; align-content: center; row-gap: 2px; width: var(--lane); height: 18px; }
 .wk { position: relative; width: var(--w); height: 6px; margin-left: var(--x); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--pace); }
@@ -626,8 +623,6 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 }
 @media (max-width: 640px) {
   .usage { height: 32px; }
-  /* The counts keep their room: gcloud shows here only in its last hour; signed out has its banner. */
-  .gcloud-chip.ok, .gcloud-chip.fail { display: none; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
      rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
