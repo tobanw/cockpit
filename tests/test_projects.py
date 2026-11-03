@@ -38,7 +38,7 @@ def put_item(world: World, key: str, project: str):
 
 
 def test_the_migration_makes_a_project_of_each_project_the_items_name(tmp_path: Path) -> None:
-    version = len(db.MIGRATIONS) - 1
+    version = next(n for n, script in enumerate(db.MIGRATIONS) if "CREATE TABLE projects" in script)
     old = database_at(tmp_path / "old.db", version)
     at = "2026-11-01T09:00:00Z"
     for key, project in (("note:a", "algo"), ("note:b", " algo "), ("note:c", "admin-portal"), ("note:d", "")):
