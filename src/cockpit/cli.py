@@ -87,9 +87,9 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   doing       what you work on now, in a few words, such as "Build the Busy group"; at most 60 characters.
               Put it when you start a new piece of work on the item. The page shows it when $user hovers
               the item in Busy.
-  project     the project the task is in: the broad area from `cockpit project list` it fits. A put naming a
-              project that does not exist is refused; projects are a few broad areas, and only work that starts a
-              new one gets a new project, created first with `cockpit project put`.
+  project     the project the task is in: the one from `cockpit project list` it fits. A put naming a project
+              that does not exist is refused; projects are a few broad areas and big bodies of work, and only work
+              that starts a new one gets a new project, created first with `cockpit project put`.
   stage       planning | building | review | dev | staging | prod | done. Only ${user}'s press sets done; see note.
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
               A person is someone other than $user. What $user does is a step, and a put naming $user is refused.

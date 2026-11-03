@@ -1001,9 +1001,10 @@ def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
         f"Images on this item: {image['id']}. Read one with `cockpit image get ID --out FILE`.\n\n"
         f"When you need Sam, put a step on item {added['id']} with `cockpit step put`. A step is a card that asks Sam to"
         " act; the sweeper ranks it in their queue.\n\n"
-        "Put this item in a project first: `cockpit project list` shows the projects, a few broad areas of work. Set"
-        ' the broad one it belongs to with `cockpit item put` and "project". Only work that starts a new broad area'
-        " gets a new project, created first with `cockpit project put`."
+        "Put this item in a project first: `cockpit project list` shows the projects, a few broad areas and big"
+        ' bodies of work. Set the one it belongs to with `cockpit item put` and "project". Only work that starts a'
+        " new broad area, or a big body of work that will span many tasks, gets a new project, created first with"
+        " `cockpit project put`."
     )
     item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False

@@ -68,9 +68,9 @@ async function main() {
     const run = Date.now();
     // The copy of the live data can hold the user's own settings; the checks start from Cockpit's.
     await user("PUT", "/api/inbox-settings", { rules: [], sources: "" });
-    // Projects stay at most eight (VIEW-34): the copy's own projects past six merge into one, so the two below fit.
+    // Projects stay at most ten (VIEW-34): the copy's own projects past eight merge into one, so the two below fit.
     const copied = (await user("GET", "/api/projects")).filter((project) => project.name !== "cockpit");
-    for (const extra of copied.slice(5)) {
+    for (const extra of copied.slice(7)) {
       await agent("POST", `/api/projects/${encodeURIComponent(extra.name)}/merge`, { into: copied[0].name });
     }
     await agent("PUT", "/api/projects", { name: "logo-test", about: "A project with a logo", logo: LOGO });
