@@ -1275,6 +1275,7 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.waiting { --tag: var(--working); }
 /* An early look (SPEC NEXT-42): quiet grey, as it waits behind every other step. */
 .chip.early { --tag: var(--text-3); flex-shrink: 0; }
+.chip.idea-chip { --tag: var(--text-3); flex-shrink: 0; }
 /* Cockpit's own work (SPEC UI-43): the header's key in small, the jet on amber, in a ruled chip with the word,
    unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
 .chip.cockpit { gap: 4px; padding: 0 6px 0 3px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-2); font-weight: 500; flex-shrink: 0; }
