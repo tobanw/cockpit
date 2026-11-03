@@ -1296,6 +1296,21 @@ MIGRATIONS: list[str] = [
     UPDATE step_versions SET reply_hint = (SELECT reply_hint FROM steps WHERE steps.id = step_versions.step_id)
         WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
     """,
+    # Every wait on someone other than an agent carries when to look again, and may carry a check Cockpit runs
+    # (SPEC STATE-8, wakes.py); the scan of every item's pull requests goes. `wakes` holds, per item and wait (the
+    # wait's JSON), the check's failures in a row and when Cockpit last woke the item's session for it.
+    """
+    DROP TABLE stage_arrivals;
+    DROP TABLE pull_stages;
+    CREATE TABLE wakes (
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        wait TEXT NOT NULL,
+        failures INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT '',
+        woke_at TEXT,
+        PRIMARY KEY (item_id, wait)
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

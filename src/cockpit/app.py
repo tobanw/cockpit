@@ -57,6 +57,7 @@ from cockpit import (
     snooze_words,
     spec,
     spend,
+    stages,
     store,
     sweeper,
     timesheet,
@@ -264,31 +265,44 @@ def _past_time(value: str | None) -> str | None:
     return value
 
 
+class WaitCheck(Body):
+    """A check Cockpit runs every wakes.CHECK_SECONDS on a wait; the item's session wakes once it holds (SPEC STATE-8).
+    `reached`: every pull request in `pulls` reached `stage` (stages.reached), cherry-picks included."""
+
+    kind: Literal["reached"]
+    stage: Literal["dev", "staging", "prod"]
+    pulls: Annotated[list[Annotated[str, StringConstraints(pattern=stages.PULL_URL.pattern)]], Field(min_length=1, max_length=20)]
+
+
 class Waiting(Body):
     kind: Literal["agent", "bot", "person", "release"]
     who: Line
     # On an agent: when its work picks up again by itself (a timer it set, a run that ends then). Until then the work
-    # rests rather than stalls (SPEC SWEEP-20).
+    # rests rather than stalls (SPEC SWEEP-20). On a bot, person or release, which an agent's put must give: when
+    # Cockpit wakes the item's session to look again, whatever `check` says (SPEC STATE-8).
     until: str | None = None
+    # On a bot, person or release: what Cockpit checks for the item's session in the meantime (SPEC STATE-8).
+    check: WaitCheck | None = None
     # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
-    # With `until`: why the work rests until then, in a few words ("recount the misread questions"); the row's hover
-    # line in Waiting says it (to-do 513).
+    # With `until` on an agent: why the work rests until then, in a few words ("recount the misread questions"); the
+    # row's hover line in Waiting says it (to-do 513).
     why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.WHY_CHARS, pattern=r"^[^\n]*$")] | None = None
-    # With `until`: the user chose the time, such as a reminder they asked for, so the work sits in Waiting's
-    # Snoozed by you rather than under Agent resumes later (to-do 513).
+    # With `until` on an agent: the user chose the time, such as a reminder they asked for, so the work sits in
+    # Waiting's Snoozed by you rather than under Agent resumes later (to-do 513).
     by_user: bool | None = None
 
     _until = field_validator("until")(_utc_time)
 
     @model_validator(mode="after")
-    def _until_on_an_agent(self) -> Waiting:
-        if self.until is not None and self.kind != "agent":
-            raise ValueError("until goes on an agent the item waits on, the one whose work picks up again then")
-        if (self.why is not None or self.by_user is not None) and self.until is None:
+    def _until_fits_the_kind(self) -> Waiting:
+        agent = self.kind == "agent"
+        if self.check is not None and agent:
+            raise ValueError("check goes on a bot, person or release; an agent's own session picks its work up again")
+        if (self.why is not None or self.by_user is not None) and not (agent and self.until is not None):
             raise ValueError("why and by_user go with until, on an agent whose work rests until then")
-        if self.until is not None and self.why is None:
+        if agent and self.until is not None and self.why is None:
             raise ValueError(
                 f"an agent entry with until needs why: in a few words, why the work rests until then, such as"
                 f' "recount the misread questions" or "reminder you asked for". {user_name()} reads it on the row\'s'

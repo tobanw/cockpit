@@ -365,6 +365,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         # Only a put that leaves shipped work with no next move is refused (SPEC STATE-5): one that finds it so goes
         # through, so a finish step the user dismissed is not asked for again on every put.
         untended = existing is not None and _shipped_untended(conn, existing, None)
+        unwoken_before = existing is not None and _unwoken(existing) is not None
         changes = {name: value for name, value in fields.items() if name not in ("key", "note", "pinned")}
         if (changes.get("project") or "").strip().casefold() in COCKPIT_PROJECT_SPELLINGS:
             changes["project"] = COCKPIT_PROJECT
@@ -468,6 +469,9 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if finishes is None and actor.startswith("agent:") and not untended and _shipped_untended(conn, item, None):
             what = f"This put leaves new item {item['key']}" if existing is None else f"This put leaves item {item_id}"
             _refuse_untended(conn, item, what, existing is None)
+        unwoken = _unwoken(item) if actor.startswith("agent:") and finishes is None else None
+        if unwoken is not None and ("waiting_on" in fields or not unwoken_before):
+            raise Invalid(UNWOKEN.format(what=unwoken))
         finish_step = _ask_to_finish(conn, item, actor, note, now) if finishes else None
         # The user's close in All work ends the timer on the item's step, as Close item does (SPEC CONTROL-17).
         archived_now = item["archived"] and not (existing and existing["archived"])
@@ -663,6 +667,26 @@ def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any], closing: i
         " AND json_extract(h.data, '$.action') IN ('done', 'dismiss', 'withdraw'))",
         (item["id"], closing),
     ).fetchone() is None
+
+
+def _unwoken(item: dict[str, Any]) -> str | None:
+    """Why the open item would wait with nothing to wake it (SPEC STATE-8), or None. Each wait on a bot, a person or a
+    release says when to look again (`until`); Cockpit wakes the item's session then, or sooner when the wait's
+    check holds (wakes.py). An agent's own session is its work's waker, and stall detection notices when it stops
+    (SPEC SWEEP-20). The user, 2026-11-03 (step 1044): "Nothing can just go idle without a condition it rewakes
+    again"."""
+    if item["archived"] or item["stage"] == "done":
+        return None
+    bare = [entry for entry in item["waiting_on"] if entry["kind"] != "agent" and not entry.get("until")]
+    return f"waiting_on has {bare[0]['kind']} {bare[0]['who']!r} with no until" if bare else None
+
+
+# Why an agent's put that leaves an item waiting with nothing to wake it is refused (SPEC STATE-8).
+UNWOKEN = (
+    "Nothing would wake this item again: {what}. Give each bot, person or release in waiting_on an until, the time"
+    " Cockpit wakes the item's session to look again, and, where Cockpit can check it, a check that wakes it sooner,"
+    ' such as {{"kind": "reached", "stage": "prod", "pulls": ["<PR url>"]}} for a release.'
+)
 
 
 # Why an agent's put or close that leaves shipped work with no next move is refused (SPEC STATE-5).
