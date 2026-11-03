@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from cockpit import cli, config, db, delivery, store
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
-from tests.test_api import run_sql
+from tests.test_api import put_item, put_step, run_sql
 
 
 def listen(path: Path) -> tuple[socket.socket, list[bytes]]:
@@ -105,7 +105,7 @@ def test_agent_message_names_how_to_reply_to_its_session(world: World, tmp_path:
     assert response.json()["from_session"] == sender
     content = json.loads(received[0].decode())["message"]["content"]
     assert content.endswith(f"Is it live?\n\nTo reply, run `cockpit send --session {sender} --as <your name>` with your"
-                            " reply on stdin; SendMessage does not reach it.")
+                            " reply on stdin. SendMessage does not reach it.")
     # Without a sender session there is no reply line, and the user's messages come from the page.
     assert "To reply" not in delivery.compose(None, message(world, send_as_agent(world, {"session_id": SESSION_A})["id"]))
     def stored() -> int:
@@ -222,10 +222,153 @@ def test_waiting_messages_go_together_once_the_turn_is_over(world: World, tmp_pa
     assert prompt.startswith("Message from Sam via Cockpit:\n\nFirst")
     assert prompt.count("Message from Sam via Cockpit:") == 3
     assert prompt.index("First") < prompt.index("Second") < prompt.index("Third")
-    assert prompt.endswith("These 3 messages from Sam waited for your turn to end and come together, oldest first. Act on each of them.")
+    assert prompt.endswith("These 3 messages from Sam waited for your turn to end. They come together, oldest first. Act on each of them.")
     assert message(world, first["id"])["detail"].endswith(f"; messages {second['id']} and {third['id']} went in the same prompt")
     assert message(world, third["id"])["detail"].endswith(f"; messages {first['id']} and {second['id']} went in the same prompt")
     assert waiting_due(world) == []
+
+
+def test_later_messages_wait_for_a_hand_off_held_for_take_back(world: World, tmp_path: Path, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Deploy version A"},
+                               headers=world.user()).json()
+    later = []
+    for text in ("Deploy version B instead", "Check version B"):
+        later.append(send(world, {"session_id": SESSION_A}, text))
+        assert all(message(world, each["id"])["state"] == "queued" for each in later)
+        assert message(world, handed["id"])["take_back_until"] is not None
+        assert world.runner.calls == []
+
+    released = world.client.post(f"/api/messages/{handed['id']}/release", headers=world.user())
+    assert released.status_code == 200, released.text
+    assert all(message(world, each["id"])["state"] == "sent" for each in [handed, *later])
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("Deploy version A") < prompt.index("Deploy version B instead") < prompt.index("Check version B")
+
+
+def test_a_hand_off_released_at_its_limit_still_goes_before_a_later_prompt(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Deploy version A"},
+                               headers=world.user()).json()
+    later = send(world, {"session_id": SESSION_A}, "Deploy version B instead")
+    assert message(world, later["id"])["state"] == "queued"
+    # The wake loop reads the waiting messages first, then releases the hand-off whose wait for Take back ran out.
+    due = waiting_due(world)
+    conn = db.connect(world.db_path)
+    try:
+        due += delivery.take_back_due(conn, datetime.now(UTC) + store.TAKE_BACK_LIMIT)
+    finally:
+        conn.close()
+    assert due == [later["id"], handed["id"]]
+    for each in due:
+        world.deliverer.send(each)
+    assert [message(world, each["id"])["state"] for each in (handed, later)] == ["sent", "sent"]
+    prompts = [args[-1] for args, _ in world.runner.calls if args[1] == "--bg"]
+    assert len(prompts) == 1 and prompts[0].index("Deploy version A") < prompts[0].index("Deploy version B instead")
+
+
+def link_ask(world: World, message_id: int, after_message_id: int) -> None:
+    """Make the message the one that takes an answered Ask's question and answer to the session."""
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO side_chats (item_id, session_id, question, answer, state, asked_at, after_message_id,"
+            " sent_message_id) VALUES ((SELECT MIN(id) FROM items), ?, 'Which version?', 'B', 'answered', ?, ?, ?)",
+            (SESSION_A, db.now_iso(), after_message_id, message_id),
+        )
+    finally:
+        conn.close()
+
+
+def test_an_ask_answer_first_does_not_keep_overdue_prompts_waiting(world: World, tmp_path: Path, monkeypatch) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    answer = send(world, {"session_id": SESSION_A}, "The Ask's answer")
+    link_ask(world, answer["id"], 0)
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    long_ago = (datetime.now(UTC) - delivery.WAIT_LIMIT * 2).isoformat()
+    for each in (answer, cockpit, third):
+        set_waits_since(world, each["id"], long_ago)
+
+    # The turn runs on: the overdue Cockpit prompt goes, cutting it short; the Ask's answer keeps waiting.
+    assert waiting_due(world) == [cockpit["id"]]
+    world.deliverer.send(cockpit["id"])
+    assert [message(world, each["id"])["state"] for each in (answer, cockpit, third)] == ["queued", "sent", "queued"]
+    # Once that turn ends, the answer and the user's message go together.
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    for due in waiting_due(world):
+        world.deliverer.send(due)
+    assert [message(world, each["id"])["state"] for each in (answer, third)] == ["sent", "sent"]
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("The Ask's answer") < prompt.index("Third")
+
+
+def test_an_ask_answer_asked_before_a_message_goes_with_it_past_a_cockpit_prompt(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    first = send(world, {"session_id": SESSION_A}, "Do what the copy recommends")
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    # The Ask was asked before the user's message; its answer came in after both.
+    answer = send(world, {"session_id": SESSION_A}, "The Ask's answer")
+    link_ask(world, answer["id"], 0)
+
+    world.cache.sessions = [replace(busy, state="done", status="idle")]
+    assert waiting_due(world) == [first["id"]]
+    world.deliverer.send(first["id"])
+    assert [message(world, each["id"])["state"] for each in (answer, first, cockpit)] == ["sent", "sent", "queued"]
+    prompt = world.runner.calls[-1][0][-1]
+    assert prompt.index("The Ask's answer") < prompt.index("Do what the copy recommends")
+    assert "Sam closed the step." not in prompt
+
+
+def test_a_cockpit_prompt_between_two_of_the_user_s_keeps_its_place_and_all_go(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    busy = live("working", "busy", str(tmp_path))
+    stops_and_resumes(world, busy, monkeypatch)
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    first = send(world, {"session_id": SESSION_A}, "First")
+    conn = db.connect(world.db_path)
+    try:
+        cockpit = store.cockpit_prompt(conn, SESSION_A, step["id"], "Sam closed the step.", world.checkout.parent)
+    finally:
+        conn.close()
+    world.deliverer.send(cockpit["id"])
+    third = send(world, {"session_id": SESSION_A}, "Third")
+    assert [message(world, each["id"])["state"] for each in (first, cockpit, third)] == ["queued"] * 3
+
+    for _ in range(4):
+        # Each prompt's turn ends before the next check.
+        world.cache.sessions = [replace(busy, state="done", status="idle")]
+        for due in waiting_due(world):
+            world.deliverer.send(due)
+    assert [message(world, each["id"])["state"] for each in (first, cockpit, third)] == ["sent"] * 3
+    prompts = [args[-1] for args, _ in world.runner.calls if args[1] == "--bg"]
+    assert ["First" in prompts[0], "Sam closed the step." in prompts[1], "Third" in prompts[2]] == [True] * 3
 
 
 def test_a_failure_while_claiming_the_waiting_messages_leaves_none_sending(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -427,6 +570,37 @@ def test_a_message_that_waited_less_keeps_waiting(world: World, tmp_path: Path, 
     assert world.runner.calls == []
 
 
+def test_an_older_agent_message_does_not_block_an_overdue_user_prompt_to_codex(world: World) -> None:
+    from cockpit.codex_agent import CodexAgent
+    from tests.test_codex_agent import FakeRpc, finish
+
+    agent = CodexAgent(world.db_path)
+    agent.rpc = FakeRpc(agent)
+    world.deliverer.codex = agent
+    agent.start(world.checkout, "test", "Do some work", "gpt-6.1-sol", "high")
+    world.cache.sessions = agent.sessions()
+    older = send_as_agent(world, {"session_id": SESSION_B}, "The checks passed")
+    user = send(world, {"session_id": SESSION_B}, "Change direction")
+    assert older["state"] == user["state"] == "queued"
+    set_waits_since(world, older["id"], "2026-10-07T09:00:00Z")
+    set_waits_since(world, user["id"], "2026-10-07T09:01:00Z")
+
+    due = waiting_due(world, datetime(2026, 10, 7, 9, 16, tzinfo=UTC))
+    assert due == [user["id"]]
+    world.deliverer.send(due[0])
+    assert message(world, user["id"])["state"] == "sent"
+    assert [method for method, _ in agent.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
+    prompt = agent.rpc.calls[-1][1]["input"][0]["text"]
+    assert "Change direction" in prompt and "The checks passed" not in prompt
+    assert message(world, older["id"])["state"] == "queued"
+
+    finish(agent)
+    world.cache.sessions = agent.sessions()
+    assert waiting_due(world) == [older["id"]]
+    world.deliverer.send(older["id"])
+    assert message(world, older["id"])["state"] == "sent"
+
+
 def test_agent_message_never_waits_behind_user_s(world: World, tmp_path: Path) -> None:
     world.cache.sessions = [live("working", "busy")]
     send(world, {"session_id": SESSION_A})
@@ -500,6 +674,42 @@ def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
     finally:
         conn.close()
     assert message(world, waiting["id"])["state"] == "queued"
+
+
+def test_stopping_waits_for_the_deliveries_under_way(world: World, monkeypatch) -> None:
+    """30 Oct (feedback 367, SPEC MSG-5): `cockpit deploy` restarts Cockpit 3 s after it ends, and the result of the
+    Run that started it, still on its way to the session, was marked failed at the next start. The app's shutdown
+    waits for a counted thread also before it reaches its send, as a Run's does while its command runs."""
+    world.cache.sessions = [live("working", "busy")]
+    run_sql(world, "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('cockpit', ?, 'x', 'queued', ?)",
+            (SESSION_A, db.now_iso()))
+    conn = db.connect(world.db_path)
+    try:
+        message_id = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    finally:
+        conn.close()
+    monkeypatch.setattr(world.deliverer, "_deliver", lambda message, text, restart, waited: delivery.Sent("resume", None, "resumed"))
+    monkeypatch.setattr(delivery, "DRAIN_SECONDS", 5)
+    working, release, stopped = threading.Event(), threading.Event(), threading.Event()
+
+    def run() -> None:  # a Run: its command first, then the result's send
+        working.set()
+        release.wait(5)
+        world.deliverer.send(message_id)
+
+    def stop() -> None:  # the app starts and stops, as for a deploy's restart
+        with TestClient(world.client.app):
+            pass
+        stopped.set()
+
+    world.deliverer.start("run", run)
+    assert working.wait(5)
+    assert world.deliverer.drain(0.1) == 1  # still under way when the wait ran out
+    threading.Thread(target=stop).start()
+    assert not stopped.wait(0.5)
+    release.set()
+    assert stopped.wait(5)
+    assert message(world, message_id)["state"] == "sent"
 
 
 def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -618,8 +828,8 @@ def test_an_effort_switch_that_does_not_take_fails_the_message(world: World, tmp
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert sent["detail"] == (
-        "Cockpit resumed the session with /effort high to move it off xhigh effort, but within 0.05 s its process did"
-        " not show with high in its options; the message was not sent"
+        "Cockpit resumed the session with /effort high to move it from xhigh to high effort. After 0.05 s its process"
+        " still did not show the new effort. The message was not sent."
     )
     assert len(world.runner.calls) == 1
 
@@ -632,9 +842,9 @@ def test_resume_that_starts_a_copy_fails_loudly(world: World, tmp_path: Path) ->
     sent = send(world, {"session_id": SESSION_A})
     assert sent["state"] == "failed"
     assert sent["detail"] == (
-        f"Claude started a copy (9f8e7d6c) with this message instead of resuming {SESSION_A[:8]} (note: background"
-        f" session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy as 9f8e7d6c.)."
-        " Stop the copy or answer there; check both before retrying."
+        f"Claude started a copy, 9f8e7d6c, with this message instead of resuming {SESSION_A[:8]}. Claude's note:"
+        f" background session {SESSION_A[:8]} is open in another Claude Code process, so this started a copy as"
+        " 9f8e7d6c. Check both sessions before retrying. Stop the copy, or answer there."
     )
 
 
@@ -657,12 +867,123 @@ def test_new_session_is_started_and_linked(world: World) -> None:
     assert sent["state"] == "sent" and sent["via"] == "new"
     assert sent["session_id"] == SESSION_B
     args, cwd = world.runner.calls[0]
-    assert args[:8] == ["claude", "--bg", "--model", "opus", "--effort", "high", "--name", "Fix the thing"]
+    assert args[:8] == ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high", "--name", "Fix the thing"]
     assert cwd == world.checkout
     state = world.client.get("/api/state").json()
     linked = next(entry for entry in state["items"] if entry["id"] == item["id"])
     assert linked["sessions"] == [SESSION_B]
     assert linked["touched_at"]
+
+
+def test_a_new_session_starts_on_the_model_and_effort_the_user_picked(world: World) -> None:
+    sent = send(world, {"new_cwd": str(world.checkout), "model": "claude-sonnet-5-5", "effort": "low"})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-sonnet-5-5", "--effort", "low"]
+    assert sent["detail"].endswith("claude-sonnet-5-5 at low effort")
+
+
+def test_picks_for_a_new_session_are_checked(world: World) -> None:
+    for target, problem in (
+        ({"new_cwd": str(world.checkout), "model": "gpt-6.1-sol"}, "claude offers no model gpt-6.1-sol"),
+        ({"new_cwd": str(world.checkout), "effort": "huge"}, "claude offers no effort huge"),
+        ({"new_cwd": str(world.checkout), "account": "nobody"}, "no Claude account nobody"),
+        ({"new_cwd": str(world.checkout), "provider": "codex"}, "provider codex is not enabled"),
+        ({"session_id": SESSION_A, "model": "claude-sonnet-5-5"}, "new session"),
+    ):
+        refused = world.client.post("/api/messages", json={"text": "hi", "target": target}, headers=world.user())
+        assert refused.status_code == 400 and problem in refused.json()["detail"], (target, refused.text)
+    assert world.runner.calls == []
+
+
+def test_an_added_to_do_s_session_starts_with_the_picks_made_on_add(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    assert added.status_code == 200, added.text
+    item = added.json()
+    # The sweeper's start names no picks, so the item's own apply.
+    sent = send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert sent["state"] == "sent"
+    args, _ = world.runner.calls[0]
+    assert args[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+
+
+def test_the_picks_made_on_add_apply_to_its_first_session_only(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    item = added.json()
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    step = agent.post("/api/steps", json={"item_id": item["id"], "need": "decide", "ask": "Pick one"},
+                      headers=world.agent()).json()["step"]
+    # A start that names only the step still finds the item's picks.
+    send_as_agent(world, {"step_id": step["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second and "medium" not in second
+
+
+def test_a_start_that_fails_leaves_the_picks_made_on_add_for_the_next_one(world: World) -> None:
+    added = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user())
+    item = added.json()
+    world.runner.returncode = 1
+    assert send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})["state"] != "sent"
+    world.runner.returncode = 0
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]] * 2
+
+
+def kept_from_add(world: World, picks: dict) -> int:
+    """An item added with the defaults, whose kept picks from Add are then `picks`, as if the setup changed since."""
+    item = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": None, "effort": None, "account": None}, headers=world.user()).json()
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute("UPDATE items SET start_options = ? WHERE id = ?", (json.dumps(picks), item["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    return item["id"]
+
+
+def test_picks_made_on_add_for_an_agent_since_turned_off_start_at_the_defaults(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": "codex", "model": "gpt-6.1-terra", "effort": "xhigh", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "high"]]
+
+
+def test_an_account_since_signed_out_starts_on_the_picked_one_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    # The work account's folder holds no sign-in, so the page offers only personal, and so does the start.
+    item_id = kept_from_add(world, {"provider": None, "model": None, "effort": "low", "account": "work"})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert world.runner.accounts == ["personal"]
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
+
+
+def test_a_model_since_taken_out_starts_at_the_default_and_keeps_the_other_picks_made_on_add(world: World) -> None:
+    item_id = kept_from_add(world, {"provider": None, "model": "claude-gone-4", "effort": "low", "account": None})
+    assert send_as_agent(world, {"item_id": item_id, "new_cwd": str(world.checkout)})["state"] == "sent"
+    assert [args[:6] for args, _ in world.runner.calls] == [
+        ["claude", "--bg", "--model", "claude-opus-5-5", "--effort", "low"]]
+
+
+def test_a_session_the_user_started_at_extra_high_stays_there(world: World, tmp_path: Path, monkeypatch) -> None:
+    # SESSION-2 moves sessions at xhigh down to high; one the user asked for at xhigh keeps it (SESSION-22).
+    world.short_id_to_uuid = None
+    started = send(world, {"new_cwd": str(world.checkout), "effort": "xhigh"})
+    assert started["session_id"] == SESSION_B
+    world.runner.calls.clear()
+    effort_claude(world, replace(make_session(SESSION_B, pid=None, cwd=str(tmp_path)), effort="xhigh"), monkeypatch)
+    send(world, {"session_id": SESSION_B})
+    assert [args[-1] for args, _ in world.runner.calls] == ["Message from Sam via Cockpit:\n\nGo with A"]
 
 
 def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
@@ -677,8 +998,12 @@ def test_a_to_do_s_new_session_learns_its_item_and_images(world: World) -> None:
     assert args[-1] == (
         "Message from Sam via Cockpit:\n\nFill in the form\nBy Friday\n\n---\n"
         f"Cockpit context: you are the session for item {added['id']}, Fill in the form (todo-{added['id']}).\n\n"
-        f"Images on the item: {image['id']}; read one with `cockpit image get ID --out FILE`.\n\n"
-        f"When you need Sam, put a step on item {added['id']} (`cockpit step put`); the sweeper ranks it in their queue."
+        f"Images on this item: {image['id']}. Read one with `cockpit image get ID --out FILE`.\n\n"
+        f"When you need Sam, put a step on item {added['id']} with `cockpit step put`. A step is a card that asks Sam to"
+        " act; the sweeper ranks it in their queue.\n\n"
+        "Put this item in a project first: `cockpit project list` shows the projects, a few broad areas of work. Set"
+        ' the broad one it belongs to with `cockpit item put` and "project". Only work that starts a new broad area'
+        " gets a new project, created first with `cockpit project put`."
     )
     item = next(entry for entry in world.client.get("/api/state").json()["items"] if entry["id"] == added["id"])
     assert item["sessions"] == [SESSION_B] and item["untriaged"] is False
@@ -935,10 +1260,24 @@ def test_new_session_whose_uuid_is_not_found_is_sent_but_unlinked(world: World, 
     sent = send(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
     assert sent["state"] == "sent" and sent["session_id"] is None
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use);"
-        " its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so it is not"
-        " linked to the item"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort. Its UUID was not found within 0 s (it is not in the personal account's `claude agents`), so the session"
+        " is not linked to the item."
     )
+
+
+def test_a_started_session_whose_uuid_is_not_found_still_uses_up_the_picks_made_on_add(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_SECONDS", 0)
+    monkeypatch.setattr(delivery, "NEW_SESSION_LOOKUP_PAUSE_SECONDS", 0)
+    world.deliverer.short_id_to_uuid = lambda account, short_id: None
+    item = world.client.post("/api/items/add", json={
+        "text": "Look into the slow page", "part": None, "pinned": False,
+        "provider": None, "model": "claude-haiku-5-5", "effort": "medium", "account": None}, headers=world.user()).json()
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    send_as_agent(world, {"item_id": item["id"], "new_cwd": str(world.checkout)})
+    first, second = (args for args, _ in world.runner.calls)
+    assert first[:6] == ["claude", "--bg", "--model", "claude-haiku-5-5", "--effort", "medium"]
+    assert "claude-haiku-5-5" not in second
 
 
 def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch) -> None:
@@ -958,7 +1297,8 @@ def test_new_session_found_on_a_later_lookup_is_linked(world: World, monkeypatch
     assert lookups == ["abcd1234"] * 4
     assert sent["state"] == "sent" and sent["session_id"] == SESSION_B
     assert sent["detail"] == (
-        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use)"
+        f"started background session abcd1234 in {world.checkout} on the personal account (the only account in use),"
+        " claude-opus-5-5 at high effort"
     )
     assert world.client.get("/api/state").json()["warnings"] == []
 
@@ -981,8 +1321,8 @@ def test_unlinked_new_session_is_a_warning_and_keeps_the_sweeper_from_starting_a
     finally:
         conn.close()
     warning = (
-        f"Item {added['id']} (Fill in the form) has no session: message {sent['id']} {sent['detail']}."
-        " Put the session's UUID (from `claude agents`) in the item's sessions, or archive the item."
+        f"Item {added['id']} (Fill in the form) has no session. Message {sent['id']}: {sent['detail']}"
+        " Find the session's UUID with `claude agents` and put it in the item's sessions, or archive the item."
     )
     assert state["warnings"] == [warning]
     assert f"WARNING: {warning}" in cli.summary(state)
@@ -1004,6 +1344,94 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
     assert f"this answers step {step['id']}" in content
     assert "The step asked: Pick A or B" in content
     assert f"cockpit step done {step['id']}" in content
+
+
+
+
+
+
+
+
+
+
+
+
+FORKED = "5f0e4d3c-2b1a-4c9d-8e7f-6a5b4c3d2e1f"
+
+
+def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_path: Path) -> None:
+    # SPEC MSG-11: a writable fork of the session's conversation, on a new item of its own; nothing goes back.
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    assert agent.put("/api/projects", json={"name": "algo"}, headers=world.agent()).status_code == 200
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "algo", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
+    step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
+                      headers=world.agent()).json()["step"]
+    parent = replace(live("working", "busy", str(tmp_path)), effort="high")
+    world.cache.sessions = [parent]
+    # `claude --bg` names the fork itself; Cockpit finds its UUID by the short id it prints.
+    world.runner.output = f"backgrounded · {FORKED[:8]} · fork\n"
+    world.deliverer.short_id_to_uuid = lambda account, short_id: FORKED if short_id == FORKED[:8] else None
+    assert agent.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "x"},
+                      headers=world.agent()).status_code == 403
+    response = world.client.post(f"/api/items/{item['id']}/fork",
+                                 json={"session_id": SESSION_A, "text": "Try the rescoring on staging"}, headers=world.user())
+    assert response.status_code == 200, response.text
+    forked = response.json()
+    new_item = forked["item"]
+    assert new_item["key"].startswith("todo-") and new_item["project"] == "algo"
+    sent = message(world, forked["message"]["id"])
+    assert (sent["state"], sent["via"], sent["session_id"], sent["fork_of"]) == ("sent", "new", FORKED, SESSION_A)
+    [(args, cwd)] = world.runner.calls
+    assert args[:6] == ["claude", "--bg", "--resume", SESSION_A, "--fork-session", "--name"]
+    assert args[-3:-1] == ["--effort", "high"] and cwd == tmp_path
+    prompt = args[-1]
+    assert prompt.startswith("Message from Sam via Cockpit:\n\nTry the rescoring on staging")
+    assert f"You are a fork: a new session started just now from the conversation of session {SESSION_A}." in prompt
+    assert f"You work in the same folder as that session, {tmp_path}." in prompt
+    state = world.client.get("/api/state").json()
+    assert next(each for each in state["items"] if each["id"] == new_item["id"])["sessions"] == [FORKED]
+    # The first item, its session and its step stay as they were.
+    assert next(each for each in state["items"] if each["id"] == item["id"])["sessions"] == [SESSION_A]
+    assert [entry["id"] for entry in state["queue"]] == [step["id"]]
+
+
+def test_a_fork_counts_as_started_on_its_first_sessions_model_and_effort(world: World, tmp_path: Path, transcripts) -> None:
+    # CODEX-162: the fork runs on the first session's model and effort; recorded with no options, it showed a false
+    # wrong-model warning, and an xhigh effort counted as retired, so a resume lowered it to high. The first session
+    # here started outside Cockpit, so Cockpit has no pick of its own to copy: the fork's message records what the
+    # fork started on.
+    project = transcripts / "-p"
+    project.mkdir(parents=True)
+    entry = {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet-5-5", "content": []}}
+    (project / f"{SESSION_A}.jsonl").write_text(json.dumps(entry) + "\n")
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
+    world.cache.sessions = [replace(live("working", "busy", str(tmp_path)), effort="xhigh")]
+    world.runner.output = f"backgrounded · {FORKED[:8]} · fork\n"
+    world.deliverer.short_id_to_uuid = lambda account, short_id: FORKED if short_id == FORKED[:8] else None
+    response = world.client.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "Go"},
+                                 headers=world.user())
+    assert response.status_code == 200, response.text
+    assert message(world, response.json()["message"]["id"])["session_id"] == FORKED
+    assert "claude-sonnet-5-5" in world.runner.calls[-1][0]
+    conn = db.connect(world.db_path)
+    try:
+        assert store.started_models(conn)[FORKED] == "claude-sonnet-5-5"
+        assert store.chosen_effort(conn, FORKED) == "xhigh"
+    finally:
+        conn.close()
+
+
+def test_fork_is_refused_for_a_codex_session(world: World) -> None:
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), provider="codex", account="")]
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]},
+                     headers=world.agent()).json()
+    response = world.client.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "Go"},
+                                 headers=world.user())
+    assert response.status_code == 400 and "Codex" in response.json()["detail"]
 
 
 def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:

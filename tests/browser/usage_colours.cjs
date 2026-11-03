@@ -1,7 +1,8 @@
-// Claude usage's pace colours (SPEC UI-12, UI-37) in both themes: each window's bar fills in its pace's
-// colour (green under, orange near, red over), every fill meets 3:1 on the ground under it, the orange
-// stands apart from the amber and the red, old numbers keep their colours with the bars dimmed, and no
-// bar changes width (UI-16). The 5-hour bar is the short one, the 7-day bar the long one.
+// The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73) in both themes: each Claude account's week bar
+// is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
+// the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
+// dimmed, no bar changes width (UI-16), and each family's mark sits right beside its lane with a hairline between
+// Claude and Codex.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -12,8 +13,8 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -26,7 +27,7 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The usage colours, each window's ground and the tokens they should match, read off the page as sRGB.
+// The usage colours, each bar's track and the tokens they should match, read off the page as sRGB.
 function usageNow() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
@@ -58,13 +59,31 @@ function usageNow() {
     probe.remove();
     return colour;
   };
+  // A bar's pace colour, read through a probe inside it.
+  const paceOf = (bar) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--pace)";
+    bar.append(probe);
+    const colour = rgba(getComputedStyle(probe).color);
+    probe.remove();
+    return colour;
+  };
+  // The gap from each family's mark to the first bar in its lane, and whether a hairline stands between the families.
+  const families = [...document.querySelectorAll("#usage .fam")].map((fam) => {
+    const mark = fam.querySelector(".fam-mark").getBoundingClientRect();
+    const bars = [...fam.querySelectorAll(".wk")].map((bar) => bar.getBoundingClientRect().left);
+    return { family: fam.classList.contains("claude") ? "claude" : "codex", gap: Math.min(...bars) - mark.right };
+  });
+  const codex = document.querySelector("#usage .fam.codex");
   return {
-    stale: Boolean(document.querySelector("#usage .acct.stale")),
+    stale: Boolean(document.querySelector("#usage .lane.claude .wk.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
-    windows: [...document.querySelectorAll("#usage .acct .acct-bar")].map((bar) => ({
+    families,
+    divided: !codex || Boolean(codex.previousElementSibling?.matches(".fam-sep")),
+    windows: [...document.querySelectorAll("#usage .lane.claude .wk")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
-      lit: rgba(getComputedStyle(bar.querySelector(".acct-fill")).backgroundColor),
-      ground: ground(bar.parentElement),
+      lit: paceOf(bar),
+      ground: ground(bar),
       barOpacity: Number(getComputedStyle(bar).opacity),
       width: bar.getBoundingClientRect().width,
     })),
@@ -91,7 +110,7 @@ function oklab([r, g, b]) {
 const distance = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
 const same = (a, b) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= 2);
 
-// The same report for each account the harness signed in (serve_slow.preview_accounts), both windows half
+// The same report for each account the harness signed in (serve_slow.preview_accounts), the week half
 // gone: 30 % used is "under", 55 % "near" and 70 % "over" (usage.pace). `ago`: how many seconds before now
 // it was reported.
 function writeUsage(work, fiveHour, sevenDay, ago) {
@@ -118,7 +137,7 @@ function usageRecord(address, fiveHour, sevenDay, ago) {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-usage-"));
+  const work = workFolder("cockpit-usage-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -131,12 +150,13 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const pageErrors = [];
 
-    // A fresh report with one window under and one near, then a report 40 minutes old with one over
-    // and one under, in each theme.
+    // Fresh reports with the week under and near, then a report 40 minutes old with the week over, in
+    // each theme. The 5-hour figure is in the report but not on the display.
     const schemes = ["light", "dark"];
     const rounds = [
-      { name: "fresh", usage: [30, 55, 0], paces: ["under", "near"] },
-      { name: "40 min old", usage: [70, 30, 40 * 60], paces: ["over", "under"] },
+      { name: "fresh, under", usage: [90, 30, 0], pace: "under" },
+      { name: "fresh, near", usage: [10, 55, 0], pace: "near" },
+      { name: "40 min old", usage: [10, 70, 40 * 60], pace: "over" },
     ];
     const widths = {};
     for (const round of rounds) {
@@ -146,16 +166,15 @@ async function main() {
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
         const page = await context.newPage();
         page.on("pageerror", (error) => pageErrors.push(error.message));
-        await page.goto(`${info.origin}/`);
-        await page.waitForSelector(`#usage .acct-bar.short.${round.paces[0]} + .acct-bar.long.${round.paces[1]}`, { state: "attached", timeout: 15e3 });
+        await page.goto(`${info.origin}/classic`);
+        await page.waitForSelector(`#usage .lane.claude .wk.${round.pace}`, { state: "attached", timeout: 15e3 });
         await page.evaluate(() => document.fonts.ready);
         const usage = await page.evaluate(usageNow);
         await context.close();
         const where = `${scheme}, ${round.name}`;
         const paces = usage.windows.map((win) => win.pace);
-        // Each account's line has both windows, in the same order.
-        const want = usage.windows.map((_, i) => round.paces[i % 2]);
-        check(`usage ${where}: windows ${round.paces.join(" and ")} on each line`, paces.length >= 2 && String(paces) === String(want), JSON.stringify(paces));
+        // Each signed-in account has its bar, all in the round's pace.
+        check(`usage ${where}: every Claude bar ${round.pace}`, paces.length >= 1 && paces.every((pace) => pace === round.pace), JSON.stringify(paces));
         const figures = [];
         for (const win of usage.windows) {
           const want = usage.tokens[win.pace];
@@ -166,9 +185,12 @@ async function main() {
         }
         console.error(`    ${where}: ${figures.join("; ")}`);
         const { near, over, amber } = usage.tokens;
+        check(`usage ${where}: each mark beside its lane (${usage.families.map((fam) => `${fam.family} ${fam.gap.toFixed(1)} px`).join(", ")})`,
+          usage.families.length >= 1 && usage.families.every((fam) => fam.gap >= 0 && fam.gap <= 6), JSON.stringify(usage.families));
+        check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
-        const stale = round.name !== "fresh";
+        const stale = !round.name.startsWith("fresh");
         check(`usage ${where}: ${stale ? "old numbers keep their colours, bars dimmed" : "fresh numbers, bars at full strength"}`,
           usage.stale === stale && usage.windows.every((win) => win.barOpacity === (stale ? 0.4 : 1)), JSON.stringify(usage.windows.map((win) => win.barOpacity)));
         const key = scheme;

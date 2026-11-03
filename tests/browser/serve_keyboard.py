@@ -1,4 +1,7 @@
-"""Isolated browser fixture: temporary database, fake sessions, no live user data or agents."""
+"""Isolated browser fixture: temporary database, fake sessions, no live user data or agents.
+
+It stops within a second of the test that started it ending (parent_watch.py).
+"""
 
 from __future__ import annotations
 
@@ -16,13 +19,22 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
+from parent_watch import stop_with_parent, stopped
+
 from cockpit import auth, db
 from cockpit.app import create_app
 from tests.conftest import COOKIE_KEY, EMAIL, SESSION_A, world
 
 
 def main(work: Path) -> None:
-    work.mkdir(parents=True, exist_ok=True)
+    parent = stop_with_parent(work)
+    try:
+        serve(work)
+    finally:
+        stopped(work, parent)
+
+
+def serve(work: Path) -> None:
     fixture = world.__wrapped__(work)
     for at, title in enumerate(("Alpha release review", "Beta model evaluation", "Gamma incident follow-up")):
         key = f"note:keyboard-{at}"
@@ -47,6 +59,11 @@ def main(work: Path) -> None:
                        headers=fixture.agent()).raise_for_status()
     with db.connect(fixture.db_path) as conn:
         conn.execute("UPDATE items SET stage = 'done', done_at = updated_at WHERE key = 'note:keyboard-done'")
+        # The state lists items by `updated_at`, to the second: Alpha, Beta, Gamma in that order, however the clock
+        # fell while they were made, as the switcher's tests expect.
+        for at in range(3):
+            conn.execute("UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) WHERE key = ?",
+                         (f"-{at} seconds", f"note:keyboard-{at}"))
     # Usage shows its figures once the transcripts were counted: none here, so at once.
     fixture.spend_index.refresh(datetime.now(UTC))
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

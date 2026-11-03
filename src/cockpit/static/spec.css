@@ -4,7 +4,7 @@
 .spec-layout {
   max-width: 1320px;
   margin: 0 auto;
-  padding: 24px 24px 64px;
+  padding: 16px var(--page-gutter) 48px;
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
   gap: 40px;
@@ -14,7 +14,7 @@
    chip row into --spec-cover; the header's height changes with the width. */
 .spec-toc {
   position: sticky;
-  top: calc(var(--spec-top, var(--header-h)) + 20px);
+  top: calc(var(--spec-top, var(--header-h)) + 16px);
   font-size: var(--fs-meta);
   max-height: calc(100vh - var(--spec-top, var(--header-h)) - 40px);
   overflow: auto;
@@ -100,10 +100,9 @@
 /* On the header's second line the filters run to the screen's right edge, scroll sideways when they do
    not fit, and fade out at that edge. */
 @media (max-width: 1000px) {
-  #summary.counts { margin-right: -24px; padding-right: 24px; }
+  #summary.counts { margin-right: calc(-1 * var(--page-gutter)); padding-right: var(--page-gutter); }
 }
 @media (max-width: 640px) {
-  #summary.counts { margin-right: -16px; padding-right: 16px; }
   /* On a phone the filters are 28 px tall, as the page tabs are. */
   .count.filter, .count.filter:last-child { height: 28px; }
 }
@@ -401,28 +400,37 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 .skill-back b { color: var(--text); }
 
 /* The skills list (/skills): one column without a table of contents; each skill one line with its
-   name, the start of its description, waiting comments and length. */
+   name, the start of its description, waiting comments and length. The lines share the list's columns
+   (a subgrid each), so every description starts at one edge and the counts end at one edge; a name longer
+   than 14 rem ends in an ellipsis. On a phone each skill stacks: its name and counts, then its description. */
 .spec-layout.skill-index { grid-template-columns: minmax(0, 1fr); max-width: 908px; padding-top: 24px; }
 .skill-index .spec-toc { display: none; }
-.skill-list { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.skill-list {
+  list-style: none; margin: 16px 0 0; padding: 0;
+  display: grid; grid-template-columns: fit-content(14rem) minmax(0, 1fr) auto auto; gap: 2px 12px;
+}
+.skill-list > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .skill-row {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: 2px 12px;
   margin: 0 -12px;
   padding: 7px 12px;
   border-radius: var(--radius-sm);
   color: inherit;
   text-decoration: none;
 }
-.skill-name { font-weight: 600; white-space: nowrap; }
-.skill-words { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.skill-waiting { display: inline-flex; align-items: center; gap: 3px; }
+.skill-name { grid-column: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-description { grid-column: 2; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-waiting { grid-column: 3; display: inline-flex; align-items: center; gap: 3px; }
 .skill-waiting .icon { width: 12px; height: 12px; color: var(--text-2); }
+.skill-words { grid-column: 4; justify-self: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #spec-more[hidden] { display: none; }
-.skill-description { flex: 1; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 600px) {
-  .skill-row { flex-wrap: wrap; }
+  .skill-list { display: flex; flex-direction: column; }
+  .skill-list > li { display: block; }
+  .skill-row { display: flex; flex-wrap: wrap; gap: 2px 12px; }
   .skill-description { flex-basis: 100%; order: 1; }
 }
 @media (hover: hover) {
@@ -437,7 +445,7 @@ textarea.field.grow { field-sizing: content; min-height: 52px; max-height: 60vh;
 /* The writing examples, good writing first and then writing that was hard to understand, each part under its
    own heading. */
 .spec-doc .writing-part { margin: 44px 0 0; }
-.spec-doc .skill-lead + .writing-part { margin-top: 28px; }
+.spec-doc h1 + .writing-part { margin-top: 28px; }
 /* Each part is a column of clippings. The example's own words lead, set at reading size in a
    measure that reads well; the user's note on why sits beside them in the user's amber, as a margin note. */
 .writing-list { list-style: none; margin: 24px 0 0; padding: 0; display: flex; flex-direction: column; gap: 36px; }

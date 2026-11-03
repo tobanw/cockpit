@@ -29,6 +29,8 @@ LOCAL_LOGIN_PATH = CONFIG_DIR / "local-login-token"
 COOKIE_KEY_PATH = CONFIG_DIR / "cookie-key"
 GOOGLE_CLIENT_PATH = CONFIG_DIR / "google-oauth-client.json"
 SETUP_PATH = CONFIG_DIR / "setup.toml"
+# The secrets the user hands sessions from a step (SPEC MSG-15), a file each, readable only by this user.
+SECRETS_DIR = CONFIG_DIR / "secrets"
 LISTEN_HOST = "127.0.0.1"
 LISTEN_PORT = 8790
 API_BASE = f"http://{LISTEN_HOST}:{LISTEN_PORT}"
@@ -46,6 +48,27 @@ CLAUDE_RATE_LIMITS = HOME / ".claude" / "rate-limits.json"
 # Claude Code's native installer puts each release in ~/.local/share/claude/versions/<version> and points this
 # command at the newest one.
 CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
+# The model every Claude session's own conversation runs on: Cockpit starts sessions and explains calls with it, and
+# the page warns about a session that answers on any other (SPEC SESSION-20). A full name rather than an alias such
+# as `opus`, which Claude Code points at whichever model is newest, so a change of model is a change here.
+MAIN_MODEL = "claude-opus-5-5"
+# What the user may pick for a new session (SPEC SESSION-22), per provider: its models as (full name, label), the
+# default first, and its reasoning efforts, the default named apart. Claude's default is MAIN_MODEL at high effort
+# (SESSION-2); Codex's is the model the user's own `codex` runs, at the same high effort.
+SESSION_OPTIONS: dict[str, dict[str, Any]] = {
+    "claude": {
+        "models": [(MAIN_MODEL, "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5"),
+                   ("claude-fable-5-1", "Fable 5.1")],
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "effort": "high",
+    },
+    "codex": {
+        "models": [("gpt-6.1-sol", "GPT-6.1 Sol"), ("gpt-6.1-terra", "GPT-6.1 Terra"), ("gpt-6-luna", "GPT-6 Luna"),
+                   ("gpt-6-astra", "GPT-6 Astra")],
+        "efforts": ["low", "medium", "high", "xhigh"],
+        "effort": "high",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -59,6 +82,8 @@ class Account:
 
     # What the page and the logs call it.
     name: str
+    # The one letter a new session's account button shows (SPEC SESSION-22): K for Keeper (work), N for personal.
+    letter: str
     folder: Path
     state: Path
     # Claude's own default folder: `claude` runs there with CLAUDE_CONFIG_DIR unset. Set to ~/.claude, Claude
@@ -73,8 +98,8 @@ class Account:
 # Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
 # folder holds a sign-in; scripts/second-account.sh sets the work folder up.
 ACCOUNTS = (
-    Account(name="personal", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
-    Account(name="work", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+    Account(name="personal", letter="N", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
+    Account(name="work", letter="K", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
 )
 # What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the

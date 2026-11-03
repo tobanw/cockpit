@@ -22,6 +22,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
@@ -47,7 +48,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-figures-"));
+  const work = workFolder("cockpit-figures-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -64,7 +65,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's step is Next up.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const key = `note:figures-${run}`;
     const item = await agent("PUT", "/api/items", { key, title: "Figures test", priority: "urgent" });
@@ -89,12 +90,9 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = page.locator(`[data-step="${stepId}"]`).first();
       await card.waitFor();
-      // A press on the overlay starts the timer and shows the content.
-      const cover = card.locator(".veiled").first();
-      if (await cover.count()) await cover.click();
       const frame = card.locator(`iframe.figure-frame[src^="/pages/${chart.id}/figure?"]`);
       await frame.scrollIntoViewIfNeeded();
       check(`${width} px: the frame is sandboxed without the same origin`,
@@ -142,9 +140,9 @@ async function main() {
       console.error(`  screenshot ${shot}`);
 
       // A page taller than a figure may be stops at 900 px. The frames load as they scroll into view and
-      // move the summary, so the check scrolls to it first.
+      // move the summary, so the check scrolls to it first, to the middle, clear of the step's sticky keys.
       const fold = card.locator("summary", { hasText: "A tall page" });
-      await fold.scrollIntoViewIfNeeded();
+      await fold.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await sleep(300);
       await fold.click();
       const tallFrame = card.locator(`iframe.figure-frame[src^="/pages/${tall.id}/figure?"]`);

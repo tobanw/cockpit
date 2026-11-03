@@ -19,6 +19,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -29,7 +30,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-progress-bar-"));
+  const work = workFolder("cockpit-progress-bar-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
     { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
@@ -42,8 +43,9 @@ async function main() {
     const info = await harnessUp(work, server);
     const headers = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const state = await fetch(`${info.origin}/api/state`, { headers }).then((response) => response.json());
-    const step = state.queue[0];
-    if (!step) throw new Error("the copied database has no step in the queue");
+    // The bar shows on queue rows; Next up's card, the first step, has none (item 350).
+    const step = state.queue[1];
+    if (!step) throw new Error("the copied database has fewer than two steps in the queue");
     const put = await fetch(`${info.origin}/api/steps`, { method: "POST", headers,
       body: JSON.stringify({ item_id: step.item_id, need: step.need, size: "medium", progress: 60 }) });
     check("the step takes a size and progress", put.ok, `HTTP ${put.status}: ${await put.text()}`);
@@ -51,11 +53,11 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1280, 390]) {
       for (const [name, correction, fill, words] of [
-        ["as given", null, 60, "Your part: medium. Your time on it: 60% behind you."],
+        ["as given", null, 60, "Your part: medium, 60% behind you"],
         ["corrected", { items: 4, estimates: 11, median_gap: 25, median_off: 30 }, 35,
-          "Your part: medium. Your time on it: 35% behind you. Its session said 60%; estimates on 4 finished tasks ran 25 points ahead of your timer."],
+          "Your part: medium, 35% behind you"],
         ["corrected, stopping at 0", { items: 3, estimates: 9, median_gap: 80, median_off: 80 }, 0,
-          "Your part: medium. Your time on it: 0% behind you. Its session said 60%; estimates on 3 finished tasks ran 80 points ahead of your timer."],
+          "Your part: medium, 0% behind you"],
       ]) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" });
         await context.setExtraHTTPHeaders({ cookie: headers.cookie });
@@ -69,7 +71,7 @@ async function main() {
           body.progress_correction = correction;
           await route.fulfill({ response, json: body });
         });
-        await page.goto(`${info.origin}/`);
+        await page.goto(`${info.origin}/classic`);
         const bar = page.locator(`[data-step="${step.id}"] a.size-bar:visible`).first();
         await bar.waitFor();
         // A poll may redraw the bar while it is measured; the measure is taken again until the bar is drawn.
@@ -82,7 +84,7 @@ async function main() {
         check(`${width} px, ${name}: the words say so`, seen.title.split("\n")[0] === words, seen.title);
         if (name === "corrected") {
           const shot = path.join(work, `progress-bar-${width}.png`);
-          await page.locator(`[data-step="${step.id}"]`).first().screenshot({ path: shot });
+          await screenshotRedrawn(page.locator(`[data-step="${step.id}"]`).first(), { path: shot });
           console.error(`  screenshot ${shot}`);
           await bar.click();
           const note = await waitFor(() => page.evaluate(() => document.querySelector("#estimates .note")?.textContent || ""),
@@ -90,6 +92,8 @@ async function main() {
           check(`${width} px: Your time explains the check against your timer`, /your timer time on the task/.test(note), note);
         }
         check(`${width} px, ${name}: no page errors`, errors.length === 0, errors.join(" | "));
+        // The state route may still be fetching; it lets go before the context closes.
+        await page.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
     }

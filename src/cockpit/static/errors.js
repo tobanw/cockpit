@@ -24,6 +24,11 @@
 //
 // Cockpit's success answers are JSON: `answerJson` throws on a success whose body is not, so a page never
 // works on with an empty answer in place of Cockpit's.
+//
+// A page left open across a deploy runs the code it loaded against the newer Cockpit's answers, and may
+// read a field Cockpit no longer sends (page error 9). A page that knows it is older sets
+// `window.pageOutdated`; its errors then say so in their place, so the sweep reads them apart from the
+// running code's errors and a reload may be all they need.
 
 (() => {
   const RESTART_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15000];
@@ -43,9 +48,11 @@
   // A try with no answer by then meets a stalled connection (a train's wifi, a phone between masts): it is
   // dropped and tried again, rather than holding the page still for minutes.
   const TRY_MS = 30e3;
-  const SLOW_MS = 3000;
+  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting
+  // and shows in "N waiting to send" (to-do 449: a short wait needs no note).
+  const SLOW_MS = 15e3;
   // Actions on their way, by id: leaving the page asks first while any is. Those with no answer after
-  // SLOW_MS or a failed try wait for a connection, and the page shows their count.
+  // SLOW_MS wait for a connection, and the page shows their count.
   const sending = new Set();
   const unsent = new Set();
 
@@ -88,7 +95,7 @@
     // Whether any try went, and how long the tries waited for the page to be visible and online again.
     let tried = false;
     let away = 0;
-    // An action with no answer after a few seconds shows as waiting, also while its first try still hangs.
+    // An action with no answer after SLOW_MS shows as waiting, also while its first try still hangs.
     const slow = action === null ? null : setTimeout(() => markUnsent(action, true), SLOW_MS);
     if (action !== null) sending.add(action);
     try {
@@ -118,7 +125,6 @@
         } finally {
           attempt.end();
         }
-        if (action !== null) markUnsent(action, true);
         // An action is sent from a hidden page too: the user pressed it and may have moved to another tab.
         if (!navigator.onLine || (action === null && document.hidden)) {
           const left = performance.now();
@@ -217,9 +223,8 @@
     note.hidden = unsent.size === 0;
     note.textContent = `${unsent.size} waiting to send`;
     const kept = [...unsent].every((action) => stored.has(action));
-    note.title = `No connection to Cockpit: ${unsent.size === 1 ? "one of your actions waits" : `${unsent.size} of your actions wait`}`
-      + ` and go as soon as Cockpit answers. ${kept ? "This browser keeps them: after a reload, the next Cockpit page sends them."
-        : "Leaving this page drops what waits in it only (a timer's pause), so the page asks first."}`;
+    note.title = kept ? "No connection; they go once Cockpit answers, also after a reload"
+      : "No connection; they go once Cockpit answers";
   }
 
   // Leaving the page drops the actions on their way that the browser could not keep (storage blocked or full)
@@ -436,14 +441,35 @@
   }
 
   function answered(entry, data) {
-    const words = entry.words;
+    // A Take back's box writes where its unsent message was going, also when only page comments went with it.
+    const words = entry.words && { ...entry.words, ...(data.unsent_to ? unsentTarget(data.unsent_to) : {}) };
     const back = [data.unsent, words && words.back && words.text].filter(Boolean).join("\n\n");
-    if (!back || !words) return;
+    if (!words || !(back || data.unsent_to)) return;
     const event = new CustomEvent("cockpit:left-answered", { cancelable: true, detail: { path: entry.path, data, words, back } });
-    if (dispatchEvent(event)) putBack(words, back);
+    if (!dispatchEvent(event)) return;
+    if (!writesElsewhere(words)) {
+      putBack(words, back);
+      return;
+    }
+    // A box that writes to another To since keeps its words, To and picks; the words taken back stay in the
+    // notice, as those of an action not sent do (`notSent`).
+    if (back) {
+      const message = `Taken back from the page you left. Its box now writes to another session, so your words were not put back: ${back}`;
+      dispatchEvent(new CustomEvent("cockpit:not-sent", { detail: { words: null, message, reason: "taken back" } }));
+    }
   }
 
-  // Puts `text` at the top of the box `words` names, in storage, where its page finds it.
+  // Where a message Take back stopped was going (the server's `unsent_to`), as its box's "To" choice and the picks
+  // a new session was to start with.
+  function unsentTarget(to) {
+    return {
+      choice: to.session_id ? `session:${to.session_id}` : `new:${to.new_cwd}`,
+      picks: to.new_cwd ? { provider: to.provider, model: null, effort: null, account: null, ...to.options } : null,
+    };
+  }
+
+  // Puts `text` at the top of the box `words` names, with its "To" choice and picks, in storage, where its page
+  // finds it.
   function putBack(words, text) {
     try {
       const add = (now) => ((now || "").trim() ? `${text.trim()}\n\n${now}` : text);
@@ -456,6 +482,12 @@
           const targets = new Map(JSON.parse(localStorage.getItem(words.targets) || "[]"));
           if (!targets.has(words.key)) localStorage.setItem(words.targets, JSON.stringify([...targets, [words.key, words.choice]]));
         }
+        // So do the picks a new session from the box was to start with (SPEC SESSION-22).
+        if (words.picks && words.starts) {
+          const starts = new Map(JSON.parse(localStorage.getItem(words.starts) || "[]"));
+          if (!starts.has(words.key)) localStorage.setItem(words.starts, JSON.stringify([...starts, [words.key, words.picks]]));
+        }
+        if (!text) return;
         const drafts = new Map(JSON.parse(localStorage.getItem(words.store) || "[]"));
         drafts.set(words.key, add(drafts.get(words.key)));
         localStorage.setItem(words.store, JSON.stringify([...drafts]));
@@ -526,9 +558,10 @@
     }, (failure) => console.warn("Cockpit did not log an error on this page:", failure));
   }
 
-  function logError(place, error) {
-    console.error(`Cockpit, ${place}:`, error);
+  function logError(spot, error) {
+    console.error(`Cockpit, ${spot}:`, error);
     try {
+      const place = window.pageOutdated && window.pageOutdated() ? `${spot}, on a page older than the running Cockpit` : spot;
       const inner = root(error);
       // Cockpit's own answers: a refusal is the server's word, shown to the user; a 401 signs in again.
       // The server's failures (5xx) are errors all the same.
@@ -571,6 +604,7 @@
   window.sendAction = sendAction;
   window.holdLeave = holdLeave;
   window.tellPutBack = tellPutBack;
+  window.unsentTarget = unsentTarget;
   window.TRY_MS = TRY_MS;
   window.answerJson = answerJson;
 })();

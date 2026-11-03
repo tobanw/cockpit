@@ -4,12 +4,12 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-keys-"));
+const work = workFolder("cockpit-keys-");
 const server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
   cwd: root, stdio: ["ignore", "pipe", "pipe"],
 });
@@ -40,13 +40,30 @@ let page;
   const errors = [];
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  // Opening a step's row holds its place (NEXT-16, `/hold`); every other write to the work counts.
+  // Opening a step's row holds its place (NEXT-16, `/hold`); every other write to the work counts, once: a write the
+  // page sends again after a try that got no answer carries the same action id, which Cockpit does once (CODE-5).
+  const actions = new Set();
   page.on("request", (request) => {
-    if (request.method() !== "GET" && /\/api\/(steps|messages|items)/.test(request.url()) && !/\/hold$/.test(request.url())) writes.push(request.url());
+    if (request.method() === "GET" || !/\/api\/(steps|messages|items)/.test(request.url()) || /\/hold$/.test(request.url())) return;
+    const action = request.headers()["x-cockpit-action"];
+    if (action && actions.has(action)) return;
+    if (action) actions.add(action);
+    // Home (/) starts its card's timer too (UI-19): it did in 11 of 12 runs. The test leaves / for /classic right
+    // away, so /classic finds step 1 on the clock or, while Home's start is still on its way, starts it as well. The
+    // checks count /classic's writes.
+    if (/\/timer\/start$/.test(request.url()) && new URL(request.frame().url()).pathname === "/") return;
+    writes.push(request.url());
   });
+  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy devbox.
+  const wrote = async (pathname) => {
+    for (let at = 0; !writes.some((url) => new URL(url).pathname === pathname); at++) {
+      if (at > 150) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
+      await delay(100);
+    }
+  };
   const timerStart = await fetch(origin + "/api/steps/1/timer/start", { method: "POST", headers: { Cookie: cookie, Origin: origin } });
   assert.equal(timerStart.ok, true);
-  await page.goto(origin);
+  await page.goto(origin + "/classic");
   await page.locator("#next [data-step]").waitFor();
   const mod = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform)) ? "Meta" : "Control";
   const press = (key) => page.keyboard.press(key);
@@ -72,9 +89,12 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The item, then the session that works on it, which its words find too.
-  assert.equal(await page.getByRole("option").count(), 2);
-  assert.match(await page.getByRole("option").first().innerText(), /Alpha release review/);
+  // The one item the words find, the session that works on it right under it (feedback 362), then showing the
+  // matches on the page (VIEW-21).
+  assert.equal(await palette.getByRole("option").count(), 3);
+  assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
+  assert.match(await palette.getByRole("option").nth(1).innerText(), /session 1111/);
+  assert.match(await palette.getByRole("option").nth(2).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
@@ -86,31 +106,104 @@ let page;
   const options = async (words) => {
     await press(`${mod}+k`);
     await search.fill(words);
-    await page.getByRole("option").first().waitFor();
-    const found = await page.getByRole("option").allInnerTexts();
+    await palette.getByRole("option").first().waitFor();
+    // Each result is one line (feedback 362): its class says what it is, so the text leads with that class.
+    const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));
   };
   for (const words of ["skill", "skill session"]) {
     const found = await options(words);
-    const at = found.findIndex((text) => /Alpha release review.*Work/.test(text));
+    const at = found.findIndex((text) => /^command-work .*Alpha release review/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
-    assert.match(found[at + 1] || "", /session 1111.*Session/, `${words}: ${found.join(" | ")}`);
+    // The session sits indented under the work it is on, as the rail lists it.
+    assert.match(found[at + 1] || "", /^command-session under session 1111$/, `${words}: ${found.join(" | ")}`);
   }
   const zebra = await options("zebra");
   assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
   const walrus = await options("walrus");
   assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
-  assert.ok(!walrus.some((text) => /Session/.test(text)), walrus.join(" | "));
+  assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
+
+  // Two found items, one with two sessions: every session lists indented under the best-ranked found item it is
+  // on (feedback 362), not after both items, and showing the matches on the page comes right after the Skills page
+  // the word names, as two tasks were found. The state gains a session on Beta, one more on Alpha, and words on Beta; with `many`, 60 more on Alpha,
+  // which push Beta past the 60 results listed while the matches on the page keep their place.
+  let many = false;
+  await page.route("**/api/state**", async (route) => {
+    const response = await route.fetch();
+    const state = await response.json();
+    const first = state.sessions.find((session) => session.session_id.startsWith("11111111"));
+    const copy = (digits) => ({ ...first, session_id: `${digits}${first.session_id.slice(digits.length)}`, name: `session ${digits}` });
+    const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
+    state.sessions.push(copy("2222"), copy("3333"), ...extra);
+    for (const item of state.items) {
+      if (item.title === "Alpha release review") item.priority = "urgent";
+      if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
+      if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
+    }
+    await route.fulfill({ response, json: state });
+  });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const grouped = await options("skill");
+  assert.deepEqual(grouped.slice(0, 2).map((text) => text.split(" ").slice(0, 3).join(" ")), ["command-other Skills G", "command-other Show matches"]);
+  assert.deepEqual(grouped.filter((text) => /^command-(work|session)/.test(text)), [
+    "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
+    "command-work Beta model evaluation", "command-session under session 2222",
+  ]);
+  // Found work looks as its row in the list at the left does (feedback 362, to-do 390): neither has a coloured dot;
+  // other work than Cockpit's leads with a plain grey mark in the menu and nothing in the list, and urgent work
+  // (Alpha) has a red title in the list.
+  await page.goto(origin + "/");
+  await page.locator("#sidebar .side-item").first().waitFor();
+  const rows = await page.locator("#sidebar .side-item").evaluateAll((items) => Object.fromEntries(items.map((row) => [
+    row.querySelector(".sidebar-title").textContent,
+    { lead: row.querySelector(".sidebar-lead").childElementCount, color: getComputedStyle(row.querySelector(".sidebar-title")).color },
+  ])));
+  const headingIcons = await page.locator("#sidebar .sidebar-group > summary > svg.icon").count();
+  assert.equal(headingIcons, await page.locator("#sidebar .sidebar-group").count(), "every group heading has its icon");
+  await press(`${mod}+k`);
+  await search.fill("skill");
+  await palette.getByRole("option").first().waitFor();
+  const menuMarks = await palette.locator(".command-work").evaluateAll((options) => Object.fromEntries(options.map((option) => [
+    option.querySelector(".command-title").textContent, option.querySelector(".command-label > :first-child").className,
+  ])));
+  await press("Escape");
+  for (const title of ["Alpha release review", "Beta model evaluation"]) {
+    assert.ok(rows[title], `${title} is in the list`);
+    assert.equal(rows[title].lead, 0, `${title} has nothing at its start`);
+    assert.equal(menuMarks[title], "command-mark", title);
+  }
+  assert.notEqual(rows["Alpha release review"].color, rows["Beta model evaluation"].color, "urgent Alpha has a red title");
+  await page.goto(origin + "/classic");
+  many = true;
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  const crowded = await options("skill");
+  assert.match(crowded[1], /^command-other Show matches on the page/, crowded.slice(0, 3).join(" | "));
+  assert.ok(!crowded.some((text) => /Beta model evaluation/.test(text)), "Beta is past the first 60");
+  await page.unrouteAll({ behavior: "wait" });
+  await page.reload();
+  await page.locator("#next [data-step]").waitFor();
+  console.log("PASS Each found session lists under the found item it is on");
 
   await press("g");
   await page.locator(".go-hint").waitFor();
   await press("h");
-  await page.waitForFunction(() => document.documentElement.dataset.view === "cockpit");
+  // Home is the page with the list of items at its left (VIEW-26); the rest of this test uses /classic.
+  await page.waitForURL(origin + "/");
+  await page.locator("#sidebar").waitFor();
+  await page.goto(origin + "/classic");
+  await page.locator("#next [data-step]").waitFor();
+  await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
+  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or
+  // already on Home.
+  await page.locator('#next [data-step="1"].on-clock').waitFor({ timeout: 15e3 });
   await press("j");
   assert.equal(await page.locator("#queue .keyboard-current").count(), 1);
   const selected = await page.locator(".keyboard-current").getAttribute("data-step");
@@ -124,13 +217,30 @@ let page;
       "Content-Type": "application/json" }, body: JSON.stringify({ summary: "Updated while navigating" }),
   });
   assert.equal(changed.ok, true);
-  await page.waitForFunction((node) => !node.isConnected, original);
+  // Polled through the handle: a page-side wait on it compiles its check in the page, which the page's content
+  // policy refuses once the first check comes back false.
+  for (let at = 0; await original.evaluate((node) => node.isConnected); at++) {
+    if (at > 80) throw new Error("The current row was not redrawn after the item changed");
+    await delay(100);
+  }
   await page.locator(".keyboard-current").waitFor();
   assert.equal(await page.locator(".keyboard-current").getAttribute("data-step"), selected);
   await press("Enter");
   await page.locator(`#queue [data-step="${selected}"].open`).waitFor();
   await press("r");
-  assert.equal(await page.locator(`#queue [data-step="${selected}"] .composer textarea`).evaluate((node) => node === document.activeElement), true);
+  // Writing in another step's reply box leaves the step's timer running (TRACK-6): at most one start is all /classic
+  // wrote so far; the checks below count what typing and IME input write.
+  await delay(500);
+  const timerWrites = writes.map((url) => new URL(url).pathname);
+  assert.deepEqual(timerWrites.filter((pathname) => pathname !== "/api/steps/1/timer/start"), []);
+  assert.ok(timerWrites.filter((pathname) => pathname === "/api/steps/1/timer/start").length <= 1, JSON.stringify(timerWrites));
+  writes.length = 0;
+  // Focus can reach the reply box a moment after the key: 1 run in 8 read it too soon, and found it there right after.
+  const reply = page.locator(`#queue [data-step="${selected}"] .composer textarea`);
+  for (let at = 0; !(await reply.evaluate((node) => node === document.activeElement)); at++) {
+    if (at > 20) throw new Error("R did not focus the highlighted row's reply box");
+    await delay(100);
+  }
   console.log("PASS J/K, arrows, Enter and R navigate, open and reply to a highlighted row");
   console.log("PASS Row identity and focus survive a real polling redraw");
 
@@ -163,32 +273,33 @@ let page;
   console.log("PASS Help and invalid G chords do not leak destructive shortcuts");
 
   await press("g"); await press("s");
-  await page.waitForFunction(() => location.hash === "#board/sessions");
+  await page.waitForFunction(() => location.hash === "#sessions");
   await press(`${mod}+k`);
   await search.fill("session 1111");
   await press("Enter");
-  await page.locator("#sessions textarea").waitFor();
-  assert.equal(await page.locator("#sessions textarea").evaluate((node) => node === document.activeElement), true);
+  // Alpha waits on the user, so its session's own composer is under Task details on Alpha's step on Next up (VIEW-3),
+  // and the step's reply stays the step's.
+  await page.waitForFunction(() => document.activeElement?.matches('#next .task-details textarea[data-key^="msg:side:"]'));
   await page.evaluate(() => document.activeElement?.blur());
-  console.log("PASS G S jumps to sessions; palette opens and focuses a session composer");
+  console.log("PASS G S jumps to Sessions, the list of work; palette opens a session and focuses its composer");
 
-  // On Board, R alone rests (Next up is on Cockpit), but G R still opens Briefing.
+  // G R opens Briefing from Sessions, and Back returns to them.
   await press("g"); await press("r");
   await page.waitForURL(origin + "/briefing");
   await page.goBack();
-  await page.waitForFunction(() => location.hash === "#board/sessions" && document.documentElement.dataset.view === "board");
-  console.log("PASS G R on Board opens Briefing");
+  await page.waitForFunction(() => location.hash === "#sessions");
+  console.log("PASS G R from Sessions opens Briefing");
 
   await press("g"); await press("u");
   await page.waitForURL(origin + "/usage");
   await press(`${mod}+k`);
   await search.fill("skill");
-  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   // Gamma lists no session of its own; its step goes to session 1111, which works on it too.
   await search.fill("gamma");
-  await page.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
-  await page.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
   await press("Enter");
   await page.waitForURL(/#home\/item\//);
   await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
@@ -212,7 +323,9 @@ let page;
   assert.equal(await palette.isVisible(), true);
   await press("Escape");
   assert.deepEqual(errors, []);
-  assert.equal(writes.length, 0);
+  // Each page load above may start the timer of the step it shows open, and leaving it pauses it (TRACK-2, TRACK-6),
+  // as the page's tick happens to fall; nothing else writes.
+  assert.deepEqual(writes.filter((url) => !/^\/api\/steps\/\d+\/timer\/(start|pause)$/.test(new URL(url).pathname)), []);
   console.log("PASS Empty search is safe, no browser errors, no work mutations");
 
   await press(`${mod}+k`);
@@ -225,6 +338,9 @@ let page;
   await page.screenshot({ path: path.join(work, "command-menu.png") });
   await press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
+  // On a phone the item and the list are two screens; Search sits in the rail, the list screen, which the item
+  // screen's bar opens (UI-56).
+  await page.locator(".phone-back").click();
   await page.getByRole("button", { name: "Search commands", exact: true }).click();
   assert.equal(await page.locator(".command-dialog").evaluate((node) => node.getBoundingClientRect().right <= innerWidth), true);
   await page.screenshot({ path: path.join(work, "command-menu-mobile.png") });

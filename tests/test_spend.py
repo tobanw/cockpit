@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import config, spend
+from cockpit import cli, config, spend
 from tests.conftest import SESSION_A, World
 from tests.test_api import put_item, put_step
 
@@ -500,3 +500,132 @@ def test_recent_use_counts_the_last_ten_minutes_of_a_session_and_its_subagents(t
     use = index.per_session(NOW.replace(hour=10, minute=40))[SESSION]
     assert use["recent_usd"] == 0.6
     assert index.per_session(NOW.replace(hour=11, minute=0))[SESSION]["recent_usd"] == 0
+
+
+def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> None:
+    script, old = COPY, "55555555-5555-4555-8555-555555555555"
+    transcript(tmp_path, SESSION, [
+        {"type": "custom-title", "customTitle": "Scorer fix"},
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(output=100)),
+        call("msg_2", 2, usage(output=100), model="claude-sonnet-5-5"),
+        call("msg_3", 3, usage(output=100), model="claude-sonnet-5-5"),
+        # Claude Code's own note, such as an API error, names no model the session ran on.
+        call("msg_4", 4, usage(output=0), model="<synthetic>"),
+    ])
+    # A subagent and a `claude -p` run name their own model.
+    subagent(tmp_path, SESSION, "abc", [call("msg_sub", 5, usage(output=100), model="claude-haiku-5-5")])
+    write(tmp_path / FOLDER / f"{script}.jsonl", [
+        prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_5", 1, usage(output=100), model="claude-haiku-5-5"),
+    ])
+    # Two days ago is past the day the page shows it for.
+    transcript(tmp_path, old, [prompt(-2880, "Fix the ranker"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
+    index = index_of(tmp_path)
+    assert index.wrong_models(NOW, {}) == [{
+        "session_id": SESSION, "title": "Scorer fix", "first_prompt": "Fix the scorer", "model": "claude-sonnet-5-5",
+        "intended": "claude-opus-5-5", "first": at(2), "last": at(3), "calls": 2, "back": False,
+    }]
+    transcript(tmp_path, SESSION, [prompt(10, "Go on"), call("msg_7", 11, usage(output=100))])
+    index.refresh(NOW)
+    assert [(row["calls"], row["back"]) for row in index.wrong_models(NOW, {})] == [(2, True)]
+    # A session the user started on Sonnet (SPEC SESSION-22) is wrong on Opus, and back once it is on Sonnet again.
+    assert [(row["model"], row["intended"], row["calls"], row["back"])
+            for row in index.wrong_models(NOW, {SESSION: "claude-sonnet-5-5"})] == [
+        ("claude-opus-5-5", "claude-sonnet-5-5", 2, False)]
+
+
+def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
+    started_by_script = "55555555-5555-4555-8555-555555555555"
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Fix the scorer"),
+        call("msg_1", 1, usage(output=100), model="claude-sonnet-5-5"),
+        # A terminal session resumed by `claude -p` with a model of its own.
+        prompt(2, "Summarize the session", entrypoint="sdk-cli"),
+        call("msg_2", 3, usage(output=100), model="claude-haiku-5-5"),
+    ])
+    # A `claude -p --fork-session` copy repeats the session's reply, whichever transcript is read first.
+    write(tmp_path / "-home-sam" / f"{COPY}.jsonl", [
+        prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=100), model="claude-sonnet-5-5"),
+        prompt(4, "Summarize the session", entrypoint="sdk-cli"), call("msg_3", 5, usage(output=100)),
+    ])
+    # A session a `claude -p` run started and someone then resumed in the terminal.
+    transcript(tmp_path, started_by_script, [
+        prompt(0, "Summarize this ticket", entrypoint="sdk-cli"),
+        call("msg_4", 1, usage(output=100), model="claude-haiku-5-5"),
+        prompt(2, "Now fix it", entrypoint="cli"),
+        call("msg_5", 3, usage(output=100), model="claude-sonnet-5-5"),
+    ])
+    # All three started from Cockpit on the main model.
+    started = dict.fromkeys((SESSION, COPY, started_by_script), config.MAIN_MODEL)
+    rows = index_of(tmp_path).wrong_models(NOW, started)
+    assert sorted((row["session_id"], row["model"], row["calls"]) for row in rows) == [
+        (SESSION, "claude-sonnet-5-5", 1), (COPY, "claude-sonnet-5-5", 1), (started_by_script, "claude-sonnet-5-5", 1),
+    ]
+
+
+def test_a_session_started_elsewhere_is_judged_by_the_model_it_started_on(tmp_path: Path) -> None:
+    # Another session started this one on Haiku on purpose (`claude --bg --model claude-haiku-5-5`), outside Cockpit.
+    transcript(tmp_path, SESSION, [
+        prompt(0, "Reply with the single word: ready"), call("msg_1", 1, usage(output=10), model="claude-haiku-5-5"),
+    ])
+    index = index_of(tmp_path)
+    assert index.wrong_models(NOW, {}) == []
+    # A later reply on another model is still a change from the one it started on.
+    transcript(tmp_path, SESSION, [prompt(2, "Go on"), call("msg_2", 3, usage(output=10), model="claude-sonnet-5-5")])
+    index.refresh(NOW)
+    assert [(row["model"], row["intended"], row["back"]) for row in index.wrong_models(NOW, {})] == [
+        ("claude-sonnet-5-5", "claude-haiku-5-5", False)]
+    # Started from Cockpit on the main model, its first reply on Haiku is already the wrong one.
+    assert [(row["model"], row["calls"]) for row in index.wrong_models(NOW, {SESSION: config.MAIN_MODEL})] == [
+        ("claude-sonnet-5-5", 1), ("claude-haiku-5-5", 1)]
+
+
+def test_the_page_names_a_session_on_another_model(world: World) -> None:
+    projects = world.spend_index.projects_dir
+    transcript(projects, SESSION_A, [
+        prompt(0, "Fix the scorer"), call("msg_0", 0, usage(output=100)),
+        call("msg_1", 1, usage(output=100), model="claude-fable-5-1"),
+    ])
+    world.spend_index.refresh(datetime.now(UTC))
+    state = world.client.get("/api/state").json()
+    assert config.MAIN_MODEL == "claude-opus-5-5"
+    assert [(row["name"], row["model"], row["intended"], row["back"]) for row in state["wrong_models"]] == [
+        (f"session {SESSION_A[:4]}", "claude-fable-5-1", "claude-opus-5-5", False),
+    ]
+    # The sweeper reads it in `cockpit get` too.
+    assert (f"WARNING: session {SESSION_A} (session {SESSION_A[:4]}) ran on claude-fable-5-1 instead of claude-opus-5-5."
+            f" It made 1 call there, the last at {at(1)}. `/model claude-opus-5-5` moves it back.") in cli.summary(state)
+
+
+def test_a_closed_wrong_model_banner_stays_closed_until_the_session_answers_there_again(world: World) -> None:
+    projects = world.spend_index.projects_dir
+    now = datetime.now(UTC)
+
+    def stamp(moment: datetime) -> str:
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    # The first call, on the intended model, comes before the wrong one at any time of day (it failed before 11:00 UTC
+    # while the first call sat at 10:00 and the wrong one an hour before now).
+    first = call("msg_0", 0, usage(output=100)) | {"timestamp": stamp(now - timedelta(hours=2))}
+    before = call("msg_1", 0, usage(output=100), model="claude-fable-5-1") | {"timestamp": stamp(now - timedelta(hours=1))}
+    transcript(projects, SESSION_A, [prompt(0, "Fix the scorer"), first, before])
+    world.spend_index.refresh(now)
+    assert len(world.client.get("/api/state").json()["wrong_models"]) == 1
+    closed = world.client.post("/api/wrong-models/dismiss", headers=world.user(),
+                               json={"session_id": SESSION_A, "model": "claude-fable-5-1", "calls": 1})
+    assert closed.status_code == 200, closed.text
+    assert world.client.get("/api/state").json()["wrong_models"] == []
+    # Only the user closes it.
+    refused = world.client.post("/api/wrong-models/dismiss", headers=world.agent(),
+                                json={"session_id": SESSION_A, "model": "claude-fable-5-1", "calls": 1})
+    assert refused.status_code == 403
+    # Another block of the same reply, written after the close, keeps it closed.
+    block = call("msg_1", 0, usage(output=100), model="claude-fable-5-1") | {"timestamp": stamp(now + timedelta(minutes=1))}
+    transcript(projects, SESSION_A, [block])
+    world.spend_index.refresh(now)
+    assert world.client.get("/api/state").json()["wrong_models"] == []
+    # A reply on that model after the close brings the banner back.
+    later = call("msg_2", 0, usage(output=100), model="claude-fable-5-1") | {"timestamp": stamp(now + timedelta(minutes=5))}
+    transcript(projects, SESSION_A, [later])
+    world.spend_index.refresh(now)
+    assert [row["calls"] for row in world.client.get("/api/state").json()["wrong_models"]] == [2]

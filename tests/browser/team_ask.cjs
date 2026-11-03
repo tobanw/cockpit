@@ -2,11 +2,11 @@
 // server whose database has no team yet: Cockpit asks, a poll keeps what the user typed and where they
 // were typing, Save stores it and the question goes away, and the Briefing page shows it and saves a change.
 //
-// Usage: node tests/browser/team_ask.cjs <work-dir>   (a serve_preview.py work dir; the check clears its team)
+// Usage, from the checkout: node tests/browser/team_ask.cjs   (it starts serve_preview.py and clears the copy's team)
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { startPreview } = require("./work.cjs");
 
 const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
@@ -19,11 +19,11 @@ function check(ok, words) {
 }
 
 (async () => {
-  const cookie = JSON.parse(fs.readFileSync(path.join(process.argv[2], "cookie.json"), "utf8"));
+  const { work, info: cookie } = await startPreview("cockpit-team-ask-");
   // The preview copies the live database, which holds the user's team: this check starts as a first visit.
   execFileSync(path.join(__dirname, "../../.venv/bin/python"), ["-c",
     "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute(\"DELETE FROM kv WHERE key = 'team'\"); c.commit()",
-    path.join(process.argv[2], "cockpit.db")]);
+    path.join(work, "cockpit.db")]);
   const browser = await chromium.launch({ executablePath: CHROMIUM });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.setExtraHTTPHeaders({ cookie: `${cookie.name}=${cookie.value}` });
@@ -31,7 +31,7 @@ function check(ok, words) {
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
 
-  await page.goto(cookie.origin + "/", { waitUntil: "networkidle" });
+  await page.goto(cookie.origin + "/classic", { waitUntil: "networkidle" });
   const ask = page.locator(".team-ask");
   check(await ask.isVisible(), "Cockpit asks for the team while none is set");
   const field = ask.locator("textarea");
@@ -42,9 +42,11 @@ function check(ok, words) {
   check(await save.isEnabled(), "Save is ready once a name is typed");
   // A poll that redraws draws the banner anew (it is not one of the sections a poll leaves alone while
   // the user types in them): the words and the focus stay.
+  // A poll already on its way when the check asks runs this one after it, so the check waits for the redraw.
   await page.evaluate(() => { document.querySelector(".team-ask textarea").dataset.old = "1"; ui.pendingRender = true; return refresh(); });
-  await page.waitForTimeout(300);
-  check(await page.locator(".team-ask textarea").getAttribute("data-old") === null, "the banner was drawn anew");
+  const redrawn = await page.waitForFunction(() => document.querySelector(".team-ask textarea:not([data-old])"), null, { timeout: 10e3 })
+    .then(() => true, () => false);
+  check(redrawn, "the banner was drawn anew");
   check(await page.locator(".team-ask textarea").inputValue() === "Ana Ruiz (GitHub ana-r), engineer on search", "a redraw keeps the words");
   check(await page.evaluate(() => document.activeElement.dataset.key === "team-ask"), "a redraw keeps the focus in the box");
   await page.keyboard.type("\nBo Lin: design");

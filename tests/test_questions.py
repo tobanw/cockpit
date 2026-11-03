@@ -60,7 +60,7 @@ def test_a_session_s_question_is_a_ranked_step_on_its_item(world: World) -> None
     assert step["why"] == 'Session "session 1111" stopped to ask you this and waits for your answer.'
     assert step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
     assert step["target"]["session_id"] == SESSION_A
-    assert (step["score"], step["reasons"], step["updated_by"]) == (70, ["question for you"], "cockpit")
+    assert (step["score"], step["reasons"], step["updated_by"]) == (50, [], "cockpit")  # the sweeper scores it (SPEC RANK-18)
 
 
 def test_a_session_without_an_item_gets_one_of_its_own(world: World) -> None:
@@ -151,7 +151,7 @@ def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) 
     sync(world)
     sync(world)
     [(step_id, need, status, withdrawn, ask)] = steps(world)
-    assert (step_id, need, status, withdrawn, ask) == (put["id"], "complete", "open", 0, "Pick A or B")
+    assert (step_id, need, status, withdrawn, ask) == (put["id"], NEED_A, "open", 0, "Pick A or B")
     [step] = state(world)["queue"]
     assert step["id"] == put["id"] and step["body"] == "> Commit abc1234f has A.\n>\n> Which one?"
 
@@ -193,7 +193,7 @@ def handed_step(world: World, fields: dict, to: str) -> dict:
 def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(world: World) -> None:
     """CODEX-48, CODEX-49: the step asks the session's question, of the session that asked it, and nothing else."""
     put_item(world, "note:a", [SESSION_A])
-    fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp"}}
+    fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp", "explain": "Does nothing."}}
     step = handed_step(world, fields, SESSION_B)
     world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
     sync(world)
@@ -204,6 +204,30 @@ def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(wo
         assert conn.execute("SELECT session_id FROM steps WHERE id = ?", (step["id"],)).fetchone()[0] == SESSION_B
     finally:
         conn.close()
+
+
+def test_the_session_s_question_drops_the_handed_step_s_tasks_to_close(world: World) -> None:
+    """CODEX-180: a question closes no tasks, so the list the earlier ask offered goes with its answers."""
+    put_item(world, "note:a", [SESSION_A])
+    put_item(world, "note:b", [])
+    other = agent(world).get("/api/items", params={"key": "note:b"}, headers=world.agent()).json()["id"]
+    fields = {"need": "close:done", "ask": "Close these finished tasks?", "closes": [{"item_id": other, "why": "Merged."}]}
+    step = handed_step(world, fields, SESSION_B)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
+    sync(world)
+    [shown] = [each for each in state(world)["queue"] if each["id"] == step["id"]]
+    assert (shown["ask"], shown["closes"]) == ("Pick A or B", None)
+
+
+def test_the_session_s_question_drops_the_handed_step_s_reply_hint(world: World) -> None:
+    """The reply hint described the answer to the earlier ask, so the question takes the box's plain placeholder."""
+    put_item(world, "note:a", [SESSION_A])
+    fields = {"need": "check", "ask": "Did the deploy work?", "reply_hint": "Paste the tested URL"}
+    step = handed_step(world, fields, SESSION_B)
+    world.cache.sessions = [make_session(SESSION_A, pid=101, state="working"), make_session(SESSION_B, pid=None)]
+    sync(world)
+    [shown] = [each for each in state(world)["queue"] if each["id"] == step["id"]]
+    assert (shown["ask"], shown["reply_hint"]) == ("Pick A or B", "")
 
 
 def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
@@ -224,6 +248,21 @@ def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: W
     sync(world)
     [shown] = state(world)["queue"]
     assert (shown["id"], shown["need"], shown["ask"], shown["answers"]) == (step["id"], NEED_A, "Pick A or B", [])
+
+
+@pytest.mark.parametrize("need", ["check", "decide:export", "complete"])
+def test_a_handed_step_back_with_the_question_asks_the_session_s_next_question(world: World, need: str) -> None:
+    """CODEX-57: a handed step that kept its own need under the session's question was weighed by no poll and covered
+    the session, so its next question never showed."""
+    put_item(world, "note:a", [SESSION_A])
+    step = handed_step(world, {"need": need, "ask": "Run the readback?"}, SESSION_A)
+    sync(world)
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
+    sync(world)
+    sync(world)
+    assert [(shown["id"], shown["need"], shown["ask"]) for shown in state(world)["queue"]] == [
+        (step["id"], f"question:{SESSION_A}:2026-10-04T10:00:00Z", "Pick C")
+    ]
 
 
 def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: World) -> None:
@@ -324,7 +363,9 @@ def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_ste
     conn = db.connect(world.db_path)
     conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
-    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    # Left as it was, the step stays with the agent (SPEC NEXT-37) until the user takes it back.
+    assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 400
+    assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
     sync(world)
@@ -477,10 +518,11 @@ def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_q
     conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.execute("UPDATE step_versions SET at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
-    if back == "user takes it back":
-        returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
-    else:
-        returned = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+    if back != "user takes it back":
+        # The step reads as at the hand-off, so it stays with the agent (SPEC NEXT-37) until the user takes it back.
+        refused = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+        assert refused.status_code == 400 and "still reads as before" in refused.json()["detail"]
+    returned = world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user())
     assert returned.status_code == 200, returned.text
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
@@ -508,7 +550,13 @@ def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world:
             conn = db.connect(world.db_path)
             conn.execute("UPDATE step_versions SET at = '2026-10-04T09:15:00Z' WHERE step_id = ?", (step["id"],))
             conn.close()
-        assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+            assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+        else:
+            # The second hand-off left the step as it was: the agent may not return it so (SPEC NEXT-37); the user
+            # takes it back.
+            refused = agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
+            assert refused.status_code == 400, refused.text
+            assert world.client.post(f"/api/steps/{step['id']}/return", json={}, headers=world.user()).status_code == 200
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
     sync(world)
@@ -633,6 +681,10 @@ def test_a_status_note_makes_no_question_step_and_withdraws_an_open_one(world: W
     assert steps(world)[0][2:4] == ("open", True)
 
 
+
+
+
+
 def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs() -> None:
     assert questions.asks_in("Commit abc1234f has A.\n\nWhich one?")
     assert questions.asks_in("Which one do you want?\n\n1. Keep the export\n2. Drop it")
@@ -640,6 +692,18 @@ def test_a_message_asks_when_it_ends_in_a_question_or_says_what_input_it_needs()
     assert questions.asks_in("The migration is ready.\n\nneeds input: Sam's go-ahead to run it on staging.")
     assert not questions.asks_in("Was it the cache? No, the index.\n\nNext I post the comments.")
     assert not questions.asks_in("Done:\n- the fix\n- the test")
+    assert questions.asks_in("Two decisions:\n1. Should I deploy?\n2. Which region?")
+    assert questions.asks_in("Two decisions:\n1. Should I deploy?\n   It is ready on staging.\n2. Which region?\n   Both work.")
+    assert not questions.asks_in("Was it the cache?\n No, it was the index; I fixed it.")
+    assert not questions.asks_in("1. Was it the cache?\n\n No, it was the index; I fixed it.")
+    assert not questions.asks_in("1.  Was it the cache?\n\n   No, it was the index; I fixed it.")
+    assert questions.asks_in("Which environment should I use?\n1. Staging\n   - Uses test data\n\n   Recommended for checks.")
+    assert not questions.asks_in("Should I? I checked.\n\n1. Is it cached?\n\nIt was not; I fixed it.")
+    assert questions.asks_in("Should I run this command?\n\n```bash\ngit push origin main\n```")
+    assert questions.asks_in("Which plan?\n\n| Plan | Cost |\n| --- | --- |\n| A | 3 |")
+    assert not questions.asks_in("Done.\n\n```\nContinue?\n```")
+    assert not questions.asks_in("Done.\n\n```\nContinue?\n```\n\n- the fix\n- the test")
+    assert questions.asks_in("Should I run this?\n\n```bash\ngit push origin main\n```\n\n- Yes, push it\n- No, leave it local")
     assert not questions.asks_in("")
 
 
@@ -800,14 +864,19 @@ def test_a_handed_off_question_leaves_the_session_s_next_question_to_a_new_step(
     assert [entry["ask"] for entry in board["queue"]] == ["Pick C"]
 
 
-def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out() -> None:
+def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out(world: World) -> None:
     session = make_session(SESSION_A, pid=None)
     long = replace(session, needs="decide " + "whether to keep the export " * 8)
-    assert len(questions._ask(long)) <= 120
-    assert questions._ask(long).endswith("…")
-    assert questions._ask(replace(session, needs="merge abc1234f")) == 'Answer session "session 1111"'
-    assert questions._ask(replace(session, needs="")) == 'Answer session "session 1111"'
-    assert questions._why(replace(session, name="fix 0123abcd")) == "A session stopped to ask you this and waits for your answer."
+    conn = db.connect(world.db_path)
+    try:
+        assert len(questions._ask(conn, long)) <= 120
+        assert questions._ask(conn, long).endswith("…")
+        assert questions._ask(conn, replace(session, needs="merge abc1234f")) == 'Answer session "session 1111"'
+        assert questions._ask(conn, replace(session, needs="")) == 'Answer session "session 1111"'
+        assert questions._why(conn, replace(session, name="fix 0123abcd")) == (
+            "A session stopped to ask you this and waits for your answer.")
+    finally:
+        conn.close()
 
 
 def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -815,7 +884,7 @@ def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pyt
         raise subprocess.CalledProcessError(1, ["claude", "agents"])
 
     monkeypatch.setattr(sessions, "list_account", fail)
-    cache = sessions.SessionCache(config.ACCOUNTS, dict)
+    cache = sessions.SessionCache(config.ACCOUNTS, dict, list)
     listing = cache.snapshot(wait=False)
     assert listing.sessions == []
     assert listing.failed

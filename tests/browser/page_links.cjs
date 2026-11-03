@@ -1,5 +1,5 @@
-// A step card lists its item's pages in its links section, like its GitHub and Linear links (SPEC API-3,
-// feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
+// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links
+// (SPEC API-3, feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
 // and desktop width, for the step in Next up and for a step opened in the queue:
 // - each of the item's pages is listed once, with the page icon, though the item's links name it as well;
 // - a GitHub link the step's text already holds stays out of the list.
@@ -16,6 +16,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -33,7 +34,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-links-"));
+  const work = workFolder("cockpit-links-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -49,7 +50,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's two steps take the user's places.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     const pages = {};
@@ -76,19 +77,21 @@ async function main() {
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       const card = (id) => page.locator(`[data-step="${id}"]`).first();
       await card(steps.next).waitFor();
       for (const name of ["next", "queued"]) {
         const folded = card(steps[name]).locator('.row-title[aria-expanded="false"]');
         if (await folded.count()) await folded.click();
         // The links lie under the overlay until the step's timer runs; they are in the card either way.
-        const links = card(steps[name]).locator(".links a");
+        const links = card(steps[name]).locator(".step-menu .menu-list a");
         await links.first().waitFor({ state: "attached" });
         const hrefs = await links.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
-        check(`${width} px, ${name}: the item's page is listed once`, hrefs.filter((href) => href === pages[name].url).length === 1, JSON.stringify(hrefs));
+        // On a step a page opens in the Pages view for that step, where comments go with the answer (NEXT-38).
+        const forStep = `${info.origin}/pages?id=${pages[name].id}&step=${steps[name]}`;
+        check(`${width} px, ${name}: the item's page is listed once, for the step`, hrefs.filter((href) => href === forStep).length === 1 && !hrefs.includes(pages[name].url), JSON.stringify(hrefs));
         check(`${width} px, ${name}: the GitHub link the text holds stays out`, !hrefs.includes(GITHUB), JSON.stringify(hrefs));
-        const pageIcon = await card(steps[name]).locator(`.links a[href="${pages[name].url}"] svg.icon-doc`).count();
+        const pageIcon = await card(steps[name]).locator(`.step-menu .menu-list a[href="${forStep}"] svg.icon-doc`).count();
         check(`${width} px, ${name}: the page link has the page icon`, pageIcon === 1, `${pageIcon} page icons`);
       }
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));

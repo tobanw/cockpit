@@ -8,6 +8,7 @@
 const POLL_MS = 60e3;
 const icon = (name) => Icons.icon(name);
 let shownListing = "";
+let loadNumber = 0;
 
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
@@ -104,7 +105,7 @@ function drawTeam() {
   team.save.addEventListener("click", saveTeam);
   document.getElementById("team").replaceChildren(
     h("h2", { id: "team-title", text: "Your team" }),
-    h("p", { class: "note", text: "The briefing follows the people you work with most closely: name each with what they do. Leave it empty for no briefing." }),
+    h("p", { class: "note", text: "One person per line, with their role; leave empty to stop briefings" }),
     team.field,
     h("div", { class: "briefing-team-actions" }, team.save, team.said),
   );
@@ -152,8 +153,10 @@ function renderDays(listing, shownId) {
 }
 
 async function load() {
+  const number = ++loadNumber;
   const savesAtRead = team.saves;
   const listing = await api("GET", "/api/briefings");
+  if (number !== loadNumber) return;
   renderTeam(listing.team, savesAtRead);
   const wanted = Number(new URLSearchParams(location.search).get("id")) || null;
   const key = JSON.stringify([listing, wanted]);
@@ -168,13 +171,14 @@ async function load() {
     Loading.settle(article);
     article.replaceChildren(h("h1", { text: "Morning briefing" }), status || h("p", { class: "note",
       text: listing.team
-        ? `No briefing yet. Cockpit asks for the first one at ${hour} in the setup's timezone.`
-        : `No briefing: name your team below, and Cockpit asks for one each morning at ${hour} in the setup's timezone.` }));
+        ? `Your first briefing is due at ${hour} your time`
+        : "Name your team below to start daily briefings" }));
     renderDays(listing, null);
     shownListing = key;
     return;
   }
   const shown = await api("GET", `/api/briefings/${shownId}`);
+  if (number !== loadNumber) return;
   document.title = `Cockpit briefing ${dayWords(shown.day, "short")}`;
   const written = shown.updated_at === shown.created_at ? `written ${at(shown.created_at)}` : `written ${at(shown.created_at)}, rewritten ${at(shown.updated_at)}`;
   Loading.settle(article);
@@ -182,28 +186,34 @@ async function load() {
     ...[status].filter(Boolean),
     h("header", { class: "briefing-head" },
       h("h1", { text: `Briefing for ${dayWords(shown.day, "long")}` }),
-      h("p", { class: "note", text: `What happened from ${at(shown.since)} to ${at(shown.until)}, your time; ${written}.` })),
+      h("p", { class: "note", text: `${at(shown.since)}–${at(shown.until)}, local time · ${written}` })),
     h("div", { class: "prose briefing-body", html: shown.body_html }),
   );
   renderDays(listing, shown.id);
-  // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again.
-  if (shown.id > listing.read_id) await api("POST", `/api/briefings/${shown.id}/read`);
+  // The listing counts as shown once its briefing is marked read too, so a read mark that failed goes again. An
+  // older briefing whose read step is still open is marked read again, which completes that step.
+  if (shown.id > listing.read_id || shown.to_read) await api("POST", `/api/briefings/${shown.id}/read`);
+  if (number !== loadNumber) return;
   shownListing = key;
 }
 
-// The brand key lights amber while a step waits for the user, as on the other pages. The page reads the
-// state when it opens and when it comes back into view: a read of the state counts as the user looking.
-async function loadWaiting() {
+// The page reads the state when it opens and when it comes back into view: a read of the state counts as the user
+// looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
+async function markSeen() {
   try {
-    const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
+    await api("GET", "/api/state");
   } catch (error) {
-    logError("reading whether a step waits for you", error);
+    logError("telling Cockpit you are looking", error);
   }
 }
 
 function refresh() {
-  load().then(() => document.getElementById("banner").replaceChildren()).catch((error) => {
+  const loading = load();
+  const number = loadNumber;
+  loading.then(() => {
+    if (number === loadNumber) document.getElementById("banner").replaceChildren();
+  }).catch((error) => {
+    if (number !== loadNumber) return;
     logError("loading the briefing", error);
     Loading.failed(document.getElementById("briefing"));
     showError(`Cockpit could not load the briefing: ${error.message}`);
@@ -211,7 +221,7 @@ function refresh() {
 }
 
 refresh();
-loadWaiting();
+markSeen();
 setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
 // A connection that comes back shows the latest briefing at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => refresh());
@@ -220,5 +230,5 @@ addEventListener("cockpit:sent-left", () => refresh());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   refresh();
-  loadWaiting();
+  markSeen();
 });

@@ -11,8 +11,8 @@
   const TOUCH = window.matchMedia("(hover: none)");
   const TOAST_MS = 7000;
   // What a pick lands on: the nearest of these around the element under the pointer.
-  const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, "
-    + ".hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
+  const PICKABLE = "input, textarea, select, button, a, summary, h1, h2, h3, p, li, th, td, tr, table, section, article, details, blockquote, pre, iframe, "
+    + "header, nav, main, aside, footer, .banner, .hint, .row-name, .row-meta, .spend-readout, .meter, .req, .seg, [data-time]";
   // The feedback key can be picked too (SPEC FEEDBACK-7): while picking, the bar's Stop, Escape and F stop.
   const CONTROLS = "#pick-bar, #pick-box, #feedback-menu";
   const PAGE = location.pathname.replace(/\/+$/, "") || "/";
@@ -21,6 +21,9 @@
   const ui = { picking: false, pick: null, guess: null, since: null, sending: false };
   let hovered = null;
   let toastTimer = 0;
+  // Refused words whose part's box gave way to another part's: each waits with its own part, words and time, and
+  // its box reopens once the open box is closed with no words left in it (`reopenWaiting`).
+  const waiting = [];
 
   function h(tag, props, ...children) {
     const el = document.createElement(tag);
@@ -71,8 +74,9 @@
     const { words, message } = event.detail;
     if (words && words.store === DRAFT_KEY) {
       event.preventDefault();
-      // A box open on another part keeps its own words and part; these stay in the notice.
-      if (ui.pick) { toast(`Not sent from the page you left: ${event.detail.reason}. It said: ${words.text}`, true, null); return; }
+      // A box open on another part, or closed with words kept for the next part, keeps its own words and part;
+      // these wait for it to close empty. They name no part.
+      if (ui.pick || draft.trim()) { wait(null, words.text, 0, `Not sent from the page you left: ${event.detail.reason}`); return; }
       putBack(words.text);
     }
     toast(message, true, null);
@@ -93,6 +97,24 @@
     location.href = "/auth/google";
   }
 
+  // Leaving the page (to sign in after any refused request, the host page's own included, a reload, a closed tab):
+  // the stored box takes the waiting words ahead of its own, so they wait there on the next load. The page itself
+  // keeps them waiting: come back from the browser's back-forward cache, it is the same page, and storage goes back
+  // to what the page holds, unless another tab wrote the box since (`leftDraft`, what this page wrote).
+  const boxWords = () => { const open = box.querySelector("textarea"); return open ? open.value : draft; };
+  let leftDraft = null;
+  addEventListener("pagehide", () => {
+    if (!waiting.length) return;
+    const words = [...waiting.map((each) => each.text.trim()), boxWords().trim()].filter(Boolean).join("\n\n");
+    try { localStorage.setItem(DRAFT_KEY, words); leftDraft = words; } catch { /* storage blocked */ }
+  });
+  addEventListener("pageshow", (event) => {
+    let unchanged = false;
+    try { unchanged = leftDraft !== null && localStorage.getItem(DRAFT_KEY) === leftDraft; } catch { /* storage blocked */ }
+    if (event.persisted && unchanged) saveDraft(boxWords());
+    leftDraft = null;
+  });
+
   function markHover(el) {
     if (hovered) hovered.classList.remove("pick-hover");
     hovered = el;
@@ -101,14 +123,14 @@
 
   const key = h("button", {
     id: "feedback-mode", class: "button icon-only", type: "button", "data-key": "F",
-    title: "Feedback on a part of the page", "aria-label": "Feedback on a part of the page",
+    title: "Feedback", "aria-label": "Feedback",
     onclick: () => (ui.picking ? stopPicking() : startPicking()),
-  }, icon("feedback"), h("span", { class: "feedback-count", hidden: true }));
+  }, icon("pick"), h("span", { class: "feedback-count", hidden: true }));
   // On a phone the header has no room for the key; the brand menu holds it instead (UI-20).
   const entry = h("button", {
     id: "feedback-menu", class: "phone-only", type: "button",
     onclick: (event) => { event.target.closest("details").open = false; startPicking(); },
-  }, h("span", { class: "menu-label" }, icon("feedback"), "Feedback on a part of the page",
+  }, h("span", { class: "menu-label" }, icon("pick"), "Feedback on a part of the page",
     h("span", { class: "feedback-count", hidden: true })));
   const bar = h("div", { id: "pick-bar", class: "pick-bar", hidden: true });
   const box = h("div", { id: "pick-box", class: "pick-box", hidden: true });
@@ -126,13 +148,33 @@
 
   // The feedback no sweep has read yet, as a number on the key and its menu entry (SPEC FEEDBACK-9), as on the
   // Cockpit page: read when the page opens, each minute and on coming back to it while it shows, and after each
-  // feedback sent from it.
+  // feedback sent from it. The read waits through a restart of Cockpit (CODE-5), so only a failure that outlasts one
+  // reaches the error log: page errors 16 and 17 were the count read once during a deploy. As a read may wait that
+  // long, one read goes at a time: a call meanwhile reads once more after it, so an older answer never lands last.
+  let reading = false;
+  let readAgain = false;
   async function showCount() {
+    if (reading) {
+      readAgain = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        readAgain = false;
+        await readCount();
+      } while (readAgain);
+    } finally {
+      reading = false;
+    }
+  }
+
+  async function readCount() {
     let count;
     try {
-      const response = await fetch("/api/feedback", { credentials: "same-origin" });
+      const { response, data } = await readThroughRestart("/api/feedback", { credentials: "same-origin" });
       if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
-      count = (await response.json()).length;
+      count = data.length;
     } catch (error) {
       logError("reading the unread feedback", error);
       return;
@@ -142,7 +184,7 @@
       el.hidden = count === 0;
       el.textContent = count || "";
     }
-    key.title = count > 0 ? `Feedback on a part of the page\nYour notes waiting for a sweep to pick them up: ${count}` : "Feedback on a part of the page";
+    key.title = count > 0 ? `Feedback: ${count} not picked up yet` : "Feedback";
   }
   showCount();
   setInterval(() => { if (!document.hidden) showCount(); }, 60e3);
@@ -164,7 +206,7 @@
       icon("pick"),
       h("span", { text: ui.pick ? `${tap} it again for another guess` : `${tap} the part your feedback is about` }),
       h("button", {
-        class: "button small ghost whole-page", type: "button", title: "The whole page\nComment on everything at once.",
+        class: "button small ghost whole-page", type: "button",
         onclick: () => choosePick(document.body, document.body),
       }, icon("wider"), h("span", { class: "label", text: "Whole page" })),
       h("button", { class: "button small ghost", type: "button", onclick: stopPicking }, TOUCH.matches ? "Stop" : "Stop (Esc)"));
@@ -228,6 +270,33 @@
     ui.pick = null;
     ui.since = null;
     renderPick();
+    reopenWaiting();
+  }
+
+  // Opens the box on the part `pick` with the words that did not go, and the time spent on them. With no part
+  // (words from a page the user left), the words only go back into the closed box.
+  function reopen(pick, text, seconds) {
+    if (text.trim()) putBack(text);
+    if (!pick) return;
+    ui.since = Date.now() - seconds * 1000;
+    if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
+    ui.pick = pick;
+    renderPick();
+  }
+
+  // With the box closed and empty, the oldest refused feedback that waits gets its box back on its own part.
+  function reopenWaiting() {
+    if (ui.pick || draft.trim() || !waiting.length) return;
+    const { pick, text, seconds, notice } = waiting.shift();
+    reopen(pick, text, seconds);
+    toast(`${notice}; it is back in its box`, true, null);
+  }
+
+  // A refusal while another part's box is open: that box keeps its own words and part, and these wait for it to
+  // close. `notice` says what was not saved.
+  function wait(pick, text, seconds, notice) {
+    waiting.push({ pick, text, seconds, notice });
+    toast(`${notice}. Your words wait, and come back on their part once this box is sent or closed empty`, true, null);
   }
 
   // The box closes at once; if the server refuses, it opens again with the words and the part.
@@ -240,8 +309,8 @@
     const seconds = Math.round((Date.now() - (ui.since || Date.now())) / 1000);
     const sent = draft;
     saveDraft("");
-    closePick();
     toast("Feedback saved; a sweep reads it within minutes", false, null);
+    closePick();
     try {
       const { response, data } = await sendAction("/api/feedback", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
@@ -252,14 +321,10 @@
       showCount();
     } catch (error) {
       logError("saving feedback", error);
-      // The box of another part, picked since, keeps its own words and part; this one's words stay in the notice.
-      if (ui.pick) { toast(`Feedback not saved: ${error.message}. It said: ${text}`, true, null); return; }
-      putBack(sent);
-      ui.since = Date.now() - seconds * 1000;
-      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
-      ui.pick = pick;
-      renderPick();
-      toast(`Feedback not saved: ${error.message}`, true, null);
+      const notice = `Feedback not saved: ${error.message}`;
+      if (ui.pick || draft.trim()) { wait(pick, sent, seconds, notice); return; }
+      reopen(pick, sent, seconds);
+      toast(notice, true, null);
     } finally {
       ui.sending = false;
     }
@@ -290,13 +355,10 @@
       toast(`Saved as ${name}`, false, { label: "See all", href: "/writing" });
     } catch (error) {
       logError(`saving ${name}`, error);
-      // The box of another part, picked since, keeps its own words and part; this one's note stays in the notice.
-      if (ui.pick) { toast(`Not saved as ${name}: ${error.message}${sent.trim() ? `. Its note said: ${sent.trim()}` : ""}`, true, null); return; }
-      if (sent.trim()) putBack(sent);
-      if (pick.el.isConnected) pick.el.classList.add("pick-chosen");
-      ui.pick = pick;
-      renderPick();
-      toast(`Not saved as ${name}: ${error.message}`, true, null);
+      const notice = `Not saved as ${name}: ${error.message}`;
+      if (ui.pick || draft.trim()) { wait(pick, sent, 0, notice); return; }
+      reopen(pick, sent, 0);
+      toast(notice, true, null);
     } finally {
       ui.sending = false;
     }
@@ -316,38 +378,39 @@
     });
     const whole = pick.el === document.body;
     const wider = h("button", {
-      class: "button ghost", type: "button", title: "Wider\nComment on the part around this one; last, the whole page.",
+      class: "button ghost", type: "button", title: "Wider",
       disabled: !widerPart(pick), onclick: () => stepPick(widerPart(ui.pick)),
     }, icon("wider"), h("span", { class: "label", text: "Wider" }));
     const narrower = h("button", {
-      class: "button ghost", type: "button", title: "Narrower\nComment on the part inside this one, back toward the one you picked.",
+      class: "button ghost", type: "button", title: "Narrower",
       disabled: !narrowerPart(pick), onclick: () => stepPick(narrowerPart(ui.pick)),
     }, icon("narrower"), h("span", { class: "label", text: "Narrower" }));
     box.replaceChildren(...[
-      h("div", { class: "pick-head" }, h("strong", { text: "Feedback on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
-      preview(pick, whole),
+      h("div", { class: "pick-head" }, h("span", { class: "kind-chip note" }, icon("feedback"), h("span", { text: "Feedback" })),
+        h("strong", { text: "on" }), h("span", { class: "meta", text: pick.target.replace(/^page:/, "") })),
+      preview(pick),
       area,
       h("div", { class: "actions" },
-        h("button", { class: "button", type: "button", title: `Send the feedback${TOUCH.matches ? "" : " (Ctrl+Enter)"}`, onclick: sendPick }, icon("send"), "Send"),
+        h("button", { class: "button", type: "button", onclick: sendPick }, icon("send"), "Send"),
         whole ? narrowerPart(pick) && narrower : [wider, narrower],
-        h("button", { class: "button ghost", type: "button", title: "Pick another part of the page", onclick: startPicking },
+        h("button", { class: "button ghost", type: "button", onclick: startPicking },
           icon("pick"), h("span", { class: "label", text: "Pick again" })),
-        h("button", { class: "button ghost close icon-only", type: "button", title: "Close; the draft stays", "aria-label": "Close; the draft stays", onclick: closePick }, icon("x"))),
+        h("button", { class: "button ghost close icon-only", type: "button", title: "Close", "aria-label": "Close", onclick: closePick }, icon("x"))),
       !whole && h("div", { class: "pick-writing" },
         h("span", { class: "meta", text: "Keep as an example of" }),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("good"),
-          title: "Good writing\nKeep this as an example of good writing; your words above say why." },
-        icon("star"), "Good writing"),
+          title: "Good writing" },
+        icon("writing-good"), "Good writing"),
         h("button", { class: "button small ghost", type: "button", onclick: () => markWriting("bad"),
-          title: "Hard to understand\nKeep this as an example of writing to avoid; your words above say what made it hard." },
-        icon("unclear"), "Hard to understand")),
+          title: "Keep as an example of writing to avoid" },
+        icon("writing-bad"), "Hard to understand")),
     ].filter(Boolean));
     box.hidden = false;
   }
 
   // The picked part as the user sees it, scaled into the box where it fits (pick.js), with its words under a
   // copy too small to read; else its words.
-  function preview(pick, whole) {
+  function preview(pick) {
     const copy = Pick.copy(pick.el, Math.min(408, window.innerWidth - 64), 140);
     if (copy) {
       // Set through the style object: the page's content policy drops style attributes.
@@ -356,8 +419,7 @@
       if (!copy.classList.contains("small") || !pick.quote) return frame;
       return h("div", { class: "pick-shown" }, frame, h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) }));
     }
-    if (pick.quote) return h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
-    return !whole && h("p", { class: "hint", text: "This part has no text." });
+    return pick.quote && h("blockquote", { class: "pick-quote", text: clip(pick.quote, 300) });
   }
 
   // F starts and stops picking, Escape stops it or closes the box. These run before the page's own keys,
@@ -387,7 +449,7 @@
   document.addEventListener("click", (event) => {
     if (!ui.picking || event.target.closest(CONTROLS)) return;
     const keyboard = event.detail === 0;
-    const first = keyboard ? event.target.closest(PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
+    const first = keyboard ? Pick.of(event.target, PICKABLE) : Pick.at(event.clientX, event.clientY, PICKABLE, CONTROLS);
     if (!first) return;
     event.preventDefault();
     event.stopPropagation();

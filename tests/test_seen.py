@@ -39,11 +39,6 @@ def _sql(world: World, sql: str, *args: object) -> None:
         conn.close()
 
 
-def _shown(world: World, step_id: int) -> dict:
-    state = world.client.get("/api/state").json()
-    return next(step for step in state["queue"] + state["ready_next"] if step["id"] == step_id)
-
-
 def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -72,26 +67,6 @@ def test_a_snooze_or_a_lowered_priority_sets_the_item_aside(world: World) -> Non
     assert _seen(world, item_id)[1] == 1
     world.client.patch(f"/api/items/{item_id}", json={"priority": "high"}, headers=world.user())
     assert _seen(world, item_id)[1] == 0
-
-
-def test_an_old_item_never_seen_rises_and_setting_it_aside_ends_that(world: World) -> None:
-    item_id, step_id = _step(world, "review@a1")
-    _sql(world, "UPDATE items SET created_at = ? WHERE id = ?", _iso(datetime.now(UTC) - timedelta(days=8, minutes=1)), item_id)
-    shown = _shown(world, step_id)
-    assert shown["rank_parts"]["unseen"] == 20
-    assert "never seen, 8 d old" in shown["rank_chips"]
-    world.client.patch(f"/api/items/{item_id}", json={"priority": "low"}, headers=world.user())
-    assert _shown(world, step_id)["rank_parts"]["unseen"] == 0
-
-
-def test_time_on_the_item_this_week_lifts_its_steps(world: World) -> None:
-    item_id, step_id = _step(world, "review@a1")
-    now = datetime.now(UTC)
-    for start, end in [(now - timedelta(days=9), now - timedelta(days=8)), (now - timedelta(hours=3), now - timedelta(hours=3) + timedelta(minutes=18))]:
-        _sql(world, "INSERT INTO time_spans (step_id, started_at, ended_at, ended_by) VALUES (?, ?, ?, 'pause')", step_id, _iso(start), _iso(end))
-    shown = _shown(world, step_id)
-    assert shown["rank_parts"]["effort"] == 18
-    assert "you spent 18 min on it this week" in shown["rank_chips"]
 
 
 def test_the_migration_fills_seen_from_the_event_log_and_the_timers(tmp_path: Path) -> None:

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import db, store, sweeper
+from cockpit import db, delivery, store, sweeper, updates
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
@@ -64,7 +65,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
         assert words in message["text"]
     world.deliverer.send(message["id"])
     args, _ = world.runner.calls[-1]
-    assert args[2:6] == ["--model", "opus", "--effort", "high"]
+    assert args[2:6] == ["--model", "claude-opus-5-5", "--effort", "high"]
     assert args[-1].startswith("Message from Cockpit itself (automatic, not from Sam or an agent):")
     assert wake(world, lambda session_id: True) is None  # launched, not checked in yet
 
@@ -346,7 +347,7 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
     ids = {item["key"]: item["id"] for item in world.client.get("/api/state").json()["items"]}
 
     def note(stalls: dict[str, str | None]) -> list[dict]:
-        items = [{"id": ids[key], "priority": "urgent" if key == "note:a" else "normal", "stalled_since": since}
+        items = [{"id": ids[key], "priority": "urgent" if key == "note:a" else "normal", "fire_and_forget": 0, "stalled_since": since}
                  for key, since in stalls.items()]
         conn = db.connect(world.db_path)
         try:
@@ -367,6 +368,39 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
         f"item {ids['note:a']} (Work note:a, urgent) stalled: none of its sessions has worked since 06:30."
         ' Wake its session as sweep step 7 says under "Stalled work".'
     ) in message["text"]
+
+
+def test_a_tool_behind_for_a_day_wakes_the_sweeper_once_a_day_while_it_lasts(world: World) -> None:
+    """SPEC SESSION-15: an updater that stops writes nothing, so Cockpit's daily check records it for the wake-up."""
+    behind = ("claude", "2.1.314", "Claude Code on this machine is 2.1.314, but its latest channel serves 2.1.315.")
+    failed = ("claude", None, "Cockpit could not check whether Claude Code is up to date for a day (ETIMEDOUT).")
+    codex = ("codex", "0.165.0", "Codex's CLI on this machine is 0.165.0, but 0.166.0 has been out since 2026-10-29.")
+    start = datetime(2026, 10, 31, 4, 0, tzinfo=UTC)
+
+    def note(problems: list[tuple[str, str | None, str]], hours: int) -> list[str]:
+        conn = db.connect(world.db_path)
+        try:
+            updates.record_behind(conn, problems, start + timedelta(hours=hours))
+            events = conn.execute("SELECT data FROM events WHERE kind = 'tools.behind' ORDER BY id").fetchall()
+            return [json.loads(event["data"])["problem"] for event in events]
+        finally:
+            conn.close()
+
+    assert note([behind, codex], 0) == []  # the updaters' normal lag gets a day
+    assert note([failed, codex], 3) == []  # a restart's check failed: no news on the version, the day goes on
+    assert note([behind], 24) == [behind[2]]  # Codex caught up in between, so only Claude Code wakes the sweeper
+    assert note([failed], 30) == [behind[2]]  # recorded once a day, whatever the latest check found
+    assert note([failed], 48) == [behind[2], failed[2]]
+    # Its updater moved it on to 2.1.315 and the channel to 2.1.316: a new day starts.
+    moved = ("claude", "2.1.315", "Claude Code on this machine is 2.1.315, but its latest channel serves 2.1.316.")
+    assert note([moved], 50) == [behind[2], failed[2]]
+    assert note([moved], 74) == [behind[2], failed[2], moved[2]]
+    assert note([], 75) == [behind[2], failed[2], moved[2]]
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert (f"Cockpit: {moved[2]} Do that yourself. If the tool stays behind or cannot be checked, put a step on item"
+            " note:tool-updates") in message["text"]
 
 
 def test_an_item_user_adds_wakes_the_sweeper_with_user_s_words(world: World) -> None:
@@ -460,6 +494,71 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
     assert again is not None and f"message {own['id']} from agent sweep on item {item['id']} failed" in again["text"]
 
 
+def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(world: World) -> None:
+    """30 Oct (feedback 367, SPEC MSG-5): a Run's result that a restart cut off showed only as the header's red
+    count, and a call auto mode refused only as a card; both reach the sweeper first now. Cockpit's sweep launch,
+    on no item, still waits its gap."""
+    from tests.test_permission_requests import report
+
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("algo-1"))
+    item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
+    started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
+    now = iso(datetime.now(UTC))
+    run_sql(
+        world,
+        "INSERT INTO messages (author, item_id, session_id, text, state, created_at)"
+        " VALUES ('cockpit', ?, ?, 'Run result', 'sending', ?)",
+        (item["id"], SESSION_A, now),
+    )
+    run_sql(
+        world,
+        "INSERT INTO messages (author, new_cwd, new_name, text, state, created_at)"
+        " VALUES ('cockpit', '/x', ?, 'wake', 'sending', ?)",
+        (store.SWEEP_SESSION_NAME, now),
+    )
+    conn = db.connect(world.db_path)
+    try:
+        assert delivery.mark_interrupted(conn) == 2
+        result, launch = (row["id"] for row in conn.execute("SELECT id FROM messages ORDER BY id DESC LIMIT 2").fetchall()[::-1])
+    finally:
+        conn.close()
+    refused = report(world, "denied", {"command": "gcloud secrets versions access latest"}, reason="[Credential Exploration]")
+    age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    assert f"message {result} from Cockpit on item {item['id']} failed: Delivery uncertain" in message["text"]
+    assert f"message {launch} " not in message["text"]
+    assert (
+        f"auto mode refused a Bash call (request {refused['id']}, session {SESSION_A}). Get the session past it, or"
+        ' have it put a step, as sweep step 8 says ("Blocked calls").'
+    ) in message["text"]
+
+
+def test_the_same_call_refused_again_wakes_the_sweeper_again(world: World) -> None:
+    # CODEX-163: a repeat only counted up the open request, so the sweeper never heard the session was stuck again.
+    from tests.test_permission_requests import report
+
+    call = {"command": "gcloud secrets versions access latest"}
+    first = report(world, "denied", call, reason="[Credential Exploration]")
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            db.kv_set(conn, "sweep_seen_event", conn.execute("SELECT MAX(id) FROM events").fetchone()[0])
+        assert sweeper.unseen_changes(conn) == []
+    finally:
+        conn.close()
+    again = report(world, "denied", call, reason="[Credential Exploration]")
+    assert (again["id"], again["count"]) == (first["id"], 2)
+    conn = db.connect(world.db_path)
+    try:
+        [change] = sweeper.unseen_changes(conn)
+    finally:
+        conn.close()
+    assert (change["kind"], change["data"]["request_id"]) == ("permission.requested", first["id"])
+
+
 def test_user_item_edits_count_as_changes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing"}, headers=world.agent("algo-1")).json()
@@ -503,7 +602,7 @@ def test_sweeps_keep_running_when_the_user_comes_back_while_the_pause_check_laun
     launch = sweeper.launch
 
     def user_returns(*args, **kwargs):
-        assert world.client.post("/api/presence", headers=world.user()).json() == {"sweeps_paused": None}
+        assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"] is None
         return launch(*args, **kwargs)
 
     monkeypatch.setattr(sweeper, "launch", user_returns)
@@ -530,7 +629,7 @@ def test_wake_ups_wait_the_slow_gap_once_user_has_been_away_an_hour(world: World
 def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_user_writes(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     steps = put_steps(world, 3)
-    assert world.client.post("/api/presence", headers=world.user()).json() == {"sweeps_paused": None}
+    assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"] is None
     assert agent.post("/api/presence", headers=world.agent()).status_code == 403
     assert pause(world, lambda session_id: False) is None  # The user is here
     assert world.client.get("/api/state").json()["sweeps_paused"] is None
@@ -558,7 +657,7 @@ def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_
     world.client.get("/api/state")
     assert wake(world, lambda session_id: True) is None
     assert check(world, lambda session_id: True) is None
-    # Input alone leaves them stopped; the banner offers Restart.
+    # Input alone leaves them stopped; the page offers Restart sweeps.
     assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"]["away_since"] == away
 
     # The user writes on Cockpit: sweeps run again, and the restart is a change that wakes the sweeper.
@@ -586,3 +685,26 @@ def test_with_an_empty_queue_sweeps_stop_without_a_check_and_restart_or_update_s
     assert world.client.get("/api/state").json()["sweeps_paused"] is not None
     assert world.client.post("/api/update", headers=world.user()).status_code == 200
     assert world.client.get("/api/state").json()["sweeps_paused"] is None
+
+
+def test_writing_the_goal_list_wakes_the_sweeper_with_each_change(world: World) -> None:
+    def put(texts: list[str]) -> list[dict]:
+        return world.client.put("/api/goals", json={"texts": texts}, headers=world.user()).json()
+
+    ids = {goal["text"]: goal["id"] for goal in put(["Groom first", "Reviews", "Old", "Extra"])}
+    put(["Groom first, then FJ", "Extra", "Reviews", "Slack replies"])
+    age_everything(world, 2)
+    message = wake(world, lambda session_id: False)
+    assert message is not None
+    lines = [line.split(" ", 2)[2] for line in message["text"].splitlines() if re.match(r"- \d\d:\d\d Sam ", line)]
+    assert lines[:2] == [
+        f"Sam added goal {ids['Groom first']} at place 1 of their goals: Groom first, then FJ",
+        f"Sam added goal {ids['Reviews']} at place 2 of their goals: Reviews",
+    ]
+    assert lines[4:] == [
+        f"Sam reworded goal {ids['Groom first']}: Groom first, then FJ",
+        f'Sam dropped goal {ids["Old"]} ("Old")',
+        f'Sam moved goal {ids["Extra"]} ("Extra") from place 4 to place 2 of their goals',
+        f'Sam moved goal {ids["Reviews"]} ("Reviews") from place 2 to place 3 of their goals',
+        f"Sam added goal {ids['Extra'] + 1} at place 4 of their goals: Slack replies",
+    ]

@@ -157,8 +157,8 @@ def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World,
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
     item_id = state["items"][0]["id"]
-    assert f"  {SESSION_A[:8]} Nameer asks [{SESSION_A}], done, last change " in text
-    assert f"; background: artifact_watch; items: {item_id} Final Judge hand-over" in text
+    assert f"  {SESSION_A[:8]} Nameer asks [{SESSION_A}]\n    done, last change " in text
+    assert f"\n    background: artifact_watch\n    items: {item_id} Final Judge hand-over" in text
     assert SESSION_B not in text.split("Sessions idle over an hour")[1].split("Items by who holds the ball")[0]
     entries = {entry["session_id"]: entry for entry in state["sessions"]}
     assert entries[SESSION_A]["close_refusal"] is None

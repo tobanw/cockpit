@@ -26,6 +26,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -42,7 +43,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-flaky-"));
+  const work = workFolder("cockpit-flaky-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -58,7 +59,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's steps take the user's places.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     for (const name of ["offline", "lost", "stalled", "order", "reload", "refused", "closed", "typing"]) {
@@ -82,7 +83,7 @@ async function main() {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = (id) => page.locator(`[data-step="${id}"]`).first();
     const press = async (id, text) => {
       const folded = card(id).locator('.row-title[aria-expanded="false"]');
@@ -90,9 +91,9 @@ async function main() {
       await card(id).locator(".answers .answer", { hasText: text }).click();
     };
     const unsent = () => page.locator("#unsent").evaluate((el) => (el.hidden ? "" : el.textContent));
-    // Whether the header note reads `text` within a few seconds: a loaded machine makes the page's tries late.
+    // Whether the note reads `text` within 25 s: it shows 15 s after the press, and a loaded machine makes tries late.
     const unsentReads = async (text) => {
-      for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
+      for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) if ((await unsent()) === text) return true;
       return false;
     };
     const dialogs = [];
@@ -109,6 +110,11 @@ async function main() {
 
     // 1. Offline: the press shows at once, waits, and goes once the connection is back.
     await card(steps.offline).waitFor();
+    // The user opened the step while online: the press on it holds its place (NEXT-16), so offline only the
+    // answer waits to send.
+    const holding = page.waitForResponse((response) => response.url().endsWith(`/api/steps/${steps.offline}/hold`));
+    await card(steps.offline).locator(".ask, .row-title").first().click();
+    await holding;
     await context.setOffline(true);
     await press(steps.offline, "Go ahead offline");
     await sleep(1500);
@@ -151,7 +157,7 @@ async function main() {
       return route.continue();
     });
     await press(steps.stalled, "Go ahead stalled");
-    check("a stalled try shows as waiting after a few seconds", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
+    check("a stalled try shows as waiting after 15 s", await unsentReads("1 waiting to send"), `the header says "${await unsent()}"`);
     const recovered = await until(() => messagesFor(work, steps.stalled) === 1, 45e3);
     check("a stalled try is sent again and reaches Cockpit", recovered, `${messagesFor(work, steps.stalled)} messages`);
     check("no failure shows after a stall", (await failures()).length === 0, (await failures()).join(" | "));
@@ -234,9 +240,10 @@ async function main() {
     const shown = await until(async () => (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).count()) === 1
       && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
     check("the step's reply box shows the words", shown, "no reply box with the words");
-    const to = await page.locator(`select[data-key="msg:step:${steps.refused}:to"]`).inputValue();
-    const chose = await page.evaluate(() => `new:${ui.state.checkouts[0]}`);
-    check("its To choice comes back with them", to === chose, `To shows "${to}", sent to "${chose}"`);
+    // The reply was sent with a new session picked, but a step with a session shows no To picker and its box
+    // writes to that session (feedback 353): the words come back addressed to it.
+    const to = await page.evaluate((key) => ui.choices.get(key), `msg:step:${steps.refused}`);
+    check("its words come back addressed to the step's session", to === `session:${SESSION_B}`, `the box writes to "${to}"`);
     check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);
 
     // 8. A reply waits in this tab while a second tab opens: the second leaves it to this one, and sends it once
@@ -247,7 +254,7 @@ async function main() {
     const owner = () => page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith("cockpit.outbox."))?.[1]);
     const first = JSON.parse(await owner()).page;
     const other = await context.newPage();
-    await other.goto(`${info.origin}/`);
+    await other.goto(`${info.origin}/classic`);
     await sleep(3000);
     check("a second tab leaves the first tab's reply alone", JSON.parse(await owner()).page === first && messagesFor(work, steps.closed) === 0,
       `${messagesFor(work, steps.closed)} messages`);
@@ -268,7 +275,7 @@ async function main() {
     await box.click();
     await other.keyboard.type("still typing ");
     const third = await context.newPage();
-    await third.goto(`${info.origin}/`);
+    await third.goto(`${info.origin}/classic`);
     // Another tab sees a page's writes a moment later: the third tab puts words back once it sees the box's latest text.
     const putBack = async (text) => {
       const latest = await box.inputValue();

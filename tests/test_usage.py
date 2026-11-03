@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import accounts, config, resets, usage
+from cockpit import accounts, config, machine, resets, usage
 from tests.conftest import World
 
 NOW = datetime(2026, 10, 5, 8, 30, tzinfo=UTC)
@@ -62,7 +62,7 @@ def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
     limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33.4, 0.26, SEVEN_DAYS)}
     save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
-    [account] = usage.read(path, NOW, [], None)["accounts"]
+    [account] = usage.read(path, NOW, [], None, {})["accounts"]
     assert account["email"] == "sam@example.com"
     assert account["plan"] == "Max 20x"
     assert account["captured_at"] == "2026-10-05T08:29:00Z"
@@ -76,7 +76,7 @@ def test_a_window_left_out_or_reset_since_has_unknown_use(tmp_path: Path) -> Non
     path = tmp_path / "rate-limits.json"
     reset = {"used_percentage": 70, "resets_at": NOW.timestamp() - 1}
     save(path, {"sam@example.com": record(ACCOUNT, {"seven_day": reset}, NOW.timestamp() - 3600)})
-    five, seven = usage.read(path, NOW, [], None)["accounts"][0]["windows"]
+    five, seven = usage.read(path, NOW, [], None, {})["accounts"][0]["windows"]
     assert five["used"] is None and five["pace"] is None and five["resets_at"] is None
     assert seven["used"] is None
 
@@ -89,7 +89,7 @@ def test_the_most_recently_reported_account_comes_first(tmp_path: Path) -> None:
         "sam.home@example.com": record(other, limits, NOW.timestamp() - 7200),
         "sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60),
     })
-    accounts = usage.read(path, NOW, [], None)["accounts"]
+    accounts = usage.read(path, NOW, [], None, {})["accounts"]
     assert [(entry["email"], entry["plan"]) for entry in accounts] == [("sam@example.com", "Max 20x"), ("sam.home@example.com", "Pro")]
 
 
@@ -101,56 +101,19 @@ def week_resetting(used: float, hours_from_now: float) -> dict[str, float]:
     return {"used_percentage": used, "resets_at": NOW.timestamp() + hours_from_now * HOUR}
 
 
-@pytest.mark.parametrize(
-    ("own_resets", "spent_reported", "spent_resets", "until"),
-    [
-        # Its own week resets first: the span ends there.
-        (30, -10, 90, 30),
-        # The used-up account resets first: the user moves back then.
-        (6 * 24, -10, 30, 30),
-        # Its own week began after the used-up account last reported: the span starts with it.
-        (7 * 24 - 2, -72, 6, 6),
-    ],
-)
-def test_the_week_lasts_until_the_used_up_account_resets(
-    tmp_path: Path, own_resets: float, spent_reported: float, spent_resets: float, until: float,
-) -> None:
-    path = tmp_path / "rate-limits.json"
-    five_hour = window_ending(10, 0.5, FIVE_HOURS)
-    save(path, {
-        "sam@example.com": record(ACCOUNT, {"five_hour": five_hour, "seven_day": week_resetting(100, spent_resets)},
-                                 NOW.timestamp() + spent_reported * HOUR),
-        "sam.home@example.com": record(OTHER, {"five_hour": five_hour, "seven_day": week_resetting(30, own_resets)}, NOW.timestamp()),
-    })
-    active, spent = usage.read(path, NOW, [], None)["accounts"]
-    assert (active["email"], spent["email"]) == ("sam.home@example.com", "sam@example.com")
-    five, seven = active["windows"]
-    assert (five["elapsed"], five["paced"]) == (50, None)
-    # A quarter of the span has passed: used 30 % is near the pace.
-    assert (seven["used"], seven["elapsed"], seven["pace"]) == (30, 25, "near")
-    assert seven["paced"]["until"] == usage._iso(NOW.timestamp() + until * HOUR)
-    assert seven["paced"]["account"] == "sam@example.com"
-    assert seven["paced"]["account_resets_at"] == usage._iso(NOW.timestamp() + spent_resets * HOUR)
-    assert seven["resets_at"] == usage._iso(NOW.timestamp() + own_resets * HOUR)
-    assert spent["windows"][1]["paced"] is None
-
-
-@pytest.mark.parametrize(
-    "spent_week",
-    [
-        week_resetting(99, 30),  # not used up
-        week_resetting(100, -1),  # reset since it reported
-        None,  # left out after a reset
-    ],
-)
-def test_the_week_keeps_its_own_span_while_no_other_account_is_used_up(tmp_path: Path, spent_week: dict[str, float] | None) -> None:
+def test_the_week_counts_its_own_seven_days_while_another_account_is_used_up(tmp_path: Path) -> None:
+    # 2026-10-30 02:56 UTC (feedback 363): personal's week was used up and its sessions reported minutes before,
+    # work resetting a day and a half later read "3 % of the window gone" instead of the 5.5 of 7 days passed.
     path = tmp_path / "rate-limits.json"
     save(path, {
-        "sam@example.com": record(ACCOUNT, {"seven_day": spent_week} if spent_week else {}, NOW.timestamp() - 10 * HOUR),
-        "sam.home@example.com": record(OTHER, {"seven_day": window_ending(30, 0.26, SEVEN_DAYS)}, NOW.timestamp()),
+        "sam@example.com": record(ACCOUNT, {"seven_day": week_resetting(100, 3)}, NOW.timestamp() - 60),
+        "sam.home@example.com": record(OTHER, {"seven_day": week_resetting(84, 33)}, NOW.timestamp()),
     })
-    seven = usage.read(path, NOW, [], None)["accounts"][0]["windows"][1]
-    assert (seven["elapsed"], seven["paced"]) == (26, None)
+    listed = {entry["email"]: entry for entry in usage.read(path, NOW, [], None, {})["accounts"]}
+    seven = listed["sam.home@example.com"]["windows"][1]
+    assert (seven["used"], seven["elapsed"], seven["pace"]) == (84, 80, "near")
+    assert seven["resets_at"] == usage._iso(NOW.timestamp() + 33 * HOUR)
+    assert listed["sam@example.com"]["windows"][1]["elapsed"] == 98
 
 
 def test_the_week_started_seven_days_before_it_resets(tmp_path: Path) -> None:
@@ -162,7 +125,7 @@ def test_the_week_started_seven_days_before_it_resets(tmp_path: Path) -> None:
         "sam.home@example.com": record(OTHER, {"seven_day": week_resetting(100, -10)}, NOW.timestamp() - 50 * HOUR),
         "sam@example.org": record(third, {}, NOW.timestamp() - 60 * HOUR),
     })
-    starts = {account["email"]: account["week_start"] for account in usage.read(path, NOW, [], None)["accounts"]}
+    starts = {account["email"]: account["week_start"] for account in usage.read(path, NOW, [], None, {})["accounts"]}
     assert starts == {
         "sam@example.com": usage._iso(NOW.timestamp() + 30 * HOUR - SEVEN_DAYS),
         "sam.home@example.com": usage._iso(NOW.timestamp() - 10 * HOUR),
@@ -171,20 +134,21 @@ def test_the_week_started_seven_days_before_it_resets(tmp_path: Path) -> None:
 
 
 def test_no_file_yet_is_no_usage(tmp_path: Path) -> None:
-    assert usage.read(tmp_path / "missing.json", NOW, [], None) == {"accounts": [], "error": ""}
+    assert usage.read(tmp_path / "missing.json", NOW, [], None, {}) == {"accounts": [], "error": ""}
 
 
 @pytest.mark.parametrize("text", ["{not json", json.dumps({"accounts": {"sam@example.com": {"account": {}}}})])
 def test_a_broken_file_is_reported(tmp_path: Path, text: str) -> None:
     path = tmp_path / "rate-limits.json"
     path.write_text(text)
-    result = usage.read(path, NOW, [], None)
+    result = usage.read(path, NOW, [], None, {})
     assert result["accounts"] == []
     assert str(path) in result["error"]
 
 
-def test_the_state_carries_the_usage(world: World) -> None:
-    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": ""}
+def test_the_state_carries_the_usage(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(machine, "read", lambda: {"level": "under"})
+    assert world.client.get("/api/state").json()["usage"] == {"accounts": [], "error": "", "codex": [], "machine": {"level": "under"}}
     now = datetime.now(UTC).timestamp()
     limits = {"five_hour": {"used_percentage": 12, "resets_at": now + 3600}}
     save(world.claude_rate_limits, {"sam@example.com": record(ACCOUNT, limits, now)})
@@ -199,12 +163,12 @@ def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Pat
     oauth = {"emailAddress": "sam@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     banked = {"read_at": NOW.isoformat(), "grants": [], "cooldown_until": None}
     monkeypatch.setattr(resets, "_known", {"sam@example.com": banked})
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
-    [account] = usage.read(path, NOW, [work], None)["accounts"]
+    [account] = usage.read(path, NOW, [work], None, {})["accounts"]
     assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("work", "2026-11-18T11:06:40+00:00", banked)
 
 
@@ -216,10 +180,10 @@ def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_pat
         oauth = {"emailAddress": email, "refreshToken": refresh, "refreshTokenExpiresAt": 1_795_000_000_000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (tmp_path / f"claude-{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        folders.append(config.Account(name=name, folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
+        folders.append(config.Account(name=name, letter=name[0].upper(), folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
     path = tmp_path / "rate-limits.json"
     save(path, {})
-    first, second = usage.read(path, NOW, folders, None)["accounts"]
+    first, second = usage.read(path, NOW, folders, None, {})["accounts"]
     assert (first["folder"], second["folder"]) == ("work", "personal")
     assert second["sign_in_ends"] not in (None, "2026-11-18T11:06:40+00:00")  # ended when Claude emptied it
     # The page names a signed-out account as such, not as one at its limit.
@@ -232,10 +196,10 @@ def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_p
     oauth = {"emailAddress": "kim@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
-    first, second = usage.read(path, NOW, [work], None)["accounts"]
+    first, second = usage.read(path, NOW, [work], None, {})["accounts"]
     assert (first["email"], first["folder"], first["captured_at"]) == ("kim@example.com", "work", None)
     assert [window["used"] for window in first["windows"]] == [None, None]
     assert (second["email"], second["folder"]) == ("sam@example.com", "")
@@ -247,7 +211,7 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     folder = tmp_path / "claude-work"
     folder.mkdir()
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
-    work = config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    work = config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
     body = {"cedar_ember": {"eligible": True, "grants": [GRANT], "cooldown_until": None},
             "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-10-24T12:00:00.000380+00:00"}}
     monkeypatch.setattr(resets, "_known", {})
@@ -277,7 +241,7 @@ def _work_folder(tmp_path: Path, address: str) -> config.Account:
     folder = tmp_path / "claude-work"
     folder.mkdir()
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": {"emailAddress": address}}))
-    return config.Account(name="work", folder=folder, state=tmp_path / "claude-work.json", default=False)
+    return config.Account(name="work", letter="K", folder=folder, state=tmp_path / "claude-work.json", default=False)
 
 
 def test_a_newer_endpoint_reading_replaces_an_old_record_s_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,7 +251,7 @@ def test_a_newer_endpoint_reading_replaces_an_old_record_s_windows(tmp_path: Pat
     save(path, {"sam@example.com": record(ACCOUNT, old, NOW.timestamp() - 2 * 86400)})
     fresh = {"seven_day": window_ending(10, 0.2, SEVEN_DAYS)}
     monkeypatch.setattr(resets, "_readings", {"sam@example.com": {"rate_limits": fresh, "captured_at": NOW.timestamp() - 300}})
-    [account] = usage.read(path, NOW, [work], None)["accounts"]
+    [account] = usage.read(path, NOW, [work], None, {})["accounts"]
     assert (account["captured_at"], account["windows"][1]["used"], account["plan"]) == ("2026-10-05T08:25:00Z", 10, "Max 20x")
     assert accounts_readings(work, path)["rate_limits"] == fresh
 
@@ -299,7 +263,7 @@ def test_a_record_newer_than_the_endpoint_reading_stays(tmp_path: Path, monkeypa
     save(path, {"sam@example.com": record(ACCOUNT, saved, NOW.timestamp() - 60)})
     stale = {"seven_day": window_ending(10, 0.2, SEVEN_DAYS)}
     monkeypatch.setattr(resets, "_readings", {"sam@example.com": {"rate_limits": stale, "captured_at": NOW.timestamp() - 900}})
-    [account] = usage.read(path, NOW, [work], None)["accounts"]
+    [account] = usage.read(path, NOW, [work], None, {})["accounts"]
     assert account["windows"][1]["used"] == 80
     assert accounts_readings(work, path)["rate_limits"] == saved
 
@@ -308,44 +272,43 @@ def test_an_account_no_session_ran_on_shows_its_endpoint_reading(tmp_path: Path,
     work = _work_folder(tmp_path, "kim@example.com")
     fresh = {"five_hour": window_ending(0, 0.1, FIVE_HOURS), "seven_day": window_ending(1, 0.3, SEVEN_DAYS)}
     monkeypatch.setattr(resets, "_readings", {"kim@example.com": {"rate_limits": fresh, "captured_at": NOW.timestamp() - 60}})
-    [account] = usage.read(tmp_path / "rate-limits.json", NOW, [work], None)["accounts"]
+    [account] = usage.read(tmp_path / "rate-limits.json", NOW, [work], None, {})["accounts"]
     assert (account["email"], account["folder"], account["plan"]) == ("kim@example.com", "work", "")
     assert [window["used"] for window in account["windows"]] == [0, 1]
 
 
-def test_a_newer_reading_of_a_used_up_account_leaves_the_other_s_pacing_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    work = _work_folder(tmp_path, "kim@example.com")
-    path = tmp_path / "rate-limits.json"
-    moved = NOW.timestamp() - 10 * 3600
-    spent = {"seven_day": window_ending(100, 0.6, SEVEN_DAYS)}
-    save(path, {
-        "sam@example.com": record(ACCOUNT, spent, moved),
-        "kim@example.com": record(ACCOUNT | {"emailAddress": "kim@example.com"}, {"seven_day": window_ending(20, 0.5, SEVEN_DAYS)}, NOW.timestamp() - 60),
-    })
-    monkeypatch.setattr(resets, "_readings", {"sam@example.com": {"rate_limits": spent, "captured_at": NOW.timestamp() - 120}})
-    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
-    (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
-    listed = {entry["email"]: entry for entry in usage.read(path, NOW, [personal, work], None)["accounts"]}
-    paced = listed["kim@example.com"]["windows"][1]["paced"]
-    assert paced is not None and paced["from"] == "2026-10-04T22:30:00Z"
-
-
 def test_accounts_with_equal_room_keep_the_picker_s_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     work = _work_folder(tmp_path, "kim@example.com")
-    personal = config.Account(name="personal", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    personal = config.Account(name="personal", letter="N", folder=tmp_path, state=tmp_path / "personal.json", default=True)
     (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
     monkeypatch.setattr(resets, "_readings", {
         "sam@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 600},
         "kim@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 60},
     })
-    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None)["accounts"]
+    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {})["accounts"]
     assert [entry["folder"] for entry in listed] == ["personal", "work"]
     # The account the user prefers for now goes first, and says until when.
-    preference = usage.Preference("work", datetime(2026, 10, 5, 9, 0, tzinfo=UTC))
-    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], preference)["accounts"]
-    assert [(entry["folder"], entry["preferred_until"]) for entry in listed] == [("work", "2026-10-05T09:00:00Z"), ("personal", None)]
+    preference = usage.Preference("work", datetime(2026, 10, 5, 9, 0, tzinfo=UTC), 30)
+    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], preference, {})["accounts"]
+    assert [(entry["folder"], entry["preferred_until"], entry["preferred_minutes"]) for entry in listed] == [
+        ("work", "2026-10-05T09:00:00Z", 30), ("personal", None, None),
+    ]
+
+
+def test_the_sessions_running_on_an_account_lower_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SPEC SESSION-17: a week nearly used up comes first while a session fits, and after the other account once the
+    sessions running on it are expected to use the rest."""
+    work = _work_folder(tmp_path, "kim@example.com")
+    personal = config.Account(name="personal", letter="N", folder=tmp_path, state=tmp_path / "personal.json", default=True)
+    (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
+    monkeypatch.setattr(resets, "_readings", {
+        "sam@example.com": {"rate_limits": {"seven_day": window_ending(95, 0.95, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
+        "kim@example.com": {"rate_limits": {"seven_day": window_ending(40, 0.2, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
+    })
+    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {})["accounts"]
+    assert [(entry["folder"], entry["running"]) for entry in listed] == [("personal", 0), ("work", 0)]
+    listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {"personal": 3, "work": 1})["accounts"]
+    assert [(entry["folder"], entry["running"]) for entry in listed] == [("work", 1), ("personal", 3)]
 
 
 def accounts_readings(account: config.Account, path: Path) -> dict[str, Any]:
@@ -375,7 +338,7 @@ def test_a_failed_account_listing_does_not_stop_the_reset_reads(monkeypatch: pyt
 def test_a_record_no_folder_is_signed_in_with_has_no_sign_in_or_resets(tmp_path: Path) -> None:
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
-    [account] = usage.read(path, NOW, [], None)["accounts"]
+    [account] = usage.read(path, NOW, [], None, {})["accounts"]
     assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("", None, None)
 
 
@@ -428,7 +391,7 @@ def test_an_expired_access_token_is_not_used(
     secret = "sk-ant-oat-secret-value"
     oauth = {"accessToken": secret, "expiresAt": NOW.timestamp() * 1000 - 1}
     (tmp_path / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
-    account = config.Account(name="work", folder=tmp_path, state=tmp_path / "state.json", default=False)
+    account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
 
     def no_call(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("the endpoint was called")
@@ -440,6 +403,6 @@ def test_an_expired_access_token_is_not_used(
 
 def test_a_broken_sign_in_file_logs_no_token(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     (tmp_path / ".credentials.json").write_text('{"claudeAiOauth": {"accessToken": "sk-ant-oat-secret-value"')
-    account = config.Account(name="work", folder=tmp_path, state=tmp_path / "state.json", default=False)
+    account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
     assert resets.fetch(account, NOW) is None
     assert "JSONDecodeError" in caplog.text and "secret" not in caplog.text

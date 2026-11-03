@@ -10,16 +10,18 @@ import pytest
 
 from cockpit import cli, db, permissions, sweeper
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client
+from tests.test_api import agent_client, at_dialog
 from tests.test_cli import route_cli_to
 
 PUSH = {"command": "git push origin user/x", "description": "Push the branch"}
 HOME = Path("/home/sam")
 
 
-def report(world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "") -> dict:
+def report(
+    world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "", cwd: str = "/home/sam/dev/algo"
+) -> dict:
     body = {
-        "kind": kind, "session_id": SESSION_A, "cwd": "/home/sam/dev/algo", "tool_name": tool_name,
+        "kind": kind, "session_id": SESSION_A, "cwd": cwd, "tool_name": tool_name,
         "tool_input": tool_input, "tool_use_id": "toolu_1", "reason": reason,
     }
     response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
@@ -33,6 +35,15 @@ def answer(world: World, request_id: int, action: str, body: dict | None = None)
 
 def state(world: World) -> dict:
     return world.client.get("/api/state", headers=world.user()).json()
+
+
+def test_the_same_denied_call_in_another_folder_is_its_own_card(world: World) -> None:
+    """A card names the folder its call runs in (SPEC PERM-26), so `rm .venv` refused in two checkouts is two calls."""
+    first = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/a")
+    other = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/b")
+    again = report(world, "denied", {"command": "rm .venv"}, cwd="/home/sam/dev/a")
+    assert other["id"] != first["id"] and other["cwd"] == "/home/sam/dev/b"
+    assert again["id"] == first["id"] and again["count"] == 2
 
 
 def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World) -> None:
@@ -154,6 +165,63 @@ def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: Wor
     assert refused.status_code == 400
 
 
+
+def test_a_dialog_that_closes_in_its_session_stays_a_minute_marked_closed(world: World) -> None:
+    # PERM-23, item 379: Claude Code's removal safety check closed its dialog on its own after two minutes, and the card
+    # went from under the user's eyes; for a moment the session's Restart card came up in its place.
+    removal = {"command": 'rm -rf "$CLAUDE_JOB_DIR/tmp/clone"'}
+    request = report(world, "asked", removal)
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=request["created_at"])]
+    assert [card["id"] for card in state(world)["permission_requests"]] == [request["id"]]
+    settled = agent_client(world).post(
+        f"/api/permissions/requests/{request['id']}/settle", json={"state": "answered"}, headers=world.agent()
+    )
+    assert settled.json()["state"] == "answered"
+    # The session listing still shows the dialog: neither the card nor a Restart card for the session leaves a gap.
+    page = state(world)
+    assert page["permission_requests"] == [] and page["counts"]["blocked"] == 0
+    assert [(card["id"], card["settled"]) for card in page["settled_requests"]] == [(request["id"], True)]
+    assert page["waiting_sessions"] == [] and page["counts"]["sessions_waiting"] == 0
+    # A minute on, the card has gone, and the Restart card still keeps away while the listing catches up.
+    now = datetime.now(UTC)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "UPDATE permission_requests SET created_at = ?, resolved_at = ? WHERE id = ?",
+            (permissions._iso(now - timedelta(seconds=90)), permissions._iso(now - timedelta(seconds=61)), request["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=permissions._iso(now - timedelta(seconds=90)))]
+    page = state(world)
+    assert page["settled_requests"] == [] and page["permission_requests"] == [] and page["waiting_sessions"] == []
+    # A dialog that came after the close is the session's next one, and its Restart card shows.
+    world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=permissions._iso(now - timedelta(seconds=50)))]
+    assert [session["session_id"] for session in state(world)["waiting_sessions"]] == [SESSION_A]
+    # An answer from the page leaves at once: the user knows where it went.
+    answered = report(world, "asked", {"command": "git push --tags"})
+    answer(world, answered["id"], "allow", {"rule": None, "list": None})
+    assert state(world)["settled_requests"] == []
+
+
+def test_an_answer_in_the_dialogs_own_second_keeps_its_restart_card_away(world: World) -> None:
+    # The session listing gives the dialog's time to the millisecond; an answer keeps whole seconds.
+    request = report(world, "asked", PUSH)
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "UPDATE permission_requests SET state = 'allowed', created_at = ?, resolved_at = ? WHERE id = ?",
+            ("2026-10-30T12:00:00Z", "2026-10-30T12:00:00Z", request["id"]),
+        )
+        opened = datetime(2026, 10, 30, 12, 0, 0, 37000, tzinfo=UTC)
+        now = datetime(2026, 10, 30, 12, 0, 5, tzinfo=UTC)
+        assert permissions.just_answered(conn, now, {SESSION_A: opened}) == {SESSION_A}
+        assert permissions.just_answered(conn, now, {SESSION_A: opened + timedelta(seconds=1)}) == set()
+    finally:
+        conn.close()
+
+
 def test_only_user_answers_requests(world: World) -> None:
     request = report(world, "asked", PUSH)
     for action, body in (("allow", {"rule": None, "list": None}), ("deny", None), ("dismiss", None)):
@@ -219,6 +287,37 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
         ("Write", {"file_path": "/home/sam/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
         ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
+        # A secrets read keeps only its exact command, when that names its project: any wildcard, even one after the
+        # project (`... --project=x *` takes a second --project), would let production's secrets run unchecked too.
+        # Production's own read, and one that names no project, get none.
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging"},
+            ["Bash(gcloud secrets versions access latest --secret=db --project=keeper-dating-staging)"],
+        ),
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"}, []),
+        ("Bash", {"command": "gcloud secrets list"}, []),
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=staging"}, []),
+        # A call the shell parse cannot split into commands gets no rule.
+        ("Bash", {"command": "gcloud secrets versions access latest --secret=$(printf db) --project=keeper-dating-staging"}, []),
+        # The project's name inside the secret's, or an export the rule would leave behind, pins no project.
+        (
+            "Bash",
+            {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
+            [],
+        ),
+        # A resource-shaped output path names only a file, and a flags file may name another project: the rule follows
+        # allow once's check (from the fix reviews of CODEX-86).
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output"},
+            [],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging --flags-file=flags.yaml"},
+            [],
+        ),
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -350,6 +449,103 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             "/home/sam/dev/keeper",
             [permissions.PRODUCTION_READS],
         ),
+        (
+            # Feedback 322 of 2026-10-24: request 298 got "Sessions may run `gcloud secrets` commands in
+            # ~/dev/keeper/admin-portal and its worktrees."
+            "Bash",
+            {
+                "command": 'unset CLOUDSDK_AUTH_ACCESS_TOKEN; gcloud secrets list --project keeper-dating-staging'
+                ' --format="value(name)" 2>&1 | grep -i "db\\|mysql" | head -20'
+            },
+            "/home/sam/dev/keeper/admin-portal",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud --quiet secrets versions access latest --secret=db --project=keeper-dating-dev"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-dev credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets versions access latest --secret staging | head -c 0"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get staging credentials.", permissions.DEV_STAGING_WORK],
+        ),
+        # Quoting inside a `-c` script, a heredoc before the read, the variable gcloud reads its project from, and a
+        # project only another command in the call names.
+        (
+            "Bash",
+            {"command": "bash -c 'gcloud secrets versions access latest --secret=db --project=\"keeper-dating-staging\"'"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "cat <<'EOF'\nhello\nEOF\ngcloud secrets list --project=keeper-dating-staging"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-dev credentials."],
+        ),
+        (
+            "Bash",
+            {"command": "gcloud secrets list --project=keeper-dating-staging; gcloud logging read x --project=other"},
+            "/home/sam/dev/keeper",
+            ["Sessions may get keeper-dating-staging credentials."],
+        ),
+        # gcloud takes the last --project flag over the variable, and a flag only inside another argument is none.
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", ["Sessions may get keeper-dating-staging credentials."])
+            for command in (
+                "gcloud secrets --project=keeper-dating-staging versions access latest --secret=db",
+                "gcloud beta secrets list --format=\"value(name)\" --project=keeper-dating-staging",
+                "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list --project=keeper-dating-staging",
+                "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
+                "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
+                # An export after the read is not its project.
+                (
+                    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list;"
+                    " export CLOUDSDK_CORE_PROJECT=other-project"
+                ),
+            )
+        ],
+        # A secrets command whose words name any project that is not plainly dev or staging gets no sentence, even
+        # where gcloud would not take it: the scan reads words, and production can go by its number (CODEX-89).
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
+            for command in (
+                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
+                "gcloud secrets list --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
+                'gcloud secrets list --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
+                "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
+            )
+        ],
+        # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
+        ("Bash", {"command": "gcloud secrets list"}, "/home/sam/dev/keeper/admin-portal", []),
+        # Production's credentials stay with the user: no sentence at all, not the production-read one either,
+        # however the call spells it.
+        *[
+            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
+            for command in (
+                "gcloud --project keeper-dating-prod secrets versions access latest --secret=db-root",
+                "CLOUDSDK_CORE_PROJECT=keeper-dating-prod gcloud secrets versions access latest --secret=db-root",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-prod; gcloud secrets list",
+                "cat <<'EOF'\nhello\nEOF\ngcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod",
+                "bash -c '\"gcloud\" secrets versions access latest --secret=db-root --project=keeper-dating-prod'",
+                "g\"cloud\" secrets versions access latest --project=keeper-dating-pr\"od\"",
+                "gcloud secrets --project=keeper-dating-prod versions access latest --secret=db",
+                "gcloud secrets versions access latest --secret=db --project=keeper-dating-pr\\\nod",
+                "gcloud secrets versions access projects/keeper-dating-prod/secrets/db/versions/latest",
+                "gcloud --format='csv[separator=\";\"](payload.data)' secrets versions access latest --project=keeper-dating-prod",
+                "G=secrets bash -c 'gcloud \"$G\" versions access latest --secret=db-root --project=keeper-dating-prod'",
+            )
+        ],
         (
             "mcp__claude_ai_Linear__save_comment",
             {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
@@ -629,17 +825,17 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
 def test_report_sends_the_whole_input_and_records_the_denial(world: World, monkeypatch) -> None:
     # CODEX-87: Allow lets the whole call run, so the card and its explanation get the whole call, not a clipped one.
     route_cli_to(world, monkeypatch)
-    command = f"echo {'y' * 5_000} && rm -rf build"
+    command = f"echo {'y' * 5_000} && gcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod"
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
         "tool_name": "Bash", "tool_input": {"command": command, "description": "Echo"},
-        "tool_use_id": "toolu_9", "reason": "deletes a folder",
+        "tool_use_id": "toolu_9", "reason": "reads production credentials",
     }
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
     request = state(world)["permission_requests"][0]
-    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "deletes a folder")
-    assert request["tool_input"]["command"] == command
+    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads production credentials")
+    assert (request["tool_input"]["command"], request["production_secrets"]) == (command, True)
     # From the fix review: a long reason is clipped to what the API takes, its length included.
     payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
@@ -659,7 +855,7 @@ def test_a_call_too_long_to_show_whole_stays_with_its_session(world: World, monk
         monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
         assert cli.main(["permission", action, "--as", "permission-hook"]) == 0
         captured = capsys.readouterr()
-        assert captured.out == "" and "so it stays with the session" in captured.err
+        assert captured.out == "" and "so this one stays with the session" in captured.err
     assert state(world)["permission_requests"] == []
 
 

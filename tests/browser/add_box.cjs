@@ -1,13 +1,19 @@
-// The Add box (SPEC UI-5, FEEDBACK-4; feedback 231). Checks, on the main page at five widths:
-// - the Add box's edges line up with the main column's (the sidebar's column stays clear at desktop width);
-// - in feedback mode, Wider from the box's text area moves out to the box, then the header, then the whole
-//   page, and Narrower comes back the same way;
-// - hovering the Add box while its text has focus outlines the box.
-// Saves a screenshot of the top of the page per width in the work dir.
+// The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4; feedback on to-do 308). Checks, on the main page at
+// four widths:
+// - Add opens a dialog over the page with its text box focused, with no text above the box (to-do 412) and no list
+//   of earlier to-dos; the panel fits the screen with no sideways scroll;
+// - Escape and a press beside the panel close it, and the draft is there when it opens again;
+// - Attach a part steps the dialog aside, and a click on the page brings it back with the part attached;
+// - in feedback mode, Wider from the dialog's text area reaches the whole page, Narrower comes back the same
+//   way, and the feedback box carries no explanation line;
+// - Leave feedback instead, in Add's arrow menu, moves the words into the feedback box, after any draft there, for the part picked next;
+// - focus stays in the dialog and goes back to Add when it closes;
+// - Enter adds the item and closes the dialog.
+// Saves a screenshot of the open dialog per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about half a minute.
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
+// says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about a minute.
 //
 // Usage, from the checkout: node tests/browser/add_box.cjs
 
@@ -17,6 +23,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -26,11 +33,8 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The parts Wider passes through from the text area, as `ui.pick.target` names them.
-const OUTWARD = ["page:add-box/textarea", "page:add-box/add-inner", "page:header", "page:whole page"];
-
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-add-box-"));
+  const work = workFolder("cockpit-add-box-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
     { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
@@ -42,65 +46,118 @@ async function main() {
   try {
     const info = await harnessUp(work, server);
     browser = await chromium.launch({ executablePath: CHROMIUM });
-    for (const width of [1280, 1100, 900, 640, 390]) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" });
+    for (const [width, scheme] of [[1280, "dark"], [1100, "light"], [640, "dark"], [390, "light"]]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
+      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // with Return whenever it shows, so it never takes the test's clicks.
+      await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
+        // The test may close its page while an answer is under way.
+        .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
-      await page.locator("#add").click();
-      const inner = page.locator("#add-box .add-inner");
-      await inner.waitFor();
+      const dialog = page.locator("#add-box");
+      const area = page.locator('#add-box textarea[data-key="add:new"]');
 
-      const edges = await page.evaluate(() => {
-        const box = document.querySelector("#add-box .add-inner").getBoundingClientRect();
-        const column = document.querySelector(".layout > .primary").getBoundingClientRect();
-        return { box: [Math.round(box.left), Math.round(box.right)], column: [Math.round(column.left), Math.round(column.right)] };
+      await page.locator("#add").click();
+      await area.waitFor();
+      const opened = await page.evaluate(() => {
+        const panel = document.querySelector("#add-box .add-panel").getBoundingClientRect();
+        return {
+          role: document.getElementById("add-box").getAttribute("role"),
+          focused: document.activeElement && document.activeElement.dataset.key === "add:new",
+          above: [...document.querySelector("#add-box .add-panel").children].filter((el) => !el.matches(".add-inner, .add-foot, .add-recent")).map((el) => el.textContent),
+          label: document.getElementById("add-box").getAttribute("aria-label"),
+          list: document.querySelectorAll("#asked, .asked-row").length,
+          inside: panel.left >= 0 && panel.right <= window.innerWidth,
+          wide: document.documentElement.scrollWidth - window.innerWidth,
+        };
       });
-      check(`${width} px: the Add box lines up with the main column`,
-        Math.abs(edges.box[0] - edges.column[0]) <= 1 && Math.abs(edges.box[1] - edges.column[1]) <= 1,
-        `box ${edges.box.join("-")}, column ${edges.column.join("-")}`);
-      const shot = path.join(work, `add-box-${width}.png`);
-      await page.screenshot({ path: shot, clip: { x: 0, y: 0, width, height: 320 } });
+      check(`${width} px: Add opens a dialog on its focused text box, nothing above it, with no to-do list`,
+        opened.role === "dialog" && opened.label === "Add to your work" && opened.focused && opened.above.length === 0 && opened.list === 0, JSON.stringify(opened));
+      check(`${width} px: the panel fits, no sideways scroll`, opened.inside && opened.wide <= 0, JSON.stringify(opened));
+      await sleep(250);
+      const shot = path.join(work, `add-box-${width}-${scheme}.png`);
+      await page.screenshot({ path: shot });
       console.error(`  screenshot ${shot}`);
 
-      // On a phone the feedback button sits in the menu; the mode is the same.
-      const mode = page.locator("#feedback-mode");
-      if (await mode.isVisible()) await mode.click();
-      else await page.evaluate(() => startPicking("feedback"));
-      await page.locator("#add-box textarea").click();
+      await page.locator("#add-box .pin-key").click();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Shift+Tab");
+      const kept = await page.evaluate(() => document.getElementById("add-box").contains(document.activeElement));
+      check(`${width} px: focus stays in the dialog after a press on Pin and Shift+Tab`, kept, "focus left the dialog");
+      await page.locator("#add-box .pin-key").click();
+      await area.fill(`Dialog test ${width}`);
+      await area.press("Escape");
+      check(`${width} px: Escape closes it`, await dialog.isHidden(), "still open");
+      // Opened with a click, closing lets go of the focus, so Add shows no ring (feedback 372); opened with the A key,
+      // the focus goes back to Add.
+      check(`${width} px: opened with a click, Escape leaves no key focused`, await page.evaluate(() => document.activeElement === document.body), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+      await page.keyboard.press("a");
+      await area.waitFor();
+      await area.press("Escape");
+      check(`${width} px: opened with the A key, focus goes back to Add`, await page.evaluate(() => document.activeElement.id === "add"), "elsewhere");
+      await page.locator("#add").click();
+      check(`${width} px: the draft is there again`, (await area.inputValue()) === `Dialog test ${width}`, await area.inputValue());
+      await page.mouse.click(4, 890);
+      check(`${width} px: a press beside the panel closes it`, await dialog.isHidden(), "still open");
+
+      await page.locator("#add").click();
+      await page.locator("#add-box .add-foot button[aria-label^='Attach part']").click();
+      check(`${width} px: Attach steps the dialog aside`, await dialog.isHidden(), "still open");
+      await page.locator(".layout > .primary section:not(:empty)").first().click({ position: { x: 20, y: 10 } });
+      await page.locator("#add-box .add-part").waitFor();
+      check(`${width} px: the picked part comes back attached`, await area.isVisible(), "no text box");
+      await page.locator("#add-box .add-part button[aria-label^='Remove attachment']").click();
+
+      // On a phone the feedback key sits in the menu; the mode is the same.
+      await page.evaluate(() => startPicking("feedback"));
+      await area.click();
       const target = () => page.evaluate(() => ui.pick && ui.pick.target);
       const outward = [await target()];
-      // On the whole page the box drops Wider, and Narrower once it leads nowhere.
       const wider = page.locator("#pick-box button", { hasText: "Wider" });
-      while (outward.length < 6 && (await wider.count()) && !(await wider.isDisabled())) {
+      while (outward.length < 8 && (await wider.count()) && !(await wider.isDisabled())) {
         await wider.click();
         outward.push(await target());
       }
-      check(`${width} px: Wider moves out from the text area to the box, the header, the whole page`,
-        JSON.stringify(outward) === JSON.stringify(OUTWARD), outward.join(" > "));
+      check(`${width} px: Wider moves out from the dialog's text area to the whole page`,
+        outward[0] === "page:add-box/textarea" && outward[outward.length - 1] === "page:whole page", outward.join(" > "));
       const narrower = page.locator("#pick-box button", { hasText: "Narrower" });
       const inward = [await target()];
-      while (inward.length < 6 && (await narrower.count()) && !(await narrower.isDisabled())) {
+      while (inward.length < 8 && (await narrower.count()) && !(await narrower.isDisabled())) {
         await narrower.click();
         inward.push(await target());
       }
-      check(`${width} px: Narrower comes back the same way`,
-        JSON.stringify(inward) === JSON.stringify([...OUTWARD].reverse()), inward.join(" > "));
+      check(`${width} px: Narrower comes back the same way`, JSON.stringify(inward) === JSON.stringify([...outward].reverse()), inward.join(" > "));
+      const kind = await page.locator("#pick-box").innerText();
+      check(`${width} px: the feedback box names its part and has no explanation line`,
+        kind.includes("Feedback") && !kind.includes("next sweep"), kind);
+      await page.locator("#pick-box button[aria-label^='Close']").click();
+      if (await page.evaluate(() => ui.picking)) await page.keyboard.press("Escape");
 
-      // The box's own focus frame gives way to the pick's outline when the pointer is on the box around its text.
-      await page.locator("#add-box textarea").focus();
-      const frame = await inner.boundingBox();
-      await page.mouse.move(frame.x + frame.width - 3, frame.y + frame.height / 2);
-      const hovered = await waitFor(() => inner.evaluate((el) => ({
-        picked: el.classList.contains("pick-hover"), outline: getComputedStyle(el).outlineStyle,
-        focused: el.contains(document.activeElement),
-      })), (now) => now.picked);
-      check(`${width} px: hovering the focused Add box outlines it`,
-        hovered.picked && hovered.focused && hovered.outline !== "none", JSON.stringify(hovered));
+      await page.evaluate(() => { ui.drafts.set("fb:pick", "Older feedback"); });
+      await page.locator("#add-box summary.send-more").click();
+      await page.locator("#add-box .feedback-way").click();
+      const moved = await page.evaluate(() => ({ adding: ui.adding, picking: ui.picking, words: ui.drafts.get("fb:pick") }));
+      check(`${width} px: Leave feedback instead closes Add and starts feedback with the words`,
+        !moved.adding && moved.picking === "feedback" && moved.words === `Older feedback\n\nDialog test ${width}`, JSON.stringify(moved));
+      // A click from the keyboard picks the control under it, wherever the pick bar sits on a phone.
+      await page.evaluate(() => document.querySelector(".layout > .primary section:not(:empty)").click());
+      const carried = await page.locator("#pick-box textarea").inputValue();
+      check(`${width} px: the feedback box holds the words after the older draft`, carried === `Older feedback\n\nDialog test ${width}`, carried);
+      await page.evaluate(() => { ui.drafts.delete("fb:pick"); closePick(); if (ui.picking) stopPicking(); });
+
+      await page.locator("#add").click();
+      await area.fill(`Dialog add ${width}`);
+      await area.press("Enter");
+      check(`${width} px: Enter adds it and closes the dialog`, await dialog.isHidden(), "still open");
+      // The Add goes out once its Undo is over, 6 s on (CONTROL-18).
+      const made = await waitFor(() => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.some((item) => item.title === title), `Dialog add ${width}`), Boolean, 10000);
+      check(`${width} px: the item exists`, made, "no item");
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -114,8 +171,8 @@ async function main() {
 }
 
 // The value `read` gives once `ok` holds it, or its last value after 3 s.
-async function waitFor(read, ok) {
-  const end = Date.now() + 3000;
+async function waitFor(read, ok, ms) {
+  const end = Date.now() + ms;
   let value = await read();
   while (!ok(value) && Date.now() < end) {
     await sleep(100);

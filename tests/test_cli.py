@@ -15,24 +15,29 @@ def test_summary_and_lean_json(world: World) -> None:
     agent.put("/api/items", json={"key": "note:a", "title": "A", "stage": "building"}, headers=world.agent())
     step = agent.post(
         "/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick **A**", "body": "*context*",
-                            "details": [{"title": "More", "body": "x"}]},
+                            "details": [{"title": "More", "body": "x"}],
+                            "command": {"run": "true", "cwd": "/tmp", "explain": "Does *nothing*."}},
         headers=world.agent(),
     ).json()["step"]
     world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
-    assert f"1. step {step['id']} SAM IS ON IT (changes to it wait until Sam pauses)" in text
+    assert f"1. Pick **A** SAM IS ON IT (changes to it wait until Sam pauses)\n     step {step['id']}, score" in text
     lean = cli.lean(state)
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued
     assert queued["details"] == [{"title": "More", "body": "x"}]
+    # The command as put, so a put can send it back unchanged (Sol's review of NEXT-40).
+    assert queued["command"] == {"run": "true", "cwd": "/tmp", "explain": "Does *nothing*."}
+    resent = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "command": queued["command"]}, headers=world.agent())
+    assert resent.status_code == 200, resent.text
     assert all("last_message_html" not in session for session in lean["waiting_sessions"])
 
 
 def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world: World) -> None:
     head = (
-        "Items Sam added whose session did not start (Add starts one; start it for each with"
-        " `cockpit send --item ID --new-in CHECKOUT`, Sam's words as the message):"
+        "Items Sam added whose session did not start. Add normally starts one. Start one for each"
+        " with `cockpit send --item ID --new-in CHECKOUT`, with Sam's words as the message."
     )
     assert head not in cli.summary(world.client.get("/api/state").json())
 
@@ -115,6 +120,24 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
                      "--new-file", str(tmp_path / "new")]) == 0
     assert "| Must |" in (world.spec_repo / "docs" / "SPEC.md").read_text()
     assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
+
+
+def test_spec_edit_says_pushed_only_when_it_pushed(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
+    route_cli_to(world, monkeypatch)
+    row = next(line for line in (world.spec_repo / "docs" / "SPEC.md").read_text().splitlines() if line.startswith("| ONE-1"))
+    (tmp_path / "old").write_text(row + "\n")
+    (tmp_path / "new").write_text(row.replace("| Should |", "| Must |"))
+    edit = ["spec", "edit", "--as", "spec-keeper", "--old-file", str(tmp_path / "old"), "--new-file", str(tmp_path / "new")]
+    assert cli.main(edit) == 0
+    assert "pushed to the deploy branch" in capsys.readouterr().out
+    # With deploy turned off the commit stays in the checkout (spec.spec_doc), and the CLI says so.
+    (tmp_path / "old").write_text(row.replace("| Should |", "| Must |") + "\n")
+    (tmp_path / "new").write_text(row)
+    deployed = spec.spec_doc
+    monkeypatch.setattr(spec, "spec_doc", lambda repo, branch: deployed(repo, ""))
+    assert cli.main(edit) == 0
+    printed = capsys.readouterr().out
+    assert "nothing was pushed" in printed and "pushed to the deploy branch" not in printed
 
 
 def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatch, capsys) -> None:
@@ -247,8 +270,8 @@ def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> Non
     monkeypatch.setattr(cli.sessions, "claude_command", lambda account, args: failing)
     assert cli.main(["attach", "648b8b37"]) == 1
     assert capsys.readouterr().err == (
-        "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with 1: Failed to find"
-        " executable claude: No such file or directory\n"
+        "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with code 1. Its output:"
+        " Failed to find executable claude: No such file or directory\n"
     )
 
 

@@ -111,7 +111,7 @@ def test_archive_tells_the_session_then_stops_it_once_that_turn_is_over(world: W
     resume = world.runner.calls[-1][0]
     assert resume[:3] == ["claude", "--bg", "--resume"]
     assert resume[-1].startswith("Message from Cockpit itself (automatic, not from Sam or an agent):")
-    assert "the sweep checks every archive and brings the session back with a message" in resume[-1]
+    assert "The sweep checks every archived session and sends it a message when its work needs it" in resume[-1]
     assert "cockpit session keep" not in resume[-1]
     assert _sessions_on_page(world)[SESSION_A]["archive"]["state"] == "archiving"
     # The session works on the message: nothing to stop yet.

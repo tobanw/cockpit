@@ -2,7 +2,7 @@
 // - a pasted text of about 4,800 characters is added, with no refusal toast;
 // - the new item keeps the text's start as its summary and holds the whole text as a page of its own,
 //   which shows every line;
-// - the item's open row, opened from "Your latest to-dos", shows the cut line and the page.
+// - the item's open row, opened as a search result opens it, shows the cut line and the page.
 // Saves a screenshot of the open row per width in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
@@ -16,6 +16,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -27,7 +28,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-add-long-"));
+  const work = workFolder("cockpit-add-long-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
     { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
@@ -46,7 +47,7 @@ async function main() {
       page.setDefaultTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${info.origin}/`);
+      await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
       await page.locator("#add").click();
       const title = `Read this pasted log ${width}`;
@@ -69,14 +70,16 @@ async function main() {
       if (!item) { await context.close(); continue; }
       const [whole] = item.pages || [];
       check(`${width}: summary keeps the start and names the page`,
-        item.summary.length < 2300 && item.summary.startsWith(title) && whole && item.summary.includes(`page ${whole.id}`),
+        item.summary.length < 2300 && item.summary.startsWith(title) && whole && item.summary.includes(`page get ${whole.id}`),
         `${item.summary.length} characters, pages ${JSON.stringify(item.pages)}`);
       const shown = whole ? await page.evaluate(async (id) => (await fetch(`/pages/${id}`)).text(), whole.id) : "";
       check(`${width}: the page holds every line`, lines.every((line) => shown.includes(escapeHtml(line))),
         `${shown.length} characters of HTML`);
 
-      await page.locator("#asked .asked-row", { hasText: title }).first().click();
-      const cut = page.getByText(`is the page "Your whole text" on this item (page ${whole.id}`).first();
+      // The page opens only items its own state holds, which its next poll brings.
+      await page.waitForFunction((id) => ui.state?.items.some((entry) => entry.id === id), item.id);
+      await page.evaluate((id) => openKeyboardItem(id), item.id);
+      const cut = page.getByText(`The text continues on this item's page "Your whole text"`).first();
       const shownCut = await cut.waitFor({ state: "visible" }).then(() => true, () => false);
       check(`${width}: the open row shows the cut line`, shownCut, "no visible cut line");
       const row = shownCut ? cut.locator("xpath=ancestor::*[contains(@class,'row')][1]") : page.locator("body");

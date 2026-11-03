@@ -141,8 +141,7 @@
 
 /* Finishing a task (CONTROL-15). Completing has its own colour, a deep plum that no lamp uses, on the
    last step's Done key, on Task done in its panel, on a closing answer and in the completion: a ring draws itself round a check over
-   the card and bursts, sparks fly, the card lifts away, and the item's lamp flares and leaves the status
-   lights. app.js moves copies, so the page redraws underneath at once. */
+   the card and bursts, sparks fly and the card lifts away. app.js moves copies, so the page redraws underneath at once. */
 :root {
   --complete: oklch(0.5 0.16 318);
   --complete-hover: oklch(0.46 0.155 318);
@@ -164,55 +163,27 @@
   }
 }
 
-/* The last step's Task done key: one press completes the task (feedback 265), and its words show. The
-   chevron beside it opens the finish panel with the other endings. */
-.step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
-.step-keys > .button.finish-more .icon { width: 12px; height: 12px; transition: rotate .16s ease; }
-.step-keys > .button.finish-more.open .icon { rotate: 180deg; }
-/* The answers leave room for the keys beside them: Task done is about two and a half keys wide, and its
-   chevron one more. */
-.actions:has(.step-keys > .task-done) { --tail-keys: 6; }
-.actions:has(.step-keys > .task-done):has(.session-key) { --tail-keys: 7; }
+/* After a close or a Send on Next up (to-do 455), the page starts a shade darker under the leaving card's animation
+   and lightens into place as the next step comes in; motion.js's dimNext() adds this shade and fades it out. It
+   covers the whole window, the header, the phone bar and the margins beside the column included (to-do 495), and
+   lets every click through. The toast with its Undo (30) and the leaving card's copies (.close-fx and .tear-piece at
+   39) stay over it. */
+:root { --arrive-dim: oklch(0.25 0.01 65 / .16); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --arrive-dim: oklch(0 0 0 / .42); }
+}
+.arrive-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: var(--arrive-dim);
+  pointer-events: none;
+  opacity: 0;
+}
 
-/* The finish panel: the chevron beside Task done opens it under the keys, and nothing happens until an option is
-   picked. Each option says in its second line where the task goes and how to get it back. */
-.finish-panel {
-  margin-top: 12px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-.finish-head { margin: 0 0 10px; color: var(--text-2); font-size: var(--fs-body); text-wrap: pretty; }
-.finish-head b { color: var(--text); font-weight: 600; }
-.finish-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-.finish-option {
-  display: grid;
-  grid-template-columns: 18px 1fr;
-  column-gap: 8px;
-  row-gap: 2px;
-  align-items: start;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--key);
-  box-shadow: var(--shadow-button);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.finish-option .icon { grid-row: 1 / span 2; margin-top: 1px; width: 16px; height: 16px; color: var(--text-3); }
-.finish-label { font-size: var(--fs-body); font-weight: 600; line-height: 20px; }
-.finish-what { color: var(--text-2); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
-.finish-option:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
-@media (hover: hover) {
-  .finish-option:hover { background: var(--key-hover); }
-}
-.finish-option.finish-drop .icon { color: var(--fail); }
-.finish-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
-.finish-note { color: var(--text-3); font-size: var(--fs-meta); line-height: 17px; text-wrap: pretty; }
-.finish-foot .button { flex: none; }
+/* The last step's Task done key: one press completes the task (feedback 265), and its words show; with a last
+   message in the reply box it reads "Task done + send". */
+.step-keys > .button.task-done { gap: 6px; padding: 0 12px 0 10px; font-weight: 600; }
 
 /* A closing answer: the reply and the completion in one press. */
 :root .answers > .button.answer.closes { gap: 6px; padding-left: 10px; font-weight: 600; }
@@ -247,14 +218,38 @@
 .close-box .composer-foot { justify-content: flex-end; gap: 6px; }
 
 /* The completion. */
-/* The close (CONTROL-17, feedback 242). The torn card is a copy; each piece is a copy clipped to its shape, in a box
+/* The close (CONTROL-17, feedback 242): one of seven animations, each built from copies of the card and a few small
+   pieces in boxes fixed over the page (.close-fx). The torn card's pieces are each a copy clipped to its shape, in a box
    the size of that shape, with a torn edge a shade off the card. */
+.close-fx { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
+.close-gpu { will-change: auto; }
+.close-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-piece { position: fixed; z-index: 39; margin: 0; pointer-events: none; will-change: transform, opacity; }
 .tear-shard { contain: strict; }
-.tear-copy { position: absolute; left: 0; top: 0; margin: 0; box-sizing: border-box; }
 .tear-edge {
   position: absolute; left: 0; top: 0; overflow: visible;
   fill: none; stroke: color-mix(in oklab, var(--surface-pop) 65%, var(--text-3)); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round;
+}
+.close-stamp {
+  position: absolute; padding: 6px 18px 4px; border: 4px double var(--complete); border-radius: 10px;
+  color: var(--complete); font: 800 44px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap;
+  background: color-mix(in oklab, var(--surface) 30%, transparent);
+  -webkit-mask: var(--close-grunge) 0 0 / 160px 160px; mask: var(--close-grunge) 0 0 / 160px 160px;
+}
+.close-ring { position: absolute; opacity: 0; width: 60px; height: 60px; border-radius: 50%; border: 3px solid var(--complete); box-sizing: border-box; }
+.close-streak { border-radius: 2px; background: linear-gradient(90deg, transparent, var(--complete)); }
+.close-confetti { inset: 0; width: 100vw; height: 100vh; will-change: auto; }
+.close-coin {
+  display: grid; place-items: center; border-radius: 50%; color: white; font: 700 13px/1 var(--sans);
+  background: radial-gradient(circle at 35% 30%, oklch(0.78 0.12 318), var(--complete) 55%, var(--complete-edge));
+  box-shadow: inset 0 0 0 2px oklch(1 0 0 / .35), 0 2px 6px oklch(0.3 0.1 318 / .35);
+}
+/* Clipped, not a scroll box, so the card's sticky keys stay where they are in each slice. */
+.close-slice { overflow: clip; contain: strict; }
+.close-portal {
+  border-radius: 50%;
+  background: radial-gradient(closest-side, oklch(0.2 0.08 318), var(--complete) 70%, transparent);
+  box-shadow: 0 0 18px 4px color-mix(in oklab, var(--complete) 55%, transparent);
 }
 /* The key as it is pressed: light floods it from the middle, and a ring leaves it. */
 .pressing { position: relative; overflow: hidden; will-change: transform; }
@@ -282,11 +277,3 @@
   pointer-events: none;
 }
 .press-spark.warm { background: var(--accent); }
-.lamp-leaving {
-  position: fixed;
-  z-index: 41;
-  --lamp: var(--complete);
-  background: var(--complete);
-  box-shadow: 0 0 0 2px var(--complete-bg), 0 0 10px var(--complete);
-  pointer-events: none;
-}

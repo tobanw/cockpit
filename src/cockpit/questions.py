@@ -34,6 +34,8 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
+from markdown_it import MarkdownIt
+
 from cockpit import db, rank, store
 from cockpit.sessions import Session, last_message
 
@@ -41,13 +43,11 @@ log = logging.getLogger(__name__)
 
 ACTOR = "cockpit"
 NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):(?P<stopped_at>.*)$")
-# The default score plus the 20 every question for the user gets, with its reason (cockpit skill).
-SCORE = 70
-REASONS = ["question for you"]
 # The line in which a background session says what it needs from the user.
 NEEDS_INPUT = re.compile(r"^\W*needs input:", re.IGNORECASE | re.MULTILINE)
-# A line of a list, such as the options under a question.
-LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+# Parses a message into blocks, to find the last one (`asks_in`).
+MARKDOWN = MarkdownIt("commonmark").enable("table")
+SUPPORTING = ("fence", "code_block", "table_open")
 
 
 def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> None:
@@ -97,7 +97,9 @@ def _weigh(conn: sqlite3.Connection, read: dict[str, Any], by_id: dict[str, Sess
             return
         handed_back, answered = _spoken_on(conn, step)
         if (
-            session is None or not (asks(session) or stopped_asking(session)) or asks_again
+            session is None
+            or not (asks(session) or stopped_asking(session) or _only_asks_since(conn, step, session_id))
+            or asks_again
             or (_named_elsewhere(conn, step, session_id) and not handed_back)
         ):
             _close(conn, step, answered)
@@ -121,12 +123,24 @@ def stopped_asking(session: Session) -> bool:
 
 
 def asks_in(text: str) -> bool:
-    """The message asks the user something: its last line of prose (only a list, such as the options, may
-    follow it) ends in a question mark, or a line says what input it needs."""
+    """The message asks the user something: its last line of prose, or an item of a list that ends the message
+    (such as numbered questions) or the line before that list, ends in a question mark, or a line says what input
+    it needs. Code blocks and tables support the words around them and count as none. Markdown's own parse finds
+    where each block starts, so a line belongs to a list item exactly when Markdown shows it in one."""
     if NEEDS_INPUT.search(text):
         return True
-    prose = [line for line in text.splitlines() if line.strip() and not LIST_ITEM.match(line)]
-    return bool(prose) and prose[-1].rstrip(" *_`\")").endswith("?")
+    blocks = [token for token in MARKDOWN.parse(text) if token.level == 0 and token.map is not None]
+    # Code and tables support the words around them, such as the command a question asks to run.
+    blocks = [block for block in blocks if block.type not in SUPPORTING] or blocks
+    if not blocks:
+        return False
+    lines = text.splitlines()
+    last = blocks[-1]
+    if last.type in ("bullet_list_open", "ordered_list_open"):
+        candidates = lines[last.map[0]:last.map[1]] + ([lines[blocks[-2].map[1] - 1]] if len(blocks) > 1 else [])
+    else:
+        candidates = [lines[last.map[1] - 1]]
+    return any(line.rstrip(" *_`\")").endswith("?") for line in candidates)
 
 
 def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -170,6 +184,23 @@ def _spoken_on(conn: sqlite3.Connection, step: dict[str, Any]) -> tuple[bool, bo
     return before, since
 
 
+def _only_asks_since(conn: sqlite3.Connection, step: dict[str, Any], session_id: str) -> bool:
+    """Since the session stopped to ask, it got Ask's questions and answers and nothing else (SPEC MSG-11): they
+    leave its question open for the user, whatever it said after them. What counts is when a message reached the
+    session, not when it was written: an answer may wait for the question that followed it. `sent_at` holds whole
+    seconds, so the stop's second counts whole too."""
+    since = (_stopped_at(step) or rank.parse_time(step["created_at"])).replace(microsecond=0)
+    got = [
+        bool(from_ask) for sent_at, from_ask in conn.execute(
+            "SELECT sent_at, id IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)"
+            " FROM messages WHERE session_id = ? AND state IN ('sending', 'sent')",
+            (session_id,),
+        )
+        if sent_at is None or rank.parse_time(sent_at) >= since
+    ]
+    return bool(got) and all(got)
+
+
 def _close(conn: sqlite3.Connection, step: dict[str, Any], answered: bool) -> None:
     if answered:
         store.step_action(conn, step["id"], "done", {}, ACTOR)
@@ -207,11 +238,9 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
             "item_id": _item_id(conn, session),
             "need": f"question:{session.session_id}:{session.updated_at}",
             "session_id": session.session_id,
-            "ask": _ask(session),
-            "why": _why(session),
+            "ask": _ask(conn, session),
+            "why": _why(conn, session),
             "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
-            "score": SCORE,
-            "reasons": REASONS,
         }
         # The user handed the step of this question to an agent: it comes back with what that agent wrote.
         if conn.execute(
@@ -254,14 +283,13 @@ def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) ->
 
 def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> bool:
     """The step asks the session's question in place of what it asked, inside the caller's transaction; False when
-    its item already has a step for that question. A question step takes the need of the new question, so the next
-    poll keeps it, and so do a merge or approve step, whose action needs an answer that offers it, and a result to
-    read, which asks nothing and so would cover no session (`_covered`). The question
-    replaces what the step offered (its answers, Run, Allow, draft and details), which answered the earlier ask, and
+    its item already has a step for that question. Every step that takes a question takes its need, so the next poll
+    weighs it like any question step (CODEX-57: a handed `decide:` step that kept its need was weighed by no poll and
+    covered the session, so its next question never showed); a merge or approve step's action needs an answer that
+    offers it, a result to read covers no session (`_covered`), and a finish step ranks first. The question
+    replaces what the step offered (its answers, Run, Allow, tasks to close, draft, reply hint and details), which answered the earlier ask, and
     the step names the session that asks it, so the user's answer goes there."""
-    need = step["need"]
-    if NEED.match(need) or store.ACTION_NEED.match(need) or store.is_read(step):
-        need = f"question:{session.session_id}:{session.updated_at}"
+    need = f"question:{session.session_id}:{session.updated_at}"
     if need != step["need"]:
         if conn.execute("SELECT 1 FROM steps WHERE item_id = ? AND need = ?", (step["item_id"], need)).fetchone():
             return False
@@ -270,14 +298,17 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
         "item_id": step["item_id"],
         "need": need,
         "session_id": session.session_id,
-        "ask": _ask(session),
-        "why": _why(session),
+        "ask": _ask(conn, session),
+        "why": _why(conn, session),
         "body": _quoted(session.detail if session.provider == "codex" else last_message(session.session_id)),
         "details": [],
         "draft": "",
+        "reply_hint": "",
         "command": None,
         "permission": None,
         "answers": [],
+        # A question closes no tasks: the list the earlier ask offered goes with it (CODEX-180).
+        "closes": None,
     }
     store.upsert_step(conn, fields, ACTOR)
     return True
@@ -298,22 +329,23 @@ def _item_id(conn: sqlite3.Connection, session: Session) -> int:
     return store.upsert_item(conn, fields, ACTOR)["id"]
 
 
-def _label(session: Session) -> str:
+def _label(conn: sqlite3.Connection, session: Session) -> str:
     """The session's name in quotes, or "a session" when it has none or the name holds an id."""
-    if session.name and not store.HEX_ID.search(session.name):
-        return f'session "{session.name}"'
+    name = store.shown_session_names(conn, [session])[session.session_id]
+    if name and not store.HEX_ID.search(name):
+        return f'session "{name}"'
     return "a session"
 
 
-def _ask(session: Session) -> str:
+def _ask(conn: sqlite3.Connection, session: Session) -> str:
     text = " ".join(session.needs.split())
     if not text or store.HEX_ID.search(text):
-        text = f"Answer {_label(session)}"
+        text = f"Answer {_label(conn, session)}"
     return _clip(text[0].upper() + text[1:], store.TEXT_LIMITS["ask"])
 
 
-def _why(session: Session) -> str:
-    label = _label(session)
+def _why(conn: sqlite3.Connection, session: Session) -> str:
+    label = _label(conn, session)
     why = f"{label[0].upper() + label[1:]} stopped to ask you this and waits for your answer."
     return why if len(why) <= store.TEXT_LIMITS["why"] else "A session stopped to ask you this and waits for your answer."
 

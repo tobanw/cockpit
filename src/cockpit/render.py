@@ -132,7 +132,7 @@ for _renderer in (_md, _step_md):
     _renderer.add_render_rule("td_open", _cell_open)
 
 
-def _fence_after(fence: str | None, line: str) -> str | None:
+def fence_after(fence: str | None, line: str) -> str | None:
     """The code fence open after `line` (its marker), given the one open before it: CommonMark's rule, under which
     only a marker of the same character, at least as long and with nothing after it, closes a fence (CODEX-195)."""
     marker = FENCE.match(line)
@@ -151,7 +151,7 @@ def _details_end(lines: list[str], start: int) -> int | None:
     fence = None
     for index in range(start, len(lines)):
         line = lines[index]
-        before, fence = fence, _fence_after(fence, line)
+        before, fence = fence, fence_after(fence, line)
         if before or fence:
             continue
         if DETAILS_OPEN.fullmatch(line):
@@ -190,7 +190,7 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
     quoted = False
     while index < len(lines):
         line = lines[index]
-        fence = _fence_after(fence, line)
+        fence = fence_after(fence, line)
         opened = None if fence else DETAILS_OPEN.fullmatch(line)
         end = _details_end(lines, index) if opened else None
         if end is None:

@@ -26,7 +26,7 @@ tab left open does not count. After SLOW_AFTER_MINUTES away, wake-ups wait
 SLOW_GAP_MINUTES after the last sweep. After PAUSE_AFTER_MINUTES, Cockpit sends
 the sweeper one last check, which puts first in the user's queue a step that will
 still be right when the user comes back, and then sends no wake-ups or checks. The
-page shows a banner with Restart. The user writing on Cockpit (a message, a hand-off,
+page shows a Restart sweeps key. The user writing on Cockpit (a message, a hand-off,
 a to-do, a goal, feedback), Update, Full sweep now and Restart start
 sweeps again; the restart is a change that wakes the sweeper.
 """
@@ -66,6 +66,9 @@ CHECK_MINUTES = 10
 # While the user has the page open and nothing waits for them, a quick sweep looks for work for them this often,
 # with no change on the board (SPEC SWEEP-7, SWEEP-16).
 FILL_EVERY_MINUTES = 15
+# A queue with fewer steps than this gets a quick sweep for work: one step left is a queue about to run dry
+# (SPEC SWEEP-7, to-do 433).
+FILL_BELOW = 2
 # The user away: from this long without input or a write from the user, wake-ups wait the slow gap after a sweep;
 SLOW_AFTER_MINUTES = 60
 SLOW_GAP_MINUTES = 30
@@ -73,7 +76,7 @@ SLOW_GAP_MINUTES = 30
 PAUSE_AFTER_MINUTES = 120
 # Events that say nothing new about the board: delivery and the dismissal of a
 # failed message (and its undo; a failure itself counts, see unseen_changes), sweep bookkeeping (a pause too), an agent rewording a step it
-# already put, permissions (tool calls the hooks report and the user answers on the
+# already put, permissions (tool calls the hooks report, except a call auto mode refused, see unseen_changes; the user answers on the
 # page, the rules they change, a temporary sentence expiring, and a session
 # withdrawing its own call or proposing a sentence for it), pages on items, and images on items,
 # The user's or an agent's. An image added to an item still waiting for the sweeper
@@ -225,7 +228,7 @@ def busy(conn: sqlite3.Connection, now: datetime) -> str | None:
     return None
 
 
-def _sweeper_session(conn: sqlite3.Connection) -> str | None:
+def sweeper_session(conn: sqlite3.Connection) -> str | None:
     """The session the last launch reached, if it reached one."""
     launch_record = db.kv_get(conn, "sweep_launch")
     if launch_record is None:
@@ -249,7 +252,7 @@ def launch(
     reasons, so a line in them that reads like a sender header is marked (store.defused).
     """
     text = store.defused(text)
-    sweeper = _sweeper_session(conn)
+    sweeper = sweeper_session(conn)
     if sweeper is not None and not exists(sweeper):
         sweeper = None
     now = db.now_iso()
@@ -287,10 +290,11 @@ def request(conn: sqlite3.Connection, actor: str, reason: str) -> None:
 def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Events after the last sweep started that the sweeper did not write itself, oldest first.
 
-    Quiet kinds are left out, except an image added to an item that still waits for the sweeper, and a message that
-    failed, which the sweeper resends or dismisses (SPEC MSG-5) so the user's failed list holds only what needs
-    them. That counts the sweeper's own messages too, which can fail after its sweep ended. Cockpit's own are left
-    out: a failed sweep launch waits its gap in wake_due.
+    Quiet kinds are left out, except an image added to an item that still waits for the sweeper; a message that
+    failed, which the sweeper resends or dismisses (SPEC MSG-5); and a call auto mode refused, which the sweeper gets
+    the session past or turns into a step (MSG-5). The user sees neither on their own, so these count whoever wrote
+    them: the sweeper's own messages can fail after its sweep ended, and Cockpit's own on an item, such as a Run's
+    result. Cockpit's messages on no item are left out: a failed sweep launch waits its gap in wake_due.
     """
     sweep = db.kv_get(conn, "last_sweep")
     marks = ", ".join("?" for _ in QUIET_KINDS)
@@ -299,7 +303,8 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         conn.execute(
             f"SELECT * FROM events WHERE id > ? AND ((actor != ? AND (kind NOT IN ({marks})"
             f" OR (kind = 'item.image_added' AND item_id IN ({untriaged}))))"
-            " OR (kind = 'message.failed' AND actor != 'cockpit')) ORDER BY id",
+            " OR (kind = 'message.failed' AND (actor != 'cockpit' OR item_id IS NOT NULL))"
+            " OR (kind = 'permission.requested' AND json_extract(data, '$.kind') = 'denied')) ORDER BY id",
             (db.kv_get(conn, "sweep_seen_event"), sweep["by"] if sweep else "", *QUIET_KINDS),
         ).fetchall()
     )
@@ -307,12 +312,13 @@ def unseen_changes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 def note_stalls(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
     """Record `item.stalled` once when urgent or high agent work stalls (`stalled_since` on the page's items), so a
-    stall wakes the sweeper like a change on the board: a session going quiet writes nothing (SPEC SWEEP-20). The
-    same item stalling again later, after its work picked up, is a new stall."""
+    stall wakes the sweeper like a change on the board: a session going quiet writes nothing (SPEC SWEEP-20). A
+    fire-and-forget to-do's work counts at any priority, since nobody else watches it (SPEC CONTROL-24). The same
+    item stalling again later, after its work picked up, is a new stall."""
     stalls = {
         str(item["id"]): item["stalled_since"]
         for item in items
-        if item["stalled_since"] and item["priority"] in ("urgent", "high")
+        if item["stalled_since"] and (item["priority"] in ("urgent", "high") or item["fire_and_forget"])
     }
     noted = db.kv_get(conn, "stalls_noted") or {}
     if stalls == noted:
@@ -355,7 +361,7 @@ def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | 
 
 def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     user = user_name()
-    who = user if event["actor"] == "user" else f"agent {event['actor'].removeprefix('agent:')}"
+    who = {"user": user, "cockpit": "Cockpit"}.get(event["actor"], f"agent {event['actor'].removeprefix('agent:')}")
     at = rank.parse_time(event["at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
     kind, data = event["kind"], event["data"]
     if kind.startswith("step."):
@@ -374,8 +380,15 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
     if kind == "message.failed":
         on = f" on item {event['item_id']}" if event["item_id"] is not None else ""
         return (
-            f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS)}."
+            f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS).rstrip('.')}."
             ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
+        )
+    if kind == "permission.requested":
+        # Refusals recorded before 30 Oct 2026 name no request or session; `cockpit get` lists the open ones.
+        which = f" (request {data['request_id']}, session {data['session_id']})" if "request_id" in data else ""
+        return (
+            f"{at} auto mode refused a {data['tool']} call{which}. Get the session past it, or have it put a step,"
+            ' as sweep step 8 says ("Blocked calls").'
         )
     if kind == "sweep.resumed":
         stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
@@ -391,6 +404,11 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         return (
             f"{at} item {event['item_id']}{about} stalled: none of its sessions has worked since {since}."
             ' Wake its session as sweep step 7 says under "Stalled work".'
+        )
+    if kind == "tools.behind":
+        return (
+            f"{at} Cockpit: {data['problem']} Do that yourself. If the tool stays behind or cannot be checked, put a"
+            f" step on item note:tool-updates saying what failed and what {user} can do."
         )
     if kind == "item.added":
         item = conn.execute("SELECT key, summary FROM items WHERE id = ?", (event["item_id"],)).fetchone()
@@ -408,7 +426,9 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         goal = store.get_goal(conn, data["goal_id"])
         quoted = f'goal {goal["id"]} ("{_clipped(goal["text"], DROPPED_QUOTE_CHARS)}")'
         if kind == "goal.added":
-            return f"{at} {user} added goal {goal['id']} at the top of their goals: {goal['text']}"
+            # Goals added before the whole list was written at once (UI-65) carry no place: they went on top.
+            where = f"at place {data['place']}" if "place" in data else "at the top"
+            return f"{at} {user} added goal {goal['id']} {where} of their goals: {goal['text']}"
         if kind == "goal.edited":
             return f"{at} {user} reworded goal {goal['id']}: {goal['text']}"
         if kind == "goal.moved":
@@ -467,11 +487,13 @@ def wake_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int
         return None  # a sweep started between the check and the launch
 
 
-def user_input(conn: sqlite3.Connection, now: datetime) -> None:
-    """Note input from the user on a page (a key, a click or tap, the wheel, the pointer moving); at most once a minute."""
+def user_input(conn: sqlite3.Connection, now: datetime) -> int | None:
+    """Note input from the user on a page (a key, a click or tap, the wheel, the pointer moving); at most once a minute.
+    Returns the count of the user's inputs it made (`store.note_input`); None when it noted none."""
     noted = db.kv_get(conn, "user_input")
     if noted is None or now - rank.parse_time(noted) >= timedelta(minutes=1):  # ty: ignore[unsupported-operator]
-        db.kv_set(conn, "user_input", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return store.note_input(conn, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return None
 
 
 def user_last_active(conn: sqlite3.Connection) -> datetime | None:
@@ -593,14 +615,18 @@ def check_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] |
 
 
 def fill_due(conn: sqlite3.Connection, now: datetime) -> bool:
-    """Whether to send a quick sweep for work: the user is looking at an empty queue, and no sweep started and
-    nothing was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). An empty queue means nothing waits as ready next
-    either, since a ready-next step takes a free place at once."""
+    """Whether to send a quick sweep for work: the user is looking at a queue with fewer than FILL_BELOW steps, and
+    no sweep started or was launched for FILL_EVERY_MINUTES (SPEC SWEEP-7). Checks do not count, as for a full sweep
+    (`sweep_launched_since`): a check that gives no verdict is retried every few minutes. Such a queue means nothing
+    waits as ready next either, since a ready-next step takes a free place at once. Early looks count as empty
+    places: they show only while the user has room no other step wants (SPEC NEXT-42)."""
     if not user_present(conn, now):
         return False
-    if paused(conn) is not None or busy(conn, now) is not None or store.queue_top(conn, now, 1):
+    if paused(conn) is not None or busy(conn, now) is not None:
         return False
-    return not launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
+    if sum(not step["early"] for step in store.queue_top(conn, now, store.QUEUE_LIMIT)) >= FILL_BELOW:
+        return False
+    return not sweep_launched_since(conn, now - timedelta(minutes=FILL_EVERY_MINUTES))
 
 
 def fill_text(full_due: bool) -> str:
@@ -610,14 +636,16 @@ def fill_text(full_due: bool) -> str:
     else:
         kind = 'a quick sweep (section "Fill")'
     return (
-        f"Cockpit fill: nothing waits for {name}: their queue is empty, and {name} has Cockpit open. Read"
+        f"Cockpit fill: {name}'s queue is about to run dry: it holds at most one step besides early looks, and"
+        f" {name} has Cockpit open. Read"
         f" {config.cockpit_skill_folder()}/SKILL.md and {config.cockpit_skill_folder()}/references/sweep.md,"
-        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready."
+        f" since they change between sweeps, and run {kind}: find work {name} can do now and get it ready, and"
+        f" prepare new work as a step when little else is coming."
     )
 
 
 def fill_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
-    """Queue a quick sweep for work when the user looks at an empty queue; returns the message to deliver."""
+    """Queue a quick sweep for work when the user looks at a queue about to run dry; returns the message to deliver."""
     now = datetime.now(UTC)
     if not fill_due(conn, now):
         return None

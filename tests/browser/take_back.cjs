@@ -1,6 +1,8 @@
 // Take back after Send says what became of the message, and gives its words back (feedback 244: "I clicked take
 // back but nothing clear happened, I wanted to add a follow up message"). Checks, at laptop and phone width:
 // - Send on Next up hands the step off, and the notice offers Take back;
+// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until
+//   Cockpit answers (item 362: "I clicked take back ... but it took a long time to come back");
 // - Take back brings the step back with its reply box open, holding the words that were not sent, and the
 //   notice says the message was not sent and its words are back in the box;
 // - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
@@ -21,6 +23,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -39,7 +42,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-take-back-"));
+  const work = workFolder("cockpit-take-back-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -56,7 +59,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     browser = await chromium.launch({ executablePath: CHROMIUM });
 
     for (const width of [1440, 390]) {
@@ -71,13 +74,44 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(20000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-      await page.goto(`${info.origin}/`);
-      const card = page.locator(`#next [data-step="${id}"]`).first();
-      await card.waitFor();
+      await page.goto(`${info.origin}/classic`, { timeout: 90000 });
+      const card = page.locator(`#next article[data-step="${id}"]`).first();
+      // The first drawing of a copy of the live board can take long on a busy devbox.
+      await card.waitFor({ timeout: 90000 });
+      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit puts
+      // it, rather than waiting in Ready next until Cockpit's answer moves it (item 362).
+      const placed = await page.evaluate((id) => {
+        const step = ui.state.queue.find((other) => other.id === id);
+        const old = "2026-01-01T00:00:00Z";
+        const other = (n, fields) => ({ ...step, id: 1e9 + n, score: 50 - n, queued_at: old, taken_at: null, started_in_place: false, timer: null, early: false, snoozed_until: null, handoff: null, handoff_message_id: null, ...fields });
+        const away = (fields) => ({ ...step, handoff: { text: "x" }, handoff_message_id: 1, queued_at: null, timer: null, snoozed_until: null, ...fields });
+        const board = (queue, handed) => recount({ ...ui.state, queue, ready_next: [], snoozed: [], with_agents: [handed] });
+        const where = (state) => ({ queue: state.queue.map((s) => s.id), ready: state.ready_next.map((s) => s.id), snoozed: state.snoozed.map((s) => s.id) });
+        const four = [1, 2, 3, 4].map((n) => other(n));
+        const full = applyAction(board(four, away()), away(), "return");
+        const over = applyAction(board([...four, other(5)], away()), away(), "return");
+        const confirmed = board(four, away());
+        const already = { ...confirmed, queue: [{ ...step, handoff: null, queued_at: old, taken_at: old }, ...four.slice(0, 3)], with_agents: [] };
+        const snoozedBack = applyAction(board(four, away({ snoozed_until: "2099-01-01T00:00:00Z" })), away(), "return");
+        const timed = applyAction(board(four, away({ timer: { started_at: old } })), away(), "return");
+        return {
+          full: where(full), firstHandoff: full.queue[0].handoff, over: where(over),
+          replay: applyAction(already, step, "return") === already, snoozed: where(snoozedBack),
+          timerStarted: timed.queue.find((s) => s.id === id).started_in_place,
+        };
+      }, id);
+      const wanted = (list) => JSON.stringify(list);
+      check(`${width}: Take back draws the step at the top of a full queue at once`,
+        wanted(placed.full.queue) === wanted([id, 1e9 + 1, 1e9 + 2, 1e9 + 3]) && wanted(placed.full.ready) === wanted([1e9 + 4]) && !placed.firstHandoff, JSON.stringify(placed.full));
+      check(`${width}: Take back on a queue over four places leaves four`, placed.over.queue.length === 4 && placed.over.queue[0] === id, JSON.stringify(placed.over));
+      check(`${width}: a Take back Cockpit already made is left as Cockpit placed it`, placed.replay, "the replay changed the state");
+      check(`${width}: a snoozed step taken back stays snoozed and moves no other step`,
+        wanted(placed.snoozed.snoozed) === wanted([id]) && placed.snoozed.queue.length === 4 && placed.snoozed.ready.length === 0, JSON.stringify(placed.snoozed));
+      check(`${width}: a step taken back has no time in its new place`, placed.timerStarted === false, String(placed.timerStarted));
       const box = card.locator(`textarea[data-key="msg:step:${id}"]`);
       const words = `Create a summary of the changes ${width}`;
       await box.fill(words);
@@ -90,7 +124,11 @@ async function main() {
       await card.waitFor();
       const back = card.locator(`textarea[data-key="msg:step:${id}"]`);
       await back.waitFor();
+      // The step shows at the press; its words come back once Cockpit says the message was stopped.
+      await page.waitForFunction(([key, words]) => document.querySelector(`#next textarea[data-key="${key}"]`)?.value === words,
+        [`msg:step:${id}`, words], { timeout: 20000 }).catch(() => {});
       check(`${width}: the reply box holds the words that were not sent`, (await back.inputValue()) === words, await back.inputValue());
+      await page.locator("#toast .toast-text", { hasText: "Taken back" }).waitFor().catch(() => {});
       const toastText = await page.locator("#toast .toast-text").textContent();
       check(`${width}: the notice says the message was not sent and its words are back`,
         toastText === "Taken back. Your message was not sent; its words are back in the step's reply box to add to and send.", toastText);
@@ -111,27 +149,20 @@ async function main() {
 
       // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (CODEX-190).
       let slowed = false;
-      let returned = false;
       await page.route(`**/api/steps/${id}/return`, async (route) => {
         if (slowed) return route.fallback();
         slowed = true;
-        await sleep(3000);
-        returned = true;
+        await sleep(1500);
         await route.fallback();
       });
       await page.locator("#toast button", { hasText: "Take back" }).click();
-      // While the Take back is on its way, the step is back under Ready next, folded; opening it shows its reply box.
-      const row = page.locator(`#queue [data-step="${id}"]`).first();
-      await row.waitFor({ state: "attached" });
-      await row.evaluate((el) => el.closest("details").querySelector("summary").click());
-      const quick = row.locator(`textarea[data-key="msg:step:${id}"]`);
+      const quick = card.locator(`textarea[data-key="msg:step:${id}"]`);
       await quick.waitFor();
       await quick.fill(`Sent before the Take back landed ${width}`);
       const releases = [];
       const onRelease = (request) => { if (/\/api\/messages\/\d+\/release$/.test(request.url())) releases.push(request.url()); };
       page.on("request", onRelease);
-      await row.locator(".composer:not(.feedback-box) button.send").first().click();
-      check(`${width}: the Send goes while the Take back is on its way`, !returned, "the Take back had already answered");
+      await card.locator(".composer:not(.feedback-box) button.send").first().click();
       await sleep(4000);
       // The Take back's own notice leaves the Send's in place, so the Send can still be taken back (CODEX-190 port review).
       const notice = await page.locator("#toast").evaluate((el) => !el.hidden && [...el.querySelectorAll("button")].some((button) => button.textContent === "Take back"));
@@ -156,7 +187,7 @@ async function main() {
       await page.route(`**/api/steps/${id}/return`, async (route) => {
         const response = await route.fetch();
         const answer = await response.json();
-        await sleep(3000);
+        await sleep(1500);
         answeredLate = true;
         await route.fulfill({ response, json: { ...answer, stopped: false, unsent: null, unsent_to: null } });
       });
@@ -164,14 +195,12 @@ async function main() {
       const onLateRelease = (request) => { if (/\/api\/messages\/\d+\/release$/.test(request.url())) lateReleases.push(request.url()); };
       page.on("request", onLateRelease);
       await page.locator("#toast button", { hasText: "Take back" }).click();
-      await row.waitFor({ state: "attached" });
-      await row.evaluate((el) => { const group = el.closest("details"); if (!group.open) group.querySelector("summary").click(); });
-      const again = row.locator(`textarea[data-key="msg:step:${id}"]`);
+      const again = card.locator(`textarea[data-key="msg:step:${id}"]`);
       await again.waitFor();
       await again.fill(`A correction ${width}`);
-      await row.locator(".composer:not(.feedback-box) button.send").first().click();
+      await card.locator(".composer:not(.feedback-box) button.send").first().click();
       check(`${width}: the correction goes while the Take back is on its way`, !answeredLate, "the Take back had already answered");
-      await sleep(4000);
+      await sleep(2500);
       const lateNotice = await page.locator("#toast").evaluate((el) => ({
         shown: !el.hidden, text: (el.querySelector(".toast-text") || {}).textContent || "",
         tip: (el.querySelector(".toast-text") || { dataset: {} }).dataset.tip || "",

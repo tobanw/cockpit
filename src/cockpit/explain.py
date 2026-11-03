@@ -12,6 +12,11 @@ Cockpit's reading, above the command, with the facts Cockpit read itself (permis
 blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
 first (permissions.shown, SPEC PERM-13).
 
+A refusal waits permissions.HOLD_SECONDS before Claude reads it, so the reading also covers what the session did
+after the call: about a third of the refusals the user allowed between 15 and 23 Oct 2026 were ones the session had
+already got past, most within a minute (SPEC PERM-18). `moved_on` then says how, and the page folds the card away
+until the session makes the call again.
+
 When the run fails, as when an account's sign-in ended on 23 Oct 2026, the same call goes to the other account; when
 that fails too, the card says why in one sentence and Cockpit asks again every RETRY_MINUTES while the card is open
 (SPEC PERM-17). Claude's own output goes to the log only: the card once showed it raw, a page of JSON.
@@ -21,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import time
@@ -34,14 +40,17 @@ from cockpit.config import Account, user_name
 
 log = logging.getLogger(__name__)
 
-MODEL = "opus"
+MODEL = config.MAIN_MODEL
 TIMEOUT_SECONDS = 300
 POLL_SECONDS = 5
 RETRY_MINUTES = 10
 # How much of the session's transcript and of each file the call runs Claude reads.
 TRANSCRIPT_CHARS = 60_000
+AFTER_CHARS = 20_000
 FILE_CHARS = 24_000
 FILES_MAX = 4
+REMOVALS_MAX = 10
+ENTRIES_MAX = 1000
 # The user's instructions for every session, in their home folder; Claude Code and Codex both load it.
 GLOBAL_INSTRUCTIONS = "AGENTS.md"
 GLOBAL_INSTRUCTIONS_CHARS = 20_000
@@ -49,10 +58,17 @@ GLOBAL_INSTRUCTIONS_CHARS = 20_000
 # ~/AGENTS.md above this folder, so material() passes the global instructions itself.
 WORK_DIR = config.DATA_DIR / "explain"
 
-FIELDS = ("plain", "sentence")
+FIELDS = ("heading", "plain", "sentence", "moved_on")
 SCHEMA = {
     "type": "object",
     "properties": {
+        "heading": {
+            "type": "string",
+            "description": (
+                "What the call does, in at most eight plain words, for the card's heading. No spec, ticket or feedback"
+                " numbers, dates, times or file names."
+            ),
+        },
         "plain": {
             "type": "string",
             "description": (
@@ -65,6 +81,13 @@ SCHEMA = {
             "description": (
                 "For a call auto mode stopped: one auto-mode sentence, starting \"Sessions may\", that names the blocked"
                 " action itself and would let the session's next calls of that kind through. Otherwise empty."
+            ),
+        },
+        "moved_on": {
+            "type": "string",
+            "description": (
+                "For a call auto mode stopped that the session no longer needs: one short sentence on how it got past"
+                " it. Empty while the session may still need the call, and for a dialog."
             ),
         },
     },
@@ -90,14 +113,22 @@ def system_prompt() -> str:
 Auto mode (Claude Code's check that judges each call) stopped the call, or the session waits at a permission dialog
 for it. {name} has not seen the session and reads the card in a few seconds, between other work. Answer from the
 material in the message: the call, the files it runs, Cockpit's reading of why auto mode stopped it, the session's
-work, its transcript up to the call, and {name}'s instructions for every session, which say which environment each
-database port and account reaches.
+work, its transcript up to the call and after it, and {name}'s instructions for every session, which say which
+environment each database port and account reaches.
+
+Write `heading`: what the call does, in at most eight plain words that start with a verb, as the card's heading,
+such as "Commit and push the change that hides stale cards". Name the work by what it is for. Leave out spec ids
+(PERM-18), ticket and feedback numbers, dates, times, and file, branch and function names: the session's own
+one-line description often carries them, and {name} reads the heading cold.
 
 Write `plain`: two to four short sentences, at most 60 words in all, in the words a colleague would use.
 1. What the session wants to do or find out, and why it needs that now for its work.
-2. For a call auto mode stopped: why it stopped it. Take the cause from Cockpit's reading, or from the transcript
-   where it plainly shows a likelier one, say it in plain words, and mark a guess "likely". When one of {name}'s
-   auto-mode sentences already allows calls like it, say so in a few words.
+2. For a call auto mode stopped: what is known of why. Auto mode gives only a label; Cockpit's reading and the
+   transcript show what happened around the call, such as an earlier call auto mode stopped or an instruction to
+   hold off. Give those facts in plain words, such as "Auto mode had stopped the session's rewrite of the account
+   setup script a minute before, and it judges each call together with the ones before it.", rather than a
+   conclusion about auto mode's reasons. When one of {name}'s auto-mode sentences already allows calls like it,
+   say so in a few words.
 3. What is at stake: what the call can change (data, files, settings, messages other people see) and whether that
    can be undone, or that it only reads. Name what it touches by kind and place, such as "member rows in the dev
    database" or "passwords saved in old session logs".
@@ -113,13 +144,22 @@ allows calls like this one did not let it through. Write an empty string for a c
 dialog, and for one that writes to production or reaches for privileged credentials: those stay with {name}'s
 release process.
 
-For example: "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run
-without its safety flag. Auto mode likely stopped it because of the session's call just before, which it stopped
-for writing to the dev database. Nothing can change: the script stops before it reaches the database."
+Write `moved_on` for a call auto mode stopped, from the transcript after the call: one short sentence when the
+session no longer needs it, such as "It read the file with the Read tool instead." or "It made a new commit instead
+of amending." The session no longer needs the call when it says it will do without it, or when another call that
+gets the same result went through. Write an empty string when the session may still need the call: it waits, ends
+its turn, asks {name}, tries the same call again, or does other work while the call stays undone; also when the
+transcript after the call is missing, and for a dialog. When unsure, write an empty string: {name} then sees the
+card.
+
+For example, with the heading "Check the score cleanup refuses a live run": "The session is building the cleanup
+of old IQ scores on dev and checks that its script refuses to run without its safety flag. Auto mode stopped it as
+a write to the dev database. Nothing can change: the script stops before it reaches the database."
 
 Name each thing by what it is ("a script that counts likely passwords"), and keep a file, script, table or flag name,
-a path or a number only when {name} needs it to decide. State what the material shows, and mark an inference with
-"likely". Describe the effects the material shows. A git hook or a script outside the material may push, deploy or
+a path or a number only when {name} needs it to decide. State facts: what the call, the files, Cockpit's findings
+and the transcript show. Where the material does not show something, leave it out, or say in a few words that
+Cockpit could not see it; write no guesses, and no "likely" or "probably". Describe the effects the material shows. A git hook or a script outside the material may push, deploy or
 send more, so leave out effects the material does not show, such as "nothing is pushed". When the material leaves
 the stake open, say so. A file may have changed since the call: its heading says
 so, and then the session's transcript shows best what the call ran. Name a credential by where it lives and leave its
@@ -141,9 +181,11 @@ def material(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto
         f"Session {request['session_id']} made it at {request['created_at']} in the folder {request['cwd']}. {stopped}\n"
         f"Tool: {request['tool_name']}\nInput:\n{_block(json.dumps(tool_input, indent=1, ensure_ascii=False))}",
         _files(request, home),
+        _removals(request, home),
         _stop(conn, request, home, auto_allowed),
         _work(conn, request["session_id"]),
         _transcript(request),
+        _after(request),
         _global_instructions(home),
     ]
     return "\n\n".join(section for section in sections if section)
@@ -177,6 +219,36 @@ def _files(request: dict[str, Any], home: Path) -> str:
         cut = f"\n… ({len(text)} characters; the rest is left out)" if len(text) > FILE_CHARS else ""
         parts.append(f"## {shown}{when}\n\n{_block(text[:FILE_CHARS])}{cut}")
     return "# Files the call runs\n\n" + "\n\n".join(parts) if parts else ""
+
+
+def _removals(request: dict[str, Any], home: Path) -> str:
+    """What each path the call deletes is, as Cockpit finds it when it reads the call: a link and where to, a folder
+    and how many entries, a file and its size, or gone. Without it Claude guessed: "It first deletes .venv in its
+    worktree (likely a link, ...)" (feedback 317)."""
+    if request["tool_name"] != "Bash":
+        return ""
+    lines = []
+    for path in permissions.call_removals(request["tool_input"], request["cwd"], home)[:REMOVALS_MAX]:
+        try:
+            if path.is_symlink():
+                what = f"a link to {os.readlink(path)}"
+            elif path.is_dir():
+                with os.scandir(path) as listing:
+                    entries = sum(1 for _, _ in zip(range(ENTRIES_MAX + 1), listing, strict=False))
+                what = (
+                    f"a folder with more than {ENTRIES_MAX} entries" if entries > ENTRIES_MAX
+                    else f"a folder with {entries} {'entry' if entries == 1 else 'entries'}"
+                )
+            elif path.exists():
+                what = f"a file of {path.stat().st_size} bytes"
+            else:
+                what = "not there"
+        except OSError as exc:
+            what = f"Cockpit could not look: {exc.strerror}"
+        lines.append(f"- {path}: {what}")
+    if not lines:
+        return ""
+    return f"# What the call deletes, as Cockpit found it at {datetime.now(UTC):%H:%M} UTC\n\n" + "\n".join(lines)
 
 
 def _stop(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_allowed: list[str]) -> str:
@@ -214,6 +286,10 @@ def _transcript(request: dict[str, Any]) -> str:
     parts = sessions.transcript_before(request["session_id"], request["tool_use_id"], TRANSCRIPT_CHARS)
     if parts is None:
         return "# The session's transcript\n\nCockpit did not find the call in the session's transcript."
+    return "# The session's transcript up to the call, oldest first\n\n" + _parts(parts)
+
+
+def _parts(parts: list[dict[str, str]]) -> str:
     lines = []
     for part in parts:
         heading = {
@@ -223,7 +299,20 @@ def _transcript(request: dict[str, Any]) -> str:
             "result": "Result",
         }[part["kind"]]
         lines.append(f"[{part['at']}] {heading}:\n{part['text']}")
-    return "# The session's transcript up to the call, oldest first\n\n" + "\n\n".join(lines)
+    return "\n\n".join(lines)
+
+
+def _after(request: dict[str, Any]) -> str:
+    """What the session did after a refused call, until now; "" for a dialog, where the session waits."""
+    if request["kind"] != "denied":
+        return ""
+    parts = sessions.transcript_after(request["session_id"], request["tool_use_id"], AFTER_CHARS)
+    if parts is None:
+        return ""
+    turn = "Its turn has ended." if sessions.turn_ended(request["session_id"]) else "Its turn still runs."
+    if not parts:
+        return f"# The session's transcript after the call\n\nNothing yet. {turn}"
+    return f"# The session's transcript after the call, oldest first\n\n{_parts(parts)}\n\n{turn}"
 
 
 def _global_instructions(home: Path) -> str:
@@ -318,11 +407,13 @@ def explain_next(
     conn: sqlite3.Connection, home: Path, claude_settings: Path, ask: Ask, now: datetime, dialogs: dict[str, datetime]
 ) -> int | None:
     """Explain the newest call on the page that has no explanation yet, else the one whose last try failed
-    longest ago, at least RETRY_MINUTES before `now`; store the answer on its request, or why it failed, which the
-    card shows. The request's id, or None when none waits. `claude_settings` holds the user's auto-mode sentences;
+    longest ago, at least RETRY_MINUTES before `now`; store the answer on its request with the request's
+    `count` as Claude read it, or why it failed, which the card shows. A refusal waits until it is permissions.HOLD_SECONDS
+    old, so the answer also says whether the session got past it. The request's id, or None when none waits. `claude_settings` holds the user's auto-mode sentences;
     `dialogs`, session UUID to when its open dialog came, keeps a dialog's card in turn while its session waits at it,
     after its hook gave up."""
     since = (now - timedelta(hours=permissions.DENIED_SHOWN_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    held_since = (now - timedelta(seconds=permissions.HOLD_SECONDS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     retry_before = (now - timedelta(minutes=RETRY_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
     # An error stored before failed_at existed counts as failed long ago.
     failed_at = "IFNULL(json_extract(explanation, '$.failed_at'), '')"
@@ -330,10 +421,10 @@ def explain_next(
         conn.execute(
             # A dialog stays on the page as long as its session waits at it; a refusal, DENIED_SHOWN_HOURS.
             "SELECT * FROM permission_requests WHERE state IN ('open', 'expired')"
-            " AND (kind = 'asked' OR last_at >= ?) AND (explanation = 'null'"
+            " AND (kind = 'asked' OR (last_at >= ? AND created_at <= ?)) AND (explanation = 'null'"
             f" OR (json_extract(explanation, '$.error') IS NOT NULL AND {failed_at} <= ?))"
             f" ORDER BY explanation != 'null', {failed_at}, last_at DESC, id DESC",
-            (since, retry_before),
+            (since, held_since, retry_before),
         ).fetchall()
     )
     request = next((row for row in candidates if permissions.on_page(row, now, dialogs)), None)
@@ -347,7 +438,9 @@ def explain_next(
         return request["id"]
     started = time.monotonic()
     try:
-        explanation = ask(text)
+        # The count read before the transcript: a repeat of the refusal after it raises the count, and its card
+        # comes back from the fold (permissions.moved_past).
+        explanation = ask(text) | {"count": request["count"]}
     except ExplainError as exc:
         log.error("explaining permission request %s failed: %s", request["id"], exc)
         # The wait runs from when the tries ended: two that time out take as long as the wait itself.

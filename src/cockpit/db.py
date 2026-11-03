@@ -595,7 +595,7 @@ MIGRATIONS: list[str] = [
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,
     # Two parts the user approved removing on 2026-10-11, used 0 times: the header list of what agents closed,
-    # which the user marked seen (SPEC VIEW-4; the Closed group shows who closed each step and why), and
+    # which the user marked seen (SPEC VIEW-4; Finished this week shows who closed each step and why), and
     # `cockpit session keep` after the user's Archive (SPEC SESSION-4; the sweep's check of each archive is
     # the override).
     """
@@ -1015,13 +1015,294 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE time_spans ADD COLUMN start_press TEXT;
     """,
+    # The step's last version when the message went from it (SPEC NEXT-37, 2026-10-26, feedback 329): an agent's
+    # put after a hand-off adds a later version, also in the same second. Messages from before get the last version
+    # from an earlier second: a version in the message's own second counts as written after it, so an agent's
+    # return is let through rather than refused.
+    """
+    ALTER TABLE messages ADD COLUMN step_version INTEGER;
+    UPDATE messages SET step_version = (
+        SELECT MAX(v.id) FROM step_versions v
+        WHERE v.step_id = messages.step_id AND julianday(v.at) < julianday(messages.created_at)
+    ) WHERE step_id IS NOT NULL;
+    """,
+    # A step's own events: placing steps reads the last take of the queued steps (`store._started_in_place`).
+    """
+    CREATE INDEX events_step ON events(step_id, kind, at);
+    """,
+    # The finished sessions Cockpit took off `claude agents` (removals.py, SPEC SESSION-4): the session as Cockpit
+    # listed it just before, the options its job file held, which `claude rm` deletes and a later resume passes again,
+    # and the git worktree it ran in (JSON: path, repo, branch, commit), which `claude rm` deletes when clean and a
+    # later resume adds again. `refusal`: why `claude rm` refused, such as a worktree with unpushed work; Cockpit then
+    # leaves it listed.
+    """
+    CREATE TABLE session_removals (
+        session_id TEXT PRIMARY KEY,
+        session TEXT NOT NULL,
+        flags TEXT NOT NULL,
+        worktree TEXT,
+        asked_at TEXT NOT NULL,
+        removed_at TEXT,
+        refusal TEXT
+    );
+    """,
+    # When the user last opened, pressed or answered in a queued step on the page (SPEC NEXT-16, 2026-10-27, item
+    # 318): from then on it keeps its place, as a step whose timer ran there does.
+    """
+    ALTER TABLE steps ADD COLUMN held_at TEXT;
+    """,
+    # An agent's return no longer places a step as the user's take (SPEC RANK-18): the steps an agent returned keep
+    # their places as ordinary ones, so only the user's own takes (Take, and Take back, a return by the user) lead.
+    """
+    UPDATE steps SET taken_at = NULL WHERE taken_at IS NOT NULL AND taken_at = queued_at AND EXISTS (
+        SELECT 1 FROM events e WHERE e.id = (
+            SELECT MAX(l.id) FROM events l WHERE l.step_id = steps.id AND l.kind IN ('step.take', 'step.return')
+        ) AND e.kind = 'step.return' AND e.actor != 'user'
+    );
+    """,
+    # Comments the user leaves on a shared page (SPEC NEXT-38, 2026-10-27): on words or on a picked part of the
+    # page's `revision`. Unsent ones wait for the user's answer to `step_id` (none: the Pages tab, where only Add
+    # as new item takes them); `message_id` is the hand-off that carried one, `item_id` the item Add as new item
+    # made from it.
+    """
+    CREATE TABLE page_comments (
+        id INTEGER PRIMARY KEY,
+        page_id INTEGER NOT NULL REFERENCES item_pages(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        anchor TEXT NOT NULL,
+        text TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('unsent', 'sent', 'added')),
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX page_comments_page ON page_comments(page_id, id);
+    CREATE INDEX page_comments_step ON page_comments(step_id) WHERE state = 'unsent';
+    CREATE INDEX page_comments_message ON page_comments(message_id);
+    """,
+    # Cockpit's own work is the items whose project is 'cockpit', which the page tags Cockpit (SPEC UI-43,
+    # 2026-10-28). Puts store the other spellings as it (store.COCKPIT_PROJECT_SPELLINGS); this moves the items
+    # written before, under the tool's old name among them. It trims what Python's str.strip() does.
+    """
+    UPDATE items SET project = 'cockpit' WHERE lower(trim(project, char(9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160,
+        5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288)))
+        IN ('cockpit', 'desk');
+    """,
+    # The account the user prefers for new work keeps the length they chose, which the usage card marks (SPEC
+    # SESSION-17, 2026-10-29). A choice saved before gets the shortest length that still covers its time left.
+    """
+    UPDATE kv SET value = json_set(value, '$.minutes',
+        CASE WHEN (julianday(json_extract(value, '$.until')) - julianday('now')) * 1440 <= 30 THEN 30
+             WHEN (julianday(json_extract(value, '$.until')) - julianday('now')) * 1440 <= 120 THEN 120
+             ELSE 1440 END)
+    WHERE key = 'account_preference' AND json_type(value) = 'object' AND json_extract(value, '$.minutes') IS NULL;
+    """,
+    # When the user pressed Allow on the step's permission (SPEC NEXT-41, 2026-10-29): the press is final, so the
+    # card shows it allowed in place of the button until the step asks for another rule.
+    """
+    ALTER TABLE steps ADD COLUMN permission_allowed_at TEXT;
+    """,
+    # An early look: a session's early result or question while its work goes on, shown only while the user's queue
+    # has room no other step wants (SPEC NEXT-42, 2026-10-29, item 349).
+    """
+    ALTER TABLE steps ADD COLUMN early INTEGER NOT NULL DEFAULT 0 CHECK (early IN (0, 1));
+    """,
+    # Which of the page's controls the user presses, and which hover texts they stop on (SPEC UI-45, 2026-10-29):
+    # one row per day, page, control and kind ('press', 'hover', or 'seen' once a day the control was on the page),
+    # so rarely used controls can move out of the way and unused ones go. A page sends a batch again until
+    # Cockpit takes it; `control_batches` holds the batches taken in the last two days, so none counts twice.
+    """
+    CREATE TABLE control_uses (
+        day TEXT NOT NULL,
+        page TEXT NOT NULL,
+        control TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('press', 'hover', 'seen')),
+        count INTEGER NOT NULL,
+        PRIMARY KEY (day, page, control, kind)
+    );
+    CREATE TABLE control_batches (id TEXT PRIMARY KEY, day TEXT NOT NULL);
+    """,
+    # Send, keep step (SPEC CONTROL-22, 2026-10-29, item 358): the user's message on a step that gives the session a
+    # head start while the step stays open and in place in the user's queue. Its delivery tells the session to leave
+    # the step to the user.
+    """
+    ALTER TABLE messages ADD COLUMN keeps_step INTEGER NOT NULL DEFAULT 0 CHECK (keeps_step IN (0, 1));
+    """,
+    # What the user picked for a new session (SPEC SESSION-22, 2026-10-29, item 365): on a message that starts one,
+    # its model, effort and account ({"model", "effort", "account"}, null for the defaults); on a to-do the user
+    # added, the same with the provider, for the session started for it; on a Codex thread, the model and effort its
+    # resumes keep.
+    """
+    ALTER TABLE messages ADD COLUMN new_options TEXT;
+    ALTER TABLE items ADD COLUMN start_options TEXT;
+    ALTER TABLE codex_threads ADD COLUMN model TEXT;
+    ALTER TABLE codex_threads ADD COLUMN effort TEXT;
+    """,
+    # The step text a whole-step writing example was marked on (SPEC FEEDBACK-8, 2026-10-29, feedback 358): a second
+    # press on the same text replaces the first, and the step card shows the verdict its current text holds. An
+    # example from before is on the last version up to its time whose Markdown (store._step_markdown, rebuilt here)
+    # is its text: a rewrite can land between the copy and the insert. One whose text no version holds (marked before
+    # step history) is on none.
+    """
+    ALTER TABLE writing_examples ADD COLUMN step_version_id INTEGER REFERENCES step_versions(id) ON DELETE SET NULL;
+    UPDATE writing_examples SET step_version_id = (
+        SELECT MAX(v.id) FROM step_versions v WHERE v.step_id = writing_examples.step_id AND v.at <= writing_examples.created_at
+        AND '# ' || v.ask
+            || CASE WHEN v.why != '' THEN char(10, 10) || v.why ELSE '' END
+            || CASE WHEN v.body != '' THEN char(10, 10) || v.body ELSE '' END
+            || COALESCE((SELECT group_concat(char(10, 10) || '## ' || json_extract(d.value, '$.title') || char(10, 10)
+                || json_extract(d.value, '$.body'), '') FROM (SELECT value FROM json_each(v.details) ORDER BY key) d), '')
+            || CASE WHEN v.draft != '' THEN char(10, 10) || '## Draft' || char(10, 10) || v.draft ELSE '' END
+            = writing_examples.text
+    ) WHERE kind = 'step';
+    """,
+    # Send, Ask and Fork (SPEC MSG-11, 2026-10-30, step 793 of item 220). Ask: a side chat's question and answer go
+    # to the session (`sent_message_id` now names that message) and show above the box they were asked from, a
+    # step's (`step_id`) or the item's (null), placed among the messages by `after_message_id`, the newest message
+    # when it was asked (for a failed ask, when it failed). Fork: a message that starts a session forked from another (`fork_of`). Send, keep step
+    # (CONTROL-22) is gone with its column.
+    """
+    ALTER TABLE side_chats ADD COLUMN step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL;
+    ALTER TABLE side_chats ADD COLUMN after_message_id INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE messages ADD COLUMN fork_of TEXT;
+    ALTER TABLE messages DROP COLUMN keeps_step;
+    """,
+    # Cards that left the user's page within a minute of showing, without the user's press (SPEC PERM-24, flashes.py):
+    # a request, waiting session or Codex question in Blocked and waiting, or a step in the user's queue. `ref` is
+    # its id, `label` what the card said, `outcome` what took it away as Cockpit's records tell.
+    """
+    CREATE TABLE flashes (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'session', 'codex', 'step')),
+        ref TEXT NOT NULL,
+        label TEXT NOT NULL,
+        page TEXT NOT NULL,
+        shown_at TEXT NOT NULL,
+        gone_at TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    """,
+    # The tasks a session proposes the user closes with one press, each with why it is done (SPEC CONTROL-23,
+    # 2026-10-31): [{item_id, why}], or null on any other step.
+    """
+    ALTER TABLE steps ADD COLUMN closes TEXT;
+    """,
+    # The page stops a timer itself once it sees no activity for three minutes (SPEC TRACK-5, 2026-10-30, item 364),
+    # so "Forgot to pause the timer?" and its "No, keep it", which `away_kept_until` held, are gone.
+    """
+    ALTER TABLE time_spans DROP COLUMN away_kept_until;
+    """,
+    # What the agent works on now, in a few words, which Busy's hover line shows (SPEC VIEW-27, 2026-10-31, to-do 392).
+    """
+    ALTER TABLE items ADD COLUMN doing TEXT NOT NULL DEFAULT '';
+    """,
+    # Fire and forget (SPEC CONTROL-24, 2026-10-31, item 397): a to-do the user added with Add's Fire and forget. Its
+    # session works to the end on its own, asks only what blocks it, and closes the item itself with a note, which
+    # the user's next step names in one line.
+    """
+    ALTER TABLE items ADD COLUMN fire_and_forget INTEGER NOT NULL DEFAULT 0 CHECK (fire_and_forget IN (0, 1));
+    """,
+    # A step's list of tasks to close (SPEC CONTROL-23) is part of its text, so a rewrite of only a task or its why is
+    # a new version (CODEX-172). Each step's latest version takes the list the step holds now.
+    """
+    ALTER TABLE step_versions ADD COLUMN closes TEXT;
+    UPDATE step_versions SET closes = (SELECT closes FROM steps WHERE steps.id = step_versions.step_id)
+        WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
+    """,
+    # What the user chose on a shared page (SPEC NEXT-48, 2026-11-01, to-do 431): one row per page and named control,
+    # `chosen` its value as JSON (a string, or a list of strings for checkboxes and multiple selects) and the words its
+    # control shows. `step_id`: the step the page was open for when the user last chose; such a choice goes with
+    # the user's next answer to that step, which sets `message_id`, and choosing again clears it.
+    # `messages.page_answers`: the text a hand-off added after the user's words, its page comments and choices, so
+    # Take back and Add more find the user's words exactly, whatever the comments' and choices' rows became since.
+    """
+    CREATE TABLE page_choices (
+        page_id INTEGER NOT NULL REFERENCES item_pages(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        chosen TEXT NOT NULL,
+        label TEXT NOT NULL,
+        step_id INTEGER REFERENCES steps(id) ON DELETE SET NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (page_id, name)
+    );
+    CREATE INDEX page_choices_step ON page_choices(step_id) WHERE message_id IS NULL;
+    CREATE INDEX page_choices_message ON page_choices(message_id);
+    ALTER TABLE messages ADD COLUMN page_answers TEXT;
+    """,
+    # What kind of answer the step expects, in a few words, which the reply box shows as its placeholder (SPEC
+    # NEXT-51, 2026-11-02, to-do 471), such as "Tell how many raters to keep". Steps from before show "Reply…".
+    # Each story starts with a one-sentence summary of the whole task now (NEXT-52): the stories of tasks with an
+    # open step are written again; a closed task keeps its last story, which has none.
+    """
+    ALTER TABLE steps ADD COLUMN reply_hint TEXT NOT NULL DEFAULT '';
+    DELETE FROM summaries WHERE ref LIKE 'story:%' AND CAST(substr(ref, 7, instr(substr(ref, 7), ':') - 1) AS INTEGER)
+        IN (SELECT item_id FROM steps WHERE status = 'open' AND withdrawn_at IS NULL);
+    """,
+    # Every task is in a project, and each project has a logo Cockpit designs (SPEC VIEW-34, 2026-11-02, to-do 480).
+    # `name` is what items.project holds, unique in any case; `aliases` the names of projects merged into it, which a
+    # put naming one stores as this one; `logo` an SVG badge, null until the tidy session (projects.py) designs it.
+    # The projects the items already name become the first projects.
+    """
+    CREATE TABLE projects (
+        name TEXT PRIMARY KEY COLLATE NOCASE,
+        about TEXT NOT NULL DEFAULT '',
+        logo TEXT,
+        logo_at TEXT,
+        aliases TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO projects (name, created_at, updated_at, updated_by)
+        SELECT trim(project), min(created_at), min(created_at), 'cockpit' FROM items WHERE trim(project) != ''
+        GROUP BY trim(project) ORDER BY count(*) DESC;
+    INSERT OR IGNORE INTO projects (name, created_at, updated_at, updated_by)
+        VALUES ('cockpit', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'cockpit');
+    UPDATE items SET project = (SELECT name FROM projects WHERE name = trim(items.project)) WHERE trim(project) != '';
+    """,
+    # The user's own messages show in their own words; Claude no longer summarises them (to-do 512).
+    "DELETE FROM summaries WHERE ref LIKE 'message:%'",
+    # The sweeper's ideas for a next step are prepared as ordinary steps now (SPEC NEXT-45, 2026-11-03, to-do 500),
+    # so the list the page showed goes.
+    """
+    DELETE FROM kv WHERE key IN ('ideas', 'ideas_set_aside');
+    """,
+    # Changes reaching staging and prod wake their item's session (SPEC STATE-6, stages.py): `stage_arrivals` holds
+    # each (item, stage) Cockpit announced, with the pull requests it named and its message; `pull_stages` the pull
+    # requests found on prod, which stay there, so GitHub is not asked about them again.
+    """
+    CREATE TABLE stage_arrivals (
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        stage TEXT NOT NULL CHECK (stage IN ('staging', 'prod')),
+        pulls TEXT NOT NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        noticed_at TEXT NOT NULL,
+        PRIMARY KEY (item_id, stage)
+    );
+    CREATE TABLE pull_stages (
+        ref TEXT PRIMARY KEY,
+        stage TEXT NOT NULL CHECK (stage = 'prod'),
+        checked_at TEXT NOT NULL
+    );
+    """,
+    # A step's reply hint (NEXT-51) is part of its text, so a rewrite of only the hint is a new version and a verdict
+    # on the earlier text stays with that text. Each step's latest version takes the hint the step holds now.
+    """
+    ALTER TABLE step_versions ADD COLUMN reply_hint TEXT NOT NULL DEFAULT '';
+    UPDATE step_versions SET reply_hint = (SELECT reply_hint FROM steps WHERE steps.id = step_versions.step_id)
+        WHERE id IN (SELECT MAX(id) FROM step_versions GROUP BY step_id);
+    """,
 ]
 
 JSON_COLUMNS = frozenset(
     {
         "waiting_on", "sessions", "links", "user_fields", "details", "reasons", "data", "tool_input", "answers",
         "command", "permission", "once_rules", "asked_by", "earlier_call", "explanation", "before_fields", "closed_steps",
-        "usage", "skills",
+        "usage", "skills", "anchor", "new_options", "start_options", "closes", "chosen",
     }
 )
 
@@ -1136,7 +1417,8 @@ def row(record: sqlite3.Row | None) -> dict[str, Any] | None:
         return None
     result = dict(record)
     for column in JSON_COLUMNS & result.keys():
-        result[column] = json.loads(result[column])
+        if result[column] is not None:
+            result[column] = json.loads(result[column])
     return result
 
 

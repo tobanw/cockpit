@@ -15,6 +15,7 @@ const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -35,13 +36,13 @@ base = Path(sys.argv[1])
 home = base / "claude"
 for name in SHARED_ENTRIES:
     (home / name).mkdir(parents=True)
-folders = [Account(name="personal", folder=home, state=base / "p.json", default=True)]
+folders = [Account(name="personal", letter="N", folder=home, state=base / "p.json", default=True)]
 for name in ("work", "lab"):
     folder = base / f"claude-{name}"
     folder.mkdir()
     for entry in SHARED_ENTRIES:
         (folder / entry).symlink_to(home / entry)
-    folders.append(Account(name=name, folder=folder, state=base / f"{name}.json", default=False))
+    folders.append(Account(name=name, letter={"work": "K", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
 (base / "claude-work" / "projects").unlink()
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()
@@ -57,8 +58,8 @@ function check(ok, words) {
 }
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-account-problems-"));
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-account-folders-"));
+  const work = workFolder("cockpit-account-problems-");
+  const scratch = workFolder("cockpit-account-folders-");
   const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
   check(JSON.parse(problems).length === 2, "the account check finds the two problems");
   fs.writeFileSync(path.join(work, "account-problems.json"), problems);
@@ -72,25 +73,25 @@ async function main() {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
-      await page.goto(`${info.origin}/`, { waitUntil: "networkidle" });
+      await page.goto(`${info.origin}/classic`, { waitUntil: "networkidle" });
       const at = `${width} px ${scheme}`;
-      await page.waitForSelector(".banner.account-problem", { timeout: 15e3 });
-      const banners = page.locator(".banner.account-problem");
+      await page.waitForSelector(".warn-card.account-problem", { timeout: 15e3 });
+      const banners = page.locator(".warn-card.account-problem");
       check(await banners.count() === 2, `${at}: a banner per problem`);
-      const words = await banners.evaluateAll((els) => els.map((el) => el.firstChild.textContent));
+      const words = await banners.evaluateAll((els) => els.map((el) => el.querySelector(".warn-title").textContent));
       check(words.every((text) => !text.includes("/") && !text.includes(".sh")), `${at}: no path or file name in the words`);
       check(words[0].startsWith("The work account has stopped sharing your transcripts and memory notes and your settings"),
         `${at}: the first says what the work account stopped sharing`);
       check(words.every((text) => text.includes("Ask a session to")), `${at}: each says what to do`);
-      const paths = banners.first().locator(".banner-paths").first();
+      const paths = banners.first().locator(".warn-paths").first();
       check(!(await paths.isVisible()), `${at}: the paths start hidden`);
       await banners.first().locator("summary").click();
       check(await paths.isVisible(), `${at}: Details shows the paths`);
-      check((await banners.first().locator(".banner-detail").textContent()).includes(path.join(scratch, "claude-work", "projects")), `${at}: the paths name the folder`);
-      check((await banners.first().locator(".banner-detail").textContent()).includes("scripts/second-account.sh"), `${at}: the details name the script`);
+      check((await banners.first().locator(".warn-detail").textContent()).includes(path.join(scratch, "claude-work", "projects")), `${at}: the paths name the folder`);
+      check((await banners.first().locator(".warn-detail").textContent()).includes("scripts/second-account.sh"), `${at}: the details name the script`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });
       await sleep(300);
-      check(await page.locator(".banner.account-problem").first().locator(".banner-paths").first().isVisible(), `${at}: a redraw keeps Details open`);
+      check(await page.locator(".warn-card.account-problem").first().locator(".warn-paths").first().isVisible(), `${at}: a redraw keeps Details open`);
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
       check(errors.length === 0, `${at}: no page errors ${errors.join("; ")}`);
@@ -100,7 +101,6 @@ async function main() {
   } finally {
     await browser.close();
     server.kill();
-    fs.rmSync(scratch, { recursive: true, force: true });
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

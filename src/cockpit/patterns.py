@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from cockpit import db, page_errors, rank
+from cockpit import db, flashes, page_errors, rank
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
 
@@ -225,6 +225,12 @@ def summary(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str, Any
     open_errors = page_errors.open_count(conn)
     if open_errors:
         repeats.append(f"{open_errors} errors on Cockpit's pages that no session has taken: `cockpit errors list`")
+    # Cards that went before the user could read them (PERM-24): each one is worth a look.
+    flashed = flashes.listing(conn, days, now)
+    if flashed:
+        repeats.append(
+            f"{len(flashed)} cards left {user_name()}'s page within a minute of showing: `cockpit flashes --days {days}`"
+        )
     if len(feedback) >= REPEAT_AT:
         repeats.append(f"{len(feedback)} pieces of feedback from {user_name()}: read them together for a common thread")
 

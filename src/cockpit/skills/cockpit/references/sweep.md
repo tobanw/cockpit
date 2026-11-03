@@ -2,9 +2,10 @@
 
 1. Read `cockpit get --json` and `cockpit sweep --help`. Register the start with
    `cockpit sweep start --help`, then use its documented command.
-2. Check current items, linked sessions, failed messages and open steps. Inspect live
-   GitHub, Linear, Slack or Notion state only through tools you actually have. A full
-   sweep reads every one you have: Slack messages the user should answer, Linear
+2. Read `cockpit inbox-settings`: the factors for ranking the user's work, most important
+   first, and the places to check for new work, each in the user's own words. Follow both. Check current items, linked sessions, failed messages and open steps.
+   Inspect live GitHub, Linear, Slack or Notion state only through tools you actually
+   have. A full sweep reads every place the settings list that you have, such as Slack messages the user should answer, Linear
    comments, Notion comments and mentions, and documents a teammate asks the user to
    review wherever the ask is made. Each that needs the user becomes an item with a
    `reply:` step and a draft. Do not send messages to other people without the user's
@@ -12,9 +13,17 @@
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
    Triage the to-dos the user added (section "To-dos").
-4. Rank actionable steps by the user's priorities, urgency and what can move forward.
+4. Rank actionable steps by the factors in `cockpit inbox-settings`, most important
+   first. They compete: weigh them together for each step, a factor higher in the list
+   counting for more than one lower down.
    Preserve the user's pinned order, edits and active timer. Prepare short, concrete
    steps with evidence and recommendations. Do not invent work to fill the queue.
+   Prepare in two depths. The four queue places and one or two spares get full
+   preparation. Up to four more items get a quick step from what their session already
+   knows, in about ten minutes, its body opening with "Quickly prepared: <what is not
+   done yet>". Ask a session to finish its quick step when the step rises into the
+   places or the spares, and sooner when fewer than four fully prepared steps are left,
+   so the user always has something to do when they clear steps faster than expected.
 5. Handle unread feedback (section "Feedback").
 6. Finish using `cockpit sweep finish --help` and its documented command. Start the
    summary with the sweep's kind: `Full:` when you read every source, `Fill:` for a
@@ -26,13 +35,18 @@
 
 # To-dos
 
-A to-do the user added with Add is an item with `untriaged: true` in `cockpit get
---json`, the user's words in its summary, and no step or session yet. Read it and
-decide who does the work:
+Add on the page starts a session for each to-do the user adds (SPEC CONTROL-8); that
+session reads the user's words and puts the item's steps. An item with `untriaged:
+true` in `cockpit get --json` (`cockpit get` lists it first) is a to-do with no
+session, no open step and no one it waits on: one the user added whose session did not
+start, or a to-do whose last step closed. Read it and decide what comes next:
 
-- Only the user can do it (a reminder, a call, an errand, a decision, a reply only
-  they can give): put one step for the user on that item and start no session. The
-  step says what to do, plainly, with anything that helps (a link, a deadline). You
+- The user added it and its session did not start: start it with `cockpit send --item
+  <id> --new-in <checkout> --as sweep` and the user's words, in the checkout the words
+  point to. When that fails too, put one step for the user that says so, with the error.
+- Only the user can do what is left (a reminder, a call, an errand, a decision, a reply
+  only they can give): put one step for the user on that item and start no session.
+  The step says what to do, plainly, with anything that helps (a link, a deadline). You
   keep the item current yourself.
 - Agent work moves it forward (research, code, drafting, a review): start a session
   on it with `cockpit send --item <id> --new-in <checkout>`; that session puts its
@@ -52,11 +66,14 @@ Cockpit's code is `spec_repo` in `~/.config/cockpit/setup.toml`, on `deploy_bran
 (the user's own long-lived branch, e.g. `<name>-main`). `skill:` feedback edits the
 skill under `skills_repo`/`skills_folder`.
 
-1. Feedback you can carry out without a choice from the user: make the change in that
-   checkout. First check that it is on `deploy_branch`; if it is not, or it holds
-   changes that are not yours, do not touch it and make a step for the user instead.
-   Keep the change small and in the code's existing style. Record a lasting request
-   in `docs/SPEC.md` as its rows do.
+1. Feedback you can carry out without a choice from the user: make the change in a
+   worktree of that checkout, on a branch of its own from `deploy_branch`:
+   `git -C <spec_repo> worktree add <spec_repo>/.claude/worktrees/feedback-<id> -b
+   feedback-<id> <deploy_branch>`. The checkout itself stays free of uncommitted work,
+   as Cockpit refuses spec edits while it holds any (SPEC CODE-8). First check that the
+   checkout is on `deploy_branch` and clean; if it is not, do not touch it and make a
+   step for the user instead. Keep the change small and in the code's existing style.
+   Record a lasting request in `docs/SPEC.md` as its rows do.
 2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`,
    `uvx ruff check` on changed Python, and `uvx ty@0.0.89 check`, which must pass. Fix
    type errors you introduce; add a `# ty: ignore[rule]` only for a value that is
@@ -70,8 +87,10 @@ skill under `skills_repo`/`skills_folder`.
    finding and test again; run the review again on the fixes until it finds nothing
    real. Without Codex on this machine, leave the change uncommitted and make a step
    that says so.
-4. Commit only your files to `deploy_branch`, naming the feedback id in the message.
-   Never commit to or push another branch, and never force-push.
+4. Commit only your files on the worktree's branch, naming the feedback id in the
+   message. Then merge that branch into `deploy_branch` in the checkout (`git -C
+   <spec_repo> merge feedback-<id>`) and remove the worktree. Never commit to or push
+   another branch, and never force-push.
 5. Feedback that needs the user's choice: make a step with the options, your
    recommendation and screenshots or quotes of the part concerned.
 6. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
@@ -82,11 +101,26 @@ skill under `skills_repo`/`skills_folder`.
 
 # Fill
 
-The user's queue is empty and they have Cockpit open. Register and finish as in
-"Sweep", but stop at the first few things you can make ready at once: reviews
-requested of the user, PRs assigned to them with no obvious next step, fairly urgent
-tickets of theirs with nothing happening. Put one or two short, prepared steps and
-finish; do not run a full sweep or invent work.
+The user's queue is about to run dry (at most one step besides early looks) and they
+have Cockpit open. Register and finish as in "Sweep", but stop at the first few things
+you can make ready at once: reviews requested of the user, PRs assigned to them with
+no obvious next step, tickets of theirs with nothing happening, replies they owe,
+follow-ups that closed items named. The bar is low: any piece of work the user can do
+now, with a clear first action, goes in. Put one to three short, prepared steps.
+First ask the sessions of quick steps already put to finish them (step 4 of "Sweep").
+
+When fewer than two steps still wait for the user after that, and no urgent or high
+item is about to bring one, prepare one or two pieces of work that no item covers yet,
+each up to one concrete action of the user's, such as a PR to approve or a reply to
+post. Put a `note:idea-<slug>` item for each (skip a key that already exists: it was
+offered before), then start a session in its checkout with `cockpit send --new-in`.
+That session does every part of the work that changes nothing shared: it reads, reviews,
+runs tests, builds a change on a branch of its own, drafts the reply or ticket. Approving,
+merging, opening a PR, posting, ticket changes and prod writes stay with the user. It
+then puts an ordinary step asking for that action, with the prepared work in it and
+answers that name the action plus "Not now". The user can also reply to it. Score these
+below every step something waits on. Do the same in a full sweep when the queue is that
+short. Finish with "prepared: <n>" in the summary.
 
 # Check
 

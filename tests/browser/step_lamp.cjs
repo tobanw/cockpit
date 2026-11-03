@@ -1,7 +1,7 @@
 // A session linked to an item only through its open step lights the item's lamp (SPEC VIEW-2; Daily Sol review
 // 2026-10-20, CODEX-24). Gives one agents' item no sessions of its own and a working session through its step
 // (`step_sessions`) in the page's state responses, then checks, at desktop and phone width, that the item's lamp on
-// the Board's top strip is lit and that its entry in the agents' card says it uses Claude now.
+// its stage's plate at the top of the classic page is lit and that its entry says it uses Claude now.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -14,6 +14,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -24,7 +25,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-step-lamp-"));
+  const work = workFolder("cockpit-step-lamp-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
     { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
@@ -66,18 +67,17 @@ async function main() {
         await route.fulfill({ response, json: body }).catch(() => {});
       });
 
-      await page.goto(`${info.origin}/`);
-      const lamp = page.locator(`#overview .lights.holders .lamps .lamp[data-item="${item.id}"]`).first();
-      await lamp.waitFor({ state: "attached" });
-      const classes = await waitFor(() => lamp.getAttribute("class"), (value) => !/\bdim\b/.test(value));
-      check(`${width} px: the strip lamp of an item worked on through its step is lit`, !/\bdim\b/.test(classes), classes);
-      const group = page.locator("#overview .lights.holders .light-group.agents").first();
+      await page.goto(`${info.origin}/classic`);
+      const group = page.locator("#overview .light-group").filter({ has: page.locator(".light-item", { hasText: item.title }) }).first();
+      await group.waitFor({ state: "attached" });
+      const entry = group.locator(".light-item", { hasText: item.title }).first();
+      const classes = await waitFor(() => entry.getAttribute("class"), (value) => !/\bdim\b/.test(value));
+      check(`${width} px: the plate lamp of an item worked on through its step is lit`, !/\bdim\b/.test(classes), classes);
       await group.hover();
       if (width < 641) await group.click();
-      const entry = group.locator(".light-item", { hasText: item.title }).first();
       await entry.waitFor();
       const words = await entry.getAttribute("aria-label");
-      check(`${width} px: its entry in the agents' card says it uses Claude now`, words.includes("using Claude now"), words);
+      check(`${width} px: its entry on the plate says it uses Claude now`, words.includes("using Claude now"), words);
       await page.screenshot({ path: path.join(work, `step-lamp-${width}.png`) });
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await page.unrouteAll({ behavior: "ignoreErrors" });

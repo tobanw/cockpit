@@ -16,16 +16,13 @@ leaves out (it does once a window has reset, until the next response) is missing
 Each window is shown as the share used and the share of the window that has passed,
 coloured by pace exactly as the status line colours it.
 
-The user alternates two accounts (SPEC UI-21): while one account's week is used up, the user works on
-the other until it resets. The 7-day share passed then counts over a shorter span: from when the
-used-up account last reported to the first reset ahead, this account's own or the used-up one's.
-With both accounts signed in at once (SPEC SESSION-17) the rule still holds: while one account's week is
-used up, all new work goes to the other, which must last until the first reset ahead. The status line
-script applies the same rule, so the two keep agreeing.
+Each window's share passed counts over the window's own length, also while another account's week is
+used up (SPEC UI-21, dropped on 2026-10-30). The status line script keeps UI-21's rule until the user
+changes it there too.
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
-the room the picker weighs (room): when the week resets and how much of it is used, whether the 5-hour window
-is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
+the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
+(they use more of the week yet), whether the 5-hour window is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
 """
 
 from __future__ import annotations
@@ -50,21 +47,40 @@ WINDOWS = {"five_hour": ("5h", "5-hour", 5 * 3600), "seven_day": ("7d", "7-day",
 # pace (the status line's red) and its use so far, kept up, fills it before FILLS_BY of it has passed.
 FIVE_HOUR_NEAR = 90
 FILLS_BY = 0.8
-# New work goes to the account at no limit with the highest score (pick_score): the product of three parts, each
+# New work goes to the account at no limit with the highest score (pick_score): the product of four parts, each
 # between 0 and 1 and smooth in its numbers, so a small change in use or time moves the pick only a little.
 # How soon the week resets: exp(-hours / WEEK_HOURS); a week ending a day sooner weighs 1.6 times, six days 20 times.
 WEEK_HOURS = 48
 # The week's room for a session: 1 / (1 + exp((WEEK_LEFT_MIDPOINT - left) / WEEK_LEFT_SPREAD)), left in percent; a
-# session used 1.5 % of a week on average (0.4 % median) over the 7 days to 2026-10-23, so 4 % left gives 0.98, 2 %
-# 0.5 and 1 % 0.12.
+# session used 1.5 % of a week on average (0.4 % median) over the 7 days to 2026-10-23, so 3 % left gives 0.99, 2 %
+# 0.5, 1 % 0.007 and 0.5 % 0.0006. That steep a fall keeps a week with no room for a session below a week with room
+# that runs out early (WEEK_EARLY_FLOOR), even when it resets six days sooner (Codex sol 6.1, 2026-10-25).
 WEEK_LEFT_MIDPOINT = 2
-WEEK_LEFT_SPREAD = 0.5
+WEEK_LEFT_SPREAD = 0.2
+# What each session already running on the account is expected to use yet, in percent of its week: the average
+# session's use above. The week left counts net of it (Room.week_left), so an account near its limit with sessions
+# running takes no new one (SPEC SESSION-17: work at 98 % with six sessions running still won the pick on 2026-10-24).
+RUNNING_SESSION_USE = 1.5
 # The 5-hour window lasting: 1 / (1 + exp((projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)), where projected is
 # its use at its end at its rate so far; 80 % projected gives 0.95, 95 % 0.5, 110 % 0.05.
 FIVE_HOUR_MIDPOINT = 95
 FIVE_HOUR_SPREAD = 5
 # The 5-hour window's rate counts over at least this share of it, so a fast first few minutes is no pace yet.
 FIVE_HOUR_MIN_SPAN = 0.5
+# The week lasting: WEEK_EARLY_FLOOR + (1 - WEEK_EARLY_FLOOR) / (1 + exp((early - WEEK_EARLY_MIDPOINT) /
+# WEEK_EARLY_SPREAD)), where early is how many hours before its reset the week runs out at its rate so far
+# (Room.week_runs_out_early); lasting to its reset gives 0.98, running out 12 hours early 0.89, a day early 0.53, two
+# days or more about the floor. The floor keeps a week with room ahead of one with none (SPEC SESSION-17: on
+# 2026-10-24 personal, 43 % used a day into its week, still had to win over work at 98 % with six sessions running on
+# it). A week that resets first but is on course to run
+# out days before then gives new work to an account with room (SPEC SESSION-17: on 2026-10-25 personal, 43 % used
+# 26 % into its week, out-scored work at 6 % because its week reset 30 hours sooner), while one nearly finished a day
+# before its reset still wins (work at 96 % with 28 hours to go on 2026-10-23 ran out about 23 hours early).
+WEEK_EARLY_MIDPOINT = 24
+WEEK_EARLY_SPREAD = 6
+WEEK_EARLY_FLOOR = 0.05
+# The week's rate counts over at least this many hours, so a busy first day is the pace, not its first hour.
+WEEK_MIN_HOURS = 24
 PLAN_NAMES = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
 
 
@@ -87,58 +103,19 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def _bridge(email: str, week: dict[str, Any] | None, records: dict[str, Any], now: float) -> dict[str, Any] | None:
-    """The span this account's week must last while another account's week is used up.
-
-    It runs from when a session on the used-up account last reported (`session_at`, latest: the user moved
-    to this one then; the week's start when none did) to the first reset ahead: this account's own, which
-    brings a new week, or the used-up one's, when the user moves back. With several used up, the one that
-    resets first counts. None when no other account is used up, or this account's week has no numbers.
-    """
-    if week is None or week["resets_at"] <= now:
-        return None
-    spent = [
-        (other, record)
-        for other, record in records.items()
-        if other != email
-        and (other_week := record["rate_limits"].get("seven_day")) is not None
-        and float(other_week["used_percentage"]) >= 100
-        and other_week["resets_at"] > now
-    ]
-    if not spent:
-        return None
-    other, record = min(spent, key=lambda pair: pair[1]["rate_limits"]["seven_day"]["resets_at"])
-    other_resets = record["rate_limits"]["seven_day"]["resets_at"]
-    week_start = week["resets_at"] - WINDOWS["seven_day"][2]
-    start = week_start if record["session_at"] is None else max(week_start, record["session_at"])
-    end = min(week["resets_at"], other_resets)
-    if start >= end:
-        return None
-    return {"from": start, "until": end, "account": other, "account_resets_at": other_resets}
-
-
-def _window(key: str, reported: dict[str, Any] | None, now: float, bridge: dict[str, Any] | None) -> dict[str, Any]:
+def _window(key: str, reported: dict[str, Any] | None, now: float) -> dict[str, Any]:
     label, name, length = WINDOWS[key]
-    window: dict[str, Any] = {
-        "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None, "paced": None,
-    }
+    window: dict[str, Any] = {"key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None}
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
-    start, end = (bridge["from"], bridge["until"]) if bridge else (reported["resets_at"] - length, reported["resets_at"])
-    elapsed_share = min(1.0, max(0.0, (now - start) / (end - start)))
+    elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
         "elapsed": round(elapsed_share * 100),
         "pace": pace(used, elapsed_share),
         "resets_at": _iso(reported["resets_at"]),
-        "paced": bridge and {
-            "from": _iso(bridge["from"]),
-            "until": _iso(bridge["until"]),
-            "account": bridge["account"],
-            "account_resets_at": _iso(bridge["account_resets_at"]),
-        },
     }
 
 
@@ -163,11 +140,12 @@ def _plan(account: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Preference:
-    """The user's choice on the page that new work goes to the account folder named `account` until `until`
-    (accounts.prefer)."""
+    """The user's choice on the page that new work goes to the account folder named `account` until `until`, which
+    was `minutes` (one of accounts.PREFER_MINUTES) after the choice (accounts.prefer)."""
 
     account: str
     until: datetime
+    minutes: int
 
 
 @dataclass(frozen=True)
@@ -194,11 +172,34 @@ class Room:
     # limit and its 5-hour window is not near one; None otherwise. Such an account gets new work first, so its
     # week is used up before the reset is lost (pick_key).
     reset_ends: float | None
+    # How many sessions run on it now (sessions.running).
+    running: int
+
+    @property
+    def week_left(self) -> float:
+        """The share of the week left for a new session (percent): what is not used yet, less what the sessions
+        running on it are expected to use (RUNNING_SESSION_USE); below 0 when they are expected to use more."""
+        return 100 - self.week_used - self.running * RUNNING_SESSION_USE
+
+    @property
+    def week_runs_out_early(self) -> float:
+        """How many hours before its reset the week runs out if use goes on at its rate since the week started
+        (counted over at least WEEK_MIN_HOURS), from what is left for a new session (week_left); all its hours when
+        nothing is left, below 0 when it lasts past its reset, -inf for an unused week with room."""
+        if self.week_left <= 0:
+            return self.week_hours
+        if self.week_used <= 0:
+            return -math.inf
+        elapsed = max(WINDOWS["seven_day"][2] / 3600 - self.week_hours, WEEK_MIN_HOURS)
+        return self.week_hours - max(self.week_left, 0.0) * elapsed / self.week_used
 
 
-def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[str]], expiring: float | None) -> Room:
-    """The room in an account's latest record. A window that has reset since the record counts as empty, and
-    the week then runs to the reset after it (_week_start); an account with no record counts as a fresh week."""
+def room(
+    record: dict[str, Any] | None, now: float, spendable: list[frozenset[str]], expiring: float | None, running: int,
+) -> Room:
+    """The room in an account's latest record, with `running` sessions on it now. A window that has reset since the
+    record counts as empty, and the week then runs to the reset after it (_week_start); an account with no record
+    counts as a fresh week."""
     limits = record["rate_limits"] if record else {}
     length = WINDOWS["seven_day"][2]
     week = limits.get("seven_day")
@@ -225,19 +226,25 @@ def room(record: dict[str, Any] | None, now: float, spendable: list[frozenset[st
     banked = sum(1 for clears in spendable if spent.keys() <= clears) if spent else 0
     return Room(
         week_used=used, week_resets=resets, week_hours=hours, five_projected=five_projected, blocked_until=max(spent.values()) if spent else None, near=near, banked=banked,
-        reset_ends=None if spent or five_near else expiring,
+        reset_ends=None if spent or five_near else expiring, running=running,
     )
 
 
 def pick_score(room: Room) -> float:
     """How much an account at no limit suits new work, between 0 and 1: its week ending soon (WEEK_HOURS), its week's
-    room for a session (WEEK_LEFT_MIDPOINT) and its 5-hour window lasting (FIVE_HOUR_MIDPOINT), multiplied. A week about
-    to end is (almost) finished before its room is lost, a week nearly used up still gets work while a session fits,
-    and a 5-hour window on course to run out sends work elsewhere, the sooner the less the week matters."""
+    room for a session once the sessions running on it have had theirs (Room.week_left, WEEK_LEFT_MIDPOINT), its week
+    lasting to its reset at its rate so far (Room.week_runs_out_early, WEEK_EARLY_MIDPOINT) and its 5-hour window
+    lasting (FIVE_HOUR_MIDPOINT), multiplied. A week about to end is (almost) finished before its room is lost, a week
+    nearly used up still gets work while a session fits beside those running, a week on course to run out days before
+    its reset sends work elsewhere, and so does a 5-hour window on course to run out, the sooner the less the week
+    matters."""
     soon = math.exp(-room.week_hours / WEEK_HOURS)
-    fits = 1 / (1 + math.exp(min(50.0, (WEEK_LEFT_MIDPOINT - (100 - room.week_used)) / WEEK_LEFT_SPREAD)))
+    fits = 1 / (1 + math.exp(min(50.0, (WEEK_LEFT_MIDPOINT - room.week_left) / WEEK_LEFT_SPREAD)))
+    holds = WEEK_EARLY_FLOOR + (1 - WEEK_EARLY_FLOOR) / (
+        1 + math.exp(min(50.0, (room.week_runs_out_early - WEEK_EARLY_MIDPOINT) / WEEK_EARLY_SPREAD))
+    )
     lasts = 1 / (1 + math.exp(min(50.0, (room.five_projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)))
-    return soon * fits * lasts
+    return soon * fits * holds * lasts
 
 
 def pick_key(room: Room, preferred: bool) -> tuple[int, int, float]:
@@ -255,11 +262,11 @@ def pick_key(room: Room, preferred: bool) -> tuple[int, int, float]:
     return (1, 0, -pick_score(room))
 
 
-def _preferred_until(folder: Account | None, preference: Preference | None) -> float | None:
-    """When the user's preference for `folder` ends (Unix seconds), None when it has none."""
+def _preferred(folder: Account | None, preference: Preference | None) -> Preference | None:
+    """The user's preference when it is for `folder`, else None."""
     if folder is None or preference is None or folder.name != preference.account:
         return None
-    return preference.until.timestamp()
+    return preference
 
 
 def _folder_fields(email: str, folder: Account | None, now: datetime) -> dict[str, Any]:
@@ -277,23 +284,24 @@ def _folder_fields(email: str, folder: Account | None, now: datetime) -> dict[st
 def latest(address: str, record: dict[str, Any] | None) -> dict[str, Any] | None:
     """The newest usage of the account signed in with `address`: the status line's record, or Cockpit's own
     reading of the usage endpoint (resets.reading) where that is newer, as it is while no session runs on the
-    account. The endpoint's reading holds only the windows; the record's account and session stay. Either way
-    `session_at` is when a session last reported (the record's `captured_at`), None before any did: the user's
-    move away from a used-up account (_bridge) dates from then, not from Cockpit's last reading."""
+    account. The endpoint's reading holds only the windows; the record's account and session stay."""
     polled = resets.reading(address)
-    session = {"session_at": record["captured_at"] if record is not None else None}
     if polled is None or (record is not None and record["captured_at"] >= polled["captured_at"]):
-        return None if record is None else record | session
-    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled, **session}
+        return record
+    return {"account": {}, "session_id": "", "config_dir": "", **(record or {}), **polled}
 
 
-def read(path: Path, now: datetime, in_use: list[Account], preference: Preference | None) -> dict[str, Any]:
+def read(
+    path: Path, now: datetime, in_use: list[Account], preference: Preference | None, running: dict[str, int],
+) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
     (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
     order new work picks them (pick_key), then the others, reported most recently first. The account the user
-    prefers for now (`preference`) carries when that ends as `preferred_until`."""
+    prefers for now (`preference`) carries when that ends as `preferred_until` and the length chosen as
+    `preferred_minutes`. `running` counts the sessions on
+    each folder by name (sessions.running); each folder's count is its `running`."""
     folders = {address: account for account in in_use if (address := accounts.email(account))}
     try:
         data = json.loads(path.read_text())
@@ -313,17 +321,19 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
         for email, record in records.items():
             account = record["account"]
             limits = record["rate_limits"]
-            bridges = {"five_hour": None, "seven_day": _bridge(email, limits.get("seven_day"), records, seconds)}
             week_start = _week_start(limits.get("seven_day"), seconds)
-            room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now))
             folder = folders.get(email)
-            preferred_until = _preferred_until(folder, preference)
-            keys[email] = pick_key(room_now, preferred_until is not None)
+            on_it = running.get(folder.name, 0) if folder else 0
+            room_now = room(record, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
+            preferred = _preferred(folder, preference)
+            keys[email] = pick_key(room_now, preferred is not None)
             listed.append({
                 "email": email,
                 **_folder_fields(email, folder, now),
-                "preferred_until": preferred_until and _iso(preferred_until),
+                "preferred_until": preferred and _iso(preferred.until.timestamp()),
+                "preferred_minutes": preferred and preferred.minutes,
                 "pick_score": round(pick_score(room_now), 4),
+                "running": on_it,
                 "at_limit_until": room_now.blocked_until and _iso(room_now.blocked_until),
                 "name": account.get("displayName") or "",
                 "plan": _plan(account) if account else "",
@@ -331,7 +341,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds, bridges[key]) for key in WINDOWS],
+                "windows": [_window(key, limits.get(key), seconds) for key in WINDOWS],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -340,14 +350,17 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
     for email, folder in folders.items():
         if email in records:
             continue
-        room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now))
-        preferred_until = _preferred_until(folder, preference)
-        keys[email] = pick_key(room_now, preferred_until is not None)
+        on_it = running.get(folder.name, 0)
+        room_now = room(None, seconds, resets.spendable(email, now), resets.expiring(email, now), on_it)
+        preferred = _preferred(folder, preference)
+        keys[email] = pick_key(room_now, preferred is not None)
         listed.append({
             "email": email,
             **_folder_fields(email, folder, now),
-            "preferred_until": preferred_until and _iso(preferred_until),
+            "preferred_until": preferred and _iso(preferred.until.timestamp()),
+            "preferred_minutes": preferred and preferred.minutes,
             "pick_score": round(pick_score(room_now), 4),
+            "running": on_it,
             "at_limit_until": None,
             "name": "",
             "plan": "",
@@ -355,7 +368,7 @@ def read(path: Path, now: datetime, in_use: list[Account], preference: Preferenc
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds, None) for key in WINDOWS],
+            "windows": [_window(key, None, seconds) for key in WINDOWS],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

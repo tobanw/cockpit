@@ -1,5 +1,7 @@
 // Writing in the step's own reply box keeps its timer running (TRACK-6; feedback 333, written in step 668's
-// reply box after the timer paused on its quote: "when editing the steps should not be paused"). Checks:
+// reply box after the timer paused on its quote: "when editing the steps should not be paused"), and so does
+// working elsewhere on the page (to-do 469, the user on 2026-11-02, of the pause on a click outside the step:
+// "This is problematic, and the pausing is very visible and annoying"). Checks:
 // - clicking into the reply box of the step on the clock and typing leaves its timer running, with no
 //   "Paused: you left the step" toast;
 // - selecting words in that step and pressing Comment, which quotes them into its reply box, leaves the
@@ -7,8 +9,7 @@
 //   that box;
 // - opening the command menu from the reply box, a redraw of the step while it is open, and Escape put the
 //   cursor back in the new reply box, so typing on keeps the timer running;
-// - focus in a field outside the step, or a click outside it, still pauses it, so the checks above prove the
-//   pause rule ran; the toast's Continue starts the timer again.
+// - focus in a field outside the step, or a click outside it, leaves the timer running too, with no toast.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -22,6 +23,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -43,7 +45,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-reply-timer-"));
+  const work = workFolder("cockpit-reply-timer-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -60,7 +62,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is Next up.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:reply-timer-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Reply timer test", priority: "urgent" });
@@ -80,10 +82,10 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
 
     const card = page.locator(`#next [data-step="${id}"]`);
-    await card.locator(".step-timer.running").waitFor();
+    await card.locator('.step-menu [data-timer="running"]').waitFor({ state: "attached" });
     const toastShown = () => page.locator("#toast").evaluate((el, text) => !el.hidden && el.textContent.includes(text), PAUSED_TOAST);
 
     // Typing in the reply box.
@@ -93,7 +95,7 @@ async function main() {
     await sleep(800);
     check("the reply box holds what was typed", (await reply.inputValue()).includes("Only keep who clearly agrees"), await reply.inputValue());
     check("typing in the reply box keeps the timer running", await running(), "the server's timer stopped");
-    check("the card's clock still runs after typing", await card.locator(".step-timer.running").count() === 1, "no running clock on the card");
+    check("the card's clock still runs after typing", await card.locator('.step-menu [data-timer="running"]').count() === 1, "no running clock on the card");
     check("typing in the reply box toasts no pause", !(await toastShown()), "the pause toast showed");
     if (shots) await page.screenshot({ path: path.join(shots, "typing.png") });
 
@@ -133,25 +135,20 @@ async function main() {
     check("the command menu and a redraw keep the timer running", await running(), "the server's timer stopped");
     check("the command menu toasts no pause", !(await toastShown()), "the pause toast showed");
 
-    // Focus in a field outside the step pauses it, here the Add box's from the keyboard; the toast's Continue
-    // starts the timer again.
+    // Focus in a field outside the step, here the Add box's from the keyboard, leaves the timer running.
     await card.getByText(PHRASE).click();
     await page.keyboard.press("a");
     await sleep(800);
     check("the Add box's field outside the step has the cursor", !(await page.evaluate((step) => Boolean(document.activeElement.closest(`[data-step="${step}"]`)), id)), await focusedKey());
-    check("focus in a field outside the step pauses the timer", !(await running()), "the server's timer still runs");
-    check("focus outside the step toasts the pause", await toastShown(), "no pause toast");
-    check("the paused step's clock no longer runs", await card.locator(".step-timer.running").count() === 0, "the card's clock still runs");
+    check("focus in a field outside the step keeps the timer running", await running(), "the server's timer stopped");
+    check("focus outside the step toasts no pause", !(await toastShown()), "the pause toast showed");
     await page.keyboard.press("Escape");
-    await page.locator("#toast button", { hasText: "Continue" }).click();
-    await sleep(800);
-    check("Continue starts the timer again", await running(), "the server's timer is still paused");
 
-    // A click outside the step pauses it.
+    // A click outside the step leaves the timer running.
     await page.locator("#goals").click({ position: { x: 10, y: 10 } });
     await sleep(800);
-    check("a click outside the step pauses the timer", !(await running()), "the server's timer still runs");
-    check("a click outside the step toasts the pause", await toastShown(), "no pause toast");
+    check("a click outside the step keeps the timer running", await running(), "the server's timer stopped");
+    check("a click outside the step toasts no pause", !(await toastShown()), "the pause toast showed");
 
     check("no page errors", errors.length === 0, errors.join(" | "));
     await context.close();

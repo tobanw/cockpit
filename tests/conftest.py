@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, auth, codex, config, delivery, sessions, spend
+from cockpit import accounts, auth, codex, config, delivery, github, permissions, sessions, spend
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Listing, Session
 
@@ -21,6 +21,7 @@ ORIGIN = "https://cockpit.example.test"
 EMAIL = "sam@example.com"
 # Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
 FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
+FAKE_CLAUDE = Path(__file__).parent / "fake_claude.py"
 TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
 SESSION_A = "11111111-1111-4111-8111-111111111111"
@@ -141,13 +142,20 @@ def no_stop_grace(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_refusal_hold(monkeypatch) -> None:
+    """A refusal shows at once, so a test sees its card right after reporting it; the tests of the hold set it."""
+    monkeypatch.setattr(permissions, "HOLD_SECONDS", 0)
+    monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
 def claude_accounts(monkeypatch, tmp_path: Path) -> tuple[config.Account, config.Account]:
     """The Claude accounts are folders of the test's own, never this machine's: personal (the default one) and work,
     whose folder does not exist until a test makes it."""
     folder = tmp_path / "accounts"
-    personal = config.Account(name="personal", folder=folder / "claude", state=folder / "claude.json", default=True)
+    personal = config.Account(name="personal", letter="N", folder=folder / "claude", state=folder / "claude.json", default=True)
     work = config.Account(
-        name="work", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
+        name="work", letter="K", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
     )
     monkeypatch.setattr(config, "ACCOUNTS", (personal, work))
     return personal, work
@@ -163,9 +171,25 @@ def transcripts(monkeypatch, tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def merged_pulls(monkeypatch) -> set[str]:
+    """Whether a PR merged comes from this set, never from GitHub: a test adds the refs (`owner/repo#n`) it merged."""
+    merged: set[str] = set()
+    monkeypatch.setattr(github, "pull_merged", lambda ref: ref in merged)
+    return merged
+
+
+@pytest.fixture(autouse=True)
 def database(monkeypatch, tmp_path: Path) -> None:
     """Code that opens Cockpit's database by its configured path, such as `cockpit attach`, opens the test's own."""
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "configured.db")
+
+
+@pytest.fixture(autouse=True)
+def own_git_repos(monkeypatch) -> None:
+    """Git commands in a test act on the test's own repos. `git bisect run` and git hooks export GIT_DIR (and hooks
+    GIT_INDEX_FILE), which outrank `git -C`: under them the spec repo's first commit landed in the outer checkout."""
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
@@ -177,12 +201,17 @@ def world(tmp_path: Path) -> World:
     spec_repo = tmp_path / "spec-repo"
     (spec_repo / "docs").mkdir(parents=True)
     (spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
+    # The spec's checkout on the deploy branch, which spec edits push to a bare remote (SPEC CODE-7).
+    spec_remote = tmp_path / "spec-remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(spec_remote)], check=True, capture_output=True)
     for command in (
-        ["init", "-q"],
+        ["init", "-q", "-b", "main"],
         ["config", "user.name", "Test"],
         ["config", "user.email", "test@example.test"],
         ["add", "docs/SPEC.md"],
         ["commit", "-q", "-m", "spec"],
+        ["remote", "add", "origin", str(spec_remote)],
+        ["push", "-q", "-u", "origin", "main"],
     ):
         subprocess.run(["git", "-C", str(spec_repo), *command], check=True, capture_output=True)
     claude_settings = tmp_path / "claude" / "settings.json"
@@ -204,6 +233,7 @@ def world(tmp_path: Path) -> World:
         sweep_cwd=tmp_path,
         sweep_prompt="run a sweep",
         spec_repo=spec_repo,
+        spec_branch="main",
         # Created by the skills tests that need it (test_skills.py).
         skills_repo=tmp_path / "skills-repo",
         skills_folder="user-skills/sam",
@@ -212,8 +242,10 @@ def world(tmp_path: Path) -> World:
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         claude_accounts=config.ACCOUNTS,
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
+        claude=[sys.executable, str(FAKE_CLAUDE), str(tmp_path / "accounts" / "claude")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
+        secrets_dir=tmp_path / "secrets",
     )
     cache = FakeCache([make_session(SESSION_A, pid=None, cwd=str(tmp_path))])
     runner = FakeRunner()

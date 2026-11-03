@@ -6,20 +6,24 @@
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const modifier = mac ? "⌘" : "Ctrl";
   const editing = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
+  // Each place with its page's icon, as the rail shows it (sidebar.js PAGE_ICONS).
   const destinations = [
-    ["home", "Cockpit", "/", "h", "home next up inbox"],
-    ["work", "Work by who moves next", "/#home/work", "w", "all work projects items in progress done"],
-    ["board", "Board", "/#board", "b", "sessions agents"],
-    ["sessions", "Sessions", "/#board/sessions", "s", "agents conversations"],
-    ["messages", "Messages", "/#board/messages", "m", "replies delivery"],
-    ["priorities", "Priorities", "/#home/goals", "p", "goals"],
-    ["briefing", "Briefing", "/briefing", "r", "morning team"],
-    ["pages", "Pages", "/pages", "a", "html reports charts plans shared"],
-    ["usage", "Usage", "/usage", "u", "tokens costs limits"],
-    ["spec", "Spec", "/spec", "d", "documentation requirements"],
-    ["skills", "Skills", "/skills", "k", "instructions"],
+    ["home", "Cockpit", "/", "h", "home next up inbox", "step"],
+    ["sessions", "Sessions", "/classic#sessions", "s", "all work board projects items agents conversations in progress done", "terminal"],
+    ["messages", "Messages", "/classic#board/messages", "m", "replies delivery", "mail"],
+    ["priorities", "Priorities", "/#home/goals", "p", "goals", "target"],
+    ["briefing", "Briefing", "/briefing", "r", "morning team", "log"],
+    ["pages", "Pages", "/pages", "a", "html reports charts plans shared", "chart"],
+    ["usage", "Usage", "/usage", "u", "tokens costs limits", "meter"],
+    ["spec", "Spec", "/spec", "d", "documentation requirements", "doc"],
+    ["skills", "Skills", "/skills", "k", "instructions", "bolt"],
   ];
   const SHOW_KEY = "cockpit.showSection";
+  // The Cockpit page with the list of items at its left (VIEW-26), and the page from before it that still holds the
+  // list of sessions.
+  const COCKPIT_PAGES = new Set(["/", "/classic"]);
+  // The routes into the list of work, which only /classic has.
+  const WORK_ROUTES = new Set(["sessions", "messages", "failed", "work"]);
   let bridge = {};
   let cachedState = null;
   let cachedAt = 0;
@@ -42,22 +46,35 @@
     return node;
   };
   const keycap = (key) => el("kbd", {}, key);
-  const visible = (node) => Boolean(node?.isConnected && node.getClientRects().length)
-    && getComputedStyle(node).visibility !== "hidden";
+  // A row inside a folded group keeps its box in Chrome; checkVisibility sees the fold.
+  // A part that waits for the page to be current is inert (app.js, UI-60): its rows take no keys.
+  const visible = (node) => Boolean(node?.isConnected && node.checkVisibility({ visibilityProperty: true }) && !node.closest("[inert]"));
   const busy = () => Boolean(bridge.busy?.() || document.body.classList.contains("picking")
     || visible(document.getElementById("pick-box")));
   const identity = (node) => {
+    // An item can have a line in the sidebar and a row in a search's matches below the card.
+    if (node.closest("#sidebar")) return node.dataset.warning ? `sidebar-warning:${node.dataset.warning}` : `sidebar:${node.dataset.item}`;
     for (const attr of ["data-step", "data-item", "data-session", "data-block", "data-page", "id", "href"]) {
       if (node.hasAttribute(attr)) return `${attr}:${node.getAttribute(attr)}`;
     }
     return null;
   };
+  // With the sidebar the main column always shows the picked row's task, so it takes no mark of being picked:
+  // J/K and a click move through the rows, never onto the card, a conversation or their column (to-do 395).
+  const shownCard = (node) => document.body.dataset.layout === "sidebar" && node.matches("#next, #next > .next-card, #session-view, #session-view > .session-card");
+  // R replies on the highlighted row; with the sidebar and nothing highlighted, on the task the card shows.
+  const replyTarget = () => {
+    if (current() || document.body.dataset.layout !== "sidebar") return current();
+    const card = document.querySelector("#next > .next-card");
+    return visible(card) ? card : null;
+  };
   const candidates = () => {
     const rows = [...document.querySelectorAll(
-      "#next [data-step], #queue .row[data-step], #work .row[data-item], #sessions li[data-session], "
+      "#sidebar .sidebar-list > li[data-item], #sidebar .sidebar-list > li[data-warning], #next [data-step], #queue .row[data-step], #work .row[data-item], #work .row[data-session], "
       + "#doc [data-block], #briefing section[id], #days a[href], #pages-list a[data-page]",
-    )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left"));
-    return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")].filter(visible);
+    )].filter((node) => visible(node) && !node.closest(".motion-ghost, .left") && !shownCard(node));
+    return rows.length ? rows : [...document.querySelectorAll("main section[id], main article[id]")]
+      .filter((node) => visible(node) && !shownCard(node));
   };
 
   function current() {
@@ -86,7 +103,13 @@
     const rows = candidates();
     if (!rows.length) return;
     const at = rows.findIndex((node) => identity(node) === selected);
-    const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta));
+    // With no row selected, J starts at the first row on screen and K at the last, so the page stays where the
+    // user is: lower on the page in the list of work, J starts there (VIEW-3).
+    const top = document.querySelector("header")?.getBoundingClientRect().bottom || 0;
+    const onScreen = (node) => { const box = node.getBoundingClientRect(); return box.bottom > top && box.top < window.innerHeight; };
+    const shown = delta > 0 ? rows.findIndex(onScreen) : rows.findLastIndex(onScreen);
+    const start = shown >= 0 ? shown : delta > 0 ? 0 : rows.length - 1;
+    const next = at < 0 ? start : Math.max(0, Math.min(rows.length - 1, at + delta));
     highlight(rows[next]);
   }
 
@@ -112,12 +135,17 @@
     routeHandled = "";
     // Going to a section shows it, also one the user folded; a route a load restores keeps the fold. From
     // another page the ask waits in this tab's storage for the Cockpit page to load.
-    const section = target.pathname === "/" ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
+    const section = COCKPIT_PAGES.has(target.pathname) ? target.hash.match(/^#(?:board|home)\/(\w+)$/) : null;
     if (target.pathname === location.pathname && target.search === location.search) {
       if (section) bridge.showSection?.(section[1]);
-      if (target.hash !== location.hash) location.hash = target.hash;
+      const changing = target.hash !== location.hash;
+      if (changing) location.hash = target.hash;
       else followRoute();
-      if (!target.hash || target.hash === "#board") window.scrollTo(0, 0);
+      // Sessions is the list of work lower on the page (VIEW-3): G S scrolls down to it, and on /classic views.js
+      // shows and focuses it at once rather than at the hashchange, which can come after the keys typed since.
+      if (target.hash === "#sessions") {
+        if (!(changing && window.showWorkList?.())) document.getElementById("work")?.scrollIntoView({ block: "start" });
+      } else if (!target.hash) window.scrollTo(0, 0);
     } else {
       if (section) try { sessionStorage.setItem(SHOW_KEY, section[1]); } catch { /* blocked storage: it shows as left */ }
       location.assign(target.href);
@@ -136,10 +164,15 @@
   }
 
   function followRoute() {
-    if (location.pathname !== "/" || routeHandled === location.href) return;
-    const match = location.hash.match(/^#(?:board|home)\/(sessions|messages|goals|work|patterns|time|permissions|item\/\d+|session\/[0-9a-f-]+)$/);
+    if (!COCKPIT_PAGES.has(location.pathname) || routeHandled === location.href) return;
+    const match = location.hash.match(/^#(?:board|home)\/(sessions|messages|failed|goals|work|patterns|time|permissions|item\/\d+|session\/[0-9a-f-]+)$/);
     if (!match) return;
     const route = match[1];
+    // The page with the list of items at its left (VIEW-26) has no list of work: its routes go on to /classic.
+    if (WORK_ROUTES.has(route) && document.body.dataset.layout === "sidebar") {
+      location.replace(`/classic${location.hash}`);
+      return;
+    }
     if (route.startsWith("item/")) {
       if (!bridge.state?.() || !bridge.openItem) return;
       routeHandled = location.href;
@@ -151,10 +184,10 @@
     } else {
       if (!bridge.state?.()) return;
       routeHandled = location.href;
-      if (takeShowAsk() === route) bridge.showSection?.(route);
-      // views.js shows Board from its own hashchange listener, which runs after this one; listeners get
-      // a microtask checkpoint between them, so only a task waits for the section to be visible.
-      setTimeout(() => document.getElementById(route)?.scrollIntoView({ block: "start" }));
+      // Messages is the list of work sorted by Your latest message, so it always sorts the list.
+      if (takeShowAsk() === route || route === "messages" || route === "failed") bridge.showSection?.(route);
+      // A task lets the page finish this hashchange before the scroll. Sessions is the list of work (VIEW-3).
+      setTimeout(() => document.getElementById(route === "sessions" || route === "messages" ? "work" : route)?.scrollIntoView({ block: "start" }));
     }
   }
 
@@ -166,23 +199,23 @@
     // the open work it is on (`context`), not of finished work, which the state still lists for a while.
     const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
     const openWork = liveItems.filter((item) => item.stage !== "done");
-    // A session works on an item it is listed on or that one of the item's steps goes to, as on Board.
+    // A session works on an item it is listed on or that one of the item's steps goes to.
     const worksOn = (item, sessionId) => item.sessions.includes(sessionId) || item.step_sessions.includes(sessionId);
     return [
-      ...destinations.map(([id, title, url, key, words]) => ({
-        id, title, subtitle: "Go to", words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
+      ...destinations.map(([id, title, url, key, words, mark]) => ({
+        id, title, subtitle: "Go to", mark, words, keys: ["G", key.toUpperCase()], run: () => navigate(url),
       })),
-      ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", ...action })),
-      { id: "help", title: "Keyboard shortcuts", subtitle: "Help", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
+      ...(bridge.actions?.() || []).map((action) => ({ subtitle: "Action", mark: "bolt", ...action })),
+      { id: "help", title: "Keyboard shortcuts", subtitle: "Help", mark: "info", words: "keys bindings shortcuts", keys: ["?"], run: showHelp },
       ...liveItems.map((item) => ({
-        id: `item:${item.id}`, title: item.title, subtitle: "Work", words: `${item.key} ${itemWords(item)}`,
+        id: `item:${item.id}`, title: item.title, subtitle: "Work", project: item.project, words: `${item.key} ${itemWords(item)}`,
         run: () => {
           if (bridge.openItem) bridge.openItem(item.id);
           else navigate(`/#home/item/${item.id}`);
         },
       })),
       ...(state?.sessions || []).map((session) => ({
-        id: `session:${session.session_id}`, title: session.name || session.id || session.session_id.slice(0, 8), subtitle: "Session",
+        id: `session:${session.session_id}`, title: sessionLabel(session), subtitle: "Session", state: sessionState(session),
         words: `${session.provider || "claude"} ${session.cwd || ""} ${session.session_id}`,
         context: openWork.filter((item) => worksOn(item, session.session_id)).map(itemWords).join(" "),
         items: openWork.filter((item) => worksOn(item, session.session_id)).map((item) => `item:${item.id}`),
@@ -192,6 +225,21 @@
         },
       })),
     ];
+  }
+
+  // A session's name as the rail's session rows show it (app.js sessionLabel): its name, else the repo it runs in.
+  function sessionLabel(session) {
+    if (session.name) return session.name;
+    const repo = (session.cwd || "").replace(/\/\.claude\/worktrees\/.*$/, "").split("/").filter(Boolean).pop();
+    return repo ? `a session in ${repo}` : "a session";
+  }
+
+  // The state its dot shows, as in the rail (app.js sessionState): a working session waiting on a dialog is
+  // "blocked", one whose turn ended "idle"; a session the state lists without one is "idle" while alive.
+  function sessionState(session) {
+    if (!session.state) return session.alive ? "idle" : "stopped";
+    if (session.state !== "working" || session.working_now) return session.state;
+    return session.tempo === "blocked" ? "blocked" : "idle";
   }
 
   // Prefer title matches and word starts, then allow a subsequence for short fuzzy queries. `withContext` also
@@ -239,9 +287,62 @@
     document.getElementById(`cockpit-command-${index}`)?.scrollIntoView({ block: "nearest" });
   }
 
+  // Search's filter on the page (VIEW-21): the first result, once the words find work or a session, shows the
+  // matches on Cockpit's page itself, filtered; it comes second when a place or an action starts with the words.
+  // With Include closed on, the closed work the server finds for the words lists too, after the rest.
+  // `counts` is what the page's filter shows for the words, when this is the main page.
+  function findCommand(term, counts) {
+    const text = term.trim();
+    const closed = closedSwitch.checked;
+    const kind = closed ? "Filter, closed too" : "Filter";
+    const many = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+    return {
+      id: "find", title: "Show matches on the page", mark: "pick",
+      subtitle: counts ? `${kind}: ${many(counts.tasks, "task")}, ${many(counts.sessions, "session")}` : kind,
+      run: () => {
+        if (bridge.find) bridge.find(text, closed, null);
+        else navigate(`/#find${closed ? "-closed" : ""}/${encodeURIComponent(text)}`);
+      },
+    };
+  }
+
+  function closedCommands() {
+    if (!closedSwitch.checked || closedFound.query !== query.trim()) return [];
+    return closedFound.items.map((item) => ({
+      id: `closed:${item.id}`, title: item.title, subtitle: item.action === "archived" ? "Closed" : "Done", project: item.project, found: true,
+      run: () => {
+        const route = `${encodeURIComponent(query.trim())}/${item.id}`;
+        if (bridge.find) bridge.find(query.trim(), true, item.id);
+        else navigate(`/#find-closed/${route}`);
+      },
+    }));
+  }
+
+  let closedFound = { query: "", items: [] };
+  let closedTimer = null;
+  function loadClosed() {
+    clearTimeout(closedTimer);
+    const term = query.trim();
+    if (!closedSwitch.checked || !term || closedFound.query === term) return;
+    closedTimer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/items/closed?q=${encodeURIComponent(term)}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+        if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
+        closedFound = { query: term, items: (await response.json()).items };
+      } catch (error) {
+        closedFound = { query: term, items: [] };
+        status.textContent = `Closed work could not be searched: ${error.message}`;
+        return;
+      }
+      if (dialog.open && mode === "commands" && query.trim() === term) paint(true);
+    }, 200);
+  }
+
   function paint(keepSelection = false) {
     const keep = keepSelection ? results[index]?.id : null;
-    const scored = commands().map((command, order) => ({ command, order, score: score(command, query, false) }));
+    const scored = [...commands(), ...closedCommands()].map((command, order) => ({ command, order, score: score(command, query, false) }));
+    // The server matched closed work on words this menu does not hold (its summary): it lists after the rest.
+    for (const entry of scored) if (entry.command.found) entry.score = 0;
     const byId = new Map(scored.map((entry) => [entry.command.id, entry.score]));
     // A session found only through the words of its work ranks just after that work, so Enter opens the work.
     for (const entry of scored) {
@@ -252,18 +353,68 @@
       entry.score = best >= 0 ? Math.min(full, best - 0.5) : full;
     }
     const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
-    results = found.slice(0, 60).map((entry) => entry.command);
+    // A session lists right under the found work it is on, the best-ranked one when it is on several, as the rail
+    // lists an item's sessions (feedback 362); the group takes the place of its best-ranked member.
+    const ranked = found.map((entry) => entry.command);
+    const workAt = new Map(ranked.map((command, at) => [command.id, at]).filter(([, at]) => ranked[at].subtitle === "Work"));
+    const parent = new Map();
+    for (const command of ranked) {
+      const ats = (command.items || []).filter((id) => workAt.has(id)).map((id) => workAt.get(id));
+      if (command.subtitle === "Session" && ats.length) parent.set(command, ranked[Math.min(...ats)]);
+    }
+    const grouped = new Set();
+    for (const command of ranked) {
+      const work = parent.get(command) || (command.subtitle === "Work" ? command : null);
+      if (!work) { grouped.add(command); continue; }
+      grouped.add(work);
+      for (const session of ranked) if (parent.get(session) === work) grouped.add(session);
+    }
+    const listed = [...grouped];
+    results = listed.slice(0, 60);
+    const term = query.trim().toLowerCase();
+    // Showing the matches on the page is there when the words find work or sessions, here or in the page's filter,
+    // which counts them. It comes first, after a page or action the words name, or the one task or session they find.
+    const counts = term ? bridge.findCount?.(term) : null;
+    const work = results.some((command) => ["Work", "Session", "Closed", "Done"].includes(command.subtitle));
+    if (term && (work || (counts && counts.tasks + counts.sessions > 0))) {
+      const top = results[0]?.subtitle;
+      const named = ["Go to", "Action"].includes(top) && results[0].title.toLowerCase().startsWith(term);
+      // Counted before the first 60 are cut, so a task with many sessions does not hide the other tasks found.
+      const onlyOne = ["Work", "Session"].includes(top) && listed.filter((command) => command.subtitle === top).length === 1;
+      // After the one task found, below its sessions, which stay right under it.
+      let at = named || onlyOne ? 1 : 0;
+      while (onlyOne && parent.get(results[at]) === results[0]) at += 1;
+      results.splice(at, 0, findCommand(query, counts));
+    }
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
-      const option = el("li", { role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index) });
+      // One line per result (feedback 362): a mark that says what it is, as the rail draws it, then its title.
+      // Work leads with the Cockpit key on Cockpit's own work, as its row in the list does (to-do 390), and a
+      // plain grey mark otherwise; a session leads with its state's dot, indented under the work it is on. Places
+      // and actions lead with their icon and end with their keys; the other kinds end with a short word only where
+      // the mark leaves it open.
+      const kind = command.subtitle === "Work" ? "work" : command.subtitle === "Session" ? "session" : ["Closed", "Done"].includes(command.subtitle) ? "closed" : "other";
+      const under = parent.has(command);
+      const option = el("li", {
+        role: "option", id: `cockpit-command-${at}`, "aria-selected": String(at === index),
+        class: `command-${kind}${under ? " under" : ""}`, "aria-label": `${command.subtitle}: ${command.title}`,
+      });
       const label = el("span", { class: "command-label" });
-      label.append(el("span", {}, command.title), el("small", {}, command.subtitle));
+      // Cockpit's own work carries the Cockpit tag (SPEC UI-43) in the mark's place.
+      const cockpit = Icons.cockpitTag(command.project);
+      const mark = kind === "session" ? el("span", { class: `dot ${command.state}` })
+        : cockpit ? cockpit
+        : kind === "other" && command.mark ? Icons.icon(command.mark) : el("span", { class: "command-mark" });
+      if (mark !== cockpit) mark.setAttribute("aria-hidden", "true");
+      label.append(mark, el("span", { class: "command-title" }, command.title));
       option.append(label);
       if (command.keys) {
         const keys = el("span", { class: "command-keys", "aria-hidden": "true" });
         keys.append(...command.keys.map(keycap));
         option.append(keys);
+      } else if (kind === "closed" || kind === "other") {
+        option.append(el("small", { class: "command-kind", "aria-hidden": "true" }, command.subtitle));
       }
       option.addEventListener("mousedown", (event) => event.preventDefault());
       option.addEventListener("click", () => { index = at; choose(); });
@@ -305,6 +456,7 @@
     dialog.setAttribute("aria-label", "Command menu");
     title.textContent = "Jump to anything";
     query = input.value = "";
+    try { closedSwitch.checked = JSON.parse(localStorage.getItem("cockpit:find-closed")) === true; } catch { /* blocked storage: off */ }
     paint();
     if (!dialog.open) dialog.showModal();
     input.focus();
@@ -320,7 +472,7 @@
   }
 
   // A redraw while the menu was open swaps a reply box for a new one under the same draft key; focus goes to
-  // that one, so typing on stays in the step and keeps its timer running (TRACK-6).
+  // that one, so typing on stays in the step.
   function focusBack(was) {
     if (was?.isConnected) { was.focus({ preventScroll: true }); return; }
     const key = was?.dataset?.key;
@@ -356,8 +508,18 @@
     type: "search", placeholder: "Search commands, work, and sessions…", "aria-label": "Search commands, work, and sessions",
     role: "combobox", "aria-autocomplete": "list", "aria-controls": "cockpit-command-results", autocomplete: "off",
   });
-  input.addEventListener("input", () => { query = input.value; paint(); });
-  search.append(input);
+  input.addEventListener("input", () => { query = input.value; paint(); loadClosed(); });
+  // Include closed (VIEW-21): the page's filter keeps the same choice, in this browser.
+  const closedLabel = el("label", { class: "command-closed" });
+  const closedSwitch = el("input", { type: "checkbox" });
+  closedLabel.append(closedSwitch, document.createTextNode("Include closed"));
+  closedSwitch.addEventListener("change", () => {
+    try { localStorage.setItem("cockpit:find-closed", JSON.stringify(closedSwitch.checked)); } catch { /* blocked storage: this menu keeps it */ }
+    paint(true);
+    loadClosed();
+    input.focus();
+  });
+  search.append(input, closedLabel);
   const list = el("ul", { id: "cockpit-command-results", role: "listbox", "aria-label": "Commands and destinations" });
   const help = el("div", { class: "shortcut-help", hidden: "" });
   for (const [heading, bindings] of [
@@ -365,7 +527,7 @@
       ["Enter / O", "Open the highlighted row"], ["R", "Reply to the highlighted row, or Next up"], ["Esc", "Close a menu or clear the highlight"], ["?", "Show this guide"]]],
     ["Go to", destinations.map(([, label, , key]) => [`G then ${key.toUpperCase()}`, label])],
     ["Work on Cockpit", [["A / C", "Add work"], ["U", "Update the board"], ["F", "Feedback on part of the page"],
-      ["T", "Take the highlighted Ready next step to the top"], ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for one hour"], [`${modifier} Enter`, "Send a reply from its composer"]]],
+      ["T", "Take the highlighted step below your four places to the top"], ["E", "Mark Next up done"], ["X", "Dismiss Next up"], ["Z", "Snooze Next up for two hours"], [`${modifier} Enter`, "Send a reply from its composer"]]],
     ["Vim editor (when enabled)", [["i / a", "Insert before / after the cursor"], ["Esc", "Return to Normal mode"],
       ["h / j / k / l", "Move in the prompt"], ["v · d w · u", "Visual selection · delete word · undo"], ["Tab", "Leave the editor"]]],
   ]) {
@@ -392,7 +554,7 @@
     hint.append(option);
   }
   document.body.append(dialog, hint);
-  const trigger = el("button", { class: "command-trigger button ghost", type: "button", title: `Search commands (${modifier}K)`,
+  const trigger = el("button", { class: "command-trigger button ghost", type: "button",
     "aria-label": "Search commands", "aria-keyshortcuts": mac ? "Meta+k" : "Control+k" });
   trigger.append(el("span", {}, "Search"), keycap(`${modifier}K`));
   trigger.addEventListener("click", open);
@@ -434,7 +596,9 @@
     if (event.repeat && !["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     if (event.key === "Escape") {
       const menu = document.querySelector("details.menu[open]");
-      if (menu) { consume(event); menu.open = false; menu.querySelector("summary")?.focus(); }
+      // The browser fires the menu's toggle later; firing it now records the close before a redraw could open the
+      // menu again from what the page remembers as open.
+      if (menu) { consume(event); menu.open = false; menu.dispatchEvent(new Event("toggle")); menu.querySelector("summary")?.focus(); }
       // Clear the highlight and let Escape also close what else is open (the add box, a tooltip, an editor).
       else if (selected) clearSelection();
       return;
@@ -450,7 +614,7 @@
     else if (key === "k" || event.key === "ArrowUp") { consume(event); move(-1); }
     else if ((event.key === "Enter" || key === "o") && current()
         && !(event.key === "Enter" && event.target.closest?.("button, a, summary, [role='button']"))) { consume(event); openSelected(); }
-    else if (key === "r" && current() && bridge.reply) { consume(event); bridge.reply(current()); }
+    else if (key === "r" && replyTarget() && bridge.reply) { consume(event); bridge.reply(replyTarget()); }
     else if (key === "t" && current() && bridge.take?.(current())) consume(event);
     else if (key === "c" && bridge.add) { consume(event); bridge.add(); }
     else if (event.key === "/") { consume(event); open(); }
@@ -478,7 +642,8 @@
     if (replacement && (replacement !== selectedNode || !replacement.classList.contains("keyboard-current"))) {
       // Keep focus on the redrawn row without scrolling to it: the user may have scrolled away since.
       highlight(replacement, false);
-      if (!dialog.open && document.activeElement === document.body) replacement.focus({ preventScroll: true });
+      // After the redraw has put the focus back on the control it was on, if it can (app.js restoreFocus).
+      queueMicrotask(() => { if (!dialog.open && document.activeElement === document.body) replacement.focus({ preventScroll: true }); });
     }
     // Motion can temporarily detach rows between render phases. Keep the logical
     // identity until a replacement appears or the user changes their selection.

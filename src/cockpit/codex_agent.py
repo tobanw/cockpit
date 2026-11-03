@@ -11,15 +11,24 @@ import json
 import logging
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from cockpit import db
-from cockpit.sessions import Listing, Session
+from cockpit.sessions import (
+    SESSION_LOG_PARTS,
+    SESSION_LOG_RESULT_MAX,
+    SESSION_LOG_TEXT_MAX,
+    Listing,
+    Session,
+    instruction,
+)
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +39,19 @@ class CodexError(Exception):
     def __init__(self, message: str, session_id: str | None = None) -> None:
         super().__init__(message)
         self.session_id = session_id
+
+
+def installed_version(command: str) -> str | None:
+    """The version of the npm package that `command` runs; None for a Codex installed another way, which Cockpit's
+    daily update does not change either."""
+    found = shutil.which(command)
+    manifest = Path(os.path.realpath(found)).parent.parent / "package.json" if found else None
+    if manifest is None:
+        return None
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    except FileNotFoundError:
+        return None
 
 
 class AppServer:
@@ -43,6 +65,7 @@ class AppServer:
         self._next_id = 0
         self._waiting: dict[int, queue.Queue] = {}
         self.process: subprocess.Popen | None = None
+        self.version: str | None = None
         self._reader: threading.Thread | None = None
 
     def start(self) -> None:
@@ -54,6 +77,7 @@ class AppServer:
                 if self._reader.is_alive():
                     raise CodexError("Codex is still cleaning up its previous connection; try again shortly")
             try:
+                self.version = installed_version(self.command)
                 self.process = subprocess.Popen(
                     [self.command, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, text=True, bufsize=1,
@@ -69,6 +93,13 @@ class AppServer:
             except Exception:
                 self.close()
                 raise
+
+    def outdated(self) -> bool:
+        """Whether another Codex was installed since this app-server started: it keeps the version it started on. A
+        missing manifest, as midway through npm's install, is no new version yet."""
+        installed = installed_version(self.command)
+        running = self.process is not None and self.process.poll() is None
+        return running and installed is not None and installed != self.version
 
     def write(self, message: dict) -> None:
         with self._write_lock:
@@ -152,6 +183,57 @@ def mark_interrupted(conn) -> int:
         ).rowcount
 
 
+# What send adds after the words of every prompt; the session view leaves it out.
+CONTROL_PLANE = "\n\nCockpit is your control plane."
+
+
+def _log_part(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """One thread item of thread/items/list as a part of sessions.session_log: a user message as an instruction, the
+    agent's message as its words, a command, file change or MCP call as a call. None for its reasoning and the rest."""
+    item = entry.get("item") or {}
+    started = entry.get("startedAtMs")
+    at = datetime.fromtimestamp(started / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(started, int) else ""
+    kind = item.get("type")
+    if kind == "userMessage":
+        text = "\n".join(part.get("text") or "" for part in item.get("content") or [] if part.get("type") == "text")
+        found = instruction(text.split(CONTROL_PLANE)[0], at, False)
+        return found and {**found, "kind": "instruction"}
+    if kind == "agentMessage":
+        text = item.get("text") or ""
+        return {"at": at, "kind": "says", "text": text[:SESSION_LOG_TEXT_MAX]} if text.strip() else None
+    if kind == "commandExecution":
+        name, title, text = "Bash", "", item.get("command") or ""
+        result = item.get("aggregatedOutput") or ""
+        error = item.get("exitCode") not in (0, None) or item.get("status") in ("failed", "declined")
+    elif kind == "fileChange":
+        changes = item.get("changes") or []
+        name, title, text = "Edit", ", ".join(change.get("path", "") for change in changes), ""
+        result, error = "\n".join(change.get("diff", "") for change in changes), item.get("status") in ("failed", "declined")
+    elif kind == "mcpToolCall":
+        name, title, text = f"{item.get('server')}.{item.get('tool')}", "", json.dumps(item.get("arguments"), ensure_ascii=False)
+        # A tool that reports its own failure comes back as status "failed" with its result and no error.
+        error = bool(item.get("error")) or item.get("status") == "failed"
+        result = json.dumps(item.get("error") or item.get("result"), ensure_ascii=False)
+    else:
+        return None
+    if item.get("status") == "declined":
+        # A command or change the user refused: its proposed command or diff, marked as never run.
+        result = "Declined; not run.\n\n" + result
+    home = str(Path.home())
+    cut = result if len(result) <= SESSION_LOG_RESULT_MAX else result[:SESSION_LOG_RESULT_MAX] + " …"
+    return {"at": at, "kind": "call", "id": item.get("id") or "", "tool_name": name, "title": title.replace(home, "~"),
+            "text": text.replace(home, "~")[:SESSION_LOG_TEXT_MAX], "result": cut, "error": error}
+
+
+def _choices(model: str | None, effort: str | None) -> dict[str, Any]:
+    """A thread's start or resume parameters for its model and effort; a thread Cockpit started before it recorded
+    them (2026-10-29) resumes on the user's own Codex defaults."""
+    return {
+        **({"model": model} if model else {}),
+        **({"config": {"model_reasoning_effort": effort}} if effort else {}),
+    }
+
+
 class CodexAgent:
     def __init__(self, db_path: Path, command: str = "codex") -> None:
         self.db_path = db_path
@@ -161,6 +243,9 @@ class CodexAgent:
         self._pending: dict[str, dict] = {}
         self._items: dict[str, dict] = {}
         self._ended = threading.Condition(self._lock)
+        # Starts, messages and their interrupts go one at a time, so none uses the app-server between
+        # _restart_if_updated finding Codex idle and its close. Not self._lock: the reader thread needs that to handle the close's disconnect.
+        self._sending = threading.RLock()
         self.rpc = AppServer(command, self.event)
 
     def _save(self, session_id: str, **changes) -> None:
@@ -206,15 +291,30 @@ class CodexAgent:
     def lookup(self, session_id: str) -> Session | None:
         return next((s for s in self.sessions() if s.session_id == session_id), None)
 
-    def start(self, cwd: Path, name: str, text: str) -> str:
+    def _restart_if_updated(self) -> None:
+        """Restart an app-server older than the installed Codex while no turn or request of Codex waits on it, so each
+        new thread and message runs on the new version (SPEC SESSION-15). Its threads resume on their next message."""
+        with self._lock:
+            idle = not self._active and not self._pending
+        if idle and self.rpc.outdated():
+            log.info("Codex was updated since its app-server started; restarting it")
+            self.rpc.close()
+
+    def start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
+        """Start a thread in `cwd` on `model` at `effort` (SPEC SESSION-22) and send it `text`; its resumes keep both."""
+        with self._sending:
+            return self._start(cwd, name, text, model, effort)
+
+    def _start(self, cwd: Path, name: str, text: str, model: str, effort: str) -> str:
+        self._restart_if_updated()
         thread = self.rpc.request("thread/start", {
-            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write",
+            "cwd": str(cwd), "approvalPolicy": "on-request", "sandbox": "workspace-write", **_choices(model, effort),
         })["thread"]
         session_id = thread["id"]
         conn = db.connect(self.db_path)
         try:
-            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at) VALUES (?, ?, ?, ?)",
-                         (session_id, name, str(cwd), db.now_iso()))
+            conn.execute("INSERT INTO codex_threads (session_id, name, cwd, updated_at, model, effort) VALUES (?, ?, ?, ?, ?, ?)",
+                         (session_id, name, str(cwd), db.now_iso(), model, effort))
         finally:
             conn.close()
         with self._lock:
@@ -231,19 +331,30 @@ class CodexAgent:
     def send(self, session_id: str, text: str, restart: bool = False) -> None:
         if not self.owns(session_id):
             raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
-        if restart:
-            self.interrupt(session_id)
+        with self._sending:
+            if restart:
+                self.interrupt(session_id)
+            self._send(session_id, text)
+
+    def _send(self, session_id: str, text: str) -> None:
+        self._restart_if_updated()
         with self._lock:
             if session_id in self._active:
                 raise CodexError("Codex is still working; wait for the current turn or use Send now")
             loaded = session_id in self._loaded
         if not loaded:
+            conn = db.connect(self.db_path)
+            try:
+                chosen = conn.execute("SELECT model, effort FROM codex_threads WHERE session_id = ?", (session_id,)).fetchone()
+            finally:
+                conn.close()
             self.rpc.request("thread/resume", {
                 "threadId": session_id, "approvalPolicy": "on-request", "sandbox": "workspace-write",
+                **_choices(chosen["model"], chosen["effort"]),
             })
             with self._lock:
                 self._loaded.add(session_id)
-        prompt = (text + "\n\nCockpit is your control plane. Use the cockpit CLI to update items and put steps when you need"
+        prompt = (text + CONTROL_PLANE + " Use the cockpit CLI to update items and put steps when you need"
                   " the user. Run cockpit --help and cockpit send --help for its contract. Your session UUID is "
                   + session_id + ".")
         # Reserve the turn before writing. The response and turn/started notification
@@ -294,6 +405,22 @@ class CodexAgent:
             self.rpc.request("thread/unsubscribe", {"threadId": session_id})
             with self._lock:
                 self._loaded.discard(session_id)
+
+    def log(self, session_id: str) -> dict[str, Any]:
+        """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
+        VIEW-26, CODEX-141): Codex keeps the thread's items, read newest first a page at a time until the parts fill
+        SESSION_LOG_PARTS. `total` counts the parts read, more than shown when older items remain."""
+        if not self.owns(session_id):
+            raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")
+        parts: list[dict[str, Any]] = []
+        cursor = None
+        while True:
+            page = self.rpc.request("thread/items/list", {"threadId": session_id, "limit": 100, "sortDirection": "desc",
+                                                          "cursor": cursor})
+            parts.extend(part for part in map(_log_part, page.get("data") or []) if part is not None)
+            cursor = page.get("nextCursor")
+            if len(parts) > SESSION_LOG_PARTS or not cursor:
+                return {"parts": parts[:SESSION_LOG_PARTS][::-1], "total": len(parts)}
 
     def requests(self) -> list[dict]:
         with self._lock:

@@ -278,6 +278,10 @@ def test_propose_checks_the_sentence_the_session_and_the_request(world: World) -
     assert by_session(world, 999, "propose", good).status_code == 404
     answer(world, request["id"], "deny")
     assert by_session(world, request["id"], "propose", good).status_code == 409
+    # Production's credentials stay with the user: a call that reads them takes no sentence.
+    secrets = report(world, "denied", {"command": "gcloud secrets list --project=keeper-dating-prod"})
+    refused = by_session(world, secrets["id"], "propose", good | {"sentence": "Sessions may get keeper-dating-prod credentials."})
+    assert (refused.status_code, "reads production secrets" in refused.text) == (400, True)
     assert events(world, "permission.proposed") == []
 
 
@@ -556,6 +560,59 @@ def test_allow_once_takes_only_a_blocked_call_and_only_from_user(world: World) -
     assert auto_sentences(world) == ["$defaults", "Reading files anywhere under the home directory is fine."]
 
 
+@pytest.mark.parametrize("command", [
+    "gcloud secrets versions access latest --secret=mysql-root --project=keeper-dating-prod",
+    # CODEX-89: production by its number, with a staging --project that gcloud does not take.
+    "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
+    # From the fix review: a secrets command that names no project of its own reads from gcloud's configured one.
+    "gcloud secrets versions access latest --secret=db",
+    "gcloud secrets list --project=keeper-dating-staging && gcloud secrets versions access latest --secret=db",
+    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=db",
+    # From the second fix review: a redirection's target, a comment or another word's text is no project gcloud takes.
+    "gcloud secrets versions access latest --secret=db > /tmp/CLOUDSDK_CORE_PROJECT=keeper-dating-staging",
+    "gcloud secrets versions access latest --secret=db > --project=keeper-dating-staging --format=json",
+    "gcloud secrets versions access latest --secret='db --project=keeper-dating-staging'",
+    "gcloud secrets versions access latest --secret=db # --project=keeper-dating-staging",
+    "G=secrets; gcloud $G versions access latest --secret=db",
+    "bash -c 'gcloud secrets versions access latest --secret=db'",
+    # From the third fix review: a quoted program, a command after a heredoc, an output file named like a resource,
+    # and a flags file, which can set another project.
+    'g"cloud" secrets versions access latest --secret=db --project=keeper-dating-staging',
+    "cat <<'EOF'\nnotes\nEOF\ngcloud secrets versions access latest --secret=db",
+    "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output",
+    "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging --flags-file=flags.yaml",
+    # From the fifth fix review: an ANSI-C string inside the program's name, here with production's number.
+    "gclou$'d' secrets versions access latest --secret=mysql-root --project=123456789",
+    # From the sixth: an escape inside one.
+    "gcloud $'secr\\x65ts' versions access latest --secret=db-root --project=123456789",
+    # From the seventh: bash's Unicode escapes take fewer than four digits.
+    "gcloud $'\\u73'ecrets versions access latest --secret=db-root --project=123456789",
+    # From the eighth: bash ends a `$'...'` string at its first NUL.
+    "gclou$'\\0'd secrets versions access latest --secret=db-root --project=123456789",
+    "gcloud secret$'\\x0'\"s\" versions access latest --secret=db-root --project=123456789",
+])
+def test_allow_once_refuses_a_call_that_may_read_production_secrets(world: World, command: str) -> None:
+    # CODEX-86: its exact rules would let any session read production's credentials until they expire.
+    request = report(world, "denied", {"command": command})
+    before = (allow_rules(world), auto_sentences(world))
+    response = answer(world, request["id"], "allow", {"once": True})
+    assert response.status_code == 400 and "not even once" in response.text
+    assert (allow_rules(world), auto_sentences(world)) == before
+    [shown] = state(world)["permission_requests"]
+    assert (shown["id"], shown["once_refused"] in response.json()["detail"]) == (request["id"], True)
+    for staging in (
+        "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging",
+        "gcloud secrets versions access latest --secret=db --project keeper-dating-staging | head -c 4",
+        "cd /tmp && CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list",
+    ):
+        assert permissions.once_refusal("Bash", {"command": staging}) is None
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def allow_once_at(world: World, request_id: int, now: datetime) -> dict[str, Any]:
     conn = db.connect(world.db_path)
     try:
@@ -774,8 +831,8 @@ def test_cli_withdraws_by_id_or_all(world: World, monkeypatch, capsys) -> None:
     assert world.client.post(f"/api/permissions/requests/{held['id']}/active", headers=world.user()).status_code == 200
     assert cli.main(["permission", "withdraw", "--all", "--session", SESSION_A, "--as", "fixer"]) == 0
     assert capsys.readouterr().out == (
-        f"request {held['id']} waits: Sam is answering it on Cockpit, so it is withdrawn once Sam answers,"
-        " or 30 minutes after Sam last worked on it: make deploy\n"
+        f"request {held['id']} waits: Sam is answering it on Cockpit. It is withdrawn once Sam answers,"
+        " or 30 minutes after Sam last worked on it. The call: make deploy\n"
     )
 
 
@@ -806,9 +863,10 @@ def test_cli_lists_the_sessions_own_calls_with_their_ids(world: World, monkeypat
     allowed = answer(world, once["id"], "allow", {"once": True}).json()
     assert cli.main(["permission", "list", "--session", SESSION_A]) == 0
     assert capsys.readouterr().out == (
-        f"Open calls of session {SESSION_A} (take one back with `cockpit permission withdraw ID --session UUID"
-        " --as NAME`; propose the sentence that would allow one with `cockpit permission propose ID --session"
-        " UUID --as NAME --sentence TEXT`):\n"
+        f"Open calls of session {SESSION_A}.\n"
+        "Take one back with `cockpit permission withdraw ID --session UUID --as NAME`.\n"
+        "Propose the sentence that would allow one with `cockpit permission propose ID --session UUID --as NAME"
+        " --sentence TEXT`.\n"
         f"  request {asked['id']}, waiting for permission: git push --tags\n"
         f"  request {blocked['id']}, blocked by auto mode ×1: git push origin user/x\n"
         f"    you proposed: {sentence}\n"

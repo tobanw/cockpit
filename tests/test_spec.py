@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -35,6 +37,17 @@ def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
     assert two["cells"][1] == "A pipe | inside a cell."
     assert spec.row_text(two["cells"]) == two["text"]
     assert found[6]["label"] == "a list item under Notes"
+
+
+def test_a_fence_line_with_text_after_it_stays_inside_the_code_block() -> None:
+    text = "# Run\n\n```bash\ncat <<'EOF'\n```python\n# not a heading\nEOF\n```\n\nAfter the block.\n"
+    found = spec.blocks(text, "skill:cockpit:")
+    assert [entry["kind"] for entry in found] == ["heading", "code", "paragraph"]
+    assert found[1]["text"].endswith("EOF\n```") and found[2]["text"] == "After the block."
+    # Backticks closed on the same line are inline code, so the line is a paragraph, not a fence.
+    assert [(entry["kind"], entry["text"]) for entry in spec.blocks("```inline```\nmore\n", "skill:cockpit:")] == [
+        ("paragraph", "```inline```\nmore")
+    ]
 
 
 def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
@@ -94,6 +107,82 @@ def test_user_edits_a_row_and_it_is_stamped_and_committed(world: World) -> None:
     assert re.fullmatch(r"\d{4}-\d\d-\d\d edited by Sam on Cockpit", spec.cells(edited)[6])
     assert text.count("Sam edited") == 0  # no change log: git keeps the history
     assert commits(world)[0] == "Spec: Sam edited ONE-1 on Cockpit"
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: World, tmp_path: Path) -> None:
+    """CODE-7: a code push from a worktree no longer leaves the deploy checkout behind and ahead of the remote."""
+    remote = git(world.spec_repo, "remote", "get-url", "origin").strip()
+    worktree = tmp_path / "worktree"
+    subprocess.run(["git", "clone", "-q", "-b", "main", remote, str(worktree)], check=True, capture_output=True)
+    git(worktree, "config", "user.name", "Test")
+    git(worktree, "config", "user.email", "test@example.test")
+    (worktree / "code.py").write_text("print('new')\n")
+    git(worktree, "add", "code.py")
+    git(worktree, "commit", "-q", "-m", "Code from a worktree")
+    git(worktree, "push", "-q", "origin", "main")
+
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
+    assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+    assert commits(world)[:2] == ["Spec: Sam edited ONE-2 on Cockpit", "Code from a worktree"]
+    # The checkout and the remote hold the same commits: nothing ahead, nothing behind.
+    git(world.spec_repo, "fetch", "-q", "origin")
+    assert git(world.spec_repo, "rev-list", "--left-right", "--count", "HEAD...origin/main").split() == ["0", "0"]
+    assert (world.spec_repo / "code.py").is_file()
+
+
+def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_it_there(world: World) -> None:
+    """CODE-8: on 29 Oct a spec edit's pull set another session's uncommitted migration aside in git's stash."""
+    # Sol's reviews of CODE-8: a name that is not UTF-8, and a rename only the work tree knows of.
+    odd = os.fsdecode(b"caf\xff.md")
+    (world.spec_repo / odd).write_text("one\n")
+    (world.spec_repo / "Rold.py").write_text("print('a file long enough to be seen as renamed')\n")
+    git(world.spec_repo, "add", "--", odd, "Rold.py")
+    git(world.spec_repo, "commit", "-q", "-m", "Two files")
+    git(world.spec_repo, "push", "-q", "origin", "main")
+    (world.spec_repo / odd).write_text("two\n")
+    os.rename(world.spec_repo / "Rold.py", world.spec_repo / "anew.py")
+    git(world.spec_repo, "add", "-N", "anew.py")
+    # Sol's review of CODE-8: git's own setting must not bring the stash back.
+    git(world.spec_repo, "config", "rebase.autoStash", "true")
+    (world.spec_repo / "code.py").write_text("print('half done')\n")
+    git(world.spec_repo, "add", "code.py")
+    # A change staged and then put back in the file still counts (Sol's review of CODE-8).
+    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT + "\nA note.\n")
+    git(world.spec_repo, "add", "docs/SPEC.md")
+    (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
+    # Untracked files block nothing: a pull leaves them alone, and old nested worktrees sit there as such.
+    (world.spec_repo / "tmp").mkdir()
+    (world.spec_repo / "tmp" / "leftover.txt").write_text("x\n")
+    head = git(world.spec_repo, "rev-parse", "HEAD")
+
+    row = block(world, "spec:ONE-2")
+    edit = {"old": row["text"], "new": row["text"].replace("Could", "Should")}
+    response = world.client.post("/api/spec/part", json=edit, headers=world.user())
+    detail = response.json()["detail"]
+    assert response.status_code == 409 and "uncommitted changes (anew.py, caf�.md, code.py, docs/SPEC.md)" in detail, detail
+    assert "worktree of its own" in detail and "leftover" not in detail
+    assert git(world.spec_repo, "stash", "list") == "" and git(world.spec_repo, "rev-parse", "HEAD") == head
+    assert (world.spec_repo / "code.py").is_file() and spec_text(world) == SPEC_TEXT
+    assert "A note." in git(world.spec_repo, "diff", "--cached")
+
+    # Once the work is gone, the edit goes through and is pushed; the untracked folder stays.
+    git(world.spec_repo, "reset", "-q", "--hard")
+    response = world.client.post("/api/spec/part", json=edit, headers=world.user())
+    assert response.status_code == 200 and response.json()["committed"] is True, response.json()
+    assert (world.spec_repo / "tmp" / "leftover.txt").is_file()
+
+
+def test_a_spec_edit_waits_for_the_checkout_to_be_on_the_deploy_branch(world: World) -> None:
+    git(world.spec_repo, "switch", "-q", "-c", "elsewhere")
+    row = block(world, "spec:ONE-2")
+    response = world.client.post("/api/spec/part", json={"old": row["text"], "new": row["text"].replace("Could", "Should")}, headers=world.user())
+    assert response.status_code == 409 and "is on elsewhere, not main" in response.json()["detail"]
+    assert spec_text(world) == SPEC_TEXT
 
 
 def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:

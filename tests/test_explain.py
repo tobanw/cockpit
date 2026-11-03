@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import config, db, explain, permissions, sessions, sidechat
+from cockpit import cli, codex_agent, config, db, explain, permissions, sessions, sidechat
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
@@ -27,10 +27,22 @@ REFUSAL = {
     "description": "Show the refusal of a live run without confirmation",
 }
 ANSWER = {
+    "heading": "Check the score cleanup refuses a live run",
     "plain": "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run"
     " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
     "sentence": "Sessions may run a dev database script without its safety flag to check that it refuses.",
+    "moved_on": "",
 }
+
+
+def soon() -> datetime:
+    """A moment just after the requests a test reports now: explain_next reads a refusal only once it is
+    permissions.HOLD_SECONDS old, here 0."""
+    return datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=1)
+
+
+def stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def scripts_folder(home: Path) -> Path:
@@ -189,6 +201,64 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
     assert permissions.showable(home / "dev/app/npmrc.md", home) is None
 
 
+def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:
+    # 23 Oct 2026 (feedback 317): a session's commit began `rm .venv`, and Claude wrote "likely a link".
+    home = tmp_path
+    work = home / "dev/desk/wt"
+    (work / "build").mkdir(parents=True)
+    (work / "build/a.o").write_text("x")
+    (work / "notes.txt").write_text("hello")
+    (work / ".venv").symlink_to("../desk-v1/.venv")
+    command = (
+        "cd ~/dev/desk/wt && rm .venv 2>/dev/null && timeout 9 rm -rf -- build notes.txt gone *.tmp \"$HOME/x\""
+        " && bash -c 'rm -f notes.txt' && sudo -n env A=1 rm -f gone2 > log && git add -A"
+    )
+    request = {"tool_name": "Bash", "cwd": str(home), "tool_input": {"command": command}}
+    assert permissions.call_removals(request["tool_input"], str(home), home) == [
+        work / ".venv", work / "build", work / "notes.txt", work / "gone", work / "gone2",
+    ]
+    text = explain._removals(request, home)
+    assert text.startswith("# What the call deletes, as Cockpit found it at ")
+    assert text.splitlines()[2:] == [
+        f"- {work / '.venv'}: a link to ../desk-v1/.venv",
+        f"- {work / 'build'}: a folder with 1 entry",
+        f"- {work / 'notes.txt'}: a file of 5 bytes",
+        f"- {work / 'gone'}: not there",
+        f"- {work / 'gone2'}: not there",
+    ]
+    # Only paths the command spells out count; where the shell decides, Cockpit names nothing.
+    for unsure, named in [
+        ("env --chdir=/tmp rm -rf build", []),
+        ("sudo -u root rm -rf build", []),
+        ("env -u PYTHONPATH rm -rf build", []),
+        ("cd $TARGET && rm -rf build", []),
+        ("rm -f build$(date +%s)", []),
+        ("rm -f {one,two} build", [work / "build"]),
+        ("rm -f build # keep; rm -f notes.txt", []),
+        ("env HOME=/tmp bash -c 'rm -f ~/build'", []),
+        ("cd -- $TARGET && rm -f build", []),
+        ("env -0 rm -f build", []),
+        ("env -- -i rm -f build", []),
+        ("cd -- sub && rm -f build", [work / "sub" / "build"]),
+        ("rm -f 123 > log", [work / "123"]),
+        ("rm -f build 2>/dev/null", [work / "build"]),
+        ("sudo -n bash -c 'rm -rf build'", [work / "build"]),
+        # CODEX-59: the parse lost the subshell's end and the quotes, so it named only /tmp/cache, and home.
+        ("(cd /tmp; rm -rf cache); rm -rf cache", []),
+        ("rm -rf '~/build'", []),
+        ("rm -rf \\~/build", []),
+        ('rm -rf ~"/build"', []),
+        ("rm -rf ~\\/build", []),
+        ("rm -rf ~\\/", []),
+        ('rm -rf "~"', []),
+    ]:
+        assert permissions.call_removals({"command": unsure}, str(work), home) == named, unsure
+    monkeypatch.setattr(explain, "ENTRIES_MAX", 0)
+    assert f"- {work / 'build'}: a folder with more than 0 entries" in explain._removals(request, home)
+    assert explain._removals(request | {"tool_input": {"command": "git status"}}, home) == ""
+    assert explain._removals(request | {"tool_name": "Write"}, home) == ""
+
+
 def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:
     home = tmp_path
     scripts_folder(home)
@@ -257,7 +327,8 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert "- IQ: clear legacy scores: Dry runs done" in text
     assert "] Instruction from Sam:\nWrite the script that clears legacy IQ scores on dev (AI-3274)." in text
     assert DRY_RUN_OUTPUT in text
-    assert "git commit -m done" not in text
+    # What the session did after the call comes after it, under its own heading (PERM-18).
+    assert text.index("# The session's transcript after the call") < text.index("git commit -m done")
     assert "3307 → dev" in text
 
 
@@ -275,14 +346,15 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
         asked.append(text)
         return ANSWER
 
+    now = soon()
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW, {}) == request["id"]
-        assert explain.explain_next(conn, home, world.claude_settings, ask, NOW, {}) is None
+        assert explain.explain_next(conn, home, world.claude_settings, ask, now, {}) == request["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, ask, now, {}) is None
     finally:
         conn.close()
     assert len(asked) == 1
-    assert state(world)["permission_requests"][0]["explanation"] == ANSWER
+    assert state(world)["permission_requests"][0]["explanation"] == ANSWER | {"count": 1}
 
     other = agent_client(world).post("/api/permissions/requests", json={
         "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
@@ -292,22 +364,23 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
     def fail(text: str) -> dict[str, str]:
         raise explain.ExplainError("the work Claude account is signed out", "work: claude exited with 1: {...}")
 
+    now = soon()
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, home, world.claude_settings, fail, NOW, {}) == other["id"]
+        assert explain.explain_next(conn, home, world.claude_settings, fail, now, {}) == other["id"]
         # PERM-17: the card says why in one sentence, and Cockpit asks again RETRY_MINUTES later, not before.
-        later = NOW + timedelta(minutes=explain.RETRY_MINUTES)
+        later = now + timedelta(minutes=explain.RETRY_MINUTES)
         assert explain.explain_next(conn, home, world.claude_settings, ask, later - timedelta(seconds=1), {}) is None
         cards = {card["id"]: card for card in state(world)["permission_requests"]}
         assert cards[other["id"]]["explanation"] == {
             "error": "No explanation yet: the work Claude account is signed out. Cockpit tries again every 10 minutes.",
-            "failed_at": "2026-10-10T17:19:00Z",
+            "failed_at": stamp(now),
         }
         assert explain.explain_next(conn, home, world.claude_settings, ask, later, {}) == other["id"]
     finally:
         conn.close()
     cards = {card["id"]: card for card in state(world)["permission_requests"]}
-    assert cards[other["id"]]["explanation"] == ANSWER
+    assert cards[other["id"]]["explanation"] == ANSWER | {"count": 1}
     assert len(asked) == 2
 
 
@@ -328,11 +401,12 @@ def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
             "tool_input": {"command": "make deploy"}, "tool_use_id": "toolu_2", "reason": "[Production Deploy]",
         }, headers=world.agent("permission-hook")).json()
         # A call never tried comes first; the old error is tried next.
-        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == newer["id"]
-        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == old["id"]
+        now = soon()
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, now, {}) == newer["id"]
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, now, {}) == old["id"]
     finally:
         conn.close()
-    assert all(card["explanation"] == ANSWER for card in state(world)["permission_requests"])
+    assert all(card["explanation"]["plain"] == ANSWER["plain"] for card in state(world)["permission_requests"])
 
 
 def test_a_dialog_whose_hook_gave_up_is_tried_again_while_its_session_waits_at_it(world: World, tmp_path: Path) -> None:
@@ -353,9 +427,94 @@ def test_a_dialog_whose_hook_gave_up_is_tried_again_while_its_session_waits_at_i
         assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, later, {SESSION_A: opened}) == request["id"]
         assert db.row(conn.execute(
             "SELECT explanation FROM permission_requests WHERE id = ?", (request["id"],)
-        ).fetchone())["explanation"] == ANSWER
+        ).fetchone())["explanation"] == ANSWER | {"count": 1}
     finally:
         conn.close()
+
+
+def test_a_refusal_waits_a_minute_and_one_the_session_got_past_folds_away_until_it_calls_again(
+    world: World, transcripts: Path, tmp_path: Path, monkeypatch
+) -> None:
+    # Card 216 of 2026-10-20 (PERM-18): auto mode stopped a session's `cat` of a file, and the session read it
+    # with the Read tool in its next call; the user allowed the call 3.5 minutes later, for nothing.
+    monkeypatch.setattr(permissions, "HOLD_SECONDS", 60)
+    monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 240)
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    write_transcript(
+        transcripts,
+        typed("2026-10-20T09:00:00.000Z", "Fix the flaky delivery test."),
+        call("2026-10-20T09:01:00.000Z", "toolu_1", REFUSAL),
+        call("2026-10-20T09:01:05.000Z", "toolu_read", {"file_path": "/home/sam/dev/keeper/run-script.js"},
+             says="Auto mode stopped that; I'll read the file with the Read tool instead."),
+        result("2026-10-20T09:01:06.000Z", "toolu_read", "#!/usr/bin/env node"),
+    )
+    request = report_refusal(world)
+    created = datetime.fromisoformat(request["created_at"])
+    asked: list[str] = []
+
+    def ask(text: str) -> dict[str, str]:
+        asked.append(text)
+        return ANSWER | {"moved_on": "It read the file with the Read tool instead."}
+
+    def cards(now: datetime) -> list[dict[str, Any]]:
+        return [card for card in permissions.open_requests(conn, now, tmp_path, [], {}) if not card["held"]]
+
+    conn = db.connect(world.db_path)
+    try:
+        # For its first minute, the card waits and Claude does not read it yet.
+        early = created + timedelta(seconds=30)
+        assert cards(early) == []
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, ask, early, {}) is None
+        # Unread after a minute, it still waits, up to HOLD_MAX_SECONDS.
+        assert cards(created + timedelta(seconds=61)) == []
+        assert [card["id"] for card in cards(created + timedelta(seconds=240))] == [request["id"]]
+        read_at = created + timedelta(seconds=61)
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, ask, read_at, {}) == request["id"]
+        # Claude read what the session did after the call.
+        after = asked[0][asked[0].index("# The session's transcript after the call, oldest first"):]
+        assert "I'll read the file with the Read tool instead." in after and "Its turn" in after
+        [card] = cards(read_at)
+        assert card["moved_past"] is True
+    finally:
+        conn.close()
+    # While the page holds the card back, the session still finds its call in its own list, to withdraw it.
+    page = state(world)
+    assert page["permission_requests"] == [] and page["moved_past"] == []
+    assert f"request {request['id']}," in cli.permission_list(page, SESSION_A)
+    # Once shown, the page lists it apart, out of the Blocked count, and so does the session's list.
+    monkeypatch.setattr(permissions, "HOLD_SECONDS", 0)
+    page = state(world)
+    assert page["permission_requests"] == [] and page["counts"]["blocked"] == 0
+    assert [card["id"] for card in page["moved_past"]] == [request["id"]]
+    assert f"request {request['id']}," in cli.permission_list(page, SESSION_A)
+    # The session makes the call again, in the same second as Claude's reading or later: it still needs it, and
+    # the card is back with the others.
+    again = agent_client(world).post("/api/permissions/requests", json={
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/dev/keeper", "tool_name": "Bash",
+        "tool_input": REFUSAL, "tool_use_id": "toolu_2", "reason": "[Modify Shared Resources]",
+    }, headers=world.agent("permission-hook")).json()
+    assert again["id"] == request["id"]
+    page = state(world)
+    assert [card["id"] for card in page["permission_requests"]] == [request["id"]] and page["moved_past"] == []
+
+
+def test_a_dialog_is_shown_at_once_and_never_folds_away(world: World, monkeypatch) -> None:
+    monkeypatch.setattr(permissions, "HOLD_SECONDS", 60)
+    monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 240)
+    request = agent_client(world).post("/api/permissions/requests", json={
+        "kind": "asked", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
+        "tool_input": {"command": "git push --tags"}, "tool_use_id": "toolu_1", "reason": "",
+    }, headers=world.agent("permission-hook")).json()
+    [card] = state(world)["permission_requests"]
+    assert card["id"] == request["id"] and card["moved_past"] is False
+    # Even when Claude's reading says the session moved on, its session still waits at the dialog.
+    conn = db.connect(world.db_path)
+    try:
+        explain.save(conn, request["id"], ANSWER | {"moved_on": "It pushed the branch alone.", "count": 1})
+    finally:
+        conn.close()
+    page = state(world)
+    assert [card["id"] for card in page["permission_requests"]] == [request["id"]] and page["moved_past"] == []
 
 
 def test_each_account_is_tried_and_the_card_names_each_cause_once(monkeypatch) -> None:
@@ -384,7 +543,7 @@ def test_with_every_account_signed_out_the_card_says_so_and_waits_to_try_again(m
 
     monkeypatch.setattr(server.accounts, "usable", lambda accounts, now: [])
     with pytest.raises(explain.ExplainError) as failed:
-        server.explain_ask("the material")
+        server.explain_ask(codex_agent.ProviderSessions(None, None), "the material")
     assert failed.value.plain == "every Claude account is signed out"
 
 
@@ -397,15 +556,16 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
         raise ValueError("bad timestamp")
 
     monkeypatch.setattr(explain, "material", broken)
+    now = soon()
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) == request["id"]
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings, lambda text: ANSWER, now, {}) == request["id"]
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings, lambda text: ANSWER, now, {}) is None
     finally:
         conn.close()
     assert state(world)["permission_requests"][0]["explanation"] == {
         "error": "Cockpit could not read what the call runs (bad timestamp). Cockpit tries again every 10 minutes.",
-        "failed_at": "2026-10-10T17:19:00Z",
+        "failed_at": stamp(now),
     }
 
 
@@ -414,7 +574,7 @@ def test_a_missing_global_instructions_file_shows_on_the_card(world: World, tran
     request = report_refusal(world)
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, NOW, {}) == request["id"]
+        assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, soon(), {}) == request["id"]
     finally:
         conn.close()
     error = state(world)["permission_requests"][0]["explanation"]["error"]
@@ -434,7 +594,7 @@ def test_global_instructions_that_lead_to_a_credential_file_are_not_read(
     read: list[str] = []
     conn = db.connect(world.db_path)
     try:
-        explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: read.append(text) or ANSWER, NOW, {})
+        explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: read.append(text) or ANSWER, soon(), {})
     finally:
         conn.close()
     assert read == []
@@ -447,7 +607,7 @@ def test_a_call_answered_before_claude_got_to_it_is_left(world: World, transcrip
     world.client.post(f"/api/permissions/requests/{request['id']}/dismiss", json={}, headers=world.user())
     conn = db.connect(world.db_path)
     try:
-        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings,lambda text: ANSWER, NOW, {}) is None
+        assert explain.explain_next(conn, Path("/home/sam"), world.claude_settings, lambda text: ANSWER, soon(), {}) is None
     finally:
         conn.close()
 

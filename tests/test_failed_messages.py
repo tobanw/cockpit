@@ -175,7 +175,7 @@ def test_user_and_agents_dismiss_a_failed_message_and_user_restores_it(world: Wo
     run_sql(world, "UPDATE messages SET state = 'sent' WHERE id = ?", (launch["id"],))
     sent = dismiss(launch["id"], "fine")
     assert sent.status_code == 409
-    assert "only a failed message or one that waits for its session's turn can be dismissed" in sent.json()["detail"]
+    assert "Only a failed message, or one that waits for its session's turn, can be dismissed." in sent.json()["detail"]
 
     conn = db.connect(world.db_path)
     try:
@@ -199,6 +199,9 @@ def test_a_dismissed_failure_leaves_the_state_once_30_newer_messages_came(world:
         f"/api/messages/{launch['id']}/dismiss", json={"reason": "the item has a working session"}, headers=world.agent()
     )
     assert dismissed.status_code == 200
+    # The user's own messages of the last day all stay (the work list's Your latest message view); one older stays
+    # only while it is among the newest.
+    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T10:00:00Z' WHERE id = ?", (launch["id"],))
     run_sql(
         world,
         "INSERT INTO messages (author, session_id, text, state, created_at)"
@@ -209,6 +212,24 @@ def test_a_dismissed_failure_leaves_the_state_once_30_newer_messages_came(world:
     messages = shown(world)
     assert launch["id"] not in messages
     assert messages[note["id"]]["state"] == "failed" and messages[note["id"]]["dismissed_at"] is None
+    assert len(messages) == store.RECENT_MESSAGES + 1
+
+
+def test_the_user_s_messages_of_the_last_day_all_stay_however_many_came_after(world: World) -> None:
+    """27 Oct, step 718: the user finds what they sent in the work list sorted by Your latest message, so every
+    message of theirs from the last day stays in the state, also past the newest 30."""
+    first = world.client.post(
+        "/api/messages", json={"text": "Is the export done?", "target": {"session_id": SESSION_A}}, headers=world.user()
+    ).json()
+    run_sql(
+        world,
+        "INSERT INTO messages (author, session_id, text, state, created_at)"
+        " WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)"
+        " SELECT 'agent:sweep', ?, 'a note', 'sent', '2026-10-05T10:00:00Z' FROM n",
+        (store.RECENT_MESSAGES, SESSION_A),
+    )
+    messages = shown(world)
+    assert first["id"] in messages
     assert len(messages) == store.RECENT_MESSAGES + 1
 
 
@@ -230,9 +251,9 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
 
     text = cli.summary(world.client.get("/api/state").json())
     assert "dismiss it: `cockpit message dismiss ID --reason TEXT --as NAME`" in cli.FAILED_HEAD
-    assert "retry it: `cockpit message retry ID --as NAME` for your own" in cli.FAILED_HEAD
+    assert "Retry your own with `cockpit message retry ID --as NAME`" in cli.FAILED_HEAD
     lines = text.splitlines()
-    head = lines.index(cli.FAILED_HEAD)
+    head = lines.index(cli.FAILED_HEAD.splitlines()[-1])
     assert lines[head + 1: head + 5] == [
         (
             f"  message {launch['id']} by user, item {item['id']} (Fix the export), to a new session in"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,37 @@ def test_the_weekly_meter_is_the_latest_count(tmp_path: Path) -> None:
     # Once the week has reset, its use is unknown until Codex counts again.
     later = index.summary(NOW - timedelta(days=1), NOW + timedelta(days=6))["accounts"][0]["week"]
     assert (later["used"], later["elapsed"], later["pace"]) == (None, None, None)
+
+
+def test_the_usage_display_gets_each_accounts_week(tmp_path: Path) -> None:
+    """The display at the foot of the page (SPEC UI-57) lists every Codex account's latest week, with its pace, the same
+    week the Usage page shows, and an account that has not read its meter yet with no week."""
+    first, second = tmp_path / ".codex", tmp_path / ".codex-2"
+    rollout(first, SESSION, [meta(5, "exec"), count(5, 100, 0, 10, used=40.0), count(1, 200, 0, 20, used=42.0)])
+    (second / "sessions").mkdir(parents=True)
+    index = indexed(first, second)
+    weeks = index.weeks(NOW)
+    assert [row["folder"] for row in weeks] == [".codex"]
+    assert weeks[0]["week"] == index.summary(NOW - timedelta(days=1), NOW)["accounts"][0]["week"]
+    assert (weeks[0]["week"]["used"], weeks[0]["week"]["pace"]) == (42.0, "near")
+
+
+def test_the_usage_display_has_each_accounts_week_before_the_first_count(tmp_path: Path) -> None:
+    """The first full count runs for minutes after a restart; the latest meter comes from the end of the newest
+    files at once, and the full count, reading older lines, keeps it."""
+    old = rollout(tmp_path, SESSION, [meta(5, "exec"), count(5, 100, 0, 10, used=40.0)])
+    newest = rollout(tmp_path, CHILD, [meta(3, "exec"), count(3, 100, 0, 10, used=41.0)])
+    # A long line before the end, as Codex writes megabytes of a session between its counts.
+    with newest.open("a") as handle:
+        handle.write(json.dumps({"timestamp": at(2), "type": "response_item", "payload": {"text": "x" * (2 * codex.LATEST_TAIL_BYTES)}}) + "\n")
+        handle.write(json.dumps(count(1, 200, 0, 20, used=42.0), separators=(",", ":")) + "\n")
+        handle.write('{"timestamp": "unfinished')
+    os.utime(old, (NOW.timestamp() - 3600, NOW.timestamp() - 3600))
+    index = codex.CodexIndex((tmp_path,))
+    [row] = index.weeks(NOW)
+    assert (row["week"]["used"], row["week"]["captured_at"]) == (42.0, at(1))
+    index.refresh(NOW)
+    assert index.weeks(NOW)[0]["week"]["captured_at"] == at(1)
 
 
 def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:

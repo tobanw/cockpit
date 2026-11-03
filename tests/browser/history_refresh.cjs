@@ -17,6 +17,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -49,7 +50,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const shots = process.argv[2] || null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-history-refresh-"));
+  const work = workFolder("cockpit-history-refresh-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -66,7 +67,7 @@ async function main() {
     // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
 
     const key = `note:history-refresh-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "History refresh test", priority: "urgent", sessions: [SESSION_B] });
@@ -79,7 +80,8 @@ async function main() {
     // The history counts the message once it went to the session.
     const sent = sql(work, "UPDATE messages SET state = 'sent', sent_at = :now, take_back_until = NULL WHERE id = :a", String(handed.id), "");
     check("the hand-off message is marked sent", sent.status === 0, sent.stderr);
-    await agent("POST", `/api/steps/${id}/return`, {});
+    // A handed step comes back with an answer on it (NEXT-37); the reply below comes from a later session turn.
+    await agent("POST", `/api/steps/${id}/return`, { note: "The goals list holds it." });
     await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -92,8 +94,10 @@ async function main() {
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
     const fetches = [];
     page.on("request", (request) => { if (request.url().endsWith(`/history`)) fetches.push(Date.now()); });
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     const card = page.locator(`[data-step="${id}"]`).first();
+    // The history sits folded under the step (NEXT-52); open it.
+    await card.locator(".fold-all > summary").click();
     const history = card.locator("section.history");
     await history.waitFor();
     check("the step card shows its history", await history.count() === 1, "no history on the card");

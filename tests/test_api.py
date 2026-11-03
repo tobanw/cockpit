@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import app as app_module
 from cockpit import cli, db, delivery, store
+from cockpit import sessions as sessions_module
 from cockpit.sessions import Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 
@@ -56,6 +59,17 @@ def test_item_upsert_keeps_unsent_fields(world: World) -> None:
     assert again["summary"] == "CI green"
 
 
+def test_cockpit_work_has_one_project(world: World) -> None:
+    # The page tags an item Cockpit by its project (SPEC UI-43), so every spelling a session uses becomes one.
+    assert put_item(world, key="note:a", title="A", project=" Cockpit ")["project"] == "cockpit"
+    assert put_item(world, key="note:b", title="B", project="desk")["project"] == "cockpit"
+    assert put_item(world, key="note:d", title="D", project="\tDesk\n")["project"] == "cockpit"
+    assert put_item(world, key="note:e", title="E", project="\u00a0Cockpit\u00a0")["project"] == "cockpit"
+    assert agent_client(world).put("/api/projects", json={"name": "algo"}, headers=world.agent()).status_code == 200
+    assert put_item(world, key="note:c", title="C", project="algo")["project"] == "algo"
+    assert put_item(world, key="note:c", project="")["project"] == ""
+
+
 def test_new_item_needs_title(world: World) -> None:
     response = agent_client(world).put("/api/items", json={"key": "note:x"}, headers=world.agent())
     assert response.status_code == 400
@@ -65,7 +79,7 @@ def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
     long = "Scorer refuses IQs that have no confidence"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long}, headers=world.agent())
     assert response.status_code == 400
-    assert "7 words and 42 characters; the limit is 5 words and 40 characters" in response.text
+    assert "7 words and 42 characters. The limit is 5 words and 40 characters" in response.text
     too_wide = "Internationalization-and-localization audit"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
     assert response.status_code == 400
@@ -141,7 +155,7 @@ def test_queue_holds_four_steps_and_the_strongest_ready_step_takes_a_freed_place
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}")["step"] for n in range(4)]
     assert all(step["queued_at"] for step in steps)
     weak = put_step(world, need="weak", ask="Weak step", score=20)["step"]
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=68)["step"]  # stronger, within PLACE_MARGIN
     assert weak["queued_at"] is None and strong["queued_at"] is None
     queue, ready = queue_ids(world)
     assert sorted(queue) == [step["id"] for step in steps] and ready == [strong["id"], weak["id"]]
@@ -191,7 +205,7 @@ def test_yield_gives_the_place_to_a_stronger_step_and_keeps_the_text(world: Worl
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(3)]
     weak = put_step(world, need="weak", ask="Weak step", why="Sam owns the call.", body="The full story.", score=40)
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=48)["step"]  # stronger, within PLACE_MARGIN
     agent = agent_client(world)
 
     yielded = agent.post(f"/api/steps/{weak['step']['id']}/yield", json={}, headers=world.agent())
@@ -216,9 +230,9 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     weak = put_step(world, need="weak", ask="Weak step", score=40)["step"]
     # A step the user snoozed keeps its place; another takes the free one, and both are queued once it wakes.
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
-    put_step(world, need="late", ask="Late step", score=30)
+    put_step(world, need="late", ask="Late step", score=35)
     run_sql(world, "UPDATE steps SET snoozed_until = '2026-10-04T08:00:00Z' WHERE id = ?", (steps[0]["id"],))
-    strong = put_step(world, need="strong", ask="Strong step", score=90)["step"]
+    strong = put_step(world, need="strong", ask="Strong step", score=42)["step"]  # within PLACE_MARGIN of both
     assert len(queue_ids(world)[0]) == 5 and strong["id"] in queue_ids(world)[1]
 
     yielded = agent_client(world).post(f"/api/steps/{weak['id']}/yield", json={}, headers=world.agent())
@@ -226,6 +240,90 @@ def test_yield_swaps_the_steps_while_the_queue_is_over_the_limit(world: World) -
     queue, ready = queue_ids(world)
     assert len(queue) == 5 and strong["id"] in queue and ready == [weak["id"]]
     assert {step["id"] for step in steps} <= set(queue)
+
+
+def test_a_clearly_stronger_step_takes_the_place_of_a_weaker_one(world: World) -> None:
+    put_item(world)
+    on, taken, long, weak = (
+        put_step(world, need=need, ask=need, size="large", score=score)["step"]
+        for need, score in (("on", 90), ("taken", 85), ("long", 70), ("weak", 60))
+    )
+    start_timer(world, on["id"])
+    run_sql(world, "UPDATE steps SET taken_at = queued_at WHERE id = ?", (taken["id"],))
+    # A step scored below every one in the queue waits; one scored more than PLACE_MARGIN above the weakest
+    # takes its place, whatever its size.
+    low = put_step(world, need="low", ask="Low quick step", size="small", score=20)["step"]
+    assert low["queued_at"] is None
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=75)["step"]
+    queue, ready = queue_ids(world)
+    assert quick["id"] in queue and weak["id"] in ready and low["id"] in ready
+    # Next the step at 70 goes, and the step the user is on and the one the user took stay.
+    second = put_step(world, need="second", ask="Second step", size="large", score=85)["step"]
+    queue, ready = queue_ids(world)
+    assert set(queue) == {on["id"], taken["id"], quick["id"], second["id"]}
+    assert ready[:2] == [long["id"], weak["id"]]
+    # A step within PLACE_MARGIN of the weakest waits; one clearly stronger takes that place.
+    near = put_step(world, need="near", ask="Near step", size="medium", score=80)["step"]
+    assert queue_ids(world)[0] == queue and near["queued_at"] is None
+    medium = put_step(world, need="medium", ask="Medium step", size="medium", score=99)["step"]
+    queue, ready = queue_ids(world)
+    assert medium["id"] in queue and quick["id"] in ready
+
+
+def test_a_long_step_the_user_snoozed_keeps_its_place(world: World) -> None:
+    put_item(world)
+    snoozed = put_step(world, need="snoozed", ask="Snoozed long step", size="large", score=10)["step"]
+    world.client.post(f"/api/steps/{snoozed['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    filler = [put_step(world, need=f"f{n}", ask=f"Filler {n}", size="medium", score=95)["step"] for n in range(4)]
+    run_sql(world, "UPDATE steps SET snoozed_until = '2026-10-04T08:00:00Z' WHERE id = ?", (snoozed["id"],))
+    put_step(world, need="quick", ask="Quick step", size="small", score=90)
+    assert snoozed["id"] in queue_ids(world)[0]  # a woken snooze keeps the place it held
+    assert {step["id"] for step in filler} <= set(queue_ids(world)[0])
+
+
+def test_a_long_step_the_user_started_and_paused_keeps_its_place(world: World) -> None:
+    put_item(world)
+    paused, long = (
+        put_step(world, need=need, ask=need, size="large", score=score)["step"] for need, score in (("paused", 30), ("long", 40))
+    )
+    for n in range(2):
+        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+    start_timer(world, paused["id"])
+    assert world.client.post(f"/api/steps/{paused['id']}/timer/pause", headers=world.user()).status_code == 200
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    queue, ready = queue_ids(world)
+    assert paused["id"] in queue and quick["id"] in queue and ready == [long["id"]]
+    # The page's Take reads the same rule from the state (`_take_place`).
+    assert shown_step(world, paused["id"])["started_in_place"] and not shown_step(world, quick["id"])["started_in_place"]
+
+
+def test_a_long_step_the_user_started_in_ready_next_that_took_a_place_while_it_ran_keeps_it(world: World) -> None:
+    put_item(world)
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)["step"] for n in range(4)]
+    started = put_step(world, need="started", ask="Started step", size="large", score=30)["step"]
+    start_timer(world, started["id"])
+    run_sql(world, "UPDATE time_spans SET started_at = '2026-10-05T08:00:00Z'")  # started a while before a place freed
+    agent_done = world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.agent())
+    assert agent_done.status_code == 200
+    assert started["id"] in queue_ids(world)[0]
+    assert world.client.post(f"/api/steps/{started['id']}/timer/pause", headers=world.user()).status_code == 200
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    queue, ready = queue_ids(world)
+    assert started["id"] in queue and ready == [quick["id"]]
+
+
+def test_undo_brings_a_long_step_back_past_a_quick_one(world: World) -> None:
+    put_item(world)
+    long = put_step(world, need="long", ask="Long step", size="large", score=10)["step"]
+    for n in range(3):
+        put_step(world, need=f"n{n}", ask=f"Step {n}", size="medium", score=95)
+    run_sql(world, "UPDATE steps SET queued_at = '2026-10-05T08:00:00Z'")  # placed before this morning's work
+    world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    quick = put_step(world, need="quick", ask="Quick step", size="small", score=90)["step"]
+    assert quick["queued_at"]
+    world.client.post(f"/api/steps/{long['id']}/snooze", json={"until": None}, headers=world.user())
+    queue, ready = queue_ids(world)
+    assert long["id"] in queue and ready == [quick["id"]]
 
 
 def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: World) -> None:
@@ -240,9 +338,10 @@ def test_take_brings_a_ready_next_step_to_the_top_and_the_weakest_waits(world: W
     queue, ready = queue_ids(world)
     assert queue == [weak["id"]] + [step["id"] for step in steps[:3]] and ready == [steps[3]["id"]]
 
-    # A stronger step put later waits; the taken step keeps the top.
+    # A clearly stronger step put later takes the weakest place; the taken step keeps the top.
     strong = put_step(world, need="strong", ask="Strong step", score=95)["step"]
-    assert queue_ids(world)[0][0] == weak["id"] and strong["id"] in queue_ids(world)[1]
+    queue, ready = queue_ids(world)
+    assert queue[0] == weak["id"] and strong["id"] in queue and steps[2]["id"] in ready
 
 
 def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: World) -> None:
@@ -258,44 +357,6 @@ def test_take_keeps_the_step_the_user_is_on_and_the_newest_take_leads(world: Wor
     world.client.post(f"/api/steps/{second['id']}/take", json={}, headers=world.user())
     queue, ready = queue_ids(world)
     assert queue[:2] == [second["id"], first["id"]] and steps[3]["id"] in queue and steps[1]["id"] in ready
-
-
-
-
-def test_a_new_step_on_a_to_do_the_user_added_takes_a_place_at_once(world: World) -> None:
-    """SPEC CONTROL-8 (feedback 279): the answers to the user's own questions sat in ready next behind a full queue."""
-    put_item(world)
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
-    world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user())
-    added = world.client.post("/api/items/add", json={"text": "Which threads mention the combiner?", "part": None, "pinned": False},
-                              headers=world.user())
-    todo = added.json()
-    answer = put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: two threads", score=20)["step"]
-    queue, ready = queue_ids(world)
-    # The step the user took to the top keeps it; the weakest other step makes room.
-    assert answer["queued_at"] and queue[0] == weak["id"] and answer["id"] in queue
-    assert steps[2]["id"] in ready and len(queue) == 4
-
-    # An update keeps the place; a new step on other work still waits for one.
-    put_step(world, item_key=todo["key"], need="read:answer", ask="Read the answer: three threads")
-    later = put_step(world, need="later", ask="Later step", score=50)["step"]
-    queue, ready = queue_ids(world)
-    assert answer["id"] in queue and later["id"] in ready
-
-    # The finish step an agent's close puts on the to-do takes a place too.
-    put = agent_client(world).put("/api/items", json={"key": todo["key"], "stage": "done", "note": "answered"}, headers=world.agent())
-    assert put.json()["finish_step"] in queue_ids(world)[0]
-
-    # A to-do an agent marked takes no place at once.
-    put_item(world, key="note:renew-passport", title="Renew the passport", todo=True)
-    marked = put_step(world, item_key="note:renew-passport", need="define", ask="What does renewing take?", score=5)["step"]
-    assert marked["id"] in queue_ids(world)[1]
-    # Nor does a new step on a to-do the user archived, which moves no step out (the archive's own refill aside).
-    world.client.put("/api/items", json={"key": todo["key"], "archived": True}, headers=world.user())
-    before = queue_ids(world)
-    put_step(world, item_key=todo["key"], need="read:more", ask="Read one more thread", score=5)
-    assert queue_ids(world) == before and len(before[0]) == 4
 
 
 def test_a_to_do_s_new_step_waits_when_the_user_took_every_place(world: World) -> None:
@@ -316,7 +377,7 @@ def test_take_is_the_users_and_only_for_a_ready_next_step(world: World) -> None:
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
     weak = put_step(world, need="weak", ask="Weak step", score=10)["step"]
     queued = world.client.post(f"/api/steps/{steps[0]['id']}/take", json={}, headers=world.user())
-    assert queued.status_code == 409 and "not ready next" in queued.text
+    assert queued.status_code == 409 and "no longer waiting for a place in Inbox" in queued.text
     agent = agent_client(world)
     assert agent.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.agent()).status_code == 403
 
@@ -370,7 +431,7 @@ def test_an_agent_s_change_to_the_step_user_is_on_waits_until_user_pauses(world:
     assert shown_step(world, step["id"])["user_on_it"] and not shown_step(world, other["id"])["user_on_it"]
 
     held = put_step(world, need="decide", ask="Decide the edge cases", body="The PR merged meanwhile.")
-    assert held["held"].startswith("Sam is on step") and held["step"]["body"] == ""
+    assert held["held"].startswith("Sam's timer runs on step") and held["step"]["body"] == ""
     agent = agent_client(world)
     for action, body in (("yield", {}), ("done", {"note": "merged"})):
         response = agent.post(f"/api/steps/{step['id']}/{action}", json=body, headers=world.agent())
@@ -402,9 +463,10 @@ def test_an_agent_s_archive_of_the_item_user_is_on_leaves_the_step_running(world
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     start_timer(world, step["id"])
+    finish = put_step(world, need="complete", ask="PR 1 merged; nothing left")["step"]
     archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
     asked = agent_client(world).put("/api/items", json=archive, headers=world.agent()).json()
-    assert not asked["archived"] and asked["held"] is None and asked["finish_step"]
+    assert not asked["archived"] and asked["held"] is None and asked["finish_step"] == finish["id"]
     assert set(queue_ids(world)[0]) == {step["id"], asked["finish_step"]}
     assert shown_step(world, step["id"])["user_on_it"]
 
@@ -416,7 +478,7 @@ def test_an_agent_puts_a_step_rather_than_naming_the_user_in_waiting_on(world: W
         body = {"key": "note:x", "waiting_on": [{"kind": "person", "who": who}]}
         response = agent_client(world).put("/api/items", json=body, headers=world.agent())
         assert response.status_code == 400, who
-        assert "put one on the item (`cockpit step put`) and leave Sam out of waiting_on" in response.text
+        assert "Put Sam's part in a step with `cockpit step put`, and leave Sam out of waiting_on" in response.text
     patch = agent_client(world).patch(
         f"/api/items/{item['id']}", json={"waiting_on": [{"kind": "person", "who": "Sam"}]}, headers=world.agent()
     )
@@ -444,6 +506,7 @@ def test_the_users_full_name_in_waiting_on_is_the_user(world: World, monkeypatch
 def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
+    put_step(world, need="complete", ask="PR 1 merged; nothing left")
     start_timer(world, step["id"])
     # Held by a Cockpit that did not check titles yet: it replays as it was accepted.
     archive = {"key": "gh:Keeper-Dating/algo#1", "title": "Scorer refuses IQs that have no confidence", "archived": True, "note": "merged"}
@@ -463,6 +526,26 @@ def test_an_archive_held_before_the_title_limit_still_applies(world: World) -> N
     assert [entry["need"] for entry in item["steps"] if entry["status"] == "open"] == ["review@abc", "complete"]
 
 
+def test_a_held_close_with_no_finish_step_is_dropped_as_an_error(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    start_timer(world, step["id"])
+    archive = {"key": "gh:Keeper-Dating/algo#1", "archived": True, "note": "merged"}
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO held_changes (step_id, kind, actor, data, created_at) VALUES (?, 'item_put', 'agent:pr-1', ?, ?)",
+            (step["id"], json.dumps(archive), "2026-10-17T12:00:00Z"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user())
+    item = world.client.get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}).json()
+    assert not item["archived"]
+    assert any(record.levelname == "ERROR" and "is dropped" in record.getMessage() for record in caplog.records)
+
+
 def test_handing_off_the_step_user_is_on_applies_what_waited(world: World) -> None:
     put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
@@ -480,6 +563,8 @@ def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     for fields, problem in [
         ({"ask": "x" * 121}, "ask is 121 characters"),
         ({"why": "y" * 161}, "why is 161 characters"),
+        ({"reply_hint": "h" * 81}, "reply_hint is 81 characters"),
+        ({"reply_hint": "> " + "h" * 79}, "reply_hint is 81 characters"),
         ({"body": "z" * 1801}, "body is 1801 characters"),
         ({"body": "IG-11 approved `9cffd1b` on 09-27."}, "body contains 9cffd1b"),
         ({"why": "Session 16f248ed-1a2b-4c3d-8e9f-001122334455 asked."}, "why contains 16f248ed"),
@@ -519,7 +604,7 @@ def test_controls_and_queue_order(world: World) -> None:
     assert [step["ask"] for step in state["snoozed"]] == ["high"]
     for gone in ("raise", "lower"):  # the item's priority tag replaced them
         assert world.client.post(f"/api/steps/{low['id']}/{gone}", json={}, headers=world.user()).status_code == 404
-    assert "nudge" not in state["queue"][0] and "nudge" not in state["queue"][0]["rank_parts"]
+    assert "nudge" not in state["queue"][0]
 
 
 def test_withdraw_frees_the_need_and_leaves_user_controls_alone(world: World) -> None:
@@ -628,6 +713,37 @@ def test_waiting_session_carries_its_last_message(world: World, monkeypatch) -> 
     assert "<strong>A</strong>" in session["last_message_html"]
 
 
+def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
+    # A page back from the background checks its cards against /api/listed before the state comes (SPEC UI-60).
+    put_item(world)
+    steps = [put_step(world, need=f"decide:{n}", ask=f"Decide {n}?")["step"] for n in range(6)]
+    world.client.post(f"/api/steps/{steps[2]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
+    world.cache.sessions = [make_session(SESSION_A, pid=None), at_dialog(SESSION_B)]
+    body = {"kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/dev/algo", "tool_name": "Bash",
+            "tool_input": {"command": "git push"}, "tool_use_id": "toolu_1", "reason": ""}
+    response = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook"))
+    assert response.status_code == 200, response.text
+    state = world.client.get("/api/state").json()
+    listed = world.client.get("/api/listed").json()
+    ids = lambda key: [entry["id"] for entry in state[key]]  # noqa: E731
+    assert listed["steps"] == {key: ids(key) for key in ("queue", "ready_next", "snoozed", "with_agents")}
+    assert steps[2]["id"] in listed["steps"]["snoozed"] and listed["steps"]["ready_next"]
+    for key in ("permission_requests", "settled_requests", "moved_past", "held_requests", "codex_requests"):
+        assert listed[key] == ids(key), key
+    assert listed["permission_requests"] == [response.json()["id"]]
+    assert listed["waiting_sessions"] == [session["session_id"] for session in state["waiting_sessions"]] == [SESSION_B]
+    assert sorted(listed["items"]) == sorted(item["id"] for item in state["items"])
+
+
+def test_a_background_tab_state_is_no_sign_the_user_is_here(world: World) -> None:
+    # A hidden tab keeps its cards current (SPEC UI-60) without counting as the user at the page (SWEEP-11).
+    conn = db.connect(world.db_path)
+    assert world.client.get("/api/state?background=1").status_code == 200
+    assert db.kv_get(conn, "user_seen") is None
+    assert world.client.get("/api/state").status_code == 200
+    assert db.kv_get(conn, "user_seen") is not None
+
+
 def test_sessions_working_counts_only_sessions_doing_work_now(world: World) -> None:
     sweep_id = "33333333-3333-4333-8333-333333333333"
     world.cache.sessions = [
@@ -728,7 +844,7 @@ def test_restart_leaves_a_session_whose_process_outlives_the_stop(world: World, 
     response = world.client.post(f"/api/sessions/{SESSION_A}/restart", headers=world.user())
     assert response.status_code == 200, response.text
     failed = world.client.get(f"/api/messages/{response.json()['id']}").json()
-    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert failed["state"] == "failed" and "was still running" in failed["detail"]
     assert [args[1] for args, _ in world.runner.calls] == ["stop"]  # no resume, which would start a copy
 
 
@@ -937,7 +1053,7 @@ def test_user_adds_a_long_text_that_goes_whole_on_a_page(world: World) -> None:
     summary = added["summary"]
     assert summary.startswith("Read this log\n<b>pasted</b> & logged line\n") and len(summary) < store.ADD_SUMMARY_CHARS + 300
     assert summary.split("…\n\n")[0].endswith("logged line")  # cut at a line break
-    assert f'whole text, {len(text):,} characters, is the page "{store.ADD_PAGE_TITLE}"' in summary
+    assert f'"{store.ADD_PAGE_TITLE}", {len(text):,} characters in all' in summary
     assert f"`cockpit page get {page['id']} --out FILE`" in summary
     assert summary.endswith("Attached part of the page (page:header/icon), which shows no text")
     shown = world.client.get(f"/pages/{page['id']}").text
@@ -1343,8 +1459,12 @@ def test_the_pages_tab_lists_every_page_on_every_item_last_changed_first(world: 
     assert listed[1]["added_by"] == "agent:algo-pr" and "html" not in listed[1]
 
     tab = world.client.get("/pages")
-    assert tab.status_code == 200 and '<script src="/static/pages.js" defer></script>' in tab.text
-    assert tab.headers["content-security-policy"] == app_module.SECURITY_HEADERS["Content-Security-Policy"]
+    # It names its files with the main page's tag, so the layer takes them from the browser's cache (SPEC NEXT-47).
+    tag = re.search(r'src="/static/app.js\?v=([^"]+)"', world.client.get("/").text).group(1)
+    assert tab.status_code == 200 and f'<script src="/static/pages.js?v={tag}" defer></script>' in tab.text
+    # Cockpit's own pages may frame the Pages view: it opens in the layer over the main page (SPEC NEXT-47).
+    framed = app_module.SECURITY_HEADERS["Content-Security-Policy"].replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+    assert tab.headers["content-security-policy"] == framed
 
 
 def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> None:
@@ -1368,11 +1488,11 @@ def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> N
                                                                "body": f"![x]({target})"}, headers=world.agent())
         assert refused.status_code == 400 and f"{target.split()[0]} is not a" in refused.json()["detail"], refused.text
 
-    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, and
-    # tells Cockpit's page its height.
+    # The figure's page runs in the same sandbox as the page on its own, framed only by Cockpit's page, tells
+    # Cockpit's page its height, and passes on the choices the user makes on it (SPEC NEXT-48).
     served = world.client.get(f"/pages/{page['id']}/figure")
     assert served.status_code == 200
-    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT
+    assert served.text == REPORT + app_module.FIGURE_SIZE_SCRIPT + app_module.FIGURE_LINK_SCRIPT + app_module.PAGE_CHOICES_SCRIPT
     policy = served.headers["content-security-policy"]
     assert policy == app_module.PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
     assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
@@ -1393,9 +1513,8 @@ def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     put_step(world, item_key="note:other", need="b", ask="second", score=60)
     assert [step["ask"] for step in world.client.get("/api/state").json()["queue"]] == ["second", "first"]
     world.client.patch(f"/api/items/{item['id']}", json={"priority": "high"}, headers=world.user())
-    queue = world.client.get("/api/state").json()["queue"]
-    assert [step["ask"] for step in queue] == ["first", "second"]
-    assert queue[0]["rank_chips"] == ["high priority"]
+    # The priority moves the step once the sweeper scores it again (SPEC RANK-18); the code adds nothing.
+    assert [step["ask"] for step in world.client.get("/api/state").json()["queue"]] == ["second", "first"]
     again = put_item(world, priority="low", summary="CI green")
     assert again["priority"] == "high"
     assert again["kept"] == ["priority"]
@@ -1403,8 +1522,6 @@ def test_user_item_fields_survive_agent_upserts(world: World) -> None:
     assert put_item(world, priority="high")["kept"] == []  # same value: nothing to report
     urgent = world.client.patch(f"/api/items/{item['id']}", json={"priority": "urgent"}, headers=world.user())
     assert urgent.status_code == 200 and urgent.json()["priority"] == "urgent"
-    queue = world.client.get("/api/state").json()["queue"]
-    assert queue[0]["rank_chips"] == ["urgent"] and queue[0]["rank_parts"]["item"] == 40
 
 
 def test_agent_cannot_forge_cockpits_sender_line(world: World) -> None:
@@ -1530,15 +1647,131 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "agents"
     put_item(world, stage="staging")
     assert state_item(world, item["id"])["ball"] == "merge"
-    # An agent's put to prod with nothing waiting asks the user to finish it (SPEC STATE-5)...
-    shipped = put_item(world, stage="prod")
-    assert state_item(world, item["id"])["ball"] == "you" and shipped["finish_how"] == "shipped"
+    # An agent's put to prod with nothing waiting needs its finish step first (SPEC STATE-5), which is the user's...
+    refused = agent_client(world).put("/api/items", json={"key": item["key"], "stage": "prod"}, headers=world.agent())
+    assert refused.status_code == 400, refused.text
+    finish = put_step(world, need="complete", ask="Busy lights only new rows; check it and close")["step"]["id"]
+    put_item(world, stage="prod")
+    assert state_item(world, item["id"])["ball"] == "you"
     # ...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
-    withdrawn = agent_client(world).post(f"/api/steps/{shipped['finish_step']}/withdraw", json={}, headers=world.agent())
+    withdrawn = agent_client(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent())
     assert withdrawn.status_code == 200, withdrawn.text
     assert state_item(world, item["id"])["ball"] == "nobody"
     put_item(world, stage="planning", sessions=[])
     assert state_item(world, item["id"])["ball"] == "nobody"
+
+
+def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World) -> None:
+    """SPEC VIEW-27: Busy holds the agents' work while it moves, its hover line the agent's goal; Waiting holds the
+    rest, its hover line what the work waits for. Agent work that stopped an hour ago or picks up later waits."""
+    def group(**fields) -> tuple[str, str, str | None]:
+        if fields:
+            put_item(world, **fields)
+        shown = state_item(world, item["id"])
+        return shown["group"], shown["tip"], shown["tip_at"]
+
+    item = put_item(world, stage="building", sessions=[SESSION_A], summary="Scorer fix: tests pass, CI running")
+    stopped = make_session(SESSION_A, pid=None, state="stopped")
+    working = replace(stopped, pid=99, state="working", status="busy", tempo="active", job_state="working",
+                      name="Scorer fix")
+    world.cache.sessions = [working]
+    assert group() == ("busy", "Scorer fix: tests pass, CI running", None)
+    assert group(doing="Fix the **scorer** [timeout](https://x)") == ("busy", "Fix the scorer timeout", None)
+    assert group(doing="PR 1 needs a rebase") == ("busy", "", None)  # the title's own words say nothing more
+    # A name too long to show whole is a prompt's opening words, not a name.
+    world.cache.sessions = [replace(stopped, name="do some preliminary research for the attribute pass")]
+    assert group(doing="")[1] == "its agent stopped"
+    world.cache.sessions = [working]
+    # Stopped half an hour ago is stalled but still busy; stopped an hour ago or more, it waits on its session.
+    recent = (datetime.now(UTC) - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, updated_at=recent, name="Scorer fix")]
+    assert group()[0] == "busy"
+    world.cache.sessions = [replace(stopped, name="Other work")]
+    assert group() == ("waiting", "agent “Other work” stopped", "2026-10-04T09:00:00Z")
+    # An agent that picks up within the hour is busy; later, the work waits, named by when.
+    world.cache.sessions = [replace(stopped, name="PR 1")]
+    soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the questions"}])[0] == "busy"
+    # The item's own session, named as the item, is "its agent".
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "its agent resumes", later)
+    # Two agents resting: the earlier one names the line. One of its sessions at work keeps it Busy whatever the rest.
+    sooner = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [replace(stopped, name="PR 1"), replace(make_session(SESSION_B, pid=None, state="stopped"), name="Judge rerun")]
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}, {"kind": "agent", "who": SESSION_B, "until": sooner, "why": "recount the questions"}]) == (
+        "waiting", "agent “Judge rerun” resumes", sooner)
+    world.cache.sessions = [working]
+    assert group(waiting_on=[{"kind": "agent", "who": SESSION_B, "until": later, "why": "recount the questions"}])[0] == "busy"
+    assert group(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "review: Tony", None)
+    assert group(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "IG-11", None)
+    assert group(waiting_on=[{"kind": "release", "who": "admin-portal prod release"}], stage="staging") == ("waiting", "on staging", None)
+    assert group(waiting_on=[], stage="dev") == ("waiting", "on dev", None)
+    state = world.client.get("/api/state").json()
+    assert state["counts"]["waiting"] == 1 and state["counts"]["busy"] == 0
+    assert f"  waiting: {item['id']} PR 1 (on dev)" in cli.summary(state)
+
+
+def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
+    """To-do 467: Waiting has a part per kind of wait, which `wait` names; work outside Waiting has none."""
+    def wait(**fields) -> tuple[str, str | None]:
+        put_item(world, **fields)
+        shown = state_item(world, item["id"])
+        return shown["group"], shown["wait"]
+
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")]
+    assert wait() == ("busy", None)
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "resumes")
+    assert wait(waiting_on=[]) == ("waiting", "stopped")
+    assert wait(waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}]) == ("waiting", "person")
+    assert wait(waiting_on=[{"kind": "bot", "who": "IG-11"}]) == ("waiting", "bot")
+    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="staging") == ("waiting", "staging")
+    assert wait(waiting_on=[], stage="dev") == ("waiting", "dev")
+    assert wait(waiting_on=[{"kind": "release", "who": "algo release"}], stage="review") == ("waiting", "release")
+    assert wait(waiting_on=[], stage="planning", sessions=[]) == ("waiting", "nobody")
+    assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
+
+
+def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World) -> None:
+    """To-do 513: an agent entry with until says why the work rests until then, which the row's hover shows; a rest
+    the user chose (a reminder they asked for) sits under Snoozed by you."""
+    item = put_item(world, stage="building", sessions=[SESSION_A])
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    refused = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
+        {"kind": "agent", "who": SESSION_A, "until": later}]}, headers=world.agent())
+    assert refused.status_code == 400 and "needs why" in refused.text, refused.text
+    stray = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
+        {"kind": "agent", "who": SESSION_A, "why": "reminder", "by_user": True}]}, headers=world.agent())
+    assert stray.status_code == 400 and "go with until" in stray.text, stray.text
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the misread questions"}])
+    shown = state_item(world, item["id"])
+    assert (shown["wait"], shown["why"]) == ("resumes", "recount the misread questions") and shown["tip"].endswith(" resumes")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "reminder you asked for", "by_user": True}])
+    shown = state_item(world, item["id"])
+    assert (shown["group"], shown["wait"], shown["why"], shown["tip_at"]) == ("waiting", "snoozed", "reminder you asked for", later)
+    # It stays snoozed until its time, also in its last hour, where an agent's own rest turns Busy.
+    soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "reminder you asked for", "by_user": True}])
+    assert state_item(world, item["id"])["wait"] == "snoozed"
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the misread questions"}])
+    assert state_item(world, item["id"])["group"] == "busy"
+
+
+def test_the_sweep_reviews_waiting_work_unchanged_for_a_day(world: World) -> None:
+    """SPEC SWEEP-21: `cockpit get` lists the waiting work no one touched for a day, longest first."""
+    item = put_item(world, stage="staging", waiting_on=[{"kind": "release", "who": "admin-portal prod release"}])
+    assert "Waiting work unchanged" not in cli.summary(world.client.get("/api/state").json())
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE items SET updated_at = '2026-10-01T09:00:00Z' WHERE id = ?", (item["id"],))
+    finally:
+        conn.close()
+    summary = cli.summary(world.client.get("/api/state").json())
+    assert f"  item {item['id']} PR 1 (normal, stage staging): on staging; unchanged" in summary
 
 
 def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(world: World) -> None:
@@ -1553,7 +1786,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     state = world.client.get("/api/state").json()
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
     assert state["counts"]["stalled"] == 1
-    assert f"item {item['id']} PR 1 (urgent, stage building), stalled since 09:00 UTC" in cli.summary(state)
+    assert f"item {item['id']} PR 1 (urgent, stage building)\n    stalled since 09:00 UTC" in cli.summary(state)
     for busy in (working, command, scheduled, replace(working, tempo="blocked")):
         world.cache.sessions = [busy]
         assert state_item(world, item["id"])["stalled_since"] is None, busy
@@ -1570,16 +1803,21 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
     idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
     later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later}])
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}])
     world.cache.sessions = [idle]
     assert state_item(world, item["id"])["stalled_since"] is None
     world.cache.sessions = [stopped]
     assert state_item(world, item["id"])["stalled_since"] is None
-    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00"}])
+    put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": "2026-10-05T10:00:00+02:00", "why": "run ends"}])
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-05T08:00:00Z"
     refused = agent_client(world).put("/api/items", headers=world.agent(), json={
         "key": "gh:Keeper-Dating/algo#1", "waiting_on": [{"kind": "bot", "who": "IG-11", "until": later}]})
     assert refused.status_code == 400 and "until goes on an agent" in refused.text
+    # Work cannot rest past the user's last day at Keeper (SPEC SWEEP-22).
+    refused = agent_client(world).put("/api/items", headers=world.agent(), json={
+        "key": "gh:Keeper-Dating/algo#1",
+        "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": "2026-11-07T03:30:00Z", "why": "handover"}]})
+    assert refused.status_code == 400 and "leaves Keeper on 6 Nov 2026" in refused.text
     # Cockpit cannot tell for a session it does not list, nor for work whose next move is not the agents'.
     world.cache.sessions = []
     assert state_item(world, item["id"])["stalled_since"] is None
@@ -1634,7 +1872,7 @@ def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     set_sweep_started(world, 30)
     state = world.client.get("/api/state").json()
     assert not state["sweep_running"]
-    assert any("stopped writing" in warning for warning in state["warnings"])
+    assert any("stopped without finishing" in warning for warning in state["warnings"])
     assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
 
 
@@ -1715,6 +1953,24 @@ def test_closed_recently_lists_closed_steps_and_archived_items(world: World) -> 
     assert [entry["id"] for entry in closed["items"]] == [item["id"]]
 
 
+def test_search_finds_closed_work_by_every_word(world: World) -> None:
+    """VIEW-21: search with Include closed lists the closed tasks that hold every word, archived or done before this
+    week, latest first; open work and work done this week are on the page already."""
+    archived = put_item(world, key="note:export-cleanup", title="Export cleanup", summary="Drop the old CSV export")
+    old = put_item(world, key="note:export-script", title="Export script", summary="Old nightly CSV job")
+    recent = put_item(world, key="note:export-recent", title="Export rerun", summary="Old CSV, done this week")
+    put_item(world, key="note:export-open", title="Export open", summary="Old CSV, still open")
+    world.client.patch(f"/api/items/{archived['id']}", json={"archived": True}, headers=world.user())
+    run_sql(world, "UPDATE items SET stage = 'done', done_at = '2026-01-02T00:00:00Z', updated_at = '2026-01-02T00:00:00Z' WHERE id = ?", (old["id"],))
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (recent["id"],))
+
+    found = world.client.get("/api/items/closed", params={"q": "csv OLD"}).json()["items"]
+    assert [(entry["id"], entry["action"]) for entry in found] == [(archived["id"], "archived"), (old["id"], "stage done")]
+    assert found[1]["closed_at"] == "2026-01-02T00:00:00Z"
+    assert world.client.get("/api/items/closed", params={"q": "csv nightly cleanup"}).json()["items"] == []
+    assert world.client.get("/api/items/closed", params={"q": ""}).status_code == 400
+
+
 def test_closed_recently_keeps_every_close_of_the_day(world: World) -> None:
     """CODEX-64: the list stopped at 20 steps, so on a busy day the sweeper's check of agents' closes saw only the
     last hours of the 24 (live, 2026-10-23: the 20 closes went back 7.5 hours). The page folds all but the newest 8."""
@@ -1765,7 +2021,9 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
         " VALUES ('item', ?, ?, 'stage done', 'agent:sweep', ?, '')", (other["id"], other["id"], hour_ago),
     )
     put_item(world, key="note:other", title="Other work", summary="still done")
-    # An agent's archive now asks the user instead, and the user's stage done is in All work, not here.
+    # An agent's archive now asks the user on its finish step instead, and the user's stage done is in All work,
+    # not here.
+    put_step(world, need="complete", ask="Answered in Slack; nothing left")
     put_item(world, archived=True, note="answered in Slack")
     users_item = put_item(world, key="note:users", title="Sam's work")
     world.client.patch(f"/api/items/{users_item['id']}", json={"stage": "done"}, headers=world.user())
@@ -1798,6 +2056,10 @@ def test_a_note_goes_only_with_a_closing_action(world: World) -> None:
     assert refused.status_code == 400
     assert put_item(world)["summary"] == ""
     assert world.client.get("/api/state").json()["closed_recently"] == {"steps": [], "items": []}
+
+
+# An agent's reply on the return of a handed step it left as it was, which goes first on the step (SPEC NEXT-37).
+ANSWER = {"note": "Rebased; CI passes"}
 
 
 def hand_off(world: World, step_id: int, **target) -> dict:
@@ -1853,7 +2115,9 @@ def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answer
     assert "close it" not in detail
     # The answer goes on the handed step itself.
     put_step(world, need="complete", ask="Release fj-v5 today? fj-v4 is pinned")
-    returned = agent_client(world).post(f"/api/steps/{asked['id']}/return", json={}, headers=world.agent())
+    returned = agent_client(world).post(
+        f"/api/steps/{asked['id']}/return", json={"note": "answered: fj-v4 is pinned"}, headers=world.agent()
+    )
     assert returned.status_code == 200, returned.text
     # Once it is back with the user, a new step may follow.
     put_step(world, need="decide:release", ask="Release fj-v5 today?")
@@ -1885,12 +2149,39 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     assert world.client.get("/api/state").json()["with_agents"] == []
 
 
+def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    # The user starts and pauses the weakest step in its place. The step put next ranks above it by more than
+    # PLACE_MARGIN, yet waits, and takes the place the hand-off frees.
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((80, 79, 78, 30))]
+    start_timer(world, steps[3]["id"])
+    assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
+    waiting = put_step(world, need="next", ask="Next step", score=50)["step"]
+    assert queue_ids(world) == ([step["id"] for step in steps], [waiting["id"]])
+    # A second between the pause and the hand-off, as on a busy machine: the hold must not depend on the clock.
+    time.sleep(1.1)
+    hand_off(world, steps[0]["id"])
+    assert sorted(queue_ids(world)[0]) == sorted([waiting["id"], *(step["id"] for step in steps[1:])])
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
+    assert returned.status_code == 200, returned.text
+    queue, ready = queue_ids(world)
+    assert steps[3]["id"] in queue and ready == [waiting["id"]]
 
 
+def test_a_take_when_the_user_started_every_step_in_the_queue_sends_back_the_weakest(world: World) -> None:
+    put_item(world, sessions=[SESSION_A], stage="review")
+    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
+    waiting = put_step(world, need="next", ask="Next step", score=10)["step"]
+    for step in steps:
+        start_timer(world, step["id"])
+        assert world.client.post(f"/api/steps/{step['id']}/timer/pause", headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{waiting['id']}/take", json={}, headers=world.user()).status_code == 200
+    queue, ready = queue_ids(world)
+    assert len(queue) == 4 and queue[0] == waiting["id"] and ready == [steps[3]["id"]]
 
 
-def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None:
-    """Feedback 251: every returned answer reaches the user, also two in turn and one that waited in ready next."""
+def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World) -> None:
+    """Feedback 251: every returned answer reaches the user; since RANK-18 by the sweeper's score, not on top."""
     put_item(world, sessions=[SESSION_A])
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=80 - n)["step"] for n in range(4)]
     spare = [put_step(world, need=f"s{n}", ask=f"Spare {n}", score=50 - n)["step"] for n in range(2)]
@@ -1901,17 +2192,16 @@ def test_returned_steps_each_lead_and_the_queue_keeps_four(world: World) -> None
     hand_off(world, steps[1]["id"])
     assert sorted(queue_ids(world)[0]) == sorted([steps[2]["id"], steps[3]["id"], *[step["id"] for step in spare]])
     for step in (steps[1], steps[0]):
-        assert agent.post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+        assert agent.post(f"/api/steps/{step['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
     queue, ready = queue_ids(world)
     assert queue[:2] == [steps[0]["id"], steps[1]["id"]] and len(queue) == 4
     assert ready[:2] == [spare[0]["id"], spare[1]["id"]]
 
-    # A step handed off from ready next comes back to the top too; the queue still holds four.
+    # A weak step handed off from ready next comes back there; the queue still holds four.
     hand_off(world, late["id"])
-    assert agent.post(f"/api/steps/{late['id']}/return", json={}, headers=world.agent()).status_code == 200
-    queue, _ = queue_ids(world)
-    assert queue[0] == late["id"] and len(queue) == 4
-    assert agent.post(f"/api/steps/{late['id']}/yield", json={}, headers=world.agent()).status_code == 409
+    assert agent.post(f"/api/steps/{late['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
+    queue, ready = queue_ids(world)
+    assert late["id"] in ready and len(queue) == 4
 
 
 def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(world: World) -> None:
@@ -1921,7 +2211,7 @@ def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(w
     hand_off(world, steps[0]["id"])
     before = queue_ids(world)
     assert steps[0]["id"] not in before[0] and len(before[0]) == 4
-    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent())
+    returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
     assert returned.status_code == 200 and returned.json()["snoozed_until"] == "2099-01-01T08:00:00Z"
     assert queue_ids(world) == before
 
@@ -1968,12 +2258,15 @@ def test_hand_off_message_tells_the_agent_how_to_give_it_back(world: World) -> N
     conn = db.connect(world.db_path)
     try:
         text = delivery.compose(conn, store.get_message(conn, message["id"]))
+        automatic = delivery.compose(conn, store.get_message(conn, message["id"]) | {"author": "cockpit"})
     finally:
         conn.close()
+    assert "reader check" not in automatic
     assert text.startswith("Message from Sam via Cockpit:\n\nRebase it")
     assert f"Sam hands you step {step['id']}" in text
     assert f"cockpit step return {step['id']}" in text
     assert f"cockpit step done {step['id']}" in text
+    assert "run the reader check with Sam's message and the step as Sam saw it" in text
 
 
 def test_a_message_that_waited_quotes_the_step_as_user_saw_it(world: World) -> None:
@@ -1992,3 +2285,71 @@ def test_a_message_that_waited_quotes_the_step_as_user_saw_it(world: World) -> N
     assert "The step asked: Pick A or B\nThe step has changed since; it now asks: Pick C or D" in returned
     assert "no longer hands you the step" in returned and "cockpit step done" not in returned
     assert closed.endswith("The step is done now.")
+
+
+def test_an_item_read_gives_the_user_s_messages_on_it(world: World) -> None:
+    """A session that closes a task it did not work on quotes what the user asked (SPEC CONTROL-19)."""
+    put_item(world, sessions=[SESSION_A])
+    step = put_step(world)["step"]
+    hand_off(world, step["id"])
+    item = agent_client(world).get("/api/items", params={"key": "gh:Keeper-Dating/algo#1"}, headers=world.agent()).json()
+    assert [(message["step_id"], message["text"]) for message in item["messages"]] == [(step["id"], "Rebase it")]
+
+
+def test_the_page_with_the_list_of_items_is_the_cockpit_page_with_the_sidebar_on(world: World) -> None:
+    # SPEC VIEW-26: "/" is the page with the sidebar's layout flag; /classic keeps the page from before it, and the
+    # /next it was tried at sends to "/".
+    sidebar, classic = world.client.get("/"), world.client.get("/classic")
+    moved = world.client.get("/next", follow_redirects=False)
+    assert moved.status_code == 308 and moved.headers["location"] == "/"
+    assert sidebar.status_code == 200 and '<body data-layout="sidebar">' in sidebar.text
+    assert '<body data-layout="classic">' in classic.text
+    assert '<script src="/static/sidebar.js?v=' in sidebar.text and '<script src="/static/app.js?v=' in sidebar.text
+    assert "style-src 'self' 'nonce-" in sidebar.headers["content-security-policy"]
+
+
+def test_a_session_log_shows_its_words_as_html_to_the_user_only(world: World, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(sessions_module, "PROJECTS_DIR", tmp_path)
+    project = tmp_path / "-home-x"
+    project.mkdir()
+    entry = {"type": "assistant", "timestamp": "2026-10-28T15:00:00Z",
+             "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "**Done**: see `/next`."}]}}
+    (project / f"{SESSION_A}.jsonl").write_text(json.dumps(entry) + "\n")
+    log = world.client.get(f"/api/sessions/{SESSION_A}/log").json()
+    assert log["total"] == 1
+    assert log["parts"][0]["kind"] == "says" and "<strong>Done</strong>" in log["parts"][0]["html"]
+    assert agent_client(world).get(f"/api/sessions/{SESSION_A}/log", headers=world.agent()).status_code == 403
+
+
+def test_the_whole_goal_list_is_written_at_once_and_unchanged_lines_keep_their_goal(world: World) -> None:
+    agent = agent_client(world)
+    assert agent.put("/api/goals", json={"texts": ["x"]}, headers=world.agent()).status_code == 403
+
+    def set_goals(texts: list[str]):
+        return world.client.put("/api/goals", json={"texts": texts}, headers=world.user())
+
+    first = set_goals(["Groom first", " ", "Ship A ", "Reviews"])
+    assert first.status_code == 200, first.text
+    ids = {goal["text"]: goal["id"] for goal in first.json()}
+    assert goal_order(world) == ["Groom first", "Ship A", "Reviews"]
+    put_item(world, goal_id=ids["Ship A"])
+    world.client.post(f"/api/goals/{ids['Reviews']}/pause", headers=world.user())
+
+    # Groom first, reworded in its place, keeps its id; Reviews and Ship A swap and keep theirs, with Ship A's item;
+    # Reviews, paused before, holds again, as the box shows no pause; the new line is added.
+    listed = set_goals(["Groom first, then FJ", "Reviews", "Ship A", "Slack replies"]).json()
+    assert [(goal["text"], goal["position"]) for goal in listed] == [
+        ("Groom first, then FJ", 1), ("Reviews", 2), ("Ship A", 3), ("Slack replies", 4),
+    ]
+    assert [goal["id"] for goal in listed[:3]] == [ids["Groom first"], ids["Reviews"], ids["Ship A"]]
+    assert listed[1]["paused_at"] is None
+    assert put_item(world)["goal_id"] == ids["Ship A"]
+
+    # A line both moved and reworded is a new goal: the old one is dropped rather than its items carried to other words.
+    moved = set_goals(["Reviews", "Ship A", "Groom first, then FJ, then AQ", "Slack replies"]).json()
+    assert moved[2]["id"] not in ids.values() and goal_order(world)[2] == "Groom first, then FJ, then AQ"
+
+    # A line taken out drops its goal; an empty list drops them all.
+    assert [goal["text"] for goal in set_goals(["Reviews", "Ship A"]).json()] == ["Reviews", "Ship A"]
+    assert world.client.get("/api/goals").json()[0]["id"] == ids["Reviews"]
+    assert set_goals([]).json() == []

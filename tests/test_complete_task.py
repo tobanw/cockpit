@@ -37,8 +37,8 @@ def _step(world: World, need: str, answers: list[Any]) -> dict[str, Any]:
     return response.json()["step"]
 
 
-def _finish(world: World, item_id: int, step_id: int, how: str, answer: str | None, reason: str):
-    body = {"step_id": step_id, "how": how, "answer": answer, "reason": reason, "session_id": SESSION_A}
+def _finish(world: World, item_id: int, step_id: int, how: str, answer: str | None, reason: str, note: str = ""):
+    body = {"step_id": step_id, "how": how, "answer": answer, "note": note, "reason": reason, "session_id": SESSION_A}
     return world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
 
 
@@ -60,6 +60,8 @@ def _step_state(world: World, step_id: int) -> dict[str, Any]:
 
 def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     item_id = _item(world)
+    # Put while the task is open: a finished task takes no new step from an agent (SPEC CONTROL-27).
+    step = _step(world, "reply:1", [CLOSING])
     assert _item_state(world, item_id)["done_at"] is None
     old = "2026-10-01T09:00:00Z"
     set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
@@ -77,7 +79,6 @@ def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     assert _item_state(world, item_id)["done_at"] > old
     # Complete on an item already at done keeps its time; on one that is not, sets it.
     set_done_at()
-    step = _step(world, "reply:1", [CLOSING])
     assert _finish(world, item_id, step["id"], "complete", None, "done").status_code == 200
     assert _item_state(world, item_id)["done_at"] == old
     # Moved to building, then that Complete undone: Undo brings it back to done, now.
@@ -124,7 +125,7 @@ def test_a_closing_answer_completes_the_item_and_tells_the_session(world: World,
         text = delivery.compose(conn, store.get_message(conn, answer["id"]))
     finally:
         conn.close()
-    assert "With this answer Sam completed the item" in text
+    assert "Sam completed this item with that message" in text
     assert "hands you" not in text
     assert store.release_message(db.connect(world.db_path), answer["id"])
     world.deliverer.send(answer["id"])
@@ -141,7 +142,7 @@ def test_complete_task_without_an_answer_archives_the_session_with_cockpit_s_mes
     finished = _finish(world, item_id, step["id"], "complete", None, "").json()
     assert finished["message"] is None
     assert "Sam completed item" in finished["send"]["text"]
-    assert "Cockpit archives this session once this turn is over" in finished["send"]["text"]
+    assert "Once this turn is over, Cockpit stops and archives this session" in finished["send"]["text"]
     [archive] = _archives(world)
     assert archive["message_id"] == finished["send"]["id"]
 
@@ -203,6 +204,46 @@ def test_closing_in_all_work_ends_the_running_timer(world: World) -> None:
     assert span["ended_at"] is not None and span["ended_by"] == "dismiss"
 
 
+def test_task_done_with_a_last_message_completes_the_item_and_tells_the_session(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    response = _finish(world, item_id, step["id"], "complete", None, "", note="  Thanks, also warn Nameer  ")
+    assert response.status_code == 200, response.text
+    finished = response.json()
+    assert finished["send"] is None
+    assert _item_state(world, item_id)["stage"] == "done"
+    # The last message waits for Take back like a closing answer, then reaches the session as the user's message.
+    sent = message(world, finished["message"]["id"])
+    assert (sent["author"], sent["text"], sent["completes"], sent["state"]) == ("user", "Thanks, also warn Nameer", 1, "queued")
+    [archive] = _archives(world)
+    assert archive["message_id"] == sent["id"]
+
+
+def test_a_later_message_keeps_the_last_message_of_task_done(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    finished = _finish(world, item_id, step["id"], "complete", None, "", note="Tell Tony the result").json()
+    response = world.client.post(
+        "/api/messages", json={"text": "One more thing", "target": {"session_id": SESSION_A}}, headers=world.user()
+    )
+    assert response.status_code == 200, response.text
+    # The later message brings the session back; the user's closing words still go, ahead of it.
+    [archive] = _archives(world)
+    assert archive["revived_at"] is not None
+    kept = message(world, finished["message"]["id"])
+    assert (kept["state"], kept["dismissed_at"]) == ("queued", None)
+
+
+def test_a_last_message_goes_only_with_task_done(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply", ["Not yet", CLOSING])
+    assert _finish(world, item_id, step["id"], "close", None, "not needed", note="bye").status_code == 400
+    assert _finish(world, item_id, step["id"], "complete", CLOSING["text"], "", note="and this").status_code == 400
+    assert _item_state(world, item_id)["stage"] == "review"
+
+
 def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", ["Not yet", CLOSING])
@@ -214,7 +255,7 @@ def test_only_a_closing_answer_of_the_step_completes_from_its_text(world: World)
 def test_a_finish_reaches_only_the_session_the_page_showed(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", [CLOSING])
-    body = {"step_id": step["id"], "how": "complete", "answer": None, "reason": "", "session_id": SESSION_B}
+    body = {"step_id": step["id"], "how": "complete", "answer": None, "note": "", "reason": "", "session_id": SESSION_B}
     refused = world.client.post(f"/api/items/{item_id}/finish", json=body, headers=world.user())
     assert refused.status_code == 409 and "another session" in refused.text
     assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
@@ -237,7 +278,7 @@ def test_a_finish_is_refused_when_the_step_goes_elsewhere_while_it_is_handled(wo
 
 
 def agent_cannot_finish(world: World, item_id: int, step_id: int) -> bool:
-    body = {"step_id": step_id, "how": "complete", "answer": None, "reason": "", "session_id": SESSION_A}
+    body = {"step_id": step_id, "how": "complete", "answer": None, "note": "", "reason": "", "session_id": SESSION_A}
     return _agent(world).post(f"/api/items/{item_id}/finish", json=body, headers=world.agent()).status_code == 403
 
 
@@ -337,8 +378,8 @@ def test_an_item_whose_work_went_on_after_it_was_completed_can_be_completed_agai
     item_id = _item(world)
     step = _step(world, "complete", [])
     assert _finish(world, item_id, step["id"], "complete", None, "").status_code == 200
-    # The session finds more to do: the item is back at building with a new step.
-    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    # The user finds more to do: they take the item back to building, and its session puts a new step.
+    world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     again = _step(world, "complete:2", [])
     assert _finish(world, item_id, again["id"], "complete", None, "").status_code == 200
     assert _item_state(world, item_id)["stage"] == "done"
@@ -386,14 +427,14 @@ def test_undo_gives_every_step_its_place_however_their_times_fall(world: World) 
 
 
 def test_finishing_again_takes_over_the_earlier_finish_s_archive(world: World, monkeypatch) -> None:
-    # The session is busy, so Cockpit's message about the first finish still waits when the session moves the item
+    # The session is busy, so Cockpit's message about the first finish still waits when the user moves the item
     # back to building; the second finish archives the session itself, and its Undo calls the archive off.
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "complete", [])
     first = _finish(world, item_id, step["id"], "complete", None, "").json()
     assert message(world, first["send"]["id"])["state"] == "queued"
-    _agent(world).put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.agent())
+    world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     again = _step(world, "complete:2", [])
     second = _finish(world, item_id, again["id"], "complete", None, "").json()
     old = message(world, first["send"]["id"])

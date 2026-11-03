@@ -7,6 +7,11 @@ Cockpit is a personal control plane. Use its CLI from this machine. Run `cockpit
 `cockpit item put --help`, `cockpit step put --help`, and `cockpit send --help` for the
 current JSON contracts. Use `--as NAME` on every write; use `--as sweep` only as sweeper.
 
+Every item is in a project (`cockpit project list`). Projects are a few broad areas of work, at
+most eight, each with its own logo in the list. Put a new item in the broad one it belongs to;
+create one with `cockpit project put` only for work that starts a new broad area. Cockpit refuses
+a project that does not exist, and a background session tidies projects and designs their logos.
+
 Read `cockpit get --json` before changing the board. Items track work; steps are concrete
 actions the user can do now. Link your session UUID to the item and step so replies return
 to this conversation. Keep the board current when you finish or need input. A step should

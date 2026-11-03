@@ -19,6 +19,16 @@ class FakeRpc:
         self.calls = []
         self.writes = []
         self.process = SimpleNamespace(pid=999)
+        self.updated = False
+        self.closed = 0
+
+    def outdated(self):
+        return self.updated
+
+    def close(self):
+        self.closed += 1
+        self.updated = False
+        self.agent.event({"method": "cockpit/disconnected", "params": {}})
 
     def request(self, method, params):
         self.calls.append((method, params))
@@ -79,8 +89,24 @@ def test_codex_messages_use_the_shared_queue_and_keep_thread_identity(world, age
     assert sum(method == "thread/start" for method, _ in agent.rpc.calls) == 1
 
 
+def test_a_new_codex_session_runs_on_the_model_and_effort_the_user_picked(world, agent):
+    # SPEC SESSION-22: the picks reach the thread, and a resume after a restart keeps them.
+    response = world.client.post("/api/messages", json={"text": "hello", "target": {
+        "new_cwd": str(world.checkout), "provider": "codex", "model": "gpt-6-luna", "effort": "low"}}, headers=world.user())
+    assert response.status_code == 200
+    [started] = [params for method, params in agent.rpc.calls if method == "thread/start"]
+    assert started["model"] == "gpt-6-luna" and started["config"] == {"model_reasoning_effort": "low"}
+    finish(agent)
+    restarted = CodexAgent(world.db_path)
+    restarted.rpc = FakeRpc(restarted)
+    restarted.send(SESSION_B, "continue")
+    method, resumed = restarted.rpc.calls[0]
+    assert method == "thread/resume" and resumed["model"] == "gpt-6-luna"
+    assert resumed["config"] == {"model_reasoning_effort": "low"}
+
+
 def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     restarted = CodexAgent(world.db_path)
     restarted.rpc = FakeRpc(restarted)
@@ -92,9 +118,22 @@ def test_saved_threads_resume_after_restart_and_send_now_interrupts(world, agent
     assert [m for m, _ in restarted.rpc.calls][-2:] == ["turn/interrupt", "turn/start"]
 
 
+def test_an_update_restarts_the_app_server_once_no_turn_needs_it(world, agent):
+    # SPEC SESSION-15: new threads and messages run on the Codex version installed, not the one Cockpit started.
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
+    agent.rpc.updated = True
+    with pytest.raises(CodexError, match="still working"):
+        agent.send(SESSION_B, "too soon")
+    assert agent.rpc.closed == 0
+    finish(agent)
+    agent.send(SESSION_B, "continue")
+    assert agent.rpc.closed == 1
+    assert [m for m, _ in agent.rpc.calls][-2:] == ["thread/resume", "turn/start"]
+
+
 def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
     # CODEX-56: the turn's state stays 'working' when Cockpit is killed before the disconnect event.
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     restarted = CodexAgent(world.db_path)
     restarted.rpc = FakeRpc(restarted)
     create_app(world.settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
@@ -104,7 +143,7 @@ def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
 
 
 def test_approvals_require_the_user_and_are_bound_to_the_live_rpc_request(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": "approval1", "method": "item/commandExecution/requestApproval", "params": {
         "threadId": SESSION_B, "turnId": "turn1", "itemId": "cmd1", "command": "git push"}})
     request = agent.requests()[0]
@@ -117,7 +156,7 @@ def test_approvals_require_the_user_and_are_bound_to_the_live_rpc_request(world,
 
 
 def test_questions_and_permission_grants_do_not_expand_the_request(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": 12, "method": "item/tool/requestUserInput", "params": {
         "threadId": SESSION_B, "questions": [{"id": "choice", "question": "Which one?"}]}})
     key = agent.requests()[0]["id"]
@@ -133,7 +172,7 @@ def test_questions_and_permission_grants_do_not_expand_the_request(world, agent)
 
 
 def test_disconnect_and_turn_end_clear_stale_approvals(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     agent.event({"id": 1, "method": "item/fileChange/requestApproval", "params": {"threadId": SESSION_B}})
     agent.event({"method": "serverRequest/resolved", "params": {"threadId": SESSION_B, "requestId": 1}})
     assert agent.requests() == []
@@ -146,7 +185,7 @@ def test_disconnect_and_turn_end_clear_stale_approvals(world, agent):
 
 
 def test_provider_cache_needs_no_claude_when_only_codex_is_enabled(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     cache = ProviderSessions(None, agent)
     listing = cache.snapshot(wait=False)
     assert [s.provider for s in listing.sessions] == ["codex"]
@@ -154,7 +193,7 @@ def test_provider_cache_needs_no_claude_when_only_codex_is_enabled(world, agent)
 
 
 def test_turn_response_before_notification_is_already_busy(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_request = agent.rpc.request
 
@@ -171,7 +210,7 @@ def test_turn_response_before_notification_is_already_busy(world, agent):
 
 
 def test_fast_turn_completion_before_response_stays_done(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_request = agent.rpc.request
 
@@ -211,7 +250,7 @@ def test_failed_first_turn_retry_continues_the_created_thread(world, agent):
 
 
 def test_a_failed_state_write_before_the_turn_leaves_the_thread_free(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     real_save = agent._save
 
@@ -227,7 +266,7 @@ def test_a_failed_state_write_before_the_turn_leaves_the_thread_free(world, agen
 
 
 def test_two_turns_that_end_within_one_second_are_both_kept(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent, "First")
     agent.send(SESSION_B, "continue")
     finish(agent, "Second")
@@ -241,7 +280,7 @@ def test_two_turns_that_end_within_one_second_are_both_kept(world, agent):
 
 
 def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
-    agent.start(world.checkout, "test", "hello")
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     world.deliverer.codex = None
     response = world.client.post("/api/messages", json={"text": "continue", "target": {"session_id": SESSION_B}},
@@ -249,6 +288,52 @@ def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
     message = world.client.get(f"/api/messages/{response.json()['id']}").json()
     assert message["state"] == "failed" and "not enabled" in message["detail"]
     assert world.runner.calls == []
+
+
+def test_the_session_view_shows_a_codex_threads_conversation(world, agent, monkeypatch):
+    # CODEX-141: the sidebar's session view read only Claude transcripts, so a Codex session showed no conversation.
+    agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
+    finish(agent)
+    at = 1793340600000
+    prompt = ("Message from Sam via Cockpit:\nRun the tests\n---\nCockpit context: step 9"
+              f"\n\nCockpit is your control plane. Your session UUID is {SESSION_B}.")
+    newest_first = [
+        {"startedAtMs": at + 4000, "item": {"type": "agentMessage", "text": "All **green**"}},
+        {"startedAtMs": at + 3500, "item": {"type": "mcpToolCall", "id": "c3", "server": "linear", "tool": "get_issue",
+                                            "arguments": {"id": "AI-1"}, "status": "failed", "error": None,
+                                            "result": {"content": [{"type": "text", "text": "not found"}]}}},
+        {"startedAtMs": at + 3000, "item": {"type": "reasoning", "summary": [], "content": []}},
+        {"startedAtMs": at + 2000, "item": {"type": "commandExecution", "id": "c2", "command": "pytest -q",
+                                            "aggregatedOutput": "1 failed", "exitCode": 1, "status": "completed"}},
+        {"startedAtMs": at + 1500, "item": {"type": "fileChange", "id": "c1", "status": "declined",
+                                            "changes": [{"path": "src/b.py", "diff": "-y = 2", "kind": {"type": "delete"}}]}},
+        {"startedAtMs": at + 1000, "item": {"type": "fileChange", "id": "c0", "status": "completed",
+                                            "changes": [{"path": "src/a.py", "diff": "+x = 1", "kind": {"type": "add"}}]}},
+        {"startedAtMs": at, "item": {"type": "userMessage", "content": [{"type": "text", "text": prompt}]}},
+    ]
+    pages = {None: (newest_first[:3], "next"), "next": (newest_first[3:], None)}
+    request = agent.rpc.request
+
+    def listing(method, params):
+        if method != "thread/items/list":
+            return request(method, params)
+        assert (params["threadId"], params["sortDirection"]) == (SESSION_B, "desc")
+        data, cursor = pages[params["cursor"]]
+        return {"data": data, "nextCursor": cursor}
+
+    monkeypatch.setattr(agent.rpc, "request", listing)
+    log = world.client.get(f"/api/sessions/{SESSION_B}/log", headers=world.user()).json()
+    assert [part["kind"] for part in log["parts"]] == ["instruction", "call", "call", "call", "call", "says"]
+    first, edit, declined, command, tool, says = log["parts"]
+    assert (first["author"], first["text"], first["at"]) == ("user", "Run the tests", "2026-10-30T06:10:00Z")
+    assert (edit["tool_name"], edit["title"], edit["result"], edit["error"]) == ("Edit", "src/a.py", "+x = 1", False)
+    # A change the user refused shows as refused, not as made; each call keeps Codex's id for the view's open state.
+    assert (declined["result"], declined["error"]) == ("Declined; not run.\n\n-y = 2", True)
+    assert (command["tool_name"], command["text"], command["result"], command["error"]) == ("Bash", "pytest -q", "1 failed", True)
+    # A tool that reported its own failure has status "failed" and no error: it shows as failed.
+    assert (tool["tool_name"], tool["text"], tool["error"]) == ("linear.get_issue", '{"id": "AI-1"}', True)
+    assert [edit["id"], declined["id"], command["id"], tool["id"]] == ["c0", "c1", "c2", "c3"]
+    assert "<strong>green</strong>" in says["html"]
 
 
 def test_stdio_transport_handshake_responses_and_server_requests(tmp_path):
@@ -268,5 +353,33 @@ for line in sys.stdin:
     try:
         assert rpc.request("ping", {}) == {"ok": True}
         assert events[0]["id"] == 99 and events[0]["method"] == "approve"
+        assert rpc.version is None and not rpc.outdated()
     finally:
         rpc.close()
+
+
+def test_an_app_server_is_outdated_once_npm_installs_another_codex(tmp_path):
+    package = tmp_path / "node_modules" / "@openai" / "codex"
+    (package / "bin").mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "0.165.0"}')
+    script = package / "bin" / "codex.js"
+    script.write_text(f"#!{sys.executable}\n" + '''import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" in msg:
+        print(json.dumps({"id": msg["id"], "result": {}}), flush=True)
+''')
+    script.chmod(0o700)
+    (tmp_path / "codex").symlink_to(script)
+    rpc = AppServer(str(tmp_path / "codex"), lambda event: None)
+    try:
+        assert not rpc.outdated()
+        rpc.request("ping", {})
+        assert rpc.version == "0.165.0" and not rpc.outdated()
+        (package / "package.json").unlink()  # npm moves the old package aside before unpacking the new one
+        assert not rpc.outdated()
+        (package / "package.json").write_text('{"version": "0.166.0"}')
+        assert rpc.outdated()
+    finally:
+        rpc.close()
+    assert not rpc.outdated()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -723,5 +724,149 @@ def test_a_database_that_ran_the_codex_migration_first_resumes_a_catch_up_cut_sh
         assert conn.execute("PRAGMA user_version").fetchone()[0] == stop
         db.migrate(conn)
         assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    finally:
+        conn.close()
+
+
+def test_the_step_version_migration_gives_each_message_its_step_s_last_version_from_an_earlier_second(
+    tmp_path: Path,
+) -> None:
+    """A version in the message's own second may come after it, so it is not the baseline (SPEC NEXT-37)."""
+    step_version = next(n for n, migration in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version" in migration)
+    old = database_at(tmp_path / "old.db", step_version)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
+    )
+    for version, at in ((1, "2026-10-26T06:33:00Z"), (2, "2026-10-26T06:33:05Z"), (3, "2026-10-26T06:40:00Z")):
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, ?, 'agent:a', 'Ask', '', '', '[]', '', '[]', 'null', 'null')",
+            (version, at),
+        )
+    old.execute(
+        "INSERT INTO messages (id, author, item_id, step_id, text, state, created_at)"
+        " VALUES (5, 'user', 3, 4, 'Which one?', 'sent', '2026-10-26T06:33:05Z')"
+    )
+    old.execute(
+        "INSERT INTO messages (id, author, item_id, text, state, created_at)"
+        " VALUES (6, 'user', 3, 'take it', 'sent', '2026-10-26T06:33:05Z')"
+    )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [tuple(row) for row in conn.execute("SELECT id, step_version FROM messages ORDER BY id")] == [(5, 1), (6, None)]
+    finally:
+        conn.close()
+
+
+def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> None:
+    # The page tags an item Cockpit by its project (SPEC UI-43): older spellings, the tool's old name among them, move.
+    version = next(n for n, script in enumerate(db.MIGRATIONS) if "UPDATE items SET project = 'cockpit'" in script)
+    conn = database_at(tmp_path / "old.db", version)
+    at = "2026-10-27T09:00:00Z"
+    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "algo", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
+    for item_id, project in projects.items():
+        conn.execute(
+            "INSERT INTO items (id, key, title, project, created_at, updated_at, updated_by) VALUES (?, ?, 'T', ?, ?, ?, 'agent:x')",
+            (item_id, f"note:{item_id}", project, at, at),
+        )
+    conn.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        moved = {row["id"]: row["project"] for row in conn.execute("SELECT id, project FROM items")}
+    finally:
+        conn.close()
+    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "algo", 6: "", 7: "desktop", 8: "cockpit"}
+    # It trims what a put's str.strip() trims.
+    trimmed = re.search(r"trim\(project, char\(([\d,\s]+)\)\)", db.MIGRATIONS[version]).group(1)
+    assert {chr(int(code)) for code in trimmed.split(",")} == {chr(code) for code in range(0x110000) if chr(code).isspace()}
+
+
+def test_the_migration_gives_a_saved_account_choice_the_shortest_length_that_covers_its_time_left(tmp_path: Path) -> None:
+    # The usage card marks the length chosen (SPEC SESSION-17); a choice saved before it was kept gets one.
+    version = next(n for n, script in enumerate(db.MIGRATIONS) if "'account_preference'" in script)
+    conn = database_at(tmp_path / "old.db", version)
+    until = datetime.now(UTC).timestamp() + 90 * 60
+    conn.execute(
+        "INSERT INTO kv (key, value) VALUES ('account_preference', ?)",
+        (json.dumps({"account": "personal", "until": datetime.fromtimestamp(until, UTC).isoformat()}),),
+    )
+    conn.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert db.kv_get(conn, "account_preference")["minutes"] == 120
+    finally:
+        conn.close()
+
+
+def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_it_holds(tmp_path: Path) -> None:
+    """A rewrite can land between the copy of a step's text and the example's insert (SPEC FEEDBACK-8, feedback 358):
+    the example is on the version its text is, not the last one before it."""
+    migration = next(n for n, script in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version_id" in script)
+    old = database_at(tmp_path / "old.db", migration)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'decide:a', 'Ask', 'x', 'x', 'agent:a')"
+    )
+    versions = (
+        (1, "2026-10-26T10:00:00Z", "Old text", [{"title": "Numbers", "body": "7 in 100"}], "A draft"),
+        (2, "2026-10-26T10:00:01Z", "New unread text", [], ""),
+    )
+    for version, at, ask, details, draft in versions:
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, ?, 'agent:a', ?, 'Why', '', ?, ?, '[]', 'null', 'null')",
+            (version, at, ask, json.dumps(details), draft),
+        )
+    old_text = store._step_markdown(
+        {"ask": "Old text", "why": "Why", "body": "", "details": versions[0][3], "draft": "A draft", "closes": None, "reply_hint": ""}
+    )
+    for example, text in ((5, old_text), (6, "# Marked before step history")):
+        old.execute(
+            "INSERT INTO writing_examples (id, kind, title, target, text, format, note, step_id, session_name, written_by,"
+            " created_at, verdict) VALUES (?, 'step', 'Ask', 'step:4', ?, 'markdown', '', 4, '', 'agent:a',"
+            " '2026-10-26T10:00:02Z', 'bad')",
+            (example, text),
+        )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [tuple(row) for row in conn.execute("SELECT id, step_version_id FROM writing_examples ORDER BY id")] == [
+            (5, 1), (6, None),
+        ]
+    finally:
+        conn.close()
+
+
+def test_the_closes_migration_gives_each_steps_latest_version_its_list(tmp_path: Path) -> None:
+    """CODEX-172: a step's list of tasks to close became part of its text; the latest version takes the step's list,
+    so the next put that leaves it as it is adds no version."""
+    migration = next(n for n, script in enumerate(db.MIGRATIONS) if "step_versions ADD COLUMN closes" in script)
+    old = database_at(tmp_path / "old.db", migration)
+    old.execute("INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES (3, 'note:a', 'A', 'x', 'x', 'user')")
+    closes = json.dumps([{"item_id": 9, "why": "merged"}])
+    old.execute(
+        "INSERT INTO steps (id, item_id, need, ask, closes, created_at, updated_at, updated_by)"
+        " VALUES (4, 3, 'close:done', 'Close these?', ?, 'x', 'x', 'agent:a')",
+        (closes,),
+    )
+    for version in (1, 2):
+        old.execute(
+            "INSERT INTO step_versions (id, step_id, at, actor, ask, why, body, details, draft, answers, command,"
+            " permission) VALUES (?, 4, 'x', 'agent:a', 'Close these?', '', '', '[]', '', '[]', 'null', 'null')",
+            (version,),
+        )
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    try:
+        db.migrate(conn)
+        assert [row[0] for row in conn.execute("SELECT closes FROM step_versions ORDER BY id")] == [None, closes]
     finally:
         conn.close()

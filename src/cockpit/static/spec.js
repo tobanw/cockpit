@@ -32,7 +32,7 @@ function pageDoc(path) {
       tab: "/skills", api: `/api/skills/${skill[1]}`, name: `the ${skill[1]} skill`, title: `${skill[1]} skill`, skill: skill[1],
       commentWords: "A session changes the skill to answer your comment",
       commentSent: "Comment sent: a sweep hands it to a session within minutes, which changes the skill",
-      saveWords: "Saves, commits and pushes to the skills branch, where every session loads skills from.",
+      saveWords: "Saves and pushes to the skills branch",
       saved: "Saved and pushed to the skills branch",
       published: "committed and pushed",
     };
@@ -43,9 +43,9 @@ function pageDoc(path) {
     tab: "/spec", api: "/api/spec", name: "the spec", title: "spec",
     commentWords: "An agent records your comment in the spec",
     commentSent: "Comment sent: a sweep records it in the spec within minutes",
-    saveWords: "Saves and commits.",
-    saved: "Saved and committed",
-    published: "committed",
+    saveWords: "Saves and pushes to the deploy branch",
+    saved: "Saved and pushed to the deploy branch",
+    published: "committed and pushed",
   };
 }
 
@@ -229,13 +229,13 @@ function renderList(listed) {
   const words = listed.skills.reduce((sum, skill) => sum + skill.words, 0);
   fill("summary",
     h("span", { class: "count" }, h("span", { text: "Skills" }), h("b", { text: listed.skills.length })),
-    h("span", { class: "count", title: "All skills together" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
+    h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
   fill("banner");
   // One line per skill, so all of them fit on a screen; the whole description is the row's tooltip.
   fill("doc",
     h("h1", { text: "Skills", title: `${listed.path}, on ${listed.branch}` }),
-    h("a", { class: "writing-link", href: "/writing", title: "Writing you marked as good or as hard to understand, and who wrote it" },
-      icon("star"), "Writing examples"),
+    h("a", { class: "writing-link", href: "/writing" },
+      icon("writing-good"), "Writing examples"),
     h("ul", { class: "skill-list" }, listed.skills.map((skill) => h("li", {},
       h("a", { class: "skill-row", href: `/skills/${skill.name}`, title: skill.description },
         h("span", { class: "skill-name", text: skill.name }),
@@ -271,17 +271,19 @@ const LONG_EXAMPLE = 700;
 function renderWriting() {
   const examples = ui.examples;
   fill("summary",
-    h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: "Skills" })),
+    h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: "Skills" })),
     h("span", { class: "count" }, h("span", { text: "Examples" }), h("b", { text: examples.length })));
   fill("banner");
   const good = examples.filter((example) => example.verdict === "good");
   const bad = examples.filter((example) => example.verdict === "bad");
+  if (!examples.length) {
+    fill("doc",
+      h("h1", { text: "Writing examples" }),
+      h("p", { class: "skill-lead", text: "Nothing marked yet. Press Feedback (F), pick a step or a page, and press Good writing or Hard to understand." }));
+    return;
+  }
   fill("doc",
     h("h1", { text: "Writing examples" }),
-    h("p", { class: "skill-lead", text: "Writing you marked, kept with the session that wrote it, so an agent can read how it "
-      + "was made before it writes: good writing to reproduce, and writing that was hard to understand to avoid. To mark "
-      + "more, press Feedback (F) on any page, pick a step, a message or a link to a shared page, and press Good writing "
-      + "or Hard to understand. A step's More menu has both too." }),
     h("h2", { class: "writing-part", text: `Good writing (${good.length})` }),
     good.length
       ? h("ol", { class: "writing-list" }, good.map(writingCard))
@@ -355,7 +357,7 @@ function writingCard(example) {
 // The first press asks for a second within a few seconds; the second removes the example for good.
 function removeButton(example) {
   if (ui.removing !== example.id) {
-    return iconButton("x", "Remove this example", () => {
+    return iconButton("x", "Remove example", () => {
       ui.removing = example.id;
       renderWriting();
       setTimeout(() => { if (ui.removing === example.id) { ui.removing = null; renderWriting(); } }, 4000);
@@ -518,16 +520,16 @@ function sendComment(block) {
 
 // Pieces
 
-// A block's Comment and Edit buttons. `noun` names the block in the Edit tooltip ("row", "part").
-function actions(block, noun) {
+// A block's Comment and Edit buttons.
+function actions(block) {
   const count = block.comments.length;
-  const commentWords = count ? `${plural(count, "comment")}; add one` : "Comment";
+  const commentWords = count ? "Comments" : "Comment";
   return h("div", { class: count ? "block-actions shown" : "block-actions" },
     h("button", {
       class: count ? "button small ghost comment-button" : "button small ghost icon-only", type: "button",
       title: commentWords, "aria-label": commentWords, onclick: () => openComment(block),
     }, icon("chat"), count > 0 && h("span", { class: "comment-count", text: count })),
-    iconButton("pencil", `Edit this ${noun}`, () => openEditor(block), null));
+    iconButton("pencil", "Edit", () => openEditor(block), null));
 }
 
 function openComment(block) {
@@ -602,8 +604,8 @@ function commentList(comments) {
     h("div", { class: "comment-meta" },
       h("span", { class: "meta", "data-time": comment.created_at, text: short(comment.created_at) }),
       comment.read_at
-        ? h("span", { class: "comment-state read", title: "Read by a sweep", "aria-label": "Read by a sweep" }, icon("check"))
-        : h("span", { class: "comment-state waiting", title: "Waiting: a sweep reads it within minutes", "aria-label": "Waiting for a sweep" })))));
+        ? h("span", { class: "comment-state read", title: "Read", "aria-label": "Read" }, icon("check"))
+        : h("span", { class: "comment-state waiting", title: "Unread", "aria-label": "Waiting for a sweep" })))));
 }
 
 function textBox(key, initial, rows, onSubmit) {
@@ -640,7 +642,7 @@ function proseEditor(block) {
       cancelButton(),
       h("button", {
         class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-        title: `Markdown; leave it empty to remove this part. ${DOC.saveWords}`, onclick: submit,
+        title: `${DOC.saveWords}; empty removes this part`, onclick: submit,
       }, "Save")));
 }
 
@@ -706,7 +708,7 @@ function requirementCard(block) {
     h("div", { class: "req-head" },
       h("a", { class: "req-id", href: `#${id}`, text: id, title: origin && origin !== "Agent" ? `Origin: ${origin}` : null }),
       editing ? rowEditor(block, true) : h("div", { class: "req-text", html: cellHtml(block, "Requirement") }),
-      actions(block, "row")),
+      actions(block)),
     !editing && h("div", { class: "req-meta" },
       choiceMenu("Strength", shown("Strength", cell(block, "Strength")), saveTo("Strength")),
       choiceMenu("Status", shown("Status", status), saveTo("Status")),
@@ -728,7 +730,7 @@ function plainRow(block) {
         ? rowEditor(block, false)
         : h("div", { class: "req-text" }, block.cells_html.map((html, index) =>
           h("span", { class: "plain-cell", title: block.columns[index] || "", html }))),
-      actions(block, "row")),
+      actions(block)),
     commentList(block.comments),
     commentBox(block));
 }
@@ -750,10 +752,10 @@ function proseBlock(block) {
   const content = block.kind === "heading"
     ? h(`h${Math.min(block.level, 3)}`, { id: slug(block.title), text: block.title })
     : isFrontmatter(block)
-      ? h("p", { class: "skill-lead", title: "The skill's description, from its frontmatter: Claude Code reads it to decide when to load the skill", text: frontmatterDescription(block.text) })
+      ? h("p", { class: "skill-lead", text: frontmatterDescription(block.text) })
       : h("div", { class: "prose", html: block.html });
   return h("div", { class: `block block-${block.kind}${editing ? " editing" : ""}${selectedClass(block)}`, "data-block": block.key },
-    h("div", { class: "block-line" }, editing ? null : content, actions(block, block.kind === "heading" ? "heading" : "part")),
+    h("div", { class: "block-line" }, editing ? null : content, actions(block)),
     editing && proseEditor(block),
     commentList(block.comments),
     commentBox(block));
@@ -775,7 +777,7 @@ function renderSummary() {
   if (DOC.skill) {
     const words = ui.spec.text.split(/\s+/).filter(Boolean).length;
     fill("summary",
-      h("a", { class: "count skill-back", href: "/skills", title: "All skills" }, icon("back"), h("b", { text: DOC.skill })),
+      h("a", { class: "count skill-back", href: "/skills" }, icon("back"), h("b", { text: DOC.skill })),
       h("span", { class: "count" }, h("span", { text: "Words" }), h("b", { text: words.toLocaleString() })));
     return;
   }
@@ -920,7 +922,7 @@ function renderBanner() {
   const banners = [];
   if (ui.moved) {
     banners.push(h("div", { class: "banner banner-line" },
-      h("span", { title: "A part you edit still saves if that part did not change.", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
+      h("span", { title: "Your edit still saves if its part did not change", text: `${DOC.name[0].toUpperCase()}${DOC.name.slice(1)} changed since you opened it.` }),
       iconButton("retry", "Close what is open, drop its text and reload", () => { ui.drafts.clear(); closeAll(); }, null)));
   }
   if (ui.spec && ui.spec.unplaced_comments.length) {
@@ -969,7 +971,7 @@ function renderDoc() {
       nodes.push(proseBlock(block));
     }
   }
-  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: `No requirement is ${ui.filter}.` }));
+  if (ui.filter !== null && !visible.some(isRequirement)) nodes.push(h("p", { class: "note", text: "Choose another status to see requirements" }));
   fill("doc", nodes);
 }
 
@@ -1001,11 +1003,11 @@ function renderEditAll() {
     h("div", { class: "spec-box edit-all" },
       textBox(key, ui.spec.text, 30, () => submit(false)),
       h("div", { class: "edit-foot" },
-        ui.moved && h("button", { class: "button", type: "button", "data-save": true, title: "Saves your text over the changes made since you opened the editor", onclick: () => submit(true) }, "Save over newer changes"),
+        ui.moved && h("button", { class: "button", type: "button", "data-save": true, onclick: () => submit(true) }, "Save over newer changes"),
         cancelButton(),
         h("button", {
           class: "button primary", type: "button", "data-key": "Ctrl+Enter", "data-save": true,
-          title: `The whole of ${ui.spec.path}. ${DOC.saveWords}`, onclick: () => submit(false),
+          title: DOC.saveWords, onclick: () => submit(false),
         }, "Save"))));
 }
 
@@ -1092,28 +1094,27 @@ narrow.addEventListener("change", () => {
   showSection(true);
 });
 
-// The brand key lights amber while a step waits for the user, as on the Cockpit page. This page reads the
-// state when it opens and when it comes back into view, not with every poll: a read of the state
-// counts as the user looking at the board, which keeps the automatic checks going (TECH section 7, Checks).
-async function loadWaiting() {
+// The Briefing light, as on the Cockpit page. This page reads the state when it opens and when it comes back
+// into view, not with every poll: a read of the state counts as the user looking at the board, which keeps the
+// automatic checks going (TECH section 7, Checks).
+async function loadBriefingLight() {
   try {
     const state = await api("GET", "/api/state");
-    document.body.toggleAttribute("data-waiting", state.counts.waiting_on_user > 0);
     // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
     // shows it on the brand key from the body's attribute (style.css).
     const unread = Boolean(state.briefing && state.briefing.unread);
     document.body.toggleAttribute("data-briefing-unread", unread);
     for (const link of document.querySelectorAll('a[href="/briefing"]')) link.classList.toggle("unread", unread);
   } catch (error) {
-    logError("reading whether a step waits for you", error);
+    logError("reading whether a briefing is unread", error);
   }
 }
 
 load();
-loadWaiting();
+loadBriefingLight();
 setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
 // A connection that comes back shows the latest spec at once, rather than at the next poll (CODE-5).
 addEventListener("online", () => load());
 // Actions a closed or reloaded page left behind went from this page (errors.js, CODE-5).
 addEventListener("cockpit:sent-left", () => load());
-document.addEventListener("visibilitychange", () => { if (!document.hidden) loadWaiting(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadBriefingLight(); });

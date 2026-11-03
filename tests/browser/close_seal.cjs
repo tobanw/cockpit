@@ -3,7 +3,8 @@
 // Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
 // done on the last step (one press, feedback 265), Close item in its box, and Close in an expanded All work row:
 // - the key is solid plum (the page's --complete);
-// - a ring leaves the pressed key, the card or row breaks into four or more pieces, and no checkmark shows;
+// - a ring leaves the pressed key, one of the twelve close animations plays (its pieces, or the GPU closes' canvas, carry `data-close`), no
+//   checkmark shows, and its pieces are gone within three seconds;
 // - the notice is plum and counts one more close each time, which the server's count confirms;
 // - Undo on the row's notice brings the item back to All work.
 // It also saves a screenshot of each close key and of the notice, at phone and desktop width, for the eye.
@@ -20,6 +21,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -37,7 +39,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-close-"));
+  const work = workFolder("cockpit-close-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -53,7 +55,7 @@ async function main() {
 
     // The copied database's open steps are snoozed, so this run's steps take the user's places.
     const copied = await user("GET", "/api/state");
-    await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
+    await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
     const steps = {};
     const items = {};
@@ -73,8 +75,10 @@ async function main() {
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.locator(`[data-step="${steps.answer}"]`).first().waitFor();
+    // The GPU closes join the pick once their shaders compile; without WebGL2 the other seven play.
+    await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).catch(() => {});
     await page.evaluate(() => {
       const probe = document.createElement("span");
       probe.id = "plum-probe";
@@ -83,11 +87,10 @@ async function main() {
       window.__plum = (el) => getComputedStyle(el).backgroundColor === getComputedStyle(probe).backgroundColor;
     });
 
-    // The step's card, Next up or opened in the queue; its timer runs, so nothing veils its keys.
+    // The step's card, Next up or opened in the queue, with its timer running.
     async function card(id) {
       await user("POST", `/api/steps/${id}/timer/start`);
-      await page.waitForFunction((step) => document.querySelector(`#next [data-step="${step}"], #queue .row[data-step="${step}"]`)
-        && !document.querySelector(`[data-step="${step}"] .veiled`), id);
+      await page.waitForFunction((step) => document.querySelector(`#next [data-step="${step}"], #queue .row[data-step="${step}"]`), id);
       if (await page.locator(`#next [data-step="${id}"]`).count()) return page.locator(`#next [data-step="${id}"]`).first();
       const queued = page.locator(`#queue .row[data-step="${id}"]`).first();
       if (!(await queued.evaluate((el) => el.classList.contains("open")))) await queued.locator(".row-head .row-age").click();
@@ -103,6 +106,8 @@ async function main() {
 
     // One close: the key is plum, the press plays the close, and the notice is plum and counts it.
     async function close(name, key, gone) {
+      // The pointer rests where the last key was pressed, often on this key's spot: off it, the key shows its own colour, not its hover.
+      await page.mouse.move(0, 0);
       check(`${name}: the key is solid plum`, await key.evaluate((el) => window.__plum(el)),
         await key.evaluate((el) => {
           const rules = [];
@@ -111,11 +116,11 @@ async function main() {
           return `${getComputedStyle(el).backgroundColor}; rules: ${rules.join(" || ")}`;
         }));
       await page.evaluate(() => {
-        window.__close = { ring: false, pieces: 0, seal: false };
+        window.__close = { ring: false, names: [], seal: false };
         new MutationObserver(() => {
           const seen = window.__close;
           seen.ring ||= Boolean(document.querySelector("body > .press-ring"));
-          seen.pieces = Math.max(seen.pieces, document.querySelectorAll("body > .tear-shard").length);
+          for (const el of document.querySelectorAll("body > [data-close]")) if (!seen.names.includes(el.dataset.close)) seen.names.push(el.dataset.close);
           seen.seal ||= Boolean(document.querySelector("body > .seal"));
         }).observe(document.body, { childList: true });
       });
@@ -129,8 +134,11 @@ async function main() {
       await sleep(120);
       const seen = await page.evaluate(() => window.__close);
       check(`${name}: a ring leaves the key`, seen.ring, JSON.stringify(seen));
-      check(`${name}: the card breaks into many pieces`, seen.pieces >= 4, JSON.stringify(seen));
+      const kinds = ["tear", "stamp", "slingshot", "confetti", "coin", "portal", "burn", "ignite", "snap", "vortex", "blast"];
+      check(`${name}: one close animation plays`, seen.names.length === 1 && kinds.includes(seen.names[0]), JSON.stringify(seen));
       check(`${name}: no checkmark`, !seen.seal, JSON.stringify(seen));
+      check(`${name}: its pieces are gone within three seconds`,
+        await page.waitForFunction(() => !document.querySelector("body > [data-close]"), null, { timeout: 3000 }).then(() => true, () => false));
       const toast = page.locator("#toast");
       const want = `Closed! (${base + closes} in the last 24h)`;
       const shown = await page.waitForFunction((words) => {
@@ -154,8 +162,8 @@ async function main() {
     await close("Task done", doneKey, stepGone(steps.done));
 
     const closeCard = await card(steps.close);
-    await closeCard.locator(".actions button.finish-more").first().click();
-    await page.locator(`[data-step="${steps.close}"] .finish-panel button.finish-drop`).first().click();
+    await closeCard.locator("details.step-menu > summary").first().click();
+    await closeCard.locator("details.step-menu .menu-list button").filter({ hasText: "Close task" }).first().click();
     const box = page.locator(`[data-step="${steps.close}"] .close-box`).first();
     await box.locator("textarea").fill("Close test: not needed");
     await box.screenshot({ path: path.join(work, "key-close.png") });
@@ -176,10 +184,11 @@ async function main() {
     const rowKey = page.locator(`#work .row.open[data-item="${row.id}"] .item-controls-row button.close-item`).first();
     await rowKey.waitFor();
     await rowKey.screenshot({ path: path.join(work, "key-row.png") });
-    await close("Close in All work", rowKey, { check: (id) => !document.querySelector(`#work .row[data-item="${id}"]`), arg: row.id });
+    // The closed item moves to Finished this week (VIEW-20), so the row leaves the open groups.
+    await close("Close in All work", rowKey, { check: (id) => ![...document.querySelectorAll(`#work .row[data-item="${id}"]`)].some((el) => !el.closest(".group.done")), arg: row.id });
     await page.locator("#toast button", { hasText: "Undo" }).click();
     closes -= 1;
-    const back = await page.waitForFunction((id) => document.querySelector(`#work .row[data-item="${id}"]`), row.id, { timeout: 4000 }).then(() => true, () => false);
+    const back = await page.waitForFunction((id) => [...document.querySelectorAll(`#work .row[data-item="${id}"]`)].some((el) => !el.closest(".group.done")), row.id, { timeout: 4000 }).then(() => true, () => false);
     check("Close in All work: Undo brings the row back", back, "the row did not come back");
     await sleep(800);
     const item = (await user("GET", "/api/state")).items.find((other) => other.id === row.id);

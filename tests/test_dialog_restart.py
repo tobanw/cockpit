@@ -146,4 +146,17 @@ def test_a_restart_that_fails_leaves_the_answer_recorded_and_says_why(world: Wor
     response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
     assert response.status_code == 200, response.text
     failed = world.client.get(f"/api/messages/{response.json()['message_id']}").json()
-    assert failed["state"] == "failed" and "still ran" in failed["detail"]
+    assert failed["state"] == "failed" and "was still running" in failed["detail"]
+
+
+def test_the_call_made_again_from_another_folder_still_asks(world: World, tmp_path: Path) -> None:
+    session = dialog_now(tmp_path)
+    world.cache.sessions = [session]
+    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/staging")
+    hook_gives_up(world, asked)
+    restarts_on_answer(world, session)
+    response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
+    assert response.status_code == 200, response.text
+    # The same words in another folder are another call: the user's allow does not cover it.
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/prod")["state"] == "open"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/staging")["state"] == "allowed"

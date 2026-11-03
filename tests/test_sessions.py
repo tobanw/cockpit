@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,6 +10,7 @@ import pytest
 
 from cockpit import sessions
 from cockpit.config import Account
+from tests.conftest import SESSION_A, SESSION_B, make_session
 
 SESSION = "33333333-3333-4333-8333-333333333333"
 
@@ -256,6 +258,37 @@ def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_conte
     assert sessions.last_instruction("44444444-4444-4444-8444-444444444444") is None
 
 
+def test_a_batched_instruction_keeps_every_reply_without_cockpits_context(world, transcripts: Path) -> None:
+    from cockpit import db, delivery, store
+    from tests.test_api import put_item, put_step
+
+    put_item(world, sessions=[SESSION_A])
+    first = put_step(world, need="first", ask="Deploy version A?")["step"]
+    second = put_step(world, need="second", ask="Ready to ship?")["step"]
+    replies = ["Use version B.\n\n* * *\n\nKeep the rollout small.", "Hold off until I approve.", "Check the logs first."]
+    conn = db.connect(world.db_path)
+    try:
+        batch = [
+            store.create_message(conn, "user", words, {"session_id": SESSION_A} | target, world.checkout.parent)
+            for words, target in zip(replies, [{"step_id": first["id"]}, {"step_id": second["id"]}, {}], strict=True)
+        ]
+        prompt = delivery.compose_batch(conn, batch)
+    finally:
+        conn.close()
+    transcripts.mkdir()
+    write_transcript(transcripts, [typed(STAMP, prompt)])
+    expected = "\n\n".join(replies)
+    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-10-09T13:21:07Z", "text": expected}
+    assert sessions.session_log(SESSION)["parts"][0]["text"] == expected
+    # A batch that cut the session's turn short ends with the stop's notice after the batch's note.
+    cut = sessions.instruction(prompt + "\n\n" + delivery.CUT_SHORT, STAMP, False)
+    assert cut is not None and cut["text"] == expected
+    # One message that quotes a sender line between rules is not a batch: every word of it stays.
+    quoted = "Quote:\n\n* * *\n\nMessage from Ana via Cockpit:\nold words\n\n* * *\n\nDo not deploy until I approve."
+    single = sessions.instruction("Message from Sam via Cockpit:\n\n" + quoted, STAMP, False)
+    assert single is not None and single["text"] == quoted
+
+
 @pytest.mark.parametrize(("entry", "author", "words"), [
     (typed(STAMP, "Message from Sam via Cockpit:\n\nPush it.\n\n---\nCockpit context:\nStep 9."), "user", "Push it."),
     (typed(STAMP, [text("Push it, please.")]), "user", "Push it, please."),
@@ -271,3 +304,48 @@ def test_an_instructions_author_is_named_by_cockpits_header_or_by_where_it_came_
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [entry, assistant("m1", text("On it."))])
     assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-10-09T13:21:07Z", "text": words}
+
+
+def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over() -> None:
+    """SPEC SESSION-17: the picker counts the sessions that go on using an account's week."""
+    turn = make_session(SESSION_A, pid=10, state="working", account="work")
+    listed = [
+        turn,
+        replace(turn, session_id=SESSION_B),
+        # A turn that ended on a question, a stopped session and a Codex session use nothing now.
+        make_session(SESSION, pid=11, state="blocked", account="work"),
+        make_session(SESSION, pid=None, state="working", account="personal"),
+        replace(turn, account=""),
+        # Background work keeps its turn going.
+        replace(make_session(SESSION, pid=12, state="done", account="personal"), status="busy", in_flight=["local_bash"]),
+    ]
+    assert sessions.running(listed) == {"work": 2, "personal": 1}
+
+
+def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_result(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    stamp = {"timestamp": "2026-10-28T15:00:00.000Z"}
+    write_transcript(tmp_path, [
+        {"type": "user", "message": {"role": "user", "content": "Build the preview"}} | stamp,
+        assistant("m1", text("Reading the prototype first."),
+                  {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls docs", "description": "List the docs"}},
+                  {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "/x/missing.md"}}) | stamp,
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "REDESIGN-PLAN.md"},
+            {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "File does not exist."}], "is_error": True},
+        ]}} | stamp,
+        assistant("m2", text("Done: the page is at /next.")) | stamp,
+    ])
+    log = sessions.session_log(SESSION)
+    assert log["total"] == 5
+    assert [part["kind"] for part in log["parts"]] == ["instruction", "says", "call", "call", "says"]
+    assert log["parts"][0]["text"] == "Build the preview"
+    assert log["parts"][2] | {"at": None} == {"at": None, "kind": "call", "id": "t1", "tool_name": "Bash", "title": "List the docs", "text": "ls docs",
+                                              "result": "REDESIGN-PLAN.md", "error": False}
+    assert (log["parts"][3]["title"], log["parts"][3]["result"], log["parts"][3]["error"]) == ("/x/missing.md", "File does not exist.", True)
+    assert log["parts"][4]["text"] == "Done: the page is at /next."
+
+
+def test_session_log_without_transcript_is_empty(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    assert sessions.session_log(SESSION) == {"parts": [], "total": 0}

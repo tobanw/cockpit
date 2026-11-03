@@ -1,13 +1,16 @@
 """Markdown files the user reads and edits block by block: the living spec and the user's skills.
 
-The spec is docs/SPEC.md in Cockpit's repo. Each skill is a SKILL.md in the
-checkout every session loads the user's skills from, on its sync branch.
+The spec is docs/SPEC.md in Cockpit's repo, on the branch Cockpit deploys. Each
+skill is a SKILL.md in the checkout every session loads the user's skills from, on
+its sync branch.
 
 The server is the one writer that both the page and every session can reach, so
 edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
-own; a skill's edit is also pushed, as the manage-skills skill does. The user's
+own and pushed, as the manage-skills skill does for skills. A spec edit that stayed
+unpushed left Cockpit's checkout out of step with GitHub after each code push from a
+worktree, so `cockpit deploy` would have installed older code (SPEC CODE-7). The user's
 edit of a requirement row replaces its "Last change" cell, which holds only the
 latest change (the repo's history holds the earlier ones); agents write that cell
 themselves, as the spec's rules ask.
@@ -56,12 +59,16 @@ class Doc:
     name: str
     # Starts the commit message.
     subject: str
-    # A skill's branch: an edit pulls it first and pushes its commit to it. None: commit only.
+    # The branch an edit pulls first and pushes its commit to. None: commit only.
     branch: str | None
+    # The checkout holds only its branch (the deploy checkout, SPEC CODE-8): an edit refuses uncommitted changes
+    # there instead of setting them aside in git's stash.
+    clean: bool
 
 
-def spec_doc(repo: Path) -> Doc:
-    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", None)
+def spec_doc(repo: Path, branch: str) -> Doc:
+    """The spec, synced on `branch`, the one Cockpit deploys; "" (deploy turned off) commits only."""
+    return Doc(repo, SPEC_FILE, "spec:", "the spec", "Spec", branch or None, True)
 
 
 def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
@@ -69,7 +76,7 @@ def skill_doc(repo: Path, folder: str, branch: str, name: str) -> Doc:
     file = f"{folder}/{name}/SKILL.md"
     if not SKILL_NAME.fullmatch(name) or not (repo / file).is_file():
         raise store.NotFound(f"no skill named {name} in {repo / folder}")
-    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch)
+    return Doc(repo, file, f"skill:{name}:", f"the {name} skill", name, branch, False)
 
 
 def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
@@ -82,9 +89,26 @@ def skills(repo: Path, folder: str) -> list[dict[str, Any]]:
     for path in sorted(where.glob("*/SKILL.md")):
         text = path.read_text()
         head = text.split("\n---", 1)[0] if text.startswith("---\n") else ""
-        description = next((line.removeprefix("description:") for line in head.split("\n") if line.startswith("description:")), "")
-        found.append({"name": path.parent.name, "description": description.strip().strip("\"'"), "words": len(text.split())})
+        found.append({"name": path.parent.name, "description": frontmatter_description(head), "words": len(text.split())})
     return found
+
+
+def frontmatter_description(head: str) -> str:
+    """The `description:` of a skill's frontmatter: on its own line, or a YAML block (`>-`, `|`) of the indented
+    lines below it."""
+    lines = head.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith("description:")), None)
+    if start is None:
+        return ""
+    value = lines[start].removeprefix("description:").strip()
+    if value[:1] not in (">", "|"):
+        return value.strip("\"'")
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith((" ", "\t")):
+            break
+        block.append(line.strip())
+    return " ".join(part for part in block if part)
 
 
 def version(text: str) -> str:
@@ -149,10 +173,11 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             end = next((number for number in range(1, len(lines)) if lines[number] == "---"), len(lines) - 1)
             found.append(_block("code", lines[: end + 1], 0, section, prefix))
             index = end + 1
-        elif fence := render.FENCE.match(line):
+        elif (fence := render.fence_after(None, line)) is not None:
+            # CommonMark's closing rule, as the page renders it: a "```python" line inside the block stays code.
             start = index
             index += 1
-            while index < len(lines) and not lines[index].lstrip().startswith(fence.group(1)):
+            while index < len(lines) and render.fence_after(fence, lines[index]) is not None:
                 index += 1
             index = min(index + 1, len(lines))
             found.append(_block("code", lines[start:index], start, section, prefix))
@@ -182,7 +207,7 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             while (
                 index < len(lines) and lines[index].strip()
                 and not lines[index].startswith(("#", "|", "- ")) and not NUMBERED.match(lines[index])
-                and not render.FENCE.match(lines[index])
+                and render.fence_after(None, lines[index]) is None
             ):
                 index += 1
             found.append(_block("paragraph", lines[start:index], start, section, prefix))
@@ -288,39 +313,93 @@ def _changed_words(before: list[dict[str, Any]], after: list[dict[str, Any]]) ->
 
 
 def _sync(doc: Doc) -> None:
-    """A skill's checkout must be on its branch, and is brought up to date with it before an edit."""
+    """The checkout must be on the doc's branch, and is brought up to date with it before an edit."""
     if doc.branch is None:
         return
     ok, branch = _git(doc.repo, ["rev-parse", "--abbrev-ref", "HEAD"])
     if not ok:
         raise store.Conflict(f"could not read the branch of {doc.repo}: {branch}")
     if branch != doc.branch:
-        raise store.Conflict(f"{doc.repo} is on {branch}, not {doc.branch}; switch it back to edit {doc.name}")
+        raise store.Conflict(f"{doc.repo} is on {_shown(branch)}, not {doc.branch}; switch it back to edit {doc.name}")
     _pull(doc)
 
 
 def _pull(doc: Doc) -> None:
-    ok, error = _git(doc.repo, ["pull", "-q", "--rebase", "--autostash", "origin", str(doc.branch)])
+    if doc.clean:
+        _require_clean(doc)
+    # Explicit both ways, so a rebase.autoStash setting cannot set aside work that arrived after the check.
+    autostash = "--no-autostash" if doc.clean else "--autostash"
+    ok, error = _git(doc.repo, ["pull", "-q", "--rebase", autostash, "origin", str(doc.branch)])
     if not ok:
         _git(doc.repo, ["rebase", "--abort"])  # leave the checkout usable; the error is what counts
         raise store.Conflict(f"could not bring {doc.repo} up to date with {doc.branch}: {error}")
+    # The pull succeeds even when uncommitted work it set aside clashes with what came in: git puts it back with
+    # conflict markers, which the edit would then commit and push. Those files go back to the commit, the work
+    # stays in git's stash, and the edit stops.
+    ok, clashed = _git(doc.repo, ["diff", "-z", "--name-only", "--diff-filter=U"])
+    if not ok or clashed:
+        files = [name for name in clashed.split("\0") if name] if ok else []
+        left = _restore(doc.repo, files) if files else clashed
+        raise store.Conflict(
+            f"uncommitted work in {doc.repo} clashed with {doc.branch} on GitHub"
+            f" ({_shown(', '.join(files) or clashed)}); it is kept in git's stash, and nothing was pushed"
+            + (f". The checkout still needs fixing by hand: {_shown(left)}" if left else "")
+        )
+
+
+def _require_clean(doc: Doc) -> None:
+    """Work in progress belongs in a worktree of its own: a pull here would set it aside, and a restart would run it.
+
+    Untracked files are left out: a pull leaves them alone, and old nested worktrees sit there as such.
+    """
+    # Staged and unstaged changes both count, also a file staged and then put back; a submodule counts when its
+    # commit or tracked files changed, whatever diff.ignoreSubmodules says.
+    ok, status = _git(doc.repo, [
+        "status", "-z", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=untracked",
+    ])
+    if not ok:
+        raise store.Conflict(f"could not read the state of {doc.repo}: {status}")
+    files, entries = [], iter(status.split("\0"))
+    for entry in entries:
+        if entry:
+            files.append(entry[3:])
+            if {"R", "C"} & set(entry[:2]):
+                next(entries, None)  # a rename's or copy's old name follows as an entry of its own
+    if files:
+        raise store.Conflict(
+            f"{doc.repo} has uncommitted changes ({_shown(', '.join(files))}), so {doc.name} cannot be brought up to date"
+            f" with {doc.branch} there. That checkout holds only {doc.branch}: move the work into a worktree of its"
+            f" own (git worktree add), commit it and merge it to {doc.branch}"
+        )
+
+
+def _restore(repo: Path, files: list[str]) -> str:
+    """Put each clashed file back as the commit has it, or remove it when the commit deleted it; say what is left."""
+    for name in files:
+        in_head, _ = _git(repo, ["cat-file", "-e", f"HEAD:{name}"])
+        # Literal, so a name like "a [1].md" touches only that file and not "a 1.md".
+        _git(repo, ["--literal-pathspecs", *(["checkout", "HEAD"] if in_head else ["rm", "-q", "-f"]), "--", name])
+    ok, left = _git(repo, ["diff", "-z", "--name-only", "--diff-filter=U"])
+    return left.replace("\0", ", ").strip(", ") if ok else left
 
 
 def _save(doc: Doc, before: str, after: str, message: str) -> dict[str, Any]:
     if after == before:
-        return {"version": version(before), "changed": False, "committed": True, "commit_error": ""}
+        return {"version": version(before), "changed": False, "committed": True, "pushed": False, "commit_error": ""}
     path = doc.repo / doc.file
     temporary = path.with_name(f".{path.name}.cockpit-tmp")
     temporary.write_text(after)
     os.replace(temporary, path)
     error = _commit(doc, message)
-    return {"version": version(after), "changed": True, "committed": error is None, "commit_error": error or ""}
+    # With deploy turned off (no branch) the commit stays in the checkout.
+    return {"version": version(after), "changed": True, "committed": error is None,
+            "pushed": error is None and doc.branch is not None, "commit_error": error or ""}
 
 
 def _commit(doc: Doc, message: str) -> str | None:
-    """Commit the file alone, and push a skill's commit to its branch; returns what failed, or None.
+    """Commit the file alone, and push the commit to the doc's branch; returns what failed, or None.
 
-    Uncommitted changes an agent left in that file go into the same commit.
+    In a skills checkout, uncommitted changes an agent left in that file go into the same commit.
     """
     ok, error = _git(doc.repo, ["commit", "-q", "-m", message, "--", doc.file])
     if ok and doc.branch is not None:
@@ -330,6 +409,9 @@ def _commit(doc: Doc, message: str) -> str | None:
             ok, error = False, str(exc)
         else:
             ok, error = _git(doc.repo, ["push", "-q", "origin", f"HEAD:{doc.branch}"])
+        if not ok:
+            _, sha = _git(doc.repo, ["rev-parse", "--short", "HEAD"])
+            error = f"{doc.name} was committed in {doc.repo} as {sha} but not pushed to {doc.branch}: {error}"
     if ok:
         return None
     log.error("%s was saved but not committed and published: %s", doc.name, error)
@@ -337,13 +419,24 @@ def _commit(doc: Doc, message: str) -> str | None:
 
 
 def _git(repo: Path, args: list[str]) -> tuple[bool, str]:
-    """Runs git in `repo`: (True, its output) or (False, what went wrong)."""
+    """Runs git in `repo`: (True, its output) or (False, what went wrong).
+
+    Output is decoded as file names are, so a name that is not UTF-8, or holds a carriage return, goes back to git
+    unchanged; `_shown` makes such a name safe for a message.
+    """
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS, check=False
+            ["git", "-C", str(repo), *args], capture_output=True, timeout=GIT_TIMEOUT_SECONDS, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
+    stdout = os.fsdecode(result.stdout)
     if result.returncode == 0:
-        return True, result.stdout.strip()
-    return False, (result.stderr or result.stdout).strip()[-500:] or f"git exited {result.returncode}"
+        return True, stdout.rstrip()  # a file name in -z output may start with a space
+    output = result.stderr.decode(errors="replace") or stdout
+    return False, _shown(output.strip()[-500:]) or f"git exited {result.returncode}"
+
+
+def _shown(text: str) -> str:
+    """`text` with each byte git gave that is not UTF-8 as a replacement character, fit for a JSON reply."""
+    return text.encode(errors="surrogateescape").decode(errors="replace")

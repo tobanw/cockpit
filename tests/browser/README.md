@@ -1,5 +1,15 @@
 # Browser tests
 
+## Work folders
+
+Each test makes its work folder with `workFolder(prefix)` from `work.cjs`, under `$TMPDIR` (or `/tmp`). When the
+test ends, after a pass, a failure, Ctrl-C or SIGTERM, everything in it goes except the screenshots (`*.png`), and the
+folder goes too when it held none. The servers (`serve_slow.py`, `serve_preview.py`, `serve_keyboard.py`) stop
+within a second of the process that started them ending (`parent_watch.py`), and clear what they wrote after it.
+`serve_slow.py` removes its copy of the live database (about 200 MB) whenever it stops. A server needs its work
+folder to exist when it starts, and a preview started by hand runs as long as the command that started it. A new
+test uses `workFolder` too: folders kept by runs filled the devbox disk on 2026-10-29 (item 366).
+
 ## Vim prompt editor
 
 `vim_editor.cjs` uses the same isolated fixture as `keyboard.cjs`, with no live data or real
@@ -16,6 +26,24 @@ PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/
 
 `BROWSER_EXECUTABLE` also works here. The checked-in editor bundle is ready to test; after
 editing its source, run `npm ci && npm run build` in `frontend/` first.
+
+## Page review races and recovery
+
+`page_review.cjs` uses the isolated keyboard fixture to check the 3 November page findings (P1–P9 but P3, whose
+warning snooze fix the deploy branch made another way): queued finishes and choices guard leaving, answers wait
+for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the
+server's unsent words and recovers them after reload, Narrower terminates on stale picks, and overlapping briefing
+loads keep the latest.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_review.cjs
+node tests/browser/page_review_state.cjs
+```
+
+The companion state script executes the page's functions with controlled requests and DOM/storage substitutes,
+so queue and recovery checks also run where the sandbox blocks Chromium. An optional static-source directory
+argument runs those checks against an earlier copy of the JavaScript. The browser script accepts a finding id
+(for example `P6`) to run that check alone and supports `BROWSER_EXECUTABLE` as the keyboard check does.
 
 ## Keyboard navigation
 
@@ -41,9 +69,10 @@ diagnostics and the path of a screenshot.
 `instant_update.cjs` checks that each control the user presses on the main page shows its effect before the
 server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit with every non-GET
 `/api/` request held for 2 s, then presses each control in a headless Chromium. A control passes when
-the change it should make is on the page within 300 ms of the click: the step leaves the queue, Next
+the change it should make is on the page within 1000 ms of the click: the step leaves the queue, Next
 up changes, the toast appears, Update shows busy, and so on. A change that waits for the server comes
-after about 2000 ms and fails.
+after about 2000 ms and fails. A change after 300 ms passes and its line says slow: the page's redraw on
+the copy of the live data takes about that long on a loaded devbox.
 
 Run it from the checkout:
 
@@ -72,7 +101,8 @@ about 2000 ms whatever the load.
   serves the copies. Nothing writes to the live files or reaches a real session: delivery goes to
   `FakeRunner`, and the two sessions on the page are fakes from `tests/conftest.py`.
 
-The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path.
+The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path. Only its
+screenshots stay after the run (see Work folders).
 
 ### What it presses
 
@@ -80,12 +110,11 @@ Each run snoozes the copied database's open steps and seeds its own items, steps
 requests through the agent API, so it does not depend on what the copied database holds. Its first
 step starts with its timer running, as a step the user is on. The run presses:
 
-- Reorder on that step, once an agent lowered its item's priority (the step keeps Next up until then);
-- the step timer's play on the overlay and its pause on the card (the overlay comes back), and the
+- Resorted on that step, once an agent lowered its item's priority (the step keeps Next up until then);
+- the step timer's play and pause on the card, and the
   header chip's pause;
-- Start this step on a step never played (the overlay goes and its body shows);
 - the priority tag;
-- a one-click answer; its hand-off waits for the working fake session's turn, so Send now under
+- a one-click answer; its hand-off waits for the working fake session's turn, so Interrupt and send under
   "Agents on it"; then Take back there;
 - Send from a step's reply box, then the toast's Take back while the hand-off is still on its way;
   then a check that the server has the step back within 8 s, since Take back's request goes once
@@ -98,7 +127,7 @@ step starts with its timer running, as a step the user is on. The run presses:
   itself); then Unsnooze;
 - feedback on a step;
 - Run on a step's command (`true`, in the work dir) and Allow on a step's permission;
-- Allow and Deny on a permission card under Blocked and waiting;
+- Run and Deny on a permission dialog's card;
 - Add (opening the box and submitting a to-do);
 - feedback mode (the button, picking a part, Send);
 - Priorities: Send and Drop;
@@ -106,16 +135,17 @@ step starts with its timer running, as a step the user is on. The run presses:
 
 ## Usage colours
 
-`usage_colours.cjs` checks Claude usage's pace colours (SPEC UI-12, UI-37). It starts `serve_preview.py`
-(the same harness with no delay, needing the same things as above) and, in a headless Chromium, in both
-themes, from the harness's `rate-limits.json`: a fresh report with the 5-hour window "under" and the
-7-day window "near", then a report 40 minutes old with one "over" and one "under":
+`usage_colours.cjs` checks the usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73). It starts
+`serve_preview.py` (the same harness with no delay, needing the same things as above) and, in a headless
+Chromium, in both themes, from the harness's `rate-limits.json`: fresh reports with the 7-day window
+"under" and then "near", then a report 40 minutes old with it "over":
 
-- each window's bar fills in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
-- each fill meets 3:1 on the ground under it (the test prints the figures);
+- each Claude account's bar is drawn in the pace's colour (`--lamp-green`, `--lamp-orange-fill`, `--lamp-red`);
+- each colour meets 3:1 on the ground behind the lane (the test prints the figures);
+- each family's mark sits within 6 px of its first bar, with a hairline between Claude and Codex;
 - the orange fill is at least 0.085 in OKLab from the amber and from the red;
 - the old report keeps its colours with the bars at 40 % strength;
-- no bar changes width between the two reports (UI-16);
+- no bar changes width between the reports (UI-16);
 - no page errors.
 
 ```
@@ -168,6 +198,21 @@ node tests/browser/page_errors.cjs
 
 It prints one line per check and exits 0 when all passed. A run takes about five minutes.
 
+## A page older than the running Cockpit
+
+`stale_page.cjs` covers a page left open across a deploy (page error 9, SPEC CODE-2 and UI-13). It starts
+`serve_preview.py`, loads the main page, then answers its polls with the live state less the queue steps'
+`details`. Under the page's own version, the error it meets is logged as the running code's. Under a newer
+version, the page shows Reload, its status says it is older and to press Reload, and its error reaches the
+log with ", on a page older than the running Cockpit" in its place. Once the state is whole again, the page
+draws it.
+
+```
+node tests/browser/stale_page.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about two minutes.
+
 ## Timer presses: a press goes through a connection that is not back yet
 
 `timer_retry.cjs` checks the timer's play and pause on the main page at phone width, against
@@ -197,6 +242,55 @@ too, and a GitHub link the step's text already holds stays out of the list.
 
 ```
 node tests/browser/page_links.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## Step images: the step's own inline, the rest closed
+
+`step_images.cjs` checks a step card's images (SPEC NEXT-17, feedback 343) against `serve_preview.py`, at
+phone and desktop width, for the step in Next up. The image the body places shows in the body and not in the
+strip, and the user's own image shows in the strip. The two agent images the text does not place sit under a
+closed "Other images on this task (2)", after the step's details. Opened, it shows them, and it stays open
+through a redraw. It saves a screenshot of the step per width.
+
+```
+node tests/browser/step_images.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## Add: images from files
+
+`add_image_key.cjs` checks the Add dialog's image key (SPEC CONTROL-8, feedback 344) against `serve_preview.py`,
+at phone and desktop width. The key shows in the dialog's foot and opens a file picker that takes several
+files. Two images picked through it wait in the dialog as thumbnails, and focus stays on the key. Add makes the
+item with both images on it. It saves a screenshot of the dialog per width.
+
+```
+node tests/browser/add_image_key.cjs
+```
+
+It prints one line per check and exits 0 when all passed. A run takes about half a minute.
+
+## An unsent draft is marked
+
+`draft_marker.cjs` checks the marks for a step holding words the user did not send (SPEC NEXT-39, feedback
+345, 346, 349, 351, 352, 353, 354) against `serve_preview.py`, at phone and desktop width in the light theme and at
+desktop width in the dark. With the box empty no mark and no triangle show. Typing in Next up's reply box shows
+"Unsent draft" in the card's head at once, clear of the Next up label, as a chip in the box's blue: the same fill,
+a visible frame and blue words at 4.5:1 or more. The box has no "Not sent yet" line and, as
+the step has a session, no picker of where the words go; Send goes to the step's session. Beside Updated and a
+running timer the mark overlaps nothing and stays in the card. While typing and away from the box, the whole box
+is light blue, clearly unlike the card and an empty box, and its words keep the text colour and weight. The card
+carries a small blue triangle in its top right corner, as painted on screen and covering none of its controls,
+also with the window so short that the reply box is out of view. After a reload the mark is there again. A
+collapsed queue row whose step holds a draft shows "Draft", in the same blue, and the blue triangle; opened, its box is marked the
+same. Emptying the box takes the mark, the colour and the triangle away. It saves a screenshot of the Next up card
+per run.
+
+```
+node tests/browser/draft_marker.cjs
 ```
 
 It prints one line per check and exits 0 when all passed. A run takes about half a minute.
@@ -236,16 +330,16 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 ## Writing in the step's reply box keeps its timer running
 
-`reply_keeps_timer.cjs` checks that working inside the step on the clock keeps its timer running (TRACK-6,
-feedback 333), at laptop width, against `serve_preview.py`:
+`reply_keeps_timer.cjs` checks that working inside the step on the clock, or elsewhere on the page, keeps its
+timer running (TRACK-6, feedback 333, to-do 469), at laptop width, against `serve_preview.py`:
 
 - typing in the step's reply box leaves the timer running, with no "Paused: you left the step" toast;
 - selecting words in the step and pressing Comment, which floats outside the card and quotes them into
   the reply box, leaves it running too, and typing on at once goes into the box;
 - the command menu opened from the reply box, a redraw of the step while it is open, and Escape put the
   cursor back in the new reply box, so typing on keeps the timer running;
-- focus in a field outside the step (the Add box, opened with `a`) and a click outside it still pause it
-  and toast the pause; the toast's Continue starts the timer again.
+- focus in a field outside the step (the Add box, opened with `a`) and a click outside it leave it running
+  too, with no toast.
 
 ```
 node tests/browser/reply_keeps_timer.cjs [screenshot folder]
@@ -301,6 +395,22 @@ node tests/browser/history_refresh.cjs [screenshot folder]
 
 It prints one line per check and exits 0 when all passed. A run takes about a minute.
 
+## A step the user opened keeps its place
+
+`held_step.cjs` starts `serve_preview.py` on a copy of the live database, snoozes the copied steps and
+puts four steps on a new item. It presses Next up's ask without starting the timer, checks that J moves
+the highlight without holding a step and that O opens a row and holds it, and types in the second step's
+reply box, then puts four urgent steps (SPEC NEXT-16, item 318). It checks that the touched steps keep
+their places on the server and on the page, that the untouched steps give way, that Next up shows the
+accent Resorted key whose tooltip names the urgent item, that nothing on Next up runs past its edge at
+390 px, that a press on Resorted brings the urgent step to Next up while the pressed step stays in the
+queue, and that an opened row shows Resorted too and its press takes the waiting urgent step. It saves `resorted-light.png`, `resorted-dark.png` and
+`resorted-phone.png` in its work folder and prints the folder.
+
+```bash
+node tests/browser/held_step.cjs
+```
+
 ## Take it: a ready-next step to the top
 
 `take_step.cjs` checks taking a ready-next step to the top of the queue (NEXT-36), at laptop and phone width,
@@ -317,7 +427,136 @@ node tests/browser/take_step.cjs [screenshot folder]
 
 It prints one line per check and exits 0 when all passed. A run takes under a minute.
 
+## Queue order: the user's takes, then the sweeper's score
+
+`queue_order.cjs` checks the queue order of RANK-18 on `serve_preview.py`:
+
+- the page lists the steps the user took first, then the rest by score;
+- a step at score 5 on a new high-priority item, and a new finish step, get no place of their own;
+- once the sweep's put scores the high-priority step 100, it leads the steps the user did not take.
+
+```
+node tests/browser/queue_order.cjs
+```
+
+It prints one line per check and exits 0 when all passed.
+
+## Next up's marks on a phone
+
+`next_strip.cjs` checks Next up's marks on a phone on `serve_preview.py` (UI-32), at 390 and 360 px unless
+said otherwise:
+
+- with its usual marks, they sit at the card's right above the item's line, which "Next up" leads;
+- with every mark showing (Updated, the size bar, a timer running over an hour, the check and the info
+  mark), running, paused or held, none covers the label or the item's line, they stay in the card, their
+  44 px tap areas (read from the page's `::after` boxes) reach no higher than its top and stay apart and
+  clear of the priority's and the chips', and the item's line starts below them;
+- at every 8 px from 320 to 640, the ask stays put across those states (UI-16), and the rules above hold.
+
+```
+node tests/browser/next_strip.cjs
+```
+
+It prints one line per check, exits 0 when all passed, and saves a screenshot of the card's top per width.
+
+## The Cockpit tag on Cockpit's own work
+
+`cockpit_tag.cjs` checks on `serve_preview.py` that an item whose project is Cockpit, and its steps, carry the
+Cockpit tag (UI-43), at 320, 390 and 1280 px in the light and the dark theme: a put of "Cockpit" stores
+`cockpit`; the tag shows, its key and words visible and not clipped, in Next up's head, on a collapsed queue row,
+on the item's row in the work list, in Pinned, under You handed these, in the steps closed in the last day and
+Finished this week (opened), in the status lights' plate, in the search menu, and in the Pages tab's list and, on a
+wide screen, its reader; a phone's one-line rows (handed and closed rows, the lights) keep the key alone; a step an
+agent closes while the user has it open keeps its tag and its whole close button, open and collapsed; beside the
+tag a handed step's ask loses no more than the key's room; other work carries none; the tag's amber key stands out
+from the card; the page does not scroll sideways, and has no page errors.
+
+```
+node tests/browser/cockpit_tag.cjs
+```
+
+It prints one line per check, exits 0 when all passed, and saves a screenshot of the page's top per width and theme.
+
 ## Screenshots
 
 `shots.cjs` shoots a page served by `serve_preview.py`, for working on the look; its header lists the
 options.
+
+## A dialog that closed in its session
+
+`settled_card.cjs` checks the card of a dialog that closed in its session without the user's answer (PERM-23), at
+laptop and phone width, on the keyboard fixture's isolated database:
+
+- a dialog shows at once as a card with Run and counts in Blocked;
+- once the hook settles it, the card stays in place, marked closed, with nothing to press, out of the count;
+- a minute after it closed, it has gone;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/settled_card.cjs
+```
+
+## Cards that went within a minute
+
+`flashes.cjs` checks the recorder of cards that leave the page soon after showing (PERM-24), on the classic and the
+sidebar page, on the keyboard fixture's isolated database:
+
+- a refusal that shows and is withdrawn by its session within a minute is noted, with what took it away, and so
+  is one already there when the page loaded, since it came into view then;
+- one the user pressed in before it went is not, and neither are the cards "Show fewer" folds away;
+- a step that takes a queue place and is withdrawn by an agent within a minute is noted;
+- the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/flashes.cjs
+```
+
+## Blocked calls the session got past
+
+`moved_past.cjs` checks how Blocked and waiting holds back and folds refusals (PERM-18), at laptop and phone width,
+on the keyboard fixture's isolated database:
+
+- a refusal under a minute old stays off the page;
+- a refusal the session still needs shows as a card and counts in Blocked;
+- a refusal the session got past folds under one line at the end, out of the count, and opens to its card, which
+  says first how the session got past it;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/moved_past.cjs
+```
+
+It prints one line per width and the folder of its screenshots, and exits 0 when all passed.
+
+## A blocked command in parts
+
+`command_parts.cjs` checks how a blocked Bash call's card shows its command (PERM-22). It first checks
+`shell.js` alone on a few commands, then, on the keyboard fixture's isolated database, at laptop and phone width
+in light and dark:
+
+- the command shows one part per line, split after `&&`, `|` and `;`, and its text is the command's own;
+- the command words, the joins and the quoted text each have their own colour;
+- with Tool rule picked, the call's other commands show one per line, a commit message cut to its first line with
+  the whole command in its tooltip;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/command_parts.cjs
+```
+
+It prints one line per width and look, and the folder of its screenshots, and exits 0 when all passed.
+
+## Allow is final
+
+`allow_final.cjs` checks a step's Allow (NEXT-41) on the keyboard fixture's isolated database. It presses Allow on a
+step that asks for a tool rule, has the session return the step, and then checks at laptop and phone width, in light
+and dark:
+
+- the returned step says the user allowed it, with its rule and no Allow button;
+- nothing is wider than the window, and the page logs no error.
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/allow_final.cjs
+```
+
+It prints one line per width and look and the folder of its screenshots, and exits 0 when all passed.

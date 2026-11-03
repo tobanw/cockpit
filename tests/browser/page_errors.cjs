@@ -20,6 +20,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { workFolder } = require("./work.cjs");
 
 // Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
@@ -35,7 +36,7 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-errors-"));
+  const work = workFolder("cockpit-errors-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -69,7 +70,7 @@ async function main() {
     check("the pages load without an error", added.length === 0 && reports.length === 0,
       JSON.stringify(added.map((error) => [error.page, error.place, error.message])));
 
-    await page.goto(`${info.origin}/`);
+    await page.goto(`${info.origin}/classic`);
     await page.waitForLoadState("networkidle");
     reports = [];
     await page.evaluate(() => {
@@ -79,7 +80,7 @@ async function main() {
     await sleep(1000);
     let errors = (await logged()).errors;
     check("an uncaught error reaches the log",
-      errors.some((error) => error.message === "probe: uncaught" && error.place.startsWith("uncaught in") && error.page === "/"),
+      errors.some((error) => error.message === "probe: uncaught" && error.place.startsWith("uncaught in") && error.page === "/classic"),
       JSON.stringify(errors));
     check("an unhandled rejection reaches the log",
       errors.some((error) => error.message === "probe: rejected" && error.place === "unhandled rejection" && error.stack.includes("Error")),
@@ -226,7 +227,6 @@ async function main() {
   } finally {
     if (browser) await browser.close();
     server.kill();
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   const failed = results.filter((result) => !result.ok);
   console.error(`${results.length - failed.length} of ${results.length} checks passed`);

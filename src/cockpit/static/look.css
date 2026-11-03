@@ -1,6 +1,6 @@
 /* The page's skin (UI-29): warm paper, white cards in hairline frames, rounded corners, Source Serif
    headings and Inter everywhere else. The marks are icons.js's line drawings, one per meaning (UI-25),
-   the jet on a tile as the brand.
+   the head-up display's marker on dark glass as the brand.
 
    Only skin lives here. This file loads last and every rule sits under :root, so it wins over
    style.css's base rules of the same weight. Structure (layout, sizes, what shows when, the no-move
@@ -13,7 +13,9 @@
 
 /* 1. The page */
 
-:root :is(.ask, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1) {
+/* The serif also names things: a permission card's heading and a step's or item's title in a list (the user,
+   2026-10-30: "I love the font you used there for the sections, can we use that font more?"). */
+:root :is(.ask:not(.short-line), .task-heading, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1, .blocked-head .what.words, .row-title) {
   font-family: var(--serif);
   letter-spacing: -.005em;
   text-transform: none;
@@ -21,18 +23,17 @@
 :root ::placeholder { color: var(--placeholder); }
 :root :focus-visible { outline-offset: 2px; border-radius: var(--radius-xs); }
 :root :is(.top-inner, .lights) { --focus: var(--accent); }
-:root :is(.top-inner .menu-list, .log-list, .light-list) { --focus: var(--accent); }
+:root :is(:is(.top-inner, .rail-top) .menu-list, .log-list, .light-list) { --focus: var(--accent); }
 
 /* The header: the page's ground, a hairline under it once the page scrolls. */
 :root .top { transition: box-shadow 120ms ease-out; }
 :root .top.scrolled { box-shadow: 0 1px 0 var(--line); }
 :root .top-inner { border-image: none; color: var(--text); letter-spacing: inherit; }
 :root .brand { color: var(--text); }
-/* The brand: the jet on a quiet tile, an amber tile while a step waits for the user. */
-:root .brand-mark { background: var(--selected); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .05); }
-:root .brand-mark::after { background: var(--text-2); }
-:root body[data-waiting] .brand-mark { background: var(--accent); box-shadow: inset 0 0 0 1px oklch(0 0 0 / .08), inset 0 1px 0 oklch(1 0 0 / .18); }
-:root body[data-waiting] .brand-mark::after { background: var(--on-accent); }
+/* The brand (UI-28): the head-up display's marker glowing amber on dark glass in both themes, the logo's colours
+   at all times (to-do 516). */
+:root .brand-mark { background: url("/static/brand-glow.svg") center / 75% 75% no-repeat, var(--hud-glass); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .07), 0 1px 2px oklch(0 0 0 / .18); }
+:root .brand-mark::after { background: var(--hud-amber); }
 :root .page-tabs { padding: 0; border-radius: 0; background: none; box-shadow: none; }
 :root .page-tabs a {
   height: 28px;
@@ -59,22 +60,41 @@
 :root .live-dot.fail { background: var(--fail); box-shadow: 0 0 0 3px var(--fail-bg); }
 :root .unsent { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--working-bg); color: var(--working); font: 600 12px/16px var(--sans); }
 :root .button.accent { box-shadow: none; }
-/* UI-13: a newer Cockpit's Reload is a soft amber key with no line round it; on a phone it says only
-   "Reload", and under 360 px only its arrow shows, so it stays on the header's first line. */
-:root #reload { gap: 6px; padding: 0 10px; background: var(--accent-bg); box-shadow: none; color: var(--accent-text); font-weight: 600; }
-:root #reload .icon { color: var(--accent); }
-@media (hover: hover) and (pointer: fine) { :root #reload:hover { background: color-mix(in oklab, var(--accent-bg), var(--accent) 12%); } }
+/* UI-13: a newer Cockpit's Reload is its arrow alone on a plain, opaque gold key, in the header, the sidebar's foot
+   and the phone bar; its words stay for screen readers. The gold reads the same on the light and the dark page. */
+:root {
+  --reload-gold: oklch(0.8 0.13 80);
+  --reload-gold-deep: oklch(0.7 0.15 68);
+  --reload-mark: oklch(0.3 0.07 60);
+}
+:root :is(#reload, .phone-reload) {
+  justify-content: center;
+  background: var(--reload-gold);
+  box-shadow: none;
+  color: var(--reload-mark);
+}
+:root #reload { width: 32px; padding: 0; }
+:root :is(#reload, .phone-reload) > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root :is(#reload, .phone-reload) .icon { color: var(--reload-mark); }
+@media (hover: hover) and (pointer: fine) { :root :is(#reload, .phone-reload):hover { filter: brightness(1.06); } }
+/* While the key shows, its gold slowly deepens and comes back every 2.4 s, so a new version is noticed. With
+   reduced motion it stays still. */
+@media (prefers-reduced-motion: no-preference) {
+  :root :is(#reload, .phone-reload):not([hidden]) { animation: reload-breathe 2.4s ease-in-out infinite; }
+}
+@keyframes reload-breathe {
+  0%, 100% { background-color: var(--reload-gold); }
+  50% { background-color: var(--reload-gold-deep); }
+}
 
 /* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
 
-/* gcloud: its gauge or sign, and its name beside it from 1280 px while no step timer runs. A running
-   timer takes that room: with it, an alert and the sessions' count, the name would cut the last count
-   at 1440 px. The name's box is a fixed 40 px. */
+/* gcloud: its gauge or sign, and its name beside it from 1280 px. The name's box is a fixed 40 px. */
 :root .gcloud-chip { border-radius: var(--radius-sm); }
 @media (min-width: 1280px) {
-  :root #timer:empty + #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
-  :root #timer:empty + #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
+  :root #usage .gcloud-chip { width: auto; padding: 0 8px; gap: 6px; }
+  :root #usage .gcloud-word { display: block; width: 40px; color: var(--text-3); font: 400 var(--fs-meta)/20px var(--sans); text-align: left; }
 }
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
@@ -84,25 +104,10 @@
 :root .log-heading { height: auto; padding: 0; color: var(--text); font: 600 13px/20px var(--sans); letter-spacing: 0; text-transform: none; }
 :root .log-entries { margin-top: 0; }
 
-/* The step timer: a soft amber block led by an amber dot, the time from its left edge (its slot keeps
-   the room for "9:59:59", so nothing moves). Paused or held, the block is grey. No outline. */
-:root .timer-chip { gap: 8px; padding: 0 0 0 12px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; color: var(--text-2); }
-:root .timer-chip:is(.paused, .held) { background: var(--chip); }
-:root .timer-chip.paused .timer-clock { min-width: 0; color: var(--text-2); }
-:root .timer-word { letter-spacing: .04em; font: 600 11px/16px var(--sans); }
-:root .time-added { border-radius: var(--radius-sm); font: 600 12px/22px var(--sans); font-variant-numeric: tabular-nums; }
-:root .timer-chip:not(.held, .paused)::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
-:root .timer-chip .timer-clock { color: var(--accent-text); font-weight: 600; text-align: left; }
+/* The step timer's dot is round. */
 :root .timer-dot { border-radius: 50%; }
-:root .timer-chip .timer-button { border-radius: var(--radius); box-shadow: none; }
-:root .timer-chip.held .timer-clock { color: var(--text-2); font-weight: 500; }
-:root .timer-chip.held > .icon { color: var(--text-3); }
-:root .timer-edit { margin-left: 0; padding: 0 4px; border-radius: var(--radius-sm); }
-:root .timer-chip.away { background: var(--accent); color: var(--on-accent); }
-:root .timer-chip.away :is(.timer-clock, .timer-edit > .icon, .timer-button) { color: var(--on-accent); }
 /* Taking back time (TRACK-4): a raised panel of the page; the readout's well is a soft amber pill. */
 :root .time-panel { --focus: var(--accent); border-radius: var(--radius-lg); background: var(--surface-pop); box-shadow: var(--shadow-pop); }
-:root .time-lamp { border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-bg); color: var(--surface-pop); background: var(--accent); }
 :root .time-well { border-radius: var(--radius-sm); background: var(--accent-bg); box-shadow: none; }
 :root .time-readout, :root .time-panel .time-field { font-family: var(--sans); font-weight: 600; letter-spacing: -.01em; }
 :root .time-panel .button:not(.primary, .ghost) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
@@ -111,20 +116,20 @@
    Feedback, Update and the full sweep's chevron; Feedback mode fills it amber when on. Update is square
    like Feedback, its lamp a round dot at the arrow's shoulder, grey while dark. Add keeps its words in Inter. */
 :root .checked.checking::before { border-radius: 50%; }
-:root .top-inner .button:not(.primary, .accent) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
-:root .top-inner .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
-:root .top-inner details[open] > summary.button:not(.primary, .accent) { background: var(--hover); color: var(--text); box-shadow: var(--shadow-button); }
+:root :is(.top-inner, .rail-foot) .button:not(.primary, .accent) { background: var(--surface); color: var(--text); box-shadow: var(--shadow-button); }
+:root :is(.top-inner, .rail-foot) .button.ghost:not(.on) { background: transparent; box-shadow: none; color: var(--text-2); }
+:root :is(.top-inner, .rail-foot) details[open] > summary.button:not(.primary, .accent) { background: var(--hover); color: var(--text); box-shadow: var(--shadow-button); }
 :root .key-tray { gap: 0; padding: 0; border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-button); }
 :root .key-tray > :not(:first-child) { border-left: 1px solid var(--line); }
-:root .top-inner .key-tray :is(.button, summary.button) { height: 28px; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-2); }
-:root .top-inner .key-tray > :first-child:is(.button) { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
-:root .top-inner .key-tray > :last-child :is(summary.button), :root .top-inner .key-tray > .button:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
-:root .top-inner .key-tray .button.icon-only { width: 28px; }
-:root .top-inner .key-tray .button.update { width: 28px; }
-:root .top-inner .key-tray .sweep-summary { width: 24px; }
-:root .top-inner .key-tray .button.on { background: var(--accent-bg); color: var(--accent-text); }
-:root .top-inner .key-tray details[open] > summary.button { background: var(--hover); box-shadow: none; color: var(--text); }
-:root .top-inner .key-tray .sweep-summary.fail { color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
+:root :is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button) { height: 28px; border-radius: 0; background: transparent; box-shadow: none; color: var(--text-2); }
+:root :is(.top-inner, .rail-foot) .key-tray > :first-child:is(.button) { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+:root :is(.top-inner, .rail-foot) .key-tray > :last-child :is(summary.button), :root :is(.top-inner, .rail-foot) .key-tray > .button:last-child { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+:root :is(.top-inner, .rail-foot) .key-tray .button.icon-only { width: 28px; }
+:root :is(.top-inner, .rail-foot) .key-tray .button.update { width: 28px; }
+:root :is(.top-inner, .rail-foot) .key-tray .sweep-summary { width: 24px; }
+:root :is(.top-inner, .rail-foot) .key-tray .button.on { background: var(--accent-bg); color: var(--accent-text); }
+:root :is(.top-inner, .rail-foot) .key-tray details[open] > summary.button { background: var(--hover); box-shadow: none; color: var(--text); }
+:root :is(.top-inner, .rail-foot) .key-tray .sweep-summary.fail { color: var(--fail); box-shadow: inset 0 0 0 1px var(--fail-line); }
 :root .button.update .update-sub { top: calc(50% - 10px); width: 6px; height: 6px; border-radius: 50%; }
 :root #add { width: 32px; }
 :root .button.update .update-sub:not(.fresh, .busy) { background: var(--line-strong); }
@@ -137,16 +142,15 @@
 }
 :root .button.on { box-shadow: none; }
 /* A closing answer keeps its solid plum (motion.css, CONTROL-17). */
-:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done), .next-card > .actions .step-keys > details:not([open]) > summary.button) {
+:root :is(.answers > .button:not(.closes), .next-card > .actions .step-keys > .button:not(.primary, .accent, .on, .task-done)) {
   background: var(--surface);
   box-shadow: var(--shadow-button);
 }
-:root .next-card > .actions .step-keys > details[open] > summary.button { background: var(--hover); box-shadow: var(--shadow-button); }
 :root .answers .button { border-radius: var(--radius); }
-:root :is(.button, .veil-play):active:not(:disabled) { transform: none; }
+:root .button:active:not(:disabled) { transform: none; }
 :root .side { box-shadow: none; }
 
-/* The status lights: a white strip with round lamps, hairlines between the groups. */
+/* The stage counts: a white strip, hairlines between the stages; the plates' lamps are round. */
 :root .lights { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); color: var(--text-3); }
 :root .light-group { border-radius: var(--radius-sm); }
 :root .light-group + .light-group { box-shadow: none; }
@@ -155,14 +159,11 @@
 :root :is(.lamp, .light-item > .lamp) { border-radius: 50%; }
 :root .lamp.size-2 { border-radius: 3px; }
 :root .lights-sum { letter-spacing: 0; text-transform: none; }
-/* The stage strip shares the status lights' card, a hairline between the two; its stage names read as
-   words in the meta size, like the sum beside them. */
-:root #overview:has(> .lights + .lights) { border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-card); }
-:root #overview:has(> .lights + .lights) > .lights { border-radius: 0; background: none; box-shadow: none; }
-:root #overview > .lights + .lights { margin-top: 0; box-shadow: inset 0 1px 0 0 var(--line); }
+/* The stage names read as words in the meta size, like the sum; the counts in ink. */
 :root .stage-mark { font: 400 var(--fs-meta)/16px var(--sans); letter-spacing: 0; text-transform: none; }
-/* A new or moved light is a ring on the strip as on the plate. */
-:root .lamp.moved { background: var(--surface-pop); }
+:root .stage-count { color: var(--text); }
+:root .light-group.moved > .stage-count { color: var(--accent); }
+:root .light-count { color: var(--text); }
 :root .light-head { background: var(--surface-pop); box-shadow: inset 0 -1px 0 0 var(--line); }
 
 /* Section headings in the serif: the main column's at 20 px in ink, the side's at 17 px in sepia;
@@ -214,39 +215,14 @@
 :root .blocked-card.asked { box-shadow: 0 0 0 1px var(--accent-line), 0 1px 2px -1px oklch(0 0 0 / .06); }
 :root .kind .badge { font-weight: 600; }
 
-/* Next up: a white card with a soft lift; a breadcrumb line led by an amber "Next up", the ask
-   as its serif title. */
+/* Next up: a white card with a soft lift; the item's line small above the ask, the ask as its serif title. */
 :root .next-card { padding-top: 26px; box-shadow: var(--shadow-next); }
-:root .next-card > .step-context::before {
-  position: static;
-  flex-shrink: 0;
-  align-self: center;
-  height: auto;
-  padding: 0 8px 0 0;
-  margin-right: 2px;
-  background: none;
-  box-shadow: inset -1px 0 0 var(--line-strong);
-  color: var(--accent-text);
-  font: 650 11px/16px var(--sans);
-  letter-spacing: .09em;
-}
-:root .next-card.left > .step-context::before { color: var(--text-3); }
-/* Paused (TRACK-6): the card's label turns grey. */
-:root .next-card.paused-clock > .step-context::before { color: var(--text-3); }
-:root .next-card .step-timer.running { gap: 6px; padding: 0 0 0 10px; border-radius: var(--radius); background: var(--accent-bg); box-shadow: none; }
-:root .next-card .step-timer.running > .time-edit { color: var(--accent-text); font-weight: 600; }
-:root .veil-clock { border-radius: var(--radius-sm); background: var(--surface-pop); box-shadow: var(--shadow-float); color: var(--text-2); font-size: 24px; font-weight: 600; }
-/* The label leads the line, so the priority tag stands after it instead of hanging in the padding. */
-@media (min-width: 641px) {
-  :root .next-card > .step-context > .prio { width: auto; padding: 0 8px; margin: 0; }
-}
-:root .ask { font-weight: 600; line-height: 34px; letter-spacing: -.012em; }
+:root :is(.ask:not(.short-line), .task-heading) { font-weight: 600; line-height: 34px; letter-spacing: -.012em; }
+/* The short line under the task's name reads as text, in Inter, not as a second heading (NEXT-49). */
+:root .ask.short-line { font-family: var(--sans); font-weight: 500; line-height: 23px; letter-spacing: normal; }
 :root .ask a { text-decoration-thickness: 1.5px; }
-:root .step-full .ask { line-height: 26px; }
+:root .step-full :is(.ask:not(.short-line), .task-heading) { line-height: 26px; }
 :root .next-card > .composer { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-:root .step-timer.held { border-color: transparent; color: var(--text-3); }
-:root .veil-play { box-shadow: inset 0 1px 0 oklch(1 0 0 / .16), 0 0 0 1px color-mix(in oklab, var(--accent) 80%, black), var(--shadow-pop); }
-:root .veil-play .label { letter-spacing: 0; text-transform: none; font-weight: 500; }
 
 /* Nothing waits for the user: a plain flat card. */
 :root .empty-card { padding: 16px 20px; border-radius: var(--radius); box-shadow: var(--shadow-flat); }
@@ -299,7 +275,6 @@
 
 /* Round state dots, a session's among them (UI-25). */
 :root .dot { width: 8px; height: 8px; border-radius: 50%; }
-:root .dot.working { box-shadow: 0 0 0 3px var(--working-bg); }
 :root .dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--working); }
 :root .dot:is(.stopped, .unknown) { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-4); }
 :root :is(.state-dot, .new-dot) { border-radius: 50%; }
@@ -339,6 +314,19 @@
 :root :is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--sepia); }
 :root .side .field,
 :root .side .composer { box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
+/* A box holding words not sent (feedback 345, 346, 349; to-do 389) is an amber box: the user's light amber fill, a
+   frame and the amber bar at its left, wherever it is and while typing too. Its words keep the text colour (346).
+   While typing, the frame is the full amber, so focus still shows. */
+:root .composer.drafted { background: var(--draft-bg); box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--draft-line); }
+:root .composer.drafted:focus-within { box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
+/* A step holding words not sent carries a small amber triangle in the top right corner of its whole card or row
+   (feedback 351), so a partial answer shows while its reply box is scrolled away or folded. It sits over the
+   card's own marks and takes no clicks. */
+:root :is(.next-card, .step-row) > .draft-corner {
+  position: absolute; z-index: 5; top: 0; right: 0; width: 16px; height: 16px; pointer-events: none;
+  border-top-right-radius: inherit; background: var(--accent); clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
+:root .step-row:has(> .draft-corner:not([hidden])) { position: relative; }
 
 /* The tooltip: a rounded dark label. */
 :root .tip { border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); }
@@ -347,33 +335,48 @@
 
 /* Phone */
 @media (max-width: 640px) {
-  :root #reload { padding: 0 8px; font-size: 13px; }
-  :root #reload :is(.icon, .reload-news) { display: none; }
-  /* Next up's breadcrumb starts with "Next up" on its own line; its marks sit at the card's top right. */
+  /* Next up's marks (Updated and the timer) have the card's first row to themselves, at its right, never
+     wrapping, so the row is 24 px whatever they show, and the ask stays put on play, pause, hold and when
+     Updated comes or goes (UI-16). Below 360 px Updated is its pencil alone, as on a row. Every mark stands
+     in the row's 24 px, and its tap area rises from the row's foot into the card's empty top padding; 14 px
+     under the row keep the item's line's tap areas (the priority, the chips) apart. */
   :root .next-card { padding-top: 20px; }
-  :root .next-card > .step-context::before { flex-basis: 100%; left: auto; padding: 0; margin: 0 0 2px; box-shadow: none; }
-  :root .next-card > .step-context > .context-marks { top: 12px; right: 8px; background: none; box-shadow: none; }
-  :root .next-card > .step-context > .context-marks :is(.timer-button, .reorder, .step-timer, .checked, .info-mark) { color: var(--text-3); }
+  :root .next-card > .step-context > .context-marks {
+    position: static; order: -1; flex: 0 0 100%; flex-wrap: nowrap; justify-content: flex-end; gap: 6px;
+    height: 24px; margin: 0 0 10px; padding: 0; background: none; box-shadow: none;
+  }
+  :root .next-card > .step-context > .context-marks > .updated-mark { height: 24px; }
+  :root .next-card > .step-context > .context-marks > .updated-mark::after {
+    top: auto; bottom: 0; height: 44px; transform: translateX(-50%);
+  }
+  /* The ⋯ menu (VIEW-29) answers a tap 44 px across too, and stands 20 px from the mark before it, so the two
+     areas meet without overlapping (each reaches 10 px past its 24 px key). */
+  :root .next-card > .step-context > .context-marks > .step-menu { margin-left: 14px; }
+  :root .next-card > .step-context > .context-marks > .step-menu > summary { position: relative; }
+  :root .next-card > .step-context > .context-marks > .step-menu > summary::after {
+    content: ""; position: absolute; left: 50%; top: auto; bottom: 0; width: 44px; height: 44px; transform: translateX(-50%);
+  }
+  :root .next-card > .step-context > .context-marks .reorder { color: var(--text-3); }
   :root .next-card > .step-context > .context-marks { --focus: var(--accent); }
-  :root .ask { line-height: 30px; }
+  :root :is(.ask:not(.short-line), .task-heading) { line-height: 30px; }
   :root :is(#queue, #work) .group > summary,
   :root :is(#patterns, #time, #permissions) > details.more > summary { height: auto; min-height: 40px; margin-block: 0; border-block: 0; box-shadow: none; }
   :root .log-head { padding: 8px 16px; }
-  /* Every part of the first line is 32 px tall: the jet, the tabs, the key tray and Add. Update leads
+  /* Every part of the first line is 32 px tall: the brand key, the tabs, the key tray and Add. Update leads
      the tray, since Feedback moves into the brand menu. */
   :root .page-tabs a { height: 32px; }
-  :root .top-inner .key-tray :is(.button, summary.button) { height: 32px; }
-  :root .top-inner .key-tray .button.update { width: 32px; border-left: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
-  :root .top-inner .key-tray .sweep-summary { width: 28px; }
-  /* On the second line the alert, the timer and the usage stand 8 px apart. */
+  :root :is(.top-inner, .rail-foot) .key-tray :is(.button, summary.button) { height: 32px; }
+  :root :is(.top-inner, .rail-foot) .key-tray .button.update { width: 32px; border-left: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+  :root :is(.top-inner, .rail-foot) .key-tray .sweep-summary { width: 28px; }
+  /* On the second line the timer and the usage stand 8 px apart. */
   :root .top-inner { column-gap: 8px; }
   :root .brand-menu { margin-right: 0; }
-  /* The brand key is the menu's key on a phone: three lines on the quiet tile, amber while a step
-     waits for the user (UI-33). */
+  /* The brand key is the menu's key on a phone: three amber lines on the dark glass (UI-33). */
   :root .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
+  :root .brand-mark { background: var(--hud-glass); }
   /* Cards run edge to edge, with hairlines above and below instead of a frame and a margin, so the
      text gets the screen's width (UI-33). Text inside starts 16 px in, as the page's own does. */
-  :root :is(#overview, #overview:has(> .lights + .lights), .next-card, #queue > .list, :is(#queue, #work) .group > :is(.list, .closed-list)) {
+  :root :is(#overview, .next-card, #queue > .list, :is(#queue, #work) .group > :is(.list, .closed-list)) {
     margin-inline: -16px;
     border-radius: 0;
     box-shadow: inset 0 1px 0 0 var(--line), inset 0 -1px 0 0 var(--line);
@@ -385,21 +388,18 @@
   /* Priorities and Feedback stand on the page, not on a card of their own. A priority's place number
      and the add box's plus stand in a gutter under the heading's mark. */
   :root .side { padding: 0; border-radius: 0; background: none; }
-  :root .goal-list li { margin-left: 0; }
-  :root #goals > .quick-box { margin-left: calc(4px + var(--place, 11px)); }
 }
 
 /* Hover */
 @media (hover: hover) and (pointer: fine) {
   :root .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
-  :root :is(.count.fail, .gcloud-chip):hover { background: var(--hover); }
-    :root .top-inner .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
-  :root .top-inner .button.ghost:not(.on):hover:not(:disabled),
-  :root .top-inner .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  :root .gcloud-chip:hover { background: var(--hover); }
+    :root :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+  :root :is(.top-inner, .rail-foot) .button.ghost:not(.on):hover:not(:disabled),
+  :root :is(.top-inner, .rail-foot) .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root .light-group:hover { background: var(--hover); }
   :root :is(#queue, #work) .group > summary:hover { background: var(--hover); }
   :root :is(#patterns, #time, #permissions) > details.more > summary:hover { background: none; color: var(--text); }
-  :root .step-timer.held:hover { border-color: transparent; }
 }
 
 /* 2. The Spec page */
@@ -452,7 +452,43 @@
 
 @media (max-width: 359px) {
   :root body:has(#reload:not([hidden])) .top-inner { padding: 0 12px; column-gap: 4px; }
-  :root #reload { width: 32px; padding: 0; justify-content: center; }
-  :root #reload .icon { display: block; }
-  :root #reload > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Next up's Updated is its pencil alone (see the phone block). */
+  :root .next-card > .step-context > .context-marks > .updated-mark > .label { display: none; }
+  /* The pencil's tap area reaches 16 px past it and the ⋯ key's 10 px past its own: ⋯ stands 26 px off the
+     pencil, so the two areas meet without overlapping. */
+  :root .next-card > .step-context > .context-marks > .updated-mark + .step-menu { margin-left: 20px; }
+}
+
+/* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. Orange up-and-down
+   arrows, on a queue row and on Next up's top edge. On Next up the key comes before the card in #next, on a
+   zero-height sticky line: it rides 16 px below the header while any of the card shows, above the card's own
+   controls. */
+:root .row .reorder.resorted, :root .resorted-pin > .reorder.resorted { color: var(--accent-text); }
+:root .row .reorder.resorted > .icon, :root .resorted-pin > .reorder.resorted > .icon { color: currentColor; }
+:root .row .reorder.resorted:hover { color: var(--accent-hover); }
+:root #next > .resorted-pin {
+  position: sticky;
+  top: calc(var(--top-h, var(--header-h)) + 16px);
+  z-index: 6;
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+  padding-right: 12px;
+}
+:root .resorted-pin > .reorder.resorted {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  transform: translateY(-50%);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-flat), inset 0 0 0 1px var(--accent-line);
+}
+:root .resorted-pin > .reorder.resorted:hover { background: var(--accent-bg); color: var(--accent-hover); }
+:root .resorted-pin > .reorder.resorted > .icon { width: 16px; height: 16px; }
+/* On a phone the card's marks sit at its top right, so the key stands clear of the info mark's tap area. */
+@media (max-width: 640px) {
+  :root #next > .resorted-pin { padding-right: 56px; }
+  :root .resorted-pin > .reorder.resorted { width: 24px; height: 24px; }
 }

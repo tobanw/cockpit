@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, limits, moves, server, sessions, store, usage
+from cockpit import accounts, codex_agent, config, db, limits, moves, server, sessions, store, usage
 from cockpit.config import Account
 from cockpit.sessions import LimitStop, Move, Session
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -68,7 +68,7 @@ def test_one_failing_account_keeps_its_last_list_and_the_others_list(
     sign_in(work, "sam@work.test")
     rows: dict[str, Any] = {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]}
     fake_agents(monkeypatch, rows)
-    cache = sessions.SessionCache((personal, work), dict)
+    cache = sessions.SessionCache((personal, work), dict, list)
     assert {session.account for session in cache.get()} == {"personal", "work"}
     real_run = sessions.subprocess.run
 
@@ -98,12 +98,12 @@ def test_find_session_raises_when_the_session_may_be_in_a_failed_list(
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps([row(SESSION_A)]), stderr="")
 
     monkeypatch.setattr(sessions.subprocess, "run", run)
-    assert sessions.find_session((personal, work), {}, SESSION_A) is not None
+    assert sessions.find_session((personal, work), {}, [], SESSION_A) is not None
     with pytest.raises(subprocess.SubprocessError):
-        sessions.find_session((personal, work), {}, SESSION_B)
+        sessions.find_session((personal, work), {}, [], SESSION_B)
     # A moved session may run on the account whose listing failed, whatever the other list says.
     with pytest.raises(subprocess.SubprocessError):
-        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, SESSION_A)
+        sessions.find_session((personal, work), {SESSION_A: Move("work", at(10))}, [], SESSION_A)
 
 
 # Sign-in expiry
@@ -119,19 +119,21 @@ def test_a_sign_in_ending_within_three_days_shows_on_the_page(claude_accounts: t
     personal, work = claude_accounts
     signed_in_until(personal, NOW + timedelta(days=20))
     signed_in_until(work, NOW + timedelta(days=2))
-    [line] = accounts.sign_in_warnings((personal, work), NOW)
-    assert line.startswith("The work Claude account's sign-in ends ")
-    assert f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
-    assert "secret" not in line
+    [entry] = accounts.sign_ins((personal, work), NOW)
+    assert entry["account"] == "work" and not entry["signed_out"]
+    assert entry["text"].startswith("The work Claude account's sign-in ends ")
+    assert entry["command"] == f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login"
+    assert "secret" not in str(entry)
     # Once it has ended, the account is signed out.
     signed_in_until(work, NOW - timedelta(hours=1))
     assert accounts.signed_out(work, NOW)
-    assert accounts.sign_in_warnings((personal, work), NOW)[0].startswith("The work Claude account is signed out: ")
+    [entry] = accounts.sign_ins((personal, work), NOW)
+    assert entry["signed_out"] and entry["text"].startswith("The work Claude account is signed out: ")
 
 
 def test_an_account_without_a_sign_in_file_has_no_expiry(claude_accounts: tuple[Account, Account]) -> None:
     assert accounts.sign_in_expires(claude_accounts[1]) is None
-    assert accounts.sign_in_warnings(claude_accounts, NOW) == []
+    assert accounts.sign_ins(claude_accounts, NOW) == []
 
 
 def signed_out(account: Account, expires: datetime) -> None:
@@ -149,10 +151,10 @@ def test_a_sign_in_claude_emptied_counts_as_signed_out_and_shows_on_the_page(
     signed_in_until(personal, NOW + timedelta(days=20))
     signed_out(work, NOW + timedelta(days=25))
     assert accounts.signed_out(work, NOW) and not accounts.signed_out(personal, NOW)
-    [line] = accounts.sign_in_warnings((personal, work), NOW)
-    assert line.startswith("The work Claude account is signed out: ")
-    assert "new sessions go to the other account" in line
-    assert f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login" in line
+    [entry] = accounts.sign_ins((personal, work), NOW)
+    assert entry["signed_out"] and entry["text"].startswith("The work Claude account is signed out: ")
+    assert "new sessions go to the other account" in entry["text"]
+    assert entry["command"] == f"env CLAUDE_CONFIG_DIR={work.folder} claude auth login"
     ended = accounts.sign_in_expires(work)
     assert ended is not None and ended <= datetime.now(UTC)
 
@@ -165,9 +167,10 @@ def test_new_work_goes_only_to_an_account_that_is_not_signed_out(claude_accounts
     # With every account signed out, new work starts nowhere, and the page says so.
     signed_out(personal, NOW + timedelta(days=20))
     assert accounts.usable([personal, work], NOW) == []
-    lines = accounts.sign_in_warnings((personal, work), NOW)
-    assert len(lines) == 2 and all("new sessions start nowhere until one is signed in" in line for line in lines)
-    assert "env -u CLAUDE_CONFIG_DIR claude auth login" in lines[0]
+    entries = accounts.sign_ins((personal, work), NOW)
+    assert len(entries) == 2
+    assert all("new sessions start nowhere until one is signed in" in entry["text"] for entry in entries)
+    assert entries[0]["command"] == "env -u CLAUDE_CONFIG_DIR claude auth login"
 
 
 # The pick
@@ -178,16 +181,16 @@ def test_new_work_skips_an_account_near_its_limit_unless_all_are(claude_accounts
     stamp = NOW.timestamp()
     # Personal has more room per hour over its week, but its 5-hour window is at 95 %.
     found = {"personal": record(NOW, (95, 1), (10, 100), stamp), "work": record(NOW, (10, 4), (60, 30), stamp)}
-    assert accounts.pick([personal, work], found, NOW, None)[0] == work
+    assert accounts.pick([personal, work], found, NOW, None, {})[0] == work
     found["work"] = record(NOW, (92, 4), (60, 100), stamp)
-    account, why = accounts.pick([personal, work], found, NOW, None)
+    account, why = accounts.pick([personal, work], found, NOW, None, {})
     # Both on course to run out: the one with the less full window and the sooner weekly reset.
-    assert account == personal and why.startswith("it scores 0.00 for new work")
+    assert account == personal and why.startswith("it scores 0.0011 for new work")
 
 
 def test_a_window_that_reset_is_not_near_its_limit() -> None:
     gone = {"rate_limits": {"five_hour": {"used_percentage": 99, "resets_at": NOW.timestamp() - 60}}}
-    assert not usage.room(gone, NOW.timestamp(), [], None).near
+    assert not usage.room(gone, NOW.timestamp(), [], None, 0).near
 
 
 # Moving
@@ -423,11 +426,170 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
 ) -> None:
     item(world, "high")
     [step] = recommend(world, ROOMY)
-    assert step["ask"] == 'Move session "session 7f3e" to the work Claude account?'.replace(
-        "7f3e", SESSION_A[:4]
-    )
+    assert step["ask"] == "Move this item's session to the work Claude account, so it continues now?"
     assert step["session_id"] is None
     assert step["need"].startswith(f"move:{SESSION_A}:work:")
+    assert "the personal account is at its usage limit until" in step["body"]
+    assert "whose week is 30 % used" in step["body"]
+
+
+def test_the_move_step_offers_yes_and_no_as_one_press_answers(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """The user, 2026-10-31, on step 844, which offered no answers: "I don't see premade answers here, weird, it
+    seems yes and mo would have been quite obvious choices"."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    assert step["answers"] == [
+        {"text": "Yes, move it", "closes": False, "action": "move"},
+        {"text": "No, let it wait", "closes": False, "action": "dismiss"},
+    ]
+    assert "**Yes, move it** continues it now" in step["body"]
+    assert "**No, let it wait** closes this step." in step["body"]
+
+
+def test_an_open_move_step_without_its_answers_gets_them_back(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """A step put before the answers existed offers them on the next poll, also while its session runs again on the
+    account at its limit (moves._held)."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+
+    def strip() -> None:
+        conn = db.connect(world.db_path)
+        try:
+            conn.execute("UPDATE steps SET answers = '[]' WHERE id = ?", (step["id"],))
+            conn.commit()
+        finally:
+            conn.close()
+
+    strip()
+    [again] = recommend(world, ROOMY)
+    assert again["id"] == step["id"]
+    assert again["answers"] == moves.ANSWERS
+    strip()
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [held] = recommend(world, ROOMY)
+    assert (held["id"], held["withdrawn_at"]) == (step["id"], None)
+    assert held["answers"] == moves.ANSWERS
+
+
+def test_an_agent_may_not_replace_a_move_step_s_answers(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """A plain answer on a move step would message the stopped session, which then resumes on the account at its
+    limit; only Cockpit sets them. Other fields stay the agent's to rewrite."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    refused = agent.post(
+        "/api/steps", json={"item_key": "fj-run", "need": step["need"], "answers": ["Yes, move it"]}, headers=world.agent()
+    )
+    assert refused.status_code == 400 and "Cockpit sets the answers of a move step" in refused.text
+    assert agent.post(
+        "/api/steps", json={"item_key": "fj-run", "need": step["need"], "score": 90}, headers=world.agent()
+    ).status_code == 200
+
+
+def test_an_agent_may_not_give_an_answer_an_action(world: World) -> None:
+    item(world, "high")
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    response = agent.post(
+        "/api/steps",
+        json={"item_key": "fj-run", "need": "decide:x", "ask": "Pick one?",
+              "answers": [{"text": "Yes", "closes": False, "action": "move"}]},
+        headers=world.agent(),
+    )
+    assert response.status_code == 400 and "action" in response.text
+
+
+def message(world: World, created_at: datetime, step_ask: str | None) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO messages (author, session_id, text, state, step_ask, created_at) VALUES ('user', ?, 'go', 'sent', ?, ?)",
+            (SESSION_A, step_ask, created_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_step_names_the_user_s_message_the_stopped_turn_worked_on(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    """Item 384, 2026-10-31: the user, on a move step that said nothing of what waited on the session, "Not sure what
+    to make of this"."""
+    item(world, "high")
+    message(world, NOW - timedelta(minutes=33), "Run the Codex test now?")
+    [step] = recommend(world, ROOMY)
+    sent = (NOW - timedelta(minutes=33)).strftime("%H:%M")
+    assert f'It stopped while working on your message of {sent} UTC on "Run the Codex test now?".' in step["body"]
+
+
+def test_a_resume_while_the_account_is_still_at_its_limit_keeps_the_step(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item 384, 2026-10-31 03:02: the user's message resumed a session whose account was at its weekly limit; Cockpit
+    withdrew its move step, which left the user's queue, and put the same step again when the session stopped 23
+    seconds later."""
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [kept] = recommend(world, ROOMY)
+    assert (kept["id"], kept["withdrawn_at"]) == (step["id"], None)
+    # It stops again: the same step stays, its reason on the new reset time.
+    world.cache.sessions = [replace(world.cache.sessions[0], state="blocked")]
+    again = LimitStop(NOW.strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=4))
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: again}.get)
+    [still] = recommend(world, ROOMY)
+    assert (still["id"], still["withdrawn_at"]) == (step["id"], None)
+    assert f"until {NOW + timedelta(hours=4):%a %H:%M} UTC" in still["why"]
+
+
+def test_a_resumed_session_that_stopped_or_has_a_duplicate_step_keeps_one_step_at_most(
+    world: World, work_signed_in: Account, limit_stopped: None
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    conn = db.connect(world.db_path)
+    try:
+        store.upsert_step(conn, {"item_id": step["item_id"], "need": f"move:{SESSION_A}:work:20261031T030257", "ask": "Move?"}, "cockpit")
+    finally:
+        conn.close()
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [True, False]
+    # A session closed after the resume holds no step, though its account is still at the limit.
+    world.cache.sessions = [replace(world.cache.sessions[0], state="stopped")]
+    assert [row["withdrawn_at"] is None for row in recommend(world, ROOMY)] == [False, False]
+
+
+def test_the_step_withdraws_once_the_resumed_session_ends_a_turn_without_the_limit(
+    world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    monkeypatch.setattr(limits, "limit_stop", {}.get)
+    [after] = recommend(world, ROOMY)
+    assert after["id"] == step["id"] and after["withdrawn_at"] is not None
+
+
+def test_the_step_withdraws_once_the_limit_of_the_resumed_session_resets(
+    world: World, work_signed_in: Account, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(limits, "limit_stop", {SESSION_A: LimitStop(STOP, NOW - timedelta(minutes=1))}.get)
+    world.cache.sessions = [make_session(SESSION_A, pid=None, cwd=str(tmp_path))]
+    item(world, "high")
+    [step] = recommend(world, ROOMY)
+    message(world, NOW - timedelta(minutes=1), None)
+    world.cache.sessions = [replace(world.cache.sessions[0], state="working")]
+    [after] = recommend(world, ROOMY)
+    assert after["id"] == step["id"] and after["withdrawn_at"] is not None
 
 
 def test_a_session_that_asks_on_a_high_item_without_being_listed_gets_a_move_step(
@@ -561,7 +723,7 @@ def test_no_new_session_starts_while_every_account_is_signed_out(claude_accounts
     signed_out(personal, NOW + timedelta(days=20))
     signed_out(work, NOW + timedelta(days=25))
     with pytest.raises(accounts.SignedOut, match="every Claude account is signed out"):
-        server.pick_account()
+        server.pick_account(codex_agent.ProviderSessions(None, None))
 
 
 def test_a_signed_out_account_says_new_sessions_start_nowhere_when_the_other_has_no_sign_in(
@@ -569,5 +731,5 @@ def test_a_signed_out_account_says_new_sessions_start_nowhere_when_the_other_has
 ) -> None:
     personal, _ = claude_accounts
     signed_out(personal, NOW + timedelta(days=20))
-    [line] = accounts.sign_in_warnings(claude_accounts, NOW)
-    assert "new sessions start nowhere until one is signed in" in line
+    [entry] = accounts.sign_ins(claude_accounts, NOW)
+    assert "new sessions start nowhere until one is signed in" in entry["text"]
