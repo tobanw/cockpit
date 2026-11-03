@@ -13,6 +13,15 @@ from tests.test_complete_task import CLOSING, ITEM, _finish, _item, _step
 from tests.test_only_user_closes import _put
 
 
+def _step_on_done(world: World) -> dict[str, Any]:
+    """A finish step on an item an agent's merge already closed. No agent puts a new step on a finished task (SPEC
+    CONTROL-27), so the user's own put stands in for whatever brings the user to Task done."""
+    body = {"item_key": ITEM, "need": "complete", "ask": "Is the reply out?", "answers": [CLOSING]}
+    response = world.client.post("/api/steps", json=body, headers=world.user())
+    assert response.status_code == 200, response.text
+    return response.json()["step"]
+
+
 def _state(world: World) -> dict[str, Any]:
     return world.client.get("/api/state").json()
 
@@ -146,13 +155,13 @@ def test_in_one_second_the_later_of_the_user_s_finish_and_the_agent_s_close_coun
     item_id = _item(world)
     merged_pulls.add("Keeper-Dating/algo#9")
     _put(world, stage="done", note="algo#9 merged")
-    step = _step(world, "complete", [CLOSING])
+    step = _step_on_done(world)
     assert _finish(world, item_id, step["id"], "complete", CLOSING["text"], "").status_code == 200
     _in_one_second(world, item_id)
     ended = _board(world, item_id)["ended"]
     assert (ended["by"], ended["note"]) == ("user", CLOSING["text"])
     # The work went on and the agent closed it again in that second: the agent's close describes it now.
-    _put(world, stage="building")
+    world.client.patch(f"/api/items/{item_id}", json={"stage": "building"}, headers=world.user())
     _put(world, stage="done", note="algo#9 merged again")
     _in_one_second(world, item_id)
     ended = _board(world, item_id)["ended"]
@@ -171,7 +180,7 @@ def test_undo_of_task_done_gives_the_agent_s_close_back(world: World, merged_pul
     item_id = _item(world)
     merged_pulls.add("Keeper-Dating/algo#9")
     _put(world, stage="done", note="algo#9 merged")
-    step = _step(world, "complete", [CLOSING])
+    step = _step_on_done(world)
     assert _finish(world, item_id, step["id"], "complete", CLOSING["text"], "").status_code == 200
     assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
     item = _board(world, item_id)
