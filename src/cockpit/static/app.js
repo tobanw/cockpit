@@ -7319,10 +7319,6 @@ function warningMenu(warning) {
 // long: "for 2 hours", "until Fri 09:00". The card then shows what it would with the warning gone, as after a step's
 // snooze.
 function snoozeWarning(warning, until, phrase) {
-  // A sign-in waiting on this warning's card ends: the user chose to leave it for now. One still starting is
-  // dropped too, so its late answer does not open the card again (`startSignIn`).
-  if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
-  if (signInStarting === warning.key) { signInStarts++; signInStarting = null; }
   if (ui.warningOpen === warning.key) ui.warningOpen = null;
   const snoozed = setWarningSnooze(warning, until);
   toast(`Snoozed “${warning.short}” ${phrase}`, false, { label: "Undo", run: () => setWarningSnooze(warning, null) });
@@ -7345,6 +7341,12 @@ let warningSnoozeCount = 0;
 // only, leaving the page asks first. A confirmed change stays in `ui.snoozing` until a state asked after it arrives
 // (`refresh`), so an older poll does not move the row back.
 function setWarningSnooze(warning, until) {
+  // A snooze, also an Unsnooze's Undo, ends a sign-in waiting on this warning's card: the user chose to leave it for
+  // now. One still starting is dropped too, so its late answer does not open the card again (`startSignIn`).
+  if (until) {
+    if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
+    if (signInStarting === warning.key) { signInStarts++; signInStarting = null; }
+  }
   const change = { until, confirmed: null };
   ui.snoozing.set(warning.key, change);
   render(false);
