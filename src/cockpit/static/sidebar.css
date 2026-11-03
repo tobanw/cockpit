@@ -73,8 +73,9 @@ body[data-briefing-unread][data-waiting] .rail .brand-mark::before { background:
   padding: 0 0 8px;
 }
 
-/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload,
-   which wrap below usage when they leave the gauges too little room. */
+/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload. At the
+   rail's 280 px they fit on it, with 5 px to spare; they wrap below only while Claude's usage cannot be read and its
+   error pill fills the line. */
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; align-items: center; gap: 4px; margin: 0; background: none; box-shadow: none; }
@@ -106,7 +107,10 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
     top: auto; left: 8px; right: 8px; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: auto; max-width: none;
   }
 }
+/* gcloud in the foot is its cloud alone, a 28 px key at every width, so the light and Reload keep the foot's one
+   line beside the usage (to-do 494). */
 :root .rail-foot #usage .gcloud-word { display: none; }
+:root .rail-foot #usage .gcloud-chip { width: 28px; padding: 0; }
 
 /* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the
    page's warm colours (UI-58): a deep burnt amber with light text on the light page, a light amber with dark text on
