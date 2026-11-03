@@ -4937,7 +4937,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
         onclick: () => { close(); act(step, "snooze", { until: isoUtc(snoozeTimes()[index][1]) }); },
       }, h("span", { class: "menu-label", text: words }),
       h("span", { class: "when" }, isNext && words === "2 hours" && h("kbd", { class: "menu-key", text: "Z" }), when(date)))),
-      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step); } },
+      h("button", { type: "button", role: "menuitem", onclick: () => { close(); openSnoozeWords(step.item.title, null, (until) => act(step, "snooze", { until })); } },
         h("span", { class: "menu-label", text: "Other time…" })));
     const opener = h("button", {
       type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
@@ -5032,7 +5032,8 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
 // Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
 // snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
 // time keep the dialog open with the reason.
-function openSnoozeWords(step) {
+// `title` names what snoozes; `note`, or null, says more under it; `snooze` takes the time read.
+function openSnoozeWords(title, note, snooze) {
   const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
     maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
     placeholder: "friday morning, in 40 minutes" });
@@ -5056,7 +5057,7 @@ function openSnoozeWords(step) {
       // Cancelled while Claude read the words: nothing snoozes.
       if (!field.isConnected || !timeDialog().open) return;
       timeDialog().close();
-      act(step, "snooze", { until });
+      snooze(until);
     } catch (error) {
       if (!field.isConnected) return;
       show(`Not snoozed: ${error.message}`, true);
@@ -5070,7 +5071,8 @@ function openSnoozeWords(step) {
     }
   } },
   h("h2", { id: "time-dialog-title", text: "Snooze until" }),
-  h("p", { class: "time-item", text: step.item.title }),
+  h("p", { class: "time-item", text: title }),
+  note && h("p", { class: "time-note", text: note }),
   h("div", { class: "time-well" }, field),
   hint,
   h("div", { class: "time-actions" }, set,
@@ -7187,6 +7189,26 @@ function dismissWrongModel(wrong) {
 const WARN_TONES = ["fail", "soon", "question"];
 
 function warningList(state) {
+  return allWarnings(state).filter((warning) => !warningSnoozedUntil(state, warning.key));
+}
+
+// The warnings that still hold but that the user snoozed (SPEC UI-72), the soonest to wake first, each with its
+// `snoozedUntil`: Waiting lists them under Snoozed by you, as it does snoozed steps.
+function snoozedWarnings(state) {
+  return allWarnings(state).map((warning) => ({ ...warning, snoozedUntil: warningSnoozedUntil(state, warning.key) }))
+    .filter((warning) => warning.snoozedUntil).sort((a, b) => a.snoozedUntil.localeCompare(b.snoozedUntil));
+}
+
+// Until when a warning is snoozed, or null. A snooze or Undo on its way counts already, so a poll answered before
+// Cockpit has it does not move the row back; a sign-in the user started brings the warning back at once.
+function warningSnoozedUntil(state, key) {
+  const until = ui.snoozing.has(key) ? ui.snoozing.get(key) : (state.snoozed_warnings || {})[key];
+  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key)) return null;
+  return until;
+}
+
+// Every warning that holds now, snoozed or not.
+function allWarnings(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
   if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
@@ -7204,20 +7226,16 @@ function warningList(state) {
     extra: disclosure(`account-problem:${problem.text}`, "more warn-detail", "Details",
       problem.detail.split("\n").map((line) => h("div", { class: "warn-paths", text: line })), false),
   })));
-  // A snoozed warning stays out until its time (SPEC UI-72), unless the user started its sign-in meanwhile. A snooze
-  // or Undo on its way counts already, so a poll answered before Cockpit has it does not bring the row back.
-  const snoozed = { ...(state.snoozed_warnings || {}), ...Object.fromEntries(ui.snoozing) };
-  const now = Date.now();
-  const shown = list.filter((warning) => !(snoozed[warning.key] && new Date(snoozed[warning.key]).getTime() > now
-    && !(ui.signIn && ui.signIn.key === warning.key)));
   // Red before amber; within a colour, the order above. Array sort is stable.
-  return shown.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
+  return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
 // A warning's ⋯ menu on its card (SPEC UI-72; to-do 493, 3 Nov: "There is no way to snooze this, maybe it should have
-// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"). It holds
-// Snooze with a step's times; a time asks once more in the menu, saying what stays broken meanwhile, before the
-// warning leaves Inbox. A blocked call's card has its own controls and no menu.
+// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"; then "it
+// should have the same options as the normal snooze, and behave basically the same, but it in waiting -> snoozed").
+// It holds Snooze with a step's times and "Other time…"; a time asks once more in the menu, saying what stays broken
+// meanwhile, before the warning moves to Waiting's Snoozed by you. A snoozed warning's menu holds Unsnooze, as a
+// snoozed step's does. A blocked call's card has its own controls and no menu.
 function warningMenu(warning) {
   const key = `menu:warning:${warning.key}`;
   const snoozeKey = `${key}:snooze`;
@@ -7235,14 +7253,17 @@ function warningMenu(warning) {
   const fill = () => {
     const hours = ui.confirmSnooze.get(key);
     let snooze;
-    if (hours !== undefined) {
+    if (warning.snoozedUntil) {
+      snooze = [h("button", { type: "button", role: "menuitem", onclick: () => { close(); unsnoozeWarning(warning); } },
+        h("span", { class: "menu-label" }, icon("clock"), "Unsnooze"))];
+    } else if (hours !== undefined) {
       const [words] = snoozeTimes()[hours];
       snooze = [h("div", { class: "warn-snooze-confirm", role: "group", "aria-label": "Confirm the snooze" },
         h("p", { class: "menu-note", text: `Hide this warning for ${words}? ${warning.more || "The problem stays until it is fixed."}` }),
         h("div", { class: "warn-snooze-keys" },
           // Counted from the confirming press, not from the first.
           h("button", { type: "button", class: "button small primary", role: "menuitem",
-            onclick: () => { close(); snoozeWarning(warning, isoUtc(snoozeTimes()[hours][1]), words); } }, `Snooze ${words}`),
+            onclick: () => { close(); snoozeWarning(warning, isoUtc(snoozeTimes()[hours][1]), `for ${words}`); } }, `Snooze ${words}`),
           h("button", { type: "button", class: "button small ghost", role: "menuitem",
             onclick: () => { ui.confirmSnooze.delete(key); fill(); list.querySelector(".menu-choices [role=menuitem]")?.focus(); } }, "Cancel")))];
     } else {
@@ -7251,7 +7272,13 @@ function warningMenu(warning) {
         snoozeTimes().map(([words, date], index) => h("button", {
           type: "button", role: "menuitem", title: `Until ${when(date)}`,
           onclick: () => { ui.confirmSnooze.set(key, index); fill(); list.querySelector(".warn-snooze-confirm .primary")?.focus(); },
-        }, h("span", { class: "menu-label", text: words }), h("span", { class: "when", text: when(date) }))));
+        }, h("span", { class: "menu-label", text: words }), h("span", { class: "when", text: when(date) }))),
+        // The dialog, which names what stays broken, is the confirmation here.
+        h("button", { type: "button", role: "menuitem", onclick: () => {
+          close();
+          openSnoozeWords(warning.short, `The warning moves to Waiting until then. ${warning.more || "The problem stays until it is fixed."}`,
+            (until) => snoozeWarning(warning, until, `until ${when(new Date(until))}`));
+        } }, h("span", { class: "menu-label", text: "Other time…" })));
       const opener = h("button", {
         type: "button", class: "menu-opens", role: "menuitem", "aria-expanded": String(shown),
         onclick: () => {
@@ -7266,30 +7293,54 @@ function warningMenu(warning) {
     list.replaceChildren(h("div", { class: "menu-group", role: "none" }, snooze));
   };
   fill();
-  el.append(h("summary", { class: "button icon-only step-menu-key", title: "Snooze and more", "aria-label": "Snooze and more" }, icon("more")), list);
+  // A menu closed without a redraw opens again with Snooze's times folded, as `forget` dropped their key.
+  el.addEventListener("toggle", () => { if (!el.open) fill(); });
+  const name = warning.snoozedUntil ? "Unsnooze" : "Snooze";
+  el.append(h("summary", { class: "button icon-only step-menu-key", title: name, "aria-label": name }, icon("more")), list);
   return el;
 }
 
-// Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast.
-function snoozeWarning(warning, until, words) {
-  const set = (value) => {
-    ui.snoozing.set(warning.key, value);
-    render(false);
-    return run(`snooze:${warning.key}`, async () => {
-      try {
-        const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until: value });
-        ui.state.snoozed_warnings = answer.snoozed_warnings;
-      } finally {
-        if (ui.snoozing.get(warning.key) === value) ui.snoozing.delete(warning.key);
-      }
-    });
-  };
+// Snoozes a warning on every page until `until` (store.snooze_warning), with Undo in the toast; `phrase` says how
+// long: "for 2 hours", "until Fri 09:00". The card then shows what it would with the warning gone, as after a step's
+// snooze.
+function snoozeWarning(warning, until, phrase) {
   // A sign-in waiting on this warning's card ends: the user chose to leave it for now.
   if (ui.signIn && ui.signIn.key === warning.key && !ui.signIn.sending) ui.signIn = null;
-  // Undo waits for the snooze it undoes to reach Cockpit.
-  const snoozed = set(until);
-  toast(`Snoozed “${warning.short}” for ${words}`, false, { label: "Undo", run: () => snoozed.then(() => set(null)) });
+  if (ui.warningOpen === warning.key) ui.warningOpen = null;
+  const snoozed = setWarningSnooze(warning, until);
+  toast(`Snoozed “${warning.short}” ${phrase}`, false, { label: "Undo", run: () => setWarningSnooze(warning, null) });
   return snoozed;
+}
+
+// Brings a snoozed warning back to Inbox now; the card stays on it.
+function unsnoozeWarning(warning) {
+  const woken = setWarningSnooze(warning, null);
+  toast(`Unsnoozed “${warning.short}”`, false, { label: "Undo", run: () => setWarningSnooze(warning, warning.snoozedUntil) });
+  return woken;
+}
+
+// The last change sent for each warning, and a count that names each change's action.
+const warningSnoozeSends = new Map();
+let warningSnoozeCount = 0;
+
+// Each change waits for the one before it on the same warning, so an Unsnooze pressed while its snooze is on its way
+// reaches Cockpit after it, and the last press is the one Cockpit keeps.
+function setWarningSnooze(warning, until) {
+  ui.snoozing.set(warning.key, until);
+  render(false);
+  warningSnoozeCount += 1;
+  const id = warningSnoozeCount;
+  const sent = (warningSnoozeSends.get(warning.key) || Promise.resolve()).then(() => run(`snooze:${warning.key}:${id}`, async () => {
+    try {
+      const answer = await api("POST", "/api/warnings/snooze", { key: warning.key, until });
+      ui.state.snoozed_warnings = answer.snoozed_warnings;
+    } finally {
+      if (ui.snoozing.get(warning.key) === until) ui.snoozing.delete(warning.key);
+    }
+  }));
+  warningSnoozeSends.set(warning.key, sent);
+  sent.then(() => { if (warningSnoozeSends.get(warning.key) === sent) warningSnoozeSends.delete(warning.key); });
+  return sent;
 }
 
 // A warning as a card at the top of the classic page, and the page's own refresh failure on both pages.
@@ -7320,6 +7371,7 @@ function warningCard(warning) {
     h("div", { class: "warn-step-head" }, warningMenu(warning)),
     h("h1", { class: "ask" }, h("span", { class: "warn-step-mark" }, icon(warning.mark)), h("span", { class: "ask-text", text: warning.title })),
     warning.more && h("p", { class: "why", text: warning.more }),
+    warning.snoozedUntil && h("p", { class: "warn-snoozed-note" }, icon("clock"), `Snoozed until ${when(new Date(warning.snoozedUntil))}`),
     warning.extra && h("div", { class: "warn-extra" }, warning.extra),
     (warning.fix || warning.close) && h("div", { class: "answers", role: "group", "aria-label": "Answers" },
       warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
