@@ -911,16 +911,9 @@ class ProjectAssign(Body):
     items: list[int] = Field(min_length=1, max_length=500)
 
 
-class InboxSection(Body):
-    id: str | None = None
-    title: str = ""
-    text: str = ""
-    on: bool = True
-
-
 class InboxSettingsIn(Body):
-    rules: list[InboxSection] = Field(max_length=60)
-    sources: list[InboxSection] = Field(max_length=60)
+    rules: str
+    sources: str
 
 
 class EmergencyIn(Body):
