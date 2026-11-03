@@ -246,6 +246,7 @@ function openIdea(ideaId) {
 }
 
 function showOnCard(itemId, warningKey, ideaId) {
+  ui.navigations++;
   // Showing another item takes the timer along, however the user got there (a row, Search, the keyboard): the step
   // left stops without a notice and starts again when it shows once more (TRACK-8, leaveTimedStep). Each showing
   // ends the hold on the step left before, so coming back to it starts it, however quickly.
@@ -296,6 +297,7 @@ function followQueue(step) {
 // card. Both keys sit on the card, so the card is already on screen.
 function showQueueTop() {
   if (!SIDEBAR) return;
+  ui.navigations++;
   keepSelected(null);
   for (const place of ui.left.values()) if (place.list === "queue") place.index = Math.max(place.index, 1);
 }
@@ -866,12 +868,12 @@ function sidebarRow(item, group, sessions) {
   const raised = raisedPriority(item) ? ` ${item.priority}` : "";
   // `side-item` leads the classes, so motion.js knows the row as the same one when it is picked or its priority changes.
   const row = h("li", { "data-item": item.id, class: `side-item${selected ? " sel" : ""}${raised}` },
-    // A to-do on its way to the server has no item to open yet.
+    // A to-do on its way to the server opens once the server made it (`openWhenMade`).
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
       title: (group === "busy" || group === "waiting") && workTip(item) ? `${clip(item.title, 100)}\n${clip(workTip(item), 60)}` : clip(item.title, 100),
-      onclick: () => { if (typeof item.id === "number") selectItem(item.id); } },
+      onclick: () => { if (typeof item.id === "number") selectItem(item.id); else openWhenMade(item.id); } },
     h("span", { class: "sidebar-lead" }, Icons.projectMark(item.project)),
     h("span", { class: "sidebar-title", text: item.title }),
     working && workingMark(),
@@ -1133,6 +1135,7 @@ function slideView(direction, change) {
 }
 
 function openSessionView(sessionId, itemId) {
+  ui.navigations++;
   // From a session's line in the phone's list: the conversation shows on the item screen.
   const fromList = onPhone() && phoneListAsked();
   // The conversation takes the card's place: one of another item's session leaves the step on the clock, as showing
@@ -1165,6 +1168,8 @@ function closeSessionView(redraw) {
   ui.leftStepId = null;
   fill("session-view");
   if (!redraw) return;
+  // Back from the conversation: the user went to the card (`openWhenMade`).
+  ui.navigations++;
   render(false);
   // The control that opened it: the session's button, or the ⋯ of the step menu it was opened from (`stepMenu`).
   const opener = [...document.querySelectorAll(`#next [data-opens="${CSS.escape(id)}"], #next [data-sessions~="${CSS.escape(id)}"], #sidebar [data-opens="${CSS.escape(id)}"]`)]
