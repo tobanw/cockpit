@@ -1,4 +1,9 @@
-"""Builds the self-contained Cockpit page for the video. Usage: python3 build_page.py <mp4> <poster.jpg> <out.html>"""
+"""Builds the self-contained Cockpit page for the video. Usage: python3 build_page.py <mp4> <poster.jpg> <out.html>
+
+Cockpit keeps pages up to 10 MB and base64 adds a third, so the mp4 must stay under about 7 MB. A copy of the 1080p
+video that fits: ffmpeg -i demo.mp4 -c:v libx264 -preset slow -tune animation -crf 32 -pix_fmt yuv420p
+-c:a aac -b:a 96k -movflags +faststart page.mp4
+"""
 import base64
 import sys
 from pathlib import Path

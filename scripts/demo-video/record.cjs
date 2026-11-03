@@ -104,6 +104,7 @@ async function click(target, ms = 700, pause = 250) {
   const { x, y } = await moveTo(target, ms);
   await wait(pause);
   await page.evaluate(() => window.__demo.ring());
+  log({ kind: "click", x: x / W });
   await page.mouse.click(x, y);
 }
 
@@ -112,9 +113,13 @@ async function spot(target, pad = 6) {
   await page.evaluate(([b, pad]) => window.__demo.spot(b, pad), [b, pad]);
 }
 
-const demo = (fn, ...args) => page.evaluate(([fn, args]) => window.__demo[fn](...args), [fn, args]);
+const demo = (fn, ...args) => {
+  if (fn === "card") log({ kind: "card", on: Boolean(args[0]) });
+  return page.evaluate(([fn, args]) => window.__demo[fn](...args), [fn, args]);
+};
 
 async function type(text, delay = 30) {
+  log({ kind: "type", keys: text.length, delay });
   await page.keyboard.type(text, { delay });
 }
 
@@ -297,6 +302,7 @@ const SCENES = [
     await wait(300);
     await click("#add-box [data-menu='start:add:new:model'] > summary", 700);
     await wait(1500);
+    log({ kind: "key" });
     await page.keyboard.press("Escape");
     await wait(300);
     await click("#add-box .add-split .send", 800);
@@ -306,6 +312,7 @@ const SCENES = [
     await shot("add");
   }],
   ["search", async () => {
+    log({ kind: "key" });
     await page.keyboard.press("Control+k");
     await wait(300);
     await cam("dialog.command-dialog", { pad: 16 });
@@ -313,6 +320,7 @@ const SCENES = [
     await wait(600);
     await type("offsite", 90);
     await wait(1600);
+    log({ kind: "key" });
     await page.keyboard.press("Enter");
     await wait(400);
     await cam(null, { ms: 900 });
@@ -403,7 +411,7 @@ async function drawCaptions(browser) {
       html, body { margin: 0; background: transparent; }
       .wrap { display: inline-block; padding: 24px; }
       .cap { font: 600 52px/1.2 Inter, sans-serif; letter-spacing: -.012em; color: #fff; text-align: center;
-        background: rgba(30, 23, 18, .9); border-radius: 26px; padding: 18px 42px 20px; max-width: 1560px;
+        background: rgba(30, 23, 18, .9); border-radius: 8px; padding: 18px 42px 20px; max-width: 1560px;
         box-shadow: 0 8px 26px rgba(0, 0, 0, .3); white-space: pre-line; }
     </style><div class="wrap"><div class="cap"></div></div>`);
     await p.locator(".cap").evaluate((el, text) => { el.textContent = text; }, text);
@@ -436,6 +444,7 @@ async function drawCaptions(browser) {
   for (const [name, run] of SCENES) {
     if (ONLY && !ONLY.includes(name)) continue;
     console.log("scene", name, Date.now() - t0);
+    log({ kind: "scene", name });
     await run();
   }
   say(null);

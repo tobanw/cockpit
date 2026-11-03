@@ -18,6 +18,11 @@ import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+
+
+def later(hours: float) -> str:
+    """An ISO time some hours from now, for a wait's until."""
+    return (datetime.now(UTC) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 from pathlib import Path
 
 import uvicorn
@@ -204,11 +209,11 @@ def seed(client: TestClient) -> None:
 
     # Waiting: on a bot, a person or a release.
     item("ranking-tweak", key="note:demo-tweak", title="Ranking tweak", project="algo", stage="review",
-         summary="IG-11 is reviewing", waiting_on=[{"kind": "bot", "who": "IG-11", "what": "review"}],
+         summary="IG-11 is reviewing", waiting_on=[{"kind": "bot", "who": "IG-11", "what": "review", "until": later(3)}],
          sessions=[S["ranking tweak"]])
     item("release-notes", key="note:demo-notes", title="Release notes", project="admin-portal", stage="staging",
          summary="On staging; Dawid releases Thursday",
-         waiting_on=[{"kind": "release", "who": "admin-portal prod release"}], sessions=[S["release notes"]])
+         waiting_on=[{"kind": "release", "who": "admin-portal prod release", "until": later(20)}], sessions=[S["release notes"]])
 
     # Finished this week: work closed earlier in the week.
     for at, title in enumerate(("Fix login timeout", "Label review export", "Weekly metrics page")):
