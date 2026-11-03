@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import rank, store
+from cockpit import db, rank, store
 from cockpit.sessions import Session, last_answer, limit_stop
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,13 @@ def sync(
             if why is None:
                 continue
             target = {"session_id": session.session_id}
-            message_ids.append(store.create_message(conn, ACTOR, CONTINUE.format(why=why), target, checkouts_dir)["id"])
+            # Judged again in the message's transaction: a move's continue or an archive that came in while the
+            # answers were read takes its place.
+            with db.transaction(conn):
+                if not unreached(conn, session, stop.at):
+                    log.info("session %s got a message since it was found waiting on the limit", session.session_id)
+                    continue
+                message_ids.append(store.create_message(conn, ACTOR, CONTINUE.format(why=why), target, checkouts_dir)["id"])
             log.info(
                 "usage is back for session %s on the %s account (%s); queued message %s",
                 session.session_id, account, why, message_ids[-1],
@@ -141,10 +147,15 @@ def waiting(conn: sqlite3.Connection, sessions: list[Session], now: datetime) ->
         stopped_at = rank.parse_time(stop.at) if stop else None
         if stop is None or stopped_at is None or stopped_at < now - LONGEST_WAIT:
             continue
-        reached = conn.execute(
-            "SELECT 1 FROM messages WHERE session_id = ? AND created_at > ?",
-            (session.session_id, stopped_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
-        ).fetchone()
-        if reached is None and not (session.state == "stopped" and ended_on_purpose(conn, session.session_id, stopped_at)):
+        if unreached(conn, session, stopped_at):
             found.append((session, Stop(at=stopped_at, resets=stop.resets)))
     return found
+
+
+def unreached(conn: sqlite3.Connection, session: Session, stopped_at: datetime) -> bool:
+    """No message reached the session since the limit stopped it at `stopped_at`, and it did not end on purpose."""
+    reached = conn.execute(
+        "SELECT 1 FROM messages WHERE session_id = ? AND created_at > ?",
+        (session.session_id, stopped_at.strftime("%Y-%m-%dT%H:%M:%SZ")),
+    ).fetchone()
+    return reached is None and not (session.state == "stopped" and ended_on_purpose(conn, session.session_id, stopped_at))

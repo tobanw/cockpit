@@ -103,6 +103,11 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               sits under Snoozed by you rather than Agent resumes later.
               30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
               item is low priority.
+              A bot, person or release entry needs "until": "<ISO time>", when Cockpit wakes the item's
+              session to look again; an agent's put adding one without it is refused. Where Cockpit can check
+              the wait itself, add "check": {"kind": "reached", "stage": "staging" | "prod",
+              "pulls": ["<PR url>", ...]}: it holds once every PR listed reached that stage, and Cockpit
+              checks it every 10 minutes and wakes the session as soon as it holds.
   priority    urgent | high | normal | low
   goal_id     a goal id from `cockpit get --json` .goals
   blocks      whose goal it blocks, in words

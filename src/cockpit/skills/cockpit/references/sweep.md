@@ -13,6 +13,10 @@
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
    Triage the to-dos the user added (section "To-dos").
+   In every sweep, light ones too, give each bot, person or release in an item's
+   `waiting_on` that lacks an `until` one, and a `check` where Cockpit can check the wait
+   (`cockpit item put --help`), and change a condition that no longer fits the work. Put
+   the whole list back with `cockpit item put --as sweep` and tell the owning session.
 4. Rank actionable steps by the factors in `cockpit inbox-settings`, most important
    first. They compete: weigh them together for each step, a factor higher in the list
    counting for more than one lower down.

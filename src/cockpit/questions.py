@@ -234,8 +234,12 @@ def _put(conn: sqlite3.Connection, session: Session) -> None:
     with db.transaction(conn):
         if session.session_id in _covered(conn, None, True):
             return
+        item_id = _item_id(conn, session)
+        if item_id is None:
+            log.info("session %s asks a question, but every item it is on is closed; no step", session.session_id)
+            return
         fields = {
-            "item_id": _item_id(conn, session),
+            "item_id": item_id,
             "need": f"question:{session.session_id}:{session.updated_at}",
             "session_id": session.session_id,
             "ask": _ask(conn, session),
@@ -314,18 +318,23 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
     return True
 
 
-def _item_id(conn: sqlite3.Connection, session: Session) -> int:
-    """The unarchived item the session is primary on, else the first one listing it, else its own item."""
+def _item_id(conn: sqlite3.Connection, session: Session) -> int | None:
+    """The open item the session is primary on, else the first open one listing it, else its own item; None when its
+    own item is closed too. A task the user completed or closed takes no new ask (SPEC CONTROL-27): on 2026-11-03 a
+    question step reached the queue on an item the user had completed."""
     row = conn.execute(
-        "SELECT i.id FROM items i WHERE i.archived = 0"
+        "SELECT i.id FROM items i WHERE i.archived = 0 AND i.stage IS NOT 'done'"
         " AND EXISTS (SELECT 1 FROM json_each(i.sessions) WHERE json_each.value = ?)"
         " ORDER BY json_extract(i.sessions, '$[0]') = ? DESC, i.id LIMIT 1",
         (session.session_id, session.session_id),
     ).fetchone()
     if row is not None:
         return row[0]
-    fields = {"key": f"session:{session.session_id}", "title": session.name or f"Session {session.id}",
-              "sessions": [session.session_id]}
+    key = f"session:{session.session_id}"
+    own = conn.execute("SELECT archived, stage FROM items WHERE key = ?", (key,)).fetchone()
+    if own is not None and (own["archived"] or own["stage"] == "done"):
+        return None
+    fields = {"key": key, "title": session.name or f"Session {session.id}", "sessions": [session.session_id]}
     return store.upsert_item(conn, fields, ACTOR)["id"]
 
 

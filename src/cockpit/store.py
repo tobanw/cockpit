@@ -1591,8 +1591,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     """
     now = db.now_iso()
     item_id = fields["item_id"]
-    item = get_item(conn, item_id)  # raises NotFound for an unknown item
     with db.transaction(conn):
+        # Read in the put's transaction, so a completion or close that lands first is the one it sees.
+        item = get_item(conn, item_id)  # raises NotFound for an unknown item
         existing = db.row(
             conn.execute("SELECT * FROM steps WHERE item_id = ? AND need = ?", (item_id, fields["need"])).fetchone()
         )

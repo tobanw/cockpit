@@ -255,3 +255,25 @@ def test_a_used_up_window_without_a_readable_reset_is_no_sign(resets_at, caplog)
     record = {"rate_limits": {"seven_day": window}}
     assert limits.usage_back(record, now - timedelta(hours=1), now, None) is None
     assert "reading Claude usage from a record failed" in caplog.text
+
+
+def test_a_message_that_reaches_the_session_while_usage_is_read_takes_the_place_of_continue(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The user's move queues its own continue (or an archive its message) while sync reads the sessions' answers,
+    # after sync found the session waiting: sync then queues none, so the session gets one message.
+    world.cache.sessions = [make_session(SESSION_A, pid=None)]
+    usage(world, NOW - timedelta(minutes=5), 100, NOW - timedelta(minutes=10))
+
+    def meanwhile(session_id, since):
+        conn = db.connect(world.db_path)
+        try:
+            with db.transaction(conn):
+                store.create_message(conn, "cockpit", "moved; continue", {"session_id": SESSION_A}, world.checkout.parent)
+        finally:
+            conn.close()
+        return None
+
+    monkeypatch.setattr(limits, "last_answer", meanwhile)
+    assert sync(world) == []
+    assert [message["text"] for message in messages(world)] == ["moved; continue"]

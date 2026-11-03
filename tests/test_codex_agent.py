@@ -383,3 +383,16 @@ for line in sys.stdin:
     finally:
         rpc.close()
     assert not rpc.outdated()
+
+
+def test_a_finished_tool_call_s_output_is_not_held_for_the_rest_of_the_turn(agent):
+    agent.event({"method": "turn/started", "params": {"threadId": SESSION_B, "turn": {"id": "turn1"}}})
+    command = {"id": "cmd1", "type": "commandExecution", "command": "make test"}
+    agent.event({"method": "item/started", "params": {"threadId": SESSION_B, "item": command}})
+    assert agent._items[SESSION_B]["cmd1"] == command
+    agent.event({"method": "item/completed", "params": {"threadId": SESSION_B,
+                 "item": command | {"aggregatedOutput": "x" * 100_000}}})
+    assert "cmd1" not in agent._items[SESSION_B]
+    agent.event({"method": "item/completed", "params": {"threadId": SESSION_B,
+                 "item": {"id": "reply", "type": "agentMessage", "text": "Tests pass"}}})
+    assert list(agent._items[SESSION_B]) == ["reply"]

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import cli, db, delivery, store
 from cockpit.sessions import Session
-from tests.conftest import ORIGIN, SESSION_A, World
+from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 
@@ -355,3 +355,17 @@ def test_a_lookup_that_fails_leaves_the_archive_for_the_next_poll(world: World, 
     world.runner.calls.clear()
     world.deliverer.archive(archive["id"])
     assert world.runner.calls == [(["claude", "stop", SESSION_A[:8]], Path.home())]
+
+
+def test_done_archives_only_the_session_the_page_showed(world: World) -> None:
+    # The page showed session A on the card; the step goes to B now. Done is refused, and B keeps running.
+    world.cache.sessions = [*world.cache.sessions, make_session(SESSION_B, pid=None)]
+    step_id = _step(world, "review", SESSION_A)
+    run_sql(world, "UPDATE steps SET session_id = ? WHERE id = ?", (SESSION_B, step_id))
+    refused = world.client.post(f"/api/steps/{step_id}/done", json={"session_id": SESSION_A}, headers=world.user())
+    assert refused.status_code == 409, refused.text
+    assert "another session" in refused.json()["detail"]
+    assert _archives(world) == []
+    done = world.client.post(f"/api/steps/{step_id}/done", json={"session_id": SESSION_B}, headers=world.user())
+    assert done.status_code == 200, done.text
+    assert [archive["session_id"] for archive in _archives(world)] == [SESSION_B]

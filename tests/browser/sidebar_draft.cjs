@@ -141,12 +141,17 @@ async function main() {
     check("emptying the box takes the pencil away", JSON.stringify(cleared) === "[false,false]", JSON.stringify(cleared));
 
     // Words kept from before, in the close reason and in the session's conversation view.
-    for (const [what, key] of [["a close reason", `close:${first.id}`], ["the session's conversation view", `msg:view:${SESSION_B}`]]) {
+    // The conversation view keeps one box per item it was opened for (CODEX-234): its words mark that item alone.
+    for (const [what, key, want] of [
+      ["a close reason", `close:${first.id}`, [true, false]],
+      ["the session's conversation view opened for the first item", `msg:view:${SESSION_B}:${first.item_id}`, [true, false]],
+      ["the session's conversation view opened for the second item", `msg:view:${SESSION_B}:${second.item_id}`, [false, true]],
+    ]) {
       await page.evaluate((key) => localStorage.setItem("cockpit.drafts", JSON.stringify([[key, "Half a thought"]])), key);
       await page.reload();
       await box.waitFor({ timeout: 30e3 });
-      const shown = await settle([true, false]);
-      check(`words left in ${what} show the pencil`, JSON.stringify(shown) === "[true,false]", JSON.stringify(shown));
+      const shown = await settle(want);
+      check(`words left in ${what} show the pencil on that item`, JSON.stringify(shown) === JSON.stringify(want), JSON.stringify(shown));
     }
     await page.evaluate(() => localStorage.setItem("cockpit.drafts", "[]"));
 

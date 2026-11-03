@@ -702,8 +702,9 @@ class Deliverer:
                                 "detail": f"session {session.id} still has {held}; Cockpit moves it to the"
                                           f" {account.name} account once that is over"}
                     self._halt(session, Path.home())
-                stopped_on_limit = bool(limits.waiting(conn, [session], datetime.now(UTC)))
                 with db.transaction(conn):
+                    # Read in the move's transaction, so a continue limits.sync queued meanwhile is the only one.
+                    stopped_on_limit = bool(limits.waiting(conn, [session], datetime.now(UTC)))
                     moves.record(conn, session_id, account.name)
                     moves.end_wait(conn, session_id, None)
                     patterns.record(
@@ -1213,13 +1214,14 @@ def _after_send(conn, message: dict, started: bool, new_session_id: str | None) 
 
 
 def _older_waits(conn, message: dict) -> bool:
-    """An older prompt to the same session waits for its turn or Take back; later prompts go after it. An Ask's
-    question and answer is no such prompt: it waits for the turn to end however long it runs, goes with the user's
-    next message, and takes its place by when it was asked (`_in_order`)."""
+    """An older prompt to the same session is still queued: it waits for its turn or Take back, or its own worker has
+    not run yet (another send held the session's lock, and the newer message's worker took it first). Later prompts
+    go after it; its worker takes the user's along (`_claim_waiting`). An Ask's question and answer is no such prompt:
+    it waits for the turn to end however long it runs, goes with the user's next message, and takes its place by when
+    it was asked (`_in_order`)."""
     return (
         conn.execute(
-            "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued'"
-            " AND as_prompt = 1 AND (waits_since IS NOT NULL OR take_back_until IS NOT NULL)"
+            "SELECT 1 FROM messages WHERE session_id = ? AND id < ? AND state = 'queued' AND as_prompt = 1"
             " AND id NOT IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)",
             (message["session_id"], message["id"]),
         ).fetchone()

@@ -223,7 +223,10 @@ def answer(
             return
         try:
             with db.transaction(conn):
-                _finish(conn, side_chat_id, "answered", text, None, usage)
+                if not _finish(conn, side_chat_id, "answered", text, None, usage):
+                    # It expired meanwhile (`expire`): the user's messages it held went on without it.
+                    log.warning("ask %s answered after it had ended; its answer stays out of the session", side_chat_id)
+                    return
                 message = store.create_message(
                     conn, "user", handed_on(conn, chat, text),
                     {"item_id": chat["item_id"], "session_id": chat["session_id"]}, checkouts_dir,
@@ -263,13 +266,15 @@ def handed_on(conn: sqlite3.Connection, chat: dict[str, Any], text: str) -> str:
 
 def _finish(
     conn: sqlite3.Connection, side_chat_id: int, state: str, text: str | None, error: str | None, usage: dict[str, Any]
-) -> None:
+) -> bool:
+    """End a question still answering; False when it had ended already (`expire`, `mark_interrupted`)."""
     # A failed ask takes no message to the session; from now on a Send from its box leaves it behind.
-    conn.execute(
+    return conn.execute(
         "UPDATE side_chats SET state = ?, answer = ?, error = ?, usage = ?, answered_at = ?, after_message_id = CASE"
-        " WHEN ? = 'failed' THEN (SELECT COALESCE(MAX(id), 0) FROM messages) ELSE after_message_id END WHERE id = ?",
+        " WHEN ? = 'failed' THEN (SELECT COALESCE(MAX(id), 0) FROM messages) ELSE after_message_id END"
+        " WHERE id = ? AND state = 'asking'",
         (state, text, error, json.dumps(usage), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), state, side_chat_id),
-    )
+    ).rowcount == 1
 
 
 def expire(conn: sqlite3.Connection, now: datetime) -> int:

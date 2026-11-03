@@ -1439,3 +1439,24 @@ def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:
     launched = world.client.post("/api/update", headers=world.user())
     assert launched.status_code == 200, launched.text
     assert launched.json()["author"] == "user" and message(world, launched.json()["id"])["as_prompt"] == 0
+
+
+def test_a_later_message_whose_worker_runs_first_waits_for_the_older_one(world: World, monkeypatch) -> None:
+    # Two of the user's messages queued while another send held the session's lock: the newer one's worker took the
+    # lock first, before the older one's worker had marked it waiting. The newer one waits; the older one then goes,
+    # and takes it along, in order.
+    session = replace(make_session(SESSION_A, pid=None, state="done"), status="")
+    stops_and_resumes(world, session, monkeypatch)
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            first = store.create_message(conn, "user", "First", {"session_id": SESSION_A}, world.settings.checkouts_dir)
+            second = store.create_message(conn, "user", "Second", {"session_id": SESSION_A}, world.settings.checkouts_dir)
+    finally:
+        conn.close()
+    world.deliverer.send(second["id"])
+    assert message(world, second["id"])["state"] == "queued"
+    world.deliverer.send(first["id"])
+    assert (message(world, first["id"])["state"], message(world, second["id"])["state"]) == ("sent", "sent")
+    [resume] = [args for args, _ in world.runner.calls if "--resume" in args]
+    assert resume[-1].index("First") < resume[-1].index("Second")

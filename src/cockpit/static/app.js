@@ -314,6 +314,9 @@ const ui = {
   tick: 0,
   // Per step id: the action or hand-off on its way to the server, which an undo of it waits for.
   inFlight: new Map(),
+  // Per session id: the last hand-off to it on its way to the server, which a message sent to that session after it
+  // waits for (`sendMessage`), so the message reaches the session after the hand-off.
+  handingOff: new Map(),
   // Per step id, the last whole-step Good writing or Hard to understand mark sent, from its card or the pick box: the
   // next goes after it, so the server keeps the verdict pressed last.
   writingSent: new Map(),
@@ -1178,7 +1181,9 @@ function act(step, action, body = {}) {
         if (undoing) await afterTimerPresses();
         const path = `/api/steps/${step.id}/${action}`;
         // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
-        return action === "return" ? apiWritten("POST", path, body, { key: draftKey, text: following, back: true }) : api("POST", path, body);
+        if (action === "return") return apiWritten("POST", path, body, { key: draftKey, text: following, back: true });
+        // Done archives the session the card named (SESSION-4): the server refuses it when the step goes elsewhere now.
+        return api("POST", path, action === "done" ? { ...body, session_id: step.target ? step.target.session_id : null } : body);
       });
       answered(true);
     } catch (error) {
@@ -2711,11 +2716,18 @@ function sendMessage(key, context, where, label, step) {
   const mark = { text, at, version: step ? stepVersion(step) : null, to: label, id: local.id, earlier };
   if (step) { ui.sent.set(step.id, mark); saveSent(); }
   let back = true;
+  // A hand-off to the same session still on its way, such as one waiting for its step's page choices to save,
+  // goes first: this message comes after it in the session (CODEX-235).
+  const handing = where.session_id ? ui.handingOff.get(where.session_id) : null;
+  if (handing) holdLeave(handing);
   return run(`${key}:${local.id}`, async () => {
     try {
       const words = { key, text: sent, choice, picks };
       const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
-        () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words),
+        async () => {
+          if (handing) await handing;
+          return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
+        },
         () => {
           back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
@@ -2945,6 +2957,10 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   }, () => setTimeout(refresh, 2500));
   track(step.id, sent, false);
   if (before) holdLeave(sent);
+  if (handoff.session_id) {
+    ui.handingOff.set(handoff.session_id, sent);
+    sent.then(() => { if (ui.handingOff.get(handoff.session_id) === sent) ui.handingOff.delete(handoff.session_id); });
+  }
   const shown = handedNotice(step, label, sent, () => releaseHandOff(handing, mark));
   mark.notice = shown;
   if (shown !== null) offerFollowUp(shown, handing, mark, label, step.id);

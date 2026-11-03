@@ -1051,7 +1051,7 @@ function itemHasDraft(itemId) {
   const item = ui.state.items.find((each) => each.id === itemId);
   return typed(`msg:item:${itemId}`) || typed(addMoreKey(itemId))
     || steps.some((step) => step.item_id === itemId && (hasDraft(step.id) || typed(`close:${step.id}`)))
-    || Boolean(item) && Boolean(item.sessions?.[0]) && typed(`msg:view:${item.sessions[0]}`);
+    || Boolean(item) && [...ui.drafts.keys()].some((key) => key.startsWith("msg:view:") && key.endsWith(`:${itemId}`) && typed(key));
 }
 
 // Typing shows and hides the rows' pencils without a redraw.
@@ -1203,7 +1203,9 @@ function viewedStep() {
   return steps.find((step) => step.id === sessionView.from) || steps[0] || null;
 }
 
-const sessionKey = () => `msg:view:${sessionView.id}`;
+// One box per session and item the view was opened for: a session that works on two items keeps each item's words
+// with that item, so Take back and Send stay with the step the view shows (CODEX-234).
+const sessionKey = () => (sessionView.item === null ? `msg:view:${sessionView.id}` : `msg:view:${sessionView.id}:${sessionView.item}`);
 
 // What the box shows besides its words: the step it answers and the page comments and choices that go with it.
 function sessionComposerShape(step) {

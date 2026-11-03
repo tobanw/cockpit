@@ -888,3 +888,28 @@ def test_a_failed_listing_is_marked_so_questions_are_left_alone(monkeypatch: pyt
     listing = cache.snapshot(wait=False)
     assert listing.sessions == []
     assert listing.failed
+
+
+def test_a_question_skips_a_completed_item_for_the_session_s_own(world: World) -> None:
+    # CONTROL-27: the user completed the item, so the session's next question goes on an item of its own.
+    put_item(world, "note:a", [SESSION_A])
+    conn = db.connect(world.db_path)
+    conn.execute("UPDATE items SET stage = 'done' WHERE key = 'note:a'")
+    conn.close()
+    sync(world)
+    [step] = state(world)["queue"]
+    assert step["item"]["key"] == f"session:{SESSION_A}"
+
+
+def test_a_question_puts_no_step_when_the_session_s_own_item_is_closed_too(world: World) -> None:
+    put_item(world, "note:a", [SESSION_A])
+    sync(world)  # its first question makes no item of its own: it goes on note:a
+    conn = db.connect(world.db_path)
+    conn.execute("DELETE FROM steps")
+    with db.transaction(conn):
+        store.upsert_item(conn, {"key": f"session:{SESSION_A}", "title": "Own item", "sessions": [SESSION_A]}, "cockpit")
+    conn.execute("UPDATE items SET stage = 'done'")
+    conn.close()
+    sync(world)
+    assert state(world)["queue"] == []
+    assert steps(world) == []
