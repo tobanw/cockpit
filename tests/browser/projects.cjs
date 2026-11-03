@@ -139,7 +139,7 @@ async function main() {
         titles.join("|") === "How to rank your work|What to check for new work"
         && JSON.stringify(shownPoints) === JSON.stringify(kept.rules.points) && ranks[0] === "1."
         && await sources.inputValue() === kept.sources.text
-        && (saved || shownPoints[0].startsWith("Urgency")), JSON.stringify({ titles, shownPoints, ranks }));
+        && (saved || JSON.stringify(shownPoints) === JSON.stringify(kept.rules.default_points)), JSON.stringify({ titles, shownPoints, ranks }));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       check(`${at}: no sideways scroll`, !sideways, "scrolls");
 
