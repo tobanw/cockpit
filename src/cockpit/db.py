@@ -1271,6 +1271,24 @@ MIGRATIONS: list[str] = [
     """
     DELETE FROM kv WHERE key IN ('ideas', 'ideas_set_aside');
     """,
+    # Changes reaching staging and prod wake their item's session (SPEC STATE-6, stages.py): `stage_arrivals` holds
+    # each (item, stage) Cockpit announced, with the pull requests it named and its message; `pull_stages` the pull
+    # requests found on prod, which stay there, so GitHub is not asked about them again.
+    """
+    CREATE TABLE stage_arrivals (
+        item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        stage TEXT NOT NULL CHECK (stage IN ('staging', 'prod')),
+        pulls TEXT NOT NULL,
+        message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+        noticed_at TEXT NOT NULL,
+        PRIMARY KEY (item_id, stage)
+    );
+    CREATE TABLE pull_stages (
+        ref TEXT PRIMARY KEY,
+        stage TEXT NOT NULL CHECK (stage = 'prod'),
+        checked_at TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

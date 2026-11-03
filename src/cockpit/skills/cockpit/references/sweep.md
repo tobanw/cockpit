@@ -103,15 +103,17 @@ follow-ups that closed items named. The bar is low: any piece of work the user c
 now, with a clear first action, goes in. Put one to three short, prepared steps.
 
 When fewer than two steps still wait for the user after that, and no urgent or high
-item is about to bring one, prepare one or two pieces of work they could start now
-that no item covers yet. Put a `note:idea-<slug>` item for each (skip a key that
-already exists: it was offered before), then start a session in its checkout with
-`cockpit send --new-in` that reads what the work needs, changes nothing yet, and puts
-an ordinary step asking whether to start it: what the work is and why now, what the
-session would do, what the user gets, and what it asks of them, with the answers
-"Start it" and "Not now". The user can also reply to it. Score these below every step
-something waits on. Do the same in a full sweep when the queue is that short. Finish
-with "prepared: <n>" in the summary.
+item is about to bring one, prepare one or two pieces of work that no item covers yet,
+each up to one concrete action of the user's, such as a PR to approve or a reply to
+post. Put a `note:idea-<slug>` item for each (skip a key that already exists: it was
+offered before), then start a session in its checkout with `cockpit send --new-in`.
+That session does every part of the work that changes nothing shared: it reads, reviews,
+runs tests, builds a change on a branch of its own, drafts the reply or ticket. Approving,
+merging, opening a PR, posting, ticket changes and prod writes stay with the user. It
+then puts an ordinary step asking for that action, with the prepared work in it and
+answers that name the action plus "Not now". The user can also reply to it. Score these
+below every step something waits on. Do the same in a full sweep when the queue is that
+short. Finish with "prepared: <n>" in the summary.
 
 # Check
 
