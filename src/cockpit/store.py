@@ -16,7 +16,7 @@ from typing import Any
 from cockpit import accounts, config, db, github, history, patterns, projects, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
-from cockpit.render import markdown_html, markdown_inline_html, step_figures, step_markdown_html
+from cockpit.render import NO_REFS, Refs, markdown_html, markdown_inline_html, mentions_html, step_figures, step_markdown_html
 from cockpit.sessions import Session, as_dict, last_message, skills_loaded
 
 log = logging.getLogger(__name__)
@@ -955,6 +955,8 @@ def add_item(
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
         item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
         item |= work_group(item, {}, {}, False, datetime.now(UTC))
+        refs = mention_refs(conn)
+        item |= {"summary_html": mentions_html(item["summary"], refs), "agent_summary_html": mentions_html(item["agent_summary"], refs)}
         return _with_attachments(conn, [item])[0]
 
 
@@ -1144,8 +1146,12 @@ def on_all_work(item: dict[str, Any], now: datetime) -> bool:
 CLOSED_FOUND_MAX = 50
 
 
+# A search word that names an item by its id, as a mention's link searches for it (UI-74).
+ITEM_ID_WORD = re.compile(r"#\d+")
+
+
 def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dict[str, Any]]:
-    """The closed items whose title, summary, key or project hold every word of `query`, for search with Include
+    """The closed items whose title, summary, key or project hold every word of `query` ("#253" is item 253), for search with Include
     closed (SPEC VIEW-21): archived ones, and done ones All work no longer shows, the latest change first, at most
     CLOSED_FOUND_MAX. Each in the shape of Finished this week's entries (`_closed_recently`), with `ended` for a
     done one, so the page shows how it ended the same way."""
@@ -1153,9 +1159,13 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
     if not words:
         return []
     text = "lower(title || ' ' || summary || ' ' || agent_summary || ' ' || key || ' ' || project)"
+
+    def matching(word: str) -> str:
+        return "'#' || id = ?" if ITEM_ID_WORD.fullmatch(word) else f"instr({text}, ?) > 0"
+
     rows = db.rows(conn.execute(
         "SELECT id, key, title, project, stage, archived, updated_at, updated_by, pinned_at, done_at FROM items"
-        f" WHERE (archived = 1 OR stage = 'done') AND {' AND '.join([f'instr({text}, ?) > 0'] * len(words))}"
+        f" WHERE (archived = 1 OR stage = 'done') AND {' AND '.join(map(matching, words))}"
         " ORDER BY updated_at DESC, id DESC",
         words,
     ).fetchall())
@@ -4042,7 +4052,7 @@ def add_writing_example(
 
 def _writing_out(example: dict[str, Any]) -> dict[str, Any]:
     """A step's Markdown also rendered, for the page; a page's HTML and a part's words show as they are."""
-    return example | {"text_html": markdown_html(example["text"]) if example["format"] == "markdown" else ""}
+    return example | {"text_html": markdown_html(example["text"], NO_REFS) if example["format"] == "markdown" else ""}
 
 
 def writing_example(conn: sqlite3.Connection, example_id: int) -> dict[str, Any]:
@@ -4422,19 +4432,29 @@ def _writing_verdicts(conn: sqlite3.Connection) -> dict[int, str]:
     ).fetchall())
 
 
-def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: dict[int, str]) -> dict[str, Any]:
+def mention_refs(conn: sqlite3.Connection) -> Refs:
+    """What a mention of another item in the page's text links to (SPEC UI-74): every item's title and project, and
+    the item each step is on."""
+    return Refs(
+        {row["id"]: (row["title"], row["project"]) for row in conn.execute("SELECT id, title, project FROM items")},
+        dict(conn.execute("SELECT id, item_id FROM steps").fetchall()),
+    )
+
+
+def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: dict[int, str], refs: Refs) -> dict[str, Any]:
     """The step with its text as HTML and its writing verdict (`verdicts`, from `_writing_verdicts`); `revisions` holds
-    every shared page's revision by id, for its figures."""
+    every shared page's revision by id, for its figures, and `refs` what its mentions of other items link to."""
     return step | {
         "writing_verdict": verdicts.get(step["id"]),
-        "ask_html": markdown_inline_html(step["ask"]),
+        "ask_html": markdown_inline_html(step["ask"], refs),
         # The why line is one line too, and its links show as links (SPEC NEXT-5, feedback 152).
-        "why_html": markdown_inline_html(step["why"]),
-        "body_html": step_markdown_html(step["body"], revisions),
-        "draft_html": markdown_html(step["draft"]),
-        "details": [detail | {"body_html": step_markdown_html(detail["body"], revisions)} for detail in step["details"]],
+        "why_html": markdown_inline_html(step["why"], refs),
+        "body_html": step_markdown_html(step["body"], revisions, refs),
+        # A draft is posted elsewhere as it stands, where a link to Cockpit's page means nothing.
+        "draft_html": markdown_html(step["draft"], NO_REFS),
+        "details": [detail | {"body_html": step_markdown_html(detail["body"], revisions, refs)} for detail in step["details"]],
         # A command put before NEXT-40 has no explanation; it shows without one.
-        "command": step["command"] and step["command"] | {"explain_html": markdown_html(step["command"].get("explain", ""))},
+        "command": step["command"] and step["command"] | {"explain_html": markdown_html(step["command"].get("explain", ""), refs)},
     }
 
 
@@ -4447,7 +4467,7 @@ def _record_closure(
     )
 
 
-def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[dict[str, Any]]]:
+def _closed_recently(conn: sqlite3.Connection, now: datetime, refs: Refs) -> dict[str, list[dict[str, Any]]]:
     """Steps closed and items moved to stage done by an agent in the last day, and items archived in the last
     DONE_RECENT_DAYS, each with who closed it and the closer's note, or the user's reason from Close item: the user
     sees what agents closed and can undo it after the toast is gone (SPEC VIEW-4), and Finished this week lists the
@@ -4491,7 +4511,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime) -> dict[str, list[
             (week, since),
         ).fetchall()
     )
-    return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"])} for step in steps], "items": items}
+    return {"steps": [step | {"ask_html": markdown_inline_html(step["ask"], refs)} for step in steps], "items": items}
 
 
 def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[str, str]]:
@@ -4601,8 +4621,9 @@ def page_state(
     items = _unarchived_items(conn)
     revisions = dict(conn.execute("SELECT id, revision FROM item_pages").fetchall())
     verdicts = _writing_verdicts(conn)
+    refs = mention_refs(conn)
     ordered = {
-        group: [_rendered_step(step, revisions, verdicts) for step in steps] for group, steps in _ranked_open(conn, items, now).items()
+        group: [_rendered_step(step, revisions, verdicts, refs) for step in steps] for group, steps in _ranked_open(conn, items, now).items()
     }
     by_session = {session.session_id: session for session in sessions}
     session_names = {session_id: f'session "{name}"' for session_id, name in names.items() if name}
@@ -4655,7 +4676,7 @@ def page_state(
     for session in at_dialogs(sessions):
         text = last_message(session.session_id)
         waiting_sessions.append(as_dict(session) | {
-            "name": names[session.session_id], "last_message": text, "last_message_html": markdown_html(text),
+            "name": names[session.session_id], "last_message": text, "last_message_html": markdown_html(text, refs),
         })
     # Read without the recent-history limit, so the sweep's flood guard sees every earlier send.
     last_send_by_session: dict[str, str] = {}
@@ -4724,6 +4745,9 @@ def page_state(
     session_names_by_id = {session_id: name for session_id, name in names.items() if name}
     for item in item_list:
         item["ended"] = ended.get(item["id"]) if item["stage"] == "done" else None
+        # The card shows both with their mentions of other items as links (UI-74).
+        item["summary_html"] = mentions_html(item["summary"], refs)
+        item["agent_summary_html"] = mentions_html(item["agent_summary"], refs)
         # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
         item["step_sessions"] = list(dict.fromkeys(step_sessions.get(item["id"], [])))
         item["stalled_since"] = stalled_since(
@@ -4740,7 +4764,7 @@ def page_state(
     sweep = db.kv_get(conn, "last_sweep")
     running = sweep_running(conn, now) is not None
     state_warnings = list(warnings) + unlinked_warnings(conn)
-    closed_recently = _closed_recently(conn, now)
+    closed_recently = _closed_recently(conn, now, refs)
     closed = closed_by_user(conn, now)
     if sweep is not None and not sweep["finished_at"] and not running:
         started, last = rank.parse_time(sweep["started_at"]), sweep_last_active(conn, sweep)

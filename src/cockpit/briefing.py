@@ -331,7 +331,7 @@ def get(conn: sqlite3.Connection, briefing_id: int) -> dict[str, Any]:
     found = db.row(conn.execute("SELECT * FROM briefings WHERE id = ?", (briefing_id,)).fetchone())
     if found is None:
         raise store.NotFound(f"briefing {briefing_id} does not exist")
-    return found | {"body_html": render.markdown_html(found["body"]), "to_read": bool(_read_items(conn, found["day"]))}
+    return found | {"body_html": render.markdown_html(found["body"], store.mention_refs(conn)), "to_read": bool(_read_items(conn, found["day"]))}
 
 
 def _read_id(conn: sqlite3.Connection) -> int:

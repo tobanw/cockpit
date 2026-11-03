@@ -10,6 +10,11 @@ draws the item's shared page 12 in a sandboxed frame, and `![what it shows](imag
 draws item image 7. Any other image shows as its words, a link to the image when it
 has a web address.
 
+A mention of another item, such as "item 253", "to-do 501", "items 404, 405 and 501" or "step 1028", is a link
+to that item on Cockpit's page (SPEC UI-74): it carries the item's title, which shows on hover, and its project,
+whose logo the page draws before it (icons.js). A step's mention links to the item the step is on. Only numbers
+the `Refs` passed in know become links, and a one-digit number stays text: "step 1" is more often an ordinal.
+
 The one HTML the page draws is GitHub's collapsible block, which drafts for
 PR threads use: `<details>` and `<summary>...</summary>` on their own lines,
 closed by `</details>`. The summary and the body are rendered as markdown.
@@ -18,11 +23,14 @@ closed by `</details>`. The summary and the body are rendered as markdown.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from html import escape
 from typing import Any
 from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
 
 ALLOWED_LINK_PREFIXES = ("http://", "https://", "mailto:")
 # A link to one of these hosts carries its source's class, so the page draws that source's logo before it.
@@ -38,6 +46,29 @@ FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/api/item-images/{}"}
 LINK_PATHS = {"page": "/pages/{}", "image": "/api/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+# A mention of other items: the word, then one number ("item 253", "to-do 501", an item's key "todo-526"), or after the
+# plural word a list of them ("items 404, 405 and 501", "steps 883–885"), so "item 253 and 404 errors" links 253 alone.
+# A number is whole: "step 10.2" and "step 1,028" name no step; nine digits at most.
+_ONE_NUMBER = r"#?\d{1,9}(?!\d|[.,]\d)"
+_LIST_GAP = r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+|\s*[–-]\s*)"
+MENTION = re.compile(
+    rf"\b(?:(?P<one>item|to-?do|step)(?:\s+|(?<=todo)-)(?P<single>{_ONE_NUMBER})"
+    rf"|(?P<many>items|to-?dos|steps)\s+(?P<numbers>{_ONE_NUMBER}(?:{_LIST_GAP}{_ONE_NUMBER})*))\b",
+    re.IGNORECASE,
+)
+NUMBER = re.compile(r"\d+")
+SMALLEST_MENTION = 10
+
+
+@dataclass(frozen=True)
+class Refs:
+    """What a mention of another item links to: each item's title and project by id, and the item each step is on."""
+
+    items: dict[int, tuple[str, str]]
+    steps: dict[int, int]
+
+
+NO_REFS = Refs({}, {})
 
 
 
@@ -63,6 +94,9 @@ _step_md.validateLink = lambda url: (  # ty: ignore[invalid-assignment]
 
 def _link_open(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
     # add_render_rule binds the rule to the renderer, so it receives it first.
+    if tokens[index].attrGet("class") == "item-ref":
+        # A mention opens its item on Cockpit's own page, in the same tab.
+        return renderer.renderToken(tokens, index, options, env)
     figure = FIGURE.fullmatch(str(tokens[index].attrGet("href") or ""))
     if figure:
         tokens[index].attrSet("href", LINK_PATHS[figure.group(1)].format(figure.group(2)))
@@ -80,6 +114,69 @@ def _source(href: str) -> str | None:
 
 _md.add_render_rule("link_open", _link_open)
 _step_md.add_render_rule("link_open", _link_open)
+
+
+def _mentions(state: StateCore) -> None:
+    """Turns each mention of another item in the text, outside links and code, into a link to that item."""
+    refs: Refs = state.env["refs"]
+    if not (refs.items or refs.steps):
+        return
+    for block in state.tokens:
+        if block.type != "inline" or not block.children:
+            continue
+        children: list[Token] = []
+        depth = 0
+        for token in block.children:
+            depth += {"link_open": 1, "link_close": -1}.get(token.type, 0)
+            if token.type == "text" and depth == 0 and MENTION.search(token.content):
+                children.extend(_mention_tokens(token.content, refs))
+            else:
+                children.append(token)
+        block.children = children
+
+
+def _mention_tokens(text: str, refs: Refs) -> list[Token]:
+    """The text as tokens, each mention that names a known item a link: "items 404" links with its word, and a
+    list's later numbers ("405" in "items 404, 405") each link on their own."""
+    tokens: list[Token] = []
+    done = 0
+    for mention in MENTION.finditer(text):
+        step = (mention.group("one") or mention.group("many")).lower().startswith("step")
+        numbers = "single" if mention.group("single") else "numbers"
+        first = True
+        for number in NUMBER.finditer(text, mention.start(numbers), mention.end(numbers)):
+            item = _mentioned(int(number.group(0)), step, refs)
+            start = mention.start() if first else number.start()
+            first = False
+            if item is None:
+                continue
+            title, project = refs.items[item]
+            link = Token("link_open", "a", 1)
+            link.attrs = {"href": f"/#item/{item}", "class": "item-ref", "title": title}
+            if project:
+                link.attrs["data-project"] = project
+            tokens.extend([_text(text[done:start]), link, _text(text[start:number.end()]), Token("link_close", "a", -1)])
+            done = number.end()
+    tokens.append(_text(text[done:]))
+    return [token for token in tokens if token.type != "text" or token.content]
+
+
+def _mentioned(number: int, step: bool, refs: Refs) -> int | None:
+    """The id of the item a mention's number names, or None when it names none `refs` knows."""
+    if number < SMALLEST_MENTION:
+        return None
+    item = refs.steps.get(number) if step else number
+    return item if item is not None and item in refs.items else None
+
+
+def _text(content: str) -> Token:
+    token = Token("text", "", 0)
+    token.content = content
+    return token
+
+
+for _renderer in (_md, _step_md):
+    _renderer.core.ruler.push("item_mentions", _mentions)
 
 
 def _figure(renderer, tokens, index, options, env):  # type: ignore[no-untyped-def]
@@ -163,18 +260,19 @@ def _details_end(lines: list[str], start: int) -> int | None:
     return None
 
 
-def markdown_html(text: str) -> str:
-    return _render(text, _md, {})
+def markdown_html(text: str, refs: Refs) -> str:
+    """Markdown as HTML; `refs` names the items its mentions link to (NO_REFS for none)."""
+    return _render(text, _md, {"refs": refs})
 
 
-def step_markdown_html(text: str, revisions: dict[int, int]) -> str:
+def step_markdown_html(text: str, revisions: dict[int, int], refs: Refs) -> str:
     """A step's body or details section: Markdown that may show figures. `revisions`: each page's revision by id."""
-    return _render(text, _step_md, {"figures": set(), "revisions": revisions})
+    return _render(text, _step_md, {"figures": set(), "revisions": revisions, "refs": refs})
 
 
 def step_figures(text: str) -> set[tuple[str, int]]:
     """The figures `step_markdown_html` draws for this text, as (kind, id): what a put checks is what shows."""
-    env: dict[str, Any] = {"figures": set(), "revisions": {}}
+    env: dict[str, Any] = {"figures": set(), "revisions": {}, "refs": NO_REFS}
     _render(text, _step_md, env)
     return env["figures"]
 
@@ -211,7 +309,7 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
             inner = inner[1:]
         parts.append(md.render("\n".join(plain), env))
         plain = []
-        summary_html = markdown_inline_html(summary) if summary and summary.strip() else "Details"
+        summary_html = markdown_inline_html(summary, env["refs"]) if summary and summary.strip() else "Details"
         body_html = _render("\n".join(inner), md, env)
         parts.append(f"<details><summary>{summary_html}</summary>{body_html}</details>\n")
         index = end + 1
@@ -219,6 +317,11 @@ def _render(text: str, md: MarkdownIt, env: dict) -> str:
     return "".join(parts)
 
 
-def markdown_inline_html(text: str) -> str:
+def markdown_inline_html(text: str, refs: Refs) -> str:
     """One line (a step's ask): links and emphasis, no paragraph wrapper."""
-    return _md.renderInline(text) if text.strip() else ""
+    return _md.renderInline(text, {"refs": refs}) if text.strip() else ""
+
+
+def mentions_html(text: str, refs: Refs) -> str:
+    """Plain text, such as an item's summary, as HTML whose mentions of other items are links; the rest stays text."""
+    return _md.renderer.render(_mention_tokens(text, refs), _md.options, {"refs": refs})

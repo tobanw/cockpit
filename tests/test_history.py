@@ -138,7 +138,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     assert first["answer"]["text"] == "Pick the first subticket"
     assert second["answer"] == {
         "kind": "reply", "at": "2026-10-14T10:30:05Z", "session_id": SESSION_A,
-        "text": "Started on it; a step follows.", "summary": None,
+        "text": "Started on it; a step follows.", "text_html": "Started on it; a step follows.", "summary": None,
     }
     # From the first message to the second: the agent's turn, then the rewritten step waits on the user.
     assert first["after"]["time"]["seconds"] == {"you": 0, "agent": 1140, "waiting_on_you": 2400, "waiting": 60}
