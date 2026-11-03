@@ -9026,7 +9026,11 @@ function historyVersion(itemId, state) {
     .filter((step) => step.item_id === itemId)
     .sort((a, b) => a.id - b.id)
     .map((step) => `${step.id}:${step.updated_at}:${step.handoff_message_id}`);
-  return [item ? item.updated_at : "", ...steps].join("|");
+  // The user's messages on the item, so one they just sent shows at once, again with the words Add more joins to
+  // it, and again when it reaches the session (to-do 529).
+  const said = state.messages.filter((message) => message.author === "user" && message.item_id === itemId)
+    .map((message) => `${message.id}:${message.state}:${message.text}`);
+  return [item ? item.updated_at : "", ...steps, ...said].join("|");
 }
 
 function historyOf(itemId, version) {
@@ -9110,6 +9114,7 @@ function historyText(key, text, summary) {
 const ANSWER_WORDS = {
   waiting: "No answer yet",
   none: "No answer before your next action",
+  unsent: "Not with the session yet",
 };
 
 // `whole`: the answer to the step card's current exchange, whose reply shows whole, since the user waits for it

@@ -264,12 +264,14 @@ def _author(author: str) -> str:
 
 def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> list[dict[str, Any]]:
     marks = ", ".join("?" for _ in step_ids) or "NULL"
+    # A message still waiting to reach its session (its turn under way, or Take back) shows from the moment the user
+    # sent it, at that time, until delivery moves it to when the session got it (to-do 529).
     actions = [
-        {"kind": "message", "at": record["sent_at"], "step_id": record["step_id"], "session_id": record["session_id"],
-         "text": record["text"]}
+        {"kind": "message", "at": record["sent_at"] or record["created_at"], "step_id": record["step_id"],
+         "session_id": record["session_id"], "text": record["text"], "pending": record["state"] != "sent"}
         for record in conn.execute(
-            f"SELECT * FROM messages WHERE author = 'user' AND state = 'sent' AND dismissed_at IS NULL"
-            f" AND (item_id = ? OR step_id IN ({marks})) AND sent_at >= ?",
+            f"SELECT * FROM messages WHERE author = 'user' AND state IN ('queued', 'sending', 'sent')"
+            f" AND dismissed_at IS NULL AND (item_id = ? OR step_id IN ({marks})) AND COALESCE(sent_at, created_at) >= ?",
             (item_id, *step_ids, SINCE),
         )
     ]
@@ -285,7 +287,7 @@ def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> lis
         kind, text = words[record["kind"]]
         actions.append({"kind": kind, "at": record["at"], "step_id": record["step_id"],
                         "session_id": _pressed_session(conn, record) if kind in ("ran", "allowed") else None,
-                        "text": text})
+                        "text": text, "pending": False})
     return sorted(actions, key=lambda action: action["at"])
 
 
@@ -408,7 +410,7 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     for session_id in item_session_ids & working:
         # The turn under way began after the session's last turn and after the user's last message to it.
         marks_before = [turn["ended_at"] for turn in turns if turn["session_id"] == session_id]
-        marks_before += [action["at"] for action in actions if action["session_id"] == session_id]
+        marks_before += [action["at"] for action in actions if action["session_id"] == session_id and not action["pending"]]
         if marks_before:
             turn_spans.append((max(marks_before), end_of_all))
 
@@ -416,10 +418,17 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     entry_checks = []
     for index, action in enumerate(actions):
         start = action["at"]
+        # A message not yet delivered ends no earlier exchange: the session's turn under way still answers the
+        # message before it, and the time runs on in that exchange. The message itself holds no time until delivery
+        # moves it.
+        later_actions = [later for later in actions[index + 1:] if not later["pending"]]
         # Actions in the same second (two answers sent at once) share what came back after them; the time
         # between them is none.
-        gap_end = actions[index + 1]["at"] if index + 1 < len(actions) else end_of_all
-        end = next((later["at"] for later in actions[index + 1:] if later["at"] > start), end_of_all)
+        if action["pending"]:
+            gap_end = start
+        else:
+            gap_end = later_actions[0]["at"] if later_actions else end_of_all
+        end = next((later["at"] for later in later_actions if later["at"] > start), end_of_all)
         in_window = [version for version in versions if start < version["at"] <= end]
         own = [version for version in in_window if version["step_id"] == action["step_id"]]
         closed = next(
@@ -438,7 +447,9 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
             and all(version["at"] > closed["closed_at"] for version in in_window)
         )
         answer: dict[str, Any]
-        if (own or in_window) and not closed_first:
+        if action["pending"]:
+            answer = {"kind": "unsent", "at": None, "text": "", "summary": None}
+        elif (own or in_window) and not closed_first:
             version = (own or in_window)[-1]
             answer = {
                 "kind": "step", "at": version["at"], "step_id": version["step_id"], "actor": version["actor"],
@@ -496,7 +507,9 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         "item_id": item_id,
         "now": end_of_all,
         "start": start_entry,
-        "story": _story(conn, item, start_entry, entries, steps),
+        # A message not yet delivered waits out of the story, which would otherwise be written once for it and again
+        # when delivery moves it.
+        "story": _story(conn, item, start_entry, [entry for entry in entries if entry["answer"]["kind"] != "unsent"], steps),
         "entries": entries,
         "steps": {str(step_id): {"ask": step["ask"], "status": step["status"]} for step_id, step in steps.items()},
     }
@@ -513,11 +526,14 @@ def _fold_presses(
     kept: list[dict[str, Any]] = []
     kept_checks: list[list[dict[str, Any]]] = []
     for entry, checks in zip(entries, entry_checks, strict=True):
-        if not kept or entry["you"]["kind"] not in PRESS_KINDS or entry["answer"]["kind"] not in ("closed", "none"):
+        # A press folds into the delivered exchange before it, past messages still waiting to reach their session,
+        # whose time runs on through it.
+        target = next((i for i in range(len(kept) - 1, -1, -1) if kept[i]["answer"]["kind"] != "unsent"), None)
+        if target is None or entry["you"]["kind"] not in PRESS_KINDS or entry["answer"]["kind"] not in ("closed", "none"):
             kept.append(entry)
             kept_checks.append(checks)
             continue
-        before = kept[-1]
+        before = kept[target]
         press = entry["you"]["text"]
         note = f"Then you {press[0].lower()}{press[1:]}"
         if entry["step_id"] != before["step_id"] and entry["step_id"] in steps:
@@ -529,10 +545,10 @@ def _fold_presses(
             note += f": {said}" if said else ""
         before["notes"] += [note, *entry["notes"]]
         before["folded"] += [{"at": entry["at"], "step_id": entry["step_id"], "note": note}, *entry["folded"]]
-        kept_checks[-1] = kept_checks[-1] + checks
+        kept_checks[target] = kept_checks[target] + checks
         after, later = before["after"], entry["after"]
         after["others"] = after["others"] + later["others"]
-        after["others_line"] = _others_line(after["others"], kept_checks[-1])
+        after["others_line"] = _others_line(after["others"], kept_checks[target])
         after["time"] = _join_times(after["time"], later["time"])
     return kept
 
