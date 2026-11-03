@@ -188,12 +188,6 @@ const ui = {
   // queue step whose row the warnings' rows follow (renderSelected).
   warningOpen: null,
   shownWarning: null,
-  // On the sidebar page with nothing else in Inbox (SPEC NEXT-45): the idea the user opened from its row, the one the
-  // card shows (renderSelected), and whether the user went to the ideas, which then keep the card from a step kept
-  // as "Left your queue" until the user picks something else (showOnCard).
-  ideaOpen: null,
-  shownIdea: null,
-  onIdeas: false,
   // A sign-in waiting for the code its page shows, on its warning (waitForCode).
   signIn: null,
   expanded: new Set(reopened.expanded),
@@ -7538,31 +7532,8 @@ function ideasList(state) {
           onclick: () => takeIdea(idea, "set-aside") }, "Not now"))))));
 }
 
-// An idea on the card when it fills the empty Inbox (SPEC NEXT-45, to-do 500, 3 Nov: "those should autopopulate the
-// inbox if nothing else there"), laid out as a step: an Idea tag and its project where a step has its context, the
-// idea where a step has its ask, why now where a step has its why, and Start and Not now as its answers.
-function ideaCard(idea) {
-  return h("article", { class: "card next-card idea-step", "data-idea": idea.id, "data-glide": `idea ${idea.id}` },
-    h("div", { class: "step-context" },
-      idea.project && h("span", { class: "item-title item-project-name" },
-        idea.project !== "cockpit" && Icons.projectMark(idea.project), idea.project),
-      h("span", { class: "context-tags" }, h("span", { class: "chip idea-chip", title: IDEA_TITLE },
-        icon("stack"), h("span", { class: "chip-words", text: "Idea" })))),
-    h("h1", { class: "ask" }, h("span", { class: "ask-text", text: idea.text })),
-    idea.why && h("p", { class: "why", text: idea.why }),
-    h("div", { class: "answers", role: "group", "aria-label": "Answers" },
-      h("button", { class: "button answer", type: "button", title: "A session starts on it now",
-        onclick: () => takeIdea(idea, "start") }, icon("play"), h("span", { class: "answer-words", text: "Start" })),
-      h("button", { class: "button answer", type: "button", title: "Not offered again",
-        onclick: () => takeIdea(idea, "set-aside") }, h("span", { class: "answer-words", text: "Not now" }))));
-}
-
-const IDEA_TITLE = "Idea for a next step: the sweeper prepared it while nothing waits for you. Start makes it a to-do whose session starts at once.";
-
-// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does. The card
-// goes on to the next idea in Inbox.
+// Start or Not now on an idea: it leaves the list at once; Start's to-do then shows in Busy, as Add's does.
 function takeIdea(idea, how) {
-  if (ui.ideaOpen === idea.id) ui.ideaOpen = null;
   return run(`idea:${idea.id}`, async () => {
     try {
       await optimistic((state) => ({ ...state, ideas: state.ideas.filter((one) => one.id !== idea.id) }),
@@ -12225,8 +12196,8 @@ async function openKeyboardSession(sessionId) {
 
 function keyboardReply(row) {
   if (row.dataset.session) { openKeyboardSession(row.dataset.session); return; }
-  // A warning or an idea takes no reply: a warning has only its fix and close buttons, an idea Start and Not now.
-  if (row.dataset.warning || row.dataset.idea) return;
+  // A warning takes no reply: it has only its fix and close buttons.
+  if (row.dataset.warning) return;
   // A line in the sidebar: its item's card takes the reply.
   if (SIDEBAR && row.closest("#sidebar")) {
     phoneOpen(true);

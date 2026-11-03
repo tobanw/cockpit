@@ -106,9 +106,8 @@ sweep < ideas.json`, a JSON list of `{"text", "why", "project"}`: work they coul
 start now that no item covers yet, best first. `text` is a to-do in their words (at
 most 120 characters), `why` one sentence on why now, `project` the checkout its
 session starts in ("" for the checkouts folder). Read `cockpit ideas list` first, keep
-the ideas that still hold, and offer nothing listed there as started or put aside.
-While Inbox holds no step, the ideas fill it as rows, each a card with Start and Not
-now. Do the same at the
+the ideas that still hold, and offer nothing listed there as started or put aside. The
+page lists the ideas under the empty Inbox with Start and Not now. Do the same at the
 end of every full sweep. Finish with "ideas: <n>" in the summary.
 
 # Check

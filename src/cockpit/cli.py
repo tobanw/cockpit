@@ -1226,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
     ideas = commands.add_parser(
-        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, which fill Inbox while it holds no step"
+        "ideas", help=f"the sweeper's ideas for {user_name()}'s next step, shown under the empty Inbox"
     )
     ideas_commands = ideas.add_subparsers(dest="action", required=True)
     ideas_list = ideas_commands.add_parser("list", help="the ideas, and the ones put aside or started, newest first")

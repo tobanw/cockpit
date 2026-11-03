@@ -1,6 +1,6 @@
 """Ideas for the user's next step (SPEC NEXT-45): a short list the sweeper prepares of work the user could start
-when nothing waits for them. While Inbox holds no step, the ideas fill it, one on the card as a step; Start turns an
-idea into a to-do whose session starts at once, as Add does, and Not now takes it off the list.
+when nothing waits for them. The page shows it under the empty Inbox; Start turns an idea into a to-do whose
+session starts at once, as Add does, and Not now takes it off the list.
 
 The sweeper replaces the whole list with each put, as puts replace lists elsewhere. An idea whose text matches one
 already listed keeps its id, so a put that repeats it leaves the user's view of it alone. The ideas the user started
