@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One take: a fresh demo server, the recorder against it, then the server stops.
 # Usage: scripts/demo-video/take.sh <work-dir> <out-dir> [record.cjs flags]
-# On a busy devbox, give the take most of the CPU, then build the mp4:
-#   systemd-run --user --scope -p CPUWeight=1000 --quiet scripts/demo-video/take.sh WORK OUT
-#   python3 scripts/demo-video/make_video.py FFMPEG OUT OUT/demo.mp4
+# Record on an idle machine (on a busy devbox the screencast drops frames), then build the mp4:
+#   scripts/demo-video/take.sh WORK OUT
+#   uv run scripts/demo-video/make_video.py OUT OUT/demo.mp4
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"

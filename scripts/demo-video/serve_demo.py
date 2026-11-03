@@ -138,6 +138,12 @@ def seed(client: TestClient) -> None:
             raise RuntimeError(f"{fields['need']}: {response.text}")
         return response.json()
 
+    for name, about in (("admin-portal", "The matchmakers' admin portal"), ("algo", "Ranking and matching models"),
+                        ("team", "Team plans and events")):
+        response = client.put("/api/projects", json={"name": name, "about": about}, headers=AGENT | {"x-cockpit-as": "demo"})
+        if response.is_error:
+            raise RuntimeError(f"project {name}: {response.text}")
+
     # Inbox: steps that need the user.
     item("pool-page", key="note:demo-pool", title="Speed up dating pool", project="admin-portal", stage="review",
          summary="Fix reviewed and green; waits for the merge", sessions=[S["pool page speed-up"]])
@@ -149,6 +155,8 @@ def seed(client: TestClient) -> None:
                "**What changes for matchmakers?** The pool shows at once; the filters and the order stay the same.\n\n"
                "**Worth a second look?** No. The change only caches the member list for a minute.\n\n"
                "Say yes and I merge it into dev, then follow it to prod."),
+         details=[{"title": "How I measured it",
+                   "body": "Opened the pool page 20 times on staging for the three matchmakers with the biggest pools."}],
          answers=[{"text": "Merge it", "closes": False}])
 
     item("photo-bench", key="note:demo-photo", title="Compare photo models", project="algo", stage="building",

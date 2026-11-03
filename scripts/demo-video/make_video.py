@@ -1,98 +1,165 @@
-"""Turns a take (frames/, frames.json and subs.json from record.cjs) into the shareable mp4 with captions in a band under the page.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pillow==11.3.0", "imageio-ffmpeg==0.6.0"]
+# ///
+"""Turns a take from record.cjs into the shareable 1080p mp4: the camera moves and the captions go on here.
 
-Usage: python3 make_video.py <ffmpeg> <take-dir> <out.mp4>
+Usage: uv run scripts/demo-video/make_video.py <take-dir> <out.mp4>
 
-The recording's timeline drifts from the wall clock when the machine is busy, so the captions are timed from the
-video itself: the overlay flips an 8 px square in the top-right corner at each say(), and the n-th flip starts the
-n-th entry of subs.json. The top 8 px rows are cropped off with the square.
+A take holds frames/*.jpg with frames.json (the screen as Chrome drew it, with the time of each frame), events.json
+(camera moves and captions, timed by the same clock) and captions/*.png. Each output frame shows the frame drawn last
+before its time, cropped to where the camera is then and scaled to 1920x1080, with the caption of that moment at the
+bottom. A camera frame may reach past the screen's edge; the part beyond it is a plain background.
+Also writes poster.jpg beside the mp4, from the first seconds.
 """
 
+import bisect
 import json
-import re
+import math
 import subprocess
 import sys
 from pathlib import Path
 
-W, PAGE_H, CROP_TOP, BAND = 1600, 900, 8, 108
-BAND_COLOR = "0x231c17"
+import imageio_ffmpeg
+from PIL import Image
+
+SCREEN_W, SCREEN_H = 1152, 648  # record.cjs's screen, in CSS pixels; camera rectangles use them
+OUT_W, OUT_H = 1920, 1080
 FPS = 30
+FADE = 0.28  # seconds a caption takes to fade in, and to fade out
+RISE = 10  # pixels a caption rises while it fades in
+BOTTOM = 30  # from the video's bottom edge to the caption's box
+SHADOW = 24  # the clear border around the caption's box in its image, which holds its shadow
+BACKGROUND = (236, 229, 219)  # beyond the screen's edge
 
 
-def frame_list(take: Path) -> list[str]:
-    """ffmpeg's input arguments for the screencast frames, each shown until the next was drawn."""
-    frames = json.loads((take / "frames.json").read_text())
-    lines = ["ffconcat version 1.0"]
-    for frame, after in zip(frames, frames[1:]):
-        lines += [f"file 'frames/{frame['name']}'", f"duration {after['t'] - frame['t']:.4f}"]
-    # The concat demuxer ignores the last entry's duration unless the file is listed once more.
-    lines += [f"file 'frames/{frames[-1]['name']}'", "duration 1", f"file 'frames/{frames[-1]['name']}'"]
-    (take / "frames.ffconcat").write_text("\n".join(lines) + "\n")
-    return ["-f", "concat", "-safe", "0", "-i", str(take / "frames.ffconcat")]
+def ease(p: float) -> float:
+    p = min(1.0, max(0.0, p))
+    return 4 * p ** 3 if p < 0.5 else 1 - (-2 * p + 2) ** 3 / 2
 
 
-def flips(ffmpeg: str, source: list[str]) -> list[float]:
-    """When the corner square changes between dark and light, in video seconds."""
-    probe = subprocess.run(
-        [ffmpeg, "-hide_banner", "-nostats", *source, "-vf",
-         f"fps={FPS},crop=4:4:{W - 6}:2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
-        check=True, capture_output=True, text=True,
-    ).stdout
-    times = [float(t) for t in re.findall(r"pts_time:([\d.]+)", probe)]
-    lumas = [float(y) for y in re.findall(r"YAVG=([\d.]+)", probe)]
-    if len(times) != len(lumas) or not times:
-        raise SystemExit(f"could not read the corner square: {len(times)} times, {len(lumas)} values")
-    changes = []
-    light = lumas[0] > 128
-    for t, y in zip(times, lumas):
-        if (y > 128) != light:
-            light = y > 128
-            changes.append(t)
-    return changes
+def between(a: dict, b: dict, p: float) -> dict:
+    """The camera part way from a to b: its centre moves evenly and its zoom changes at an even rate. It stays on the
+    screen except where a or b reaches past it."""
+    e = ease(p)
+    w = math.exp(math.log(a["w"]) + (math.log(b["w"]) - math.log(a["w"])) * e)
+    h = w * SCREEN_H / SCREEN_W
+    cx = a["x"] + a["w"] / 2 + (b["x"] + b["w"] / 2 - a["x"] - a["w"] / 2) * e
+    cy = a["y"] + a["h"] / 2 + (b["y"] + b["h"] / 2 - a["y"] - a["h"] / 2) * e
+
+    def within(start: float, size: float, key: str, extent: str, screen: float) -> float:
+        lo = min(0.0, a[key], b[key])
+        hi = max(screen, a[key] + a[extent], b[key] + b[extent])
+        return min(max(lo, start), hi - size)
+
+    return {"x": within(cx - w / 2, w, "x", "w", SCREEN_W), "y": within(cy - h / 2, h, "y", "h", SCREEN_H), "w": w, "h": h}
 
 
-def ass_time(seconds: float) -> str:
-    centis = round(seconds * 100)
-    return f"{centis // 360000}:{centis // 6000 % 60:02d}:{centis // 100 % 60:02d}.{centis % 100:02d}"
+def camera_path(cams: list[tuple[float, dict, float]]):
+    """camera(t) for the camera events (start, target, seconds), each starting from wherever the last one was."""
+    full = {"x": 0.0, "y": 0.0, "w": float(SCREEN_W), "h": float(SCREEN_H)}
+    moves = []  # (start, from, to, seconds)
+    last = (-1.0, full, full, 1.0)
+    for start, target, seconds in cams:
+        here = between(last[1], last[2], (start - last[0]) / last[3])
+        last = (start, here, target, seconds)
+        moves.append(last)
+    starts = [move[0] for move in moves]
+
+    def camera(t: float) -> dict:
+        at = bisect.bisect_right(starts, t) - 1
+        if at < 0:
+            return full
+        start, a, b, seconds = moves[at]
+        return between(a, b, (t - start) / seconds)
+
+    return camera
 
 
-def ass(subs: list[str | None], starts: list[float]) -> str:
-    height = PAGE_H - CROP_TOP + BAND
-    centre = PAGE_H - CROP_TOP + BAND // 2
-    lines = [
-        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {height}", "WrapStyle: 0", "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle,"
-        " Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
-        "Style: Band,DejaVu Sans,29,&H00E6EFF6,&H00000000,&H00000000,0,0,1,0,0,5,140,140,0", "",
-        "[Events]", "Format: Layer, Start, End, Style, Text",
-    ]
-    for i, text in enumerate(subs):
-        if text is None:
-            continue
-        lines.append(f"Dialogue: 0,{ass_time(starts[i])},{ass_time(starts[i + 1])},Band,{{\\pos({W // 2},{centre})}}{text}")
-    return "\n".join(lines) + "\n"
+def caption_track(says: list[tuple[float, dict]], take: Path):
+    """caption(t): (image, alpha, rise) for the caption showing at t, or None; rise runs 0 to 1 as it comes in."""
+    images = {}
+    for _, event in says:
+        if event.get("image") and event["image"] not in images:
+            images[event["image"]] = Image.open(take / event["image"]).convert("RGBA")
+    starts = [start for start, _ in says]
+
+    def caption(t: float):
+        at = bisect.bisect_right(starts, t) - 1
+        if at < 0 or not says[at][1].get("text"):
+            return None
+        start, event = says[at]
+        until = says[at + 1][0] if at + 1 < len(says) else math.inf
+        alpha = max(0.0, min(1.0, (t - start) / FADE, (until - t) / FADE))
+        return images[event["image"]], alpha, min(1.0, (t - start) / FADE)
+
+    return caption
+
+
+def view_of(source: Image.Image, view: dict, scale: float) -> Image.Image:
+    """The camera's view of the source frame at the video's size; past the screen's edge, the background."""
+    x0, y0 = view["x"] * scale, view["y"] * scale
+    x1, y1 = (view["x"] + view["w"]) * scale, (view["y"] + view["h"]) * scale
+    if x0 >= 0 and y0 >= 0 and x1 <= source.width and y1 <= source.height:
+        return source.resize((OUT_W, OUT_H), Image.Resampling.LANCZOS, box=(x0, y0, x1, y1))
+    k = OUT_W / (x1 - x0)
+    inside = (max(0.0, x0), max(0.0, y0), min(float(source.width), x1), min(float(source.height), y1))
+    left, top = round((inside[0] - x0) * k), round((inside[1] - y0) * k)
+    size = (min(OUT_W - left, round((inside[2] - inside[0]) * k)), min(OUT_H - top, round((inside[3] - inside[1]) * k)))
+    frame = Image.new("RGB", (OUT_W, OUT_H), BACKGROUND)
+    frame.paste(source.resize(size, Image.Resampling.LANCZOS, box=inside), (left, top))
+    return frame
 
 
 def main() -> None:
-    ffmpeg, take, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    source = frame_list(take)
-    subs = json.loads((take / "subs.json").read_text())
-    starts = flips(ffmpeg, source)
-    if len(starts) != len(subs):
-        raise SystemExit(f"{len(starts)} flips in the video but {len(subs)} captions in subs.json")
-    if subs[-1] is not None:
-        raise SystemExit("subs.json must end with null, where the last caption ends")
-    (take / "subs.ass").write_text(ass(subs, starts))
-    for start, text in zip(starts, subs):
-        print(f"{start:7.2f}  {text}")
-    subprocess.run(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *source, "-vf",
-         f"fps={FPS},crop={W}:{PAGE_H - CROP_TOP}:0:{CROP_TOP},pad={W}:{PAGE_H - CROP_TOP + BAND}:0:0:color={BAND_COLOR},"
-         f"ass={take / 'subs.ass'}",
-         "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-         str(out)],
-        check=True,
+    take, out = Path(sys.argv[1]), Path(sys.argv[2])
+    frames = json.loads((take / "frames.json").read_text())
+    events = json.loads((take / "events.json").read_text())
+    origin = frames[0]["t"]
+    times = [frame["t"] - origin for frame in frames]
+    camera = camera_path([(e["t"] - origin, e, e["ms"] / 1000) for e in events if e["kind"] == "cam"])
+    caption = caption_track([(e["t"] - origin, e) for e in events if e["kind"] == "say"], take)
+    length = next(e["t"] for e in events if e["kind"] == "end") - origin
+    first = Image.open(take / "frames" / frames[0]["name"])
+    scale = first.width / SCREEN_W
+
+    encoder = subprocess.Popen(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+         "-pix_fmt", "rgb24", "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow",
+         "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)],
+        stdin=subprocess.PIPE,
     )
+    source_at, source = -1, None
+    last_key, last_frame, last_bytes = None, None, b""
+    poster_at = round(2.0 * FPS)
+    for n in range(math.ceil(length * FPS)):
+        t = n / FPS
+        at = max(0, bisect.bisect_right(times, t) - 1)
+        view = camera(t)
+        shown = caption(t)
+        key = (at, *(round(view[k], 3) for k in ("x", "y", "w")),
+               shown and (id(shown[0]), round(shown[1], 3), round(shown[2], 3)))
+        if key != last_key:
+            if at != source_at:
+                source_at, source = at, Image.open(take / "frames" / frames[at]["name"]).convert("RGB")
+            frame = view_of(source, view, scale)
+            if shown and shown[1] > 0:
+                image, alpha, rise = shown
+                mask = image.getchannel("A")
+                if alpha < 1:
+                    mask = mask.point(lambda v: round(v * alpha))
+                place = ((OUT_W - image.width) // 2, round(OUT_H - BOTTOM + SHADOW - image.height + RISE * (1 - ease(rise))))
+                frame.paste(image.convert("RGB"), place, mask)
+            last_key, last_frame, last_bytes = key, frame, frame.tobytes()
+        if n == poster_at:
+            last_frame.save(out.with_name("poster.jpg"), quality=90)
+        encoder.stdin.write(last_bytes)
+        if n % (FPS * 10) == 0:
+            print(f"{t:6.1f} s", flush=True)
+    encoder.stdin.close()
+    if encoder.wait():
+        raise SystemExit(f"ffmpeg failed with {encoder.returncode}")
+    print(f"wrote {out}: {length:.1f} s")
 
 
 if __name__ == "__main__":

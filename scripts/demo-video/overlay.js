@@ -1,5 +1,5 @@
 // Injected into every page the recorder opens: a drawn cursor (headless recordings show none), a ring on each
-// click, a soft spotlight, and the title cards. Subtitles are added later by ffmpeg in a band under the page.
+// click, a soft spotlight, and the title cards. make_video.py adds the camera moves and the captions afterwards.
 (() => {
   if (window.__demo || window.top !== window) return;
   const css = `
@@ -27,7 +27,7 @@
   #demo-card .logo svg { width: 48px; height: 48px; }
   #demo-card h1 { font: 600 64px/1.1 Georgia, "Source Serif 4", serif; color: #2b2420; margin: 0 0 14px; letter-spacing: -.5px; }
   #demo-card p { font: 400 26px/1.4 Inter, system-ui, sans-serif; color: #7a6d63; margin: 0; }
-  #demo-mark { position: absolute; right: 0; top: 0; width: 8px; height: 8px; background: #000; }
+  html.demo-notips .tip { display: none !important; }
   #demo-card ul { list-style: none; padding: 0; margin: 26px 0 0; font: 400 22px/1.7 Inter, system-ui, sans-serif; color: #2b2420; }
   `;
   const style = document.createElement("style");
@@ -45,11 +45,7 @@
   spot.id = "demo-spot";
   const card = document.createElement("div");
   card.id = "demo-card";
-  // Flips between black and white at each caption change. The video's timeline drifts from the wall clock under
-  // load, so make.sh reads the flips back from the frames to time the captions, then crops the corner off.
-  const mark = document.createElement("div");
-  mark.id = "demo-mark";
-  layer.append(card, spot, cursor, mark);
+  layer.append(card, spot, cursor);
   let known = "";
   const lift = () => {
     if (!layer.isConnected) return;
@@ -63,6 +59,7 @@
   };
   const mount = () => {
     if (!document.body) return requestAnimationFrame(mount);
+    document.documentElement.classList.add("demo-notips");
     document.head.append(style);
     document.body.append(layer);
     lift();
@@ -107,7 +104,8 @@
       card.innerHTML = `<div class="inner"><div class="logo"><svg viewBox="0 0 24 24" fill="#fff"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg></div><h1>${title}</h1><p>${sub || ""}</p>${items ? `<ul>${items}</ul>` : ""}</div>`;
       card.classList.add("on");
     },
-    mark(n) { mark.style.background = n % 2 ? "#fff" : "#000"; },
+    // Cockpit's hover tooltips cover what the video shows; they show only where a scene asks for them.
+    tips(on) { document.documentElement.classList.toggle("demo-notips", !on); },
     hideCursor(hidden) { cursor.style.opacity = hidden ? "0" : "1"; },
   };
 })();
