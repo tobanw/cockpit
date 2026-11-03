@@ -8,13 +8,17 @@ When the command ends, its session gets the exit code and the output.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
+import io
 import logging
 import os
 import re
+import select
 import signal
 import sqlite3
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -103,8 +107,6 @@ def execute(
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
-                errors="replace",
                 start_new_session=True,
             )
         except Exception as exc:
@@ -112,33 +114,131 @@ def execute(
             process = None
             note = f"Cockpit could not run it: {exc}"
         _deliver_logged(deliver, start_message_id)
+        cut = 0
         if process is not None:
+            tail = _Tail(process)
+            deadline = began + TIMEOUT_MINUTES * 60
             try:
-                output, _ = process.communicate(timeout=max(0.0, TIMEOUT_MINUTES * 60 - (time.monotonic() - began)))
-                exit_code = process.returncode
+                # Done once its output closed and it exited, as before it was read as it came.
+                tail.thread.join(timeout=max(0.0, deadline - time.monotonic()))
+                if tail.thread.is_alive():
+                    raise subprocess.TimeoutExpired(run["command_text"], TIMEOUT_MINUTES * 60)
+                exit_code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
-                _signal_group(process, signal.SIGTERM)
-                try:
-                    output, _ = process.communicate(timeout=KILL_GRACE_SECONDS)
-                except subprocess.TimeoutExpired:
-                    _signal_group(process, signal.SIGKILL)
-                    output, _ = process.communicate()
-                note = f"Cockpit stopped it after {TIMEOUT_MINUTES} minutes."
+                failed = _stop_group(process)
+                note = (
+                    f"It ran over {TIMEOUT_MINUTES} minutes, and Cockpit could not stop it: {failed}." if failed
+                    else f"Cockpit stopped it after {TIMEOUT_MINUTES} minutes."
+                )
             except Exception as exc:
                 # The run still ends with a result for its session, never left unfinished.
-                log.exception("command run %s: reading its output failed", run_id)
-                _signal_group(process, signal.SIGKILL)
-                note = f"Cockpit lost track of it and stopped it: {exc}"
-        message = finish(conn, checkouts_dir, run_id, exit_code, output, note)
+                log.exception("command run %s: waiting for it failed", run_id)
+                exit_code = None
+                failed = _stop_group(process)
+                note = f"Cockpit lost track of it: {exc}." + (f" Stopping it failed: {failed}." if failed else " Cockpit stopped it.")
+            output, cut, failure = tail.result()
+            if failure:
+                note = f"{note} Cockpit could not read all of its output: {failure.rstrip('.')}.".lstrip()
+        message = finish(conn, checkouts_dir, run_id, exit_code, output, cut, note)
     finally:
         conn.close()
     deliver(message["id"])
 
 
-def _signal_group(process: subprocess.Popen[str], sig: signal.Signals) -> None:
+class _Tail:
+    """Reads a running command's output as it comes and keeps only its end, so a command that prints without end
+    cannot fill Cockpit's memory over its 30 minutes. What it keeps gives the same end and count as cutting the
+    whole output after its trailing blanks are dropped (`finish`)."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.kept = ""
+        self.cut = 0
+        # Blanks dropped from a run of them at the end: they count as cut once text follows them.
+        self.blanks = 0
+        self.failure = ""
+        self.stopped = False
+        self.stdout = process.stdout
+        self.thread = threading.Thread(target=self._read, args=(self.stdout.fileno(),), daemon=True)  # ty: ignore[possibly-missing-attribute]
+        self.thread.start()
+
+    def _read(self, fd: int) -> None:
+        decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True)
+        try:
+            # os.read returns what has arrived, so output printed before a pause is kept even if the pipe stays open;
+            # poll lets `result` stop the read when a process outside the command's group keeps the pipe open.
+            poller = select.poll()
+            poller.register(fd, select.POLLIN)
+            while not self.stopped:
+                if not poller.poll(200):
+                    continue
+                data = os.read(fd, 65_536)
+                if not data:
+                    break
+                self.add(decoder.decode(data))
+            self.add(decoder.decode(b"", final=True))
+        except Exception as exc:
+            log.exception("reading a command run's output failed")
+            self.failure = str(exc)
+
+    def add(self, text: str) -> None:
+        if self.blanks and text.strip():
+            self.cut += self.blanks
+            self.blanks = 0
+        self.kept += text
+        body = len(self.kept.rstrip())
+        if body > 2 * OUTPUT_CHARS:
+            self.cut += body - OUTPUT_CHARS
+            self.kept = self.kept[body - OUTPUT_CHARS:]
+            body = OUTPUT_CHARS
+        blanks = len(self.kept) - body
+        if blanks > 2 * OUTPUT_CHARS:
+            self.blanks += blanks - OUTPUT_CHARS
+            self.kept = self.kept[:body] + self.kept[len(self.kept) - OUTPUT_CHARS:]
+
+    def result(self) -> tuple[str, int, str]:
+        """The output's end, how many characters before it were dropped, and why reading stopped early, if it did.
+        A process that left the command's process group may hold the output open; the read stops waiting then."""
+        self.thread.join(timeout=KILL_GRACE_SECONDS)
+        failure = self.failure
+        if self.thread.is_alive():
+            failure = "a process it started still holds its output open"
+            self.stopped = True
+            self.thread.join()
+        self.stdout.close()  # ty: ignore[possibly-missing-attribute]
+        return self.kept, self.cut, failure
+
+
+def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None:
     # The group is gone when the command ended on its own just now.
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, sig)
+
+
+def _group_alive(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _stop_group(process: subprocess.Popen[bytes]) -> str:
+    """Stop the command and every process in its group: SIGTERM, KILL_GRACE_SECONDS for all of them to end, then
+    SIGKILL. Returns '' once stopped, else what went wrong."""
+    try:
+        _signal_group(process, signal.SIGTERM)
+        end = time.monotonic() + KILL_GRACE_SECONDS
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=KILL_GRACE_SECONDS)
+        # The command may have ended on SIGTERM while what it started still cleans up.
+        while _group_alive(process) and time.monotonic() < end:
+            time.sleep(0.05)
+        _signal_group(process, signal.SIGKILL)
+        process.wait()
+    except Exception as exc:
+        log.exception("could not stop command run process group %s", process.pid)
+        return str(exc).rstrip(".")
+    return ""
 
 
 def _deliver_logged(deliver: Callable[[int], None], message_id: int) -> None:
@@ -150,21 +250,27 @@ def _deliver_logged(deliver: Callable[[int], None], message_id: int) -> None:
 
 
 def finish(
-    conn: sqlite3.Connection, checkouts_dir: Path, run_id: int, exit_code: int | None, output: str, note: str
+    conn: sqlite3.Connection, checkouts_dir: Path, run_id: int, exit_code: int | None, output: str, cut: int,
+    note: str,
 ) -> dict[str, Any]:
     """Record how a run ended and queue the message that tells its session; returns the message.
 
-    `exit_code` is None when the command did not end by itself; `note` then says
-    why, and the stored output ends with it.
+    `output` is the end of what the command printed, after `cut` characters already dropped. `exit_code` is None
+    when the command did not end by itself; `note` then says why, and the stored output ends with it.
     """
-    output = store.defused(output.rstrip())
-    if len(output) > OUTPUT_CHARS:
-        output = f"[the first {len(output) - OUTPUT_CHARS:,} characters are cut]\n" + output[-OUTPUT_CHARS:]
+    output = output.rstrip()
+    cut += max(0, len(output) - OUTPUT_CHARS)
+    # Cut first, then mark sender lines: a cut after the marking could drop a mark and leave a sender line.
+    output = store.defused(output[-OUTPUT_CHARS:] if output else "")
+    if cut:
+        output = f"[the first {cut:,} characters are cut]\n" + output
     with db.transaction(conn):
         run = store.get_run(conn, run_id)
         now = db.now_iso()
         seconds = round((rank.parse_time(now) - rank.parse_time(run["started_at"])).total_seconds())  # ty: ignore[unsupported-operator]
         ended = f"ended with exit code {exit_code} after {seconds} s" if exit_code is not None else f"did not finish: {note.rstrip('.')}"
+        if exit_code is not None and note:
+            ended += f"; {note.rstrip('.')}"
         shown = f"Its output (stdout and stderr together):\n\n{_fenced(output)}" if output else "It printed nothing."
         text = (
             f"The command {user_name()} ran from step {run['step_id']} {ended}.\n\n{_fenced(run['command_text'])}"
@@ -184,4 +290,4 @@ def finish(
 def interrupted(conn: sqlite3.Connection, checkouts_dir: Path) -> list[int]:
     """At startup: end the runs a restart cut off and tell their sessions; returns the messages to deliver."""
     unfinished = [record["id"] for record in conn.execute("SELECT id FROM command_runs WHERE finished_at IS NULL")]
-    return [finish(conn, checkouts_dir, run_id, None, "", RESTARTED)["id"] for run_id in unfinished]
+    return [finish(conn, checkouts_dir, run_id, None, "", 0, RESTARTED)["id"] for run_id in unfinished]

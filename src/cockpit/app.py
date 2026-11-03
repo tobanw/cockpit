@@ -357,10 +357,13 @@ CommandExplain = Annotated[str, StringConstraints(max_length=store.COMMAND_EXPLA
 RuleText = Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)]
 
 
+CommandFolder = Annotated[str, StringConstraints(min_length=2, max_length=1000, pattern=r"^/")]
+
+
 class StepCommand(Body):
     # The command as the user would type it, and the absolute folder it runs in.
     run: CommandText
-    cwd: Annotated[str, StringConstraints(min_length=2, max_length=1000, pattern=r"^/")]
+    cwd: CommandFolder
     # What each part of the command does, in plain words, and what it changes (SPEC NEXT-40).
     explain: CommandExplain
 
@@ -425,7 +428,7 @@ class StepActionBody(Body):
 class StepRun(Body):
     # The command, its folder and the session the output goes to, as the user's page showed them.
     command: CommandText
-    cwd: Line
+    cwd: CommandFolder
     session_id: SessionId
 
 
@@ -920,7 +923,10 @@ class InboxSettingsIn(Body):
 class EmergencyIn(Body):
     # A Codex turn names no account (SPEC SESSION-22). An emergency page loaded before SESSION-22 sends no provider,
     # model or effort: its turn runs Claude at the defaults, so a tab left open across a deploy keeps working.
-    nullable: ClassVar[frozenset[str]] = frozenset({"account"})
+    # `session_id` and `count` are the session as the page showed it: the message goes only to that one.
+    nullable: ClassVar[frozenset[str]] = frozenset({"account", "session_id"})
+    session_id: str | None
+    count: Annotated[int, Field(ge=0)]
     text: Annotated[str, StringConstraints(min_length=1, max_length=100_000)]
     account: str | None
     provider: OptionName | None = None
@@ -1321,7 +1327,7 @@ def create_app(
             return _error(400, "provider, model and effort go together")
         provider, model, effort = picks
         try:
-            emergency.send(body.text, provider, body.account, model, effort, settings.checkouts_dir)
+            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
@@ -1833,11 +1839,13 @@ def create_app(
         session = deliverer.lookup(session_id) if session_id else None
         if session is None or session.name in store.SWEEP_SESSION_NAMES:
             return None
-        others = store.other_open_steps(conn, session.session_id, step["id"])
         name = store.shown_session_names(conn, [session])[session.session_id]
-        if others:
-            return {"name": name, "how": "kept", "other_steps": others}
+        # The count and the archive in one transaction, so a step put between them keeps the session.
         with db.transaction(conn):
+            # Counts this step too: an Undo that reopened it before this transaction keeps the session.
+            others = store.other_open_steps(conn, session.session_id, 0)
+            if others:
+                return {"name": name, "how": "kept", "other_steps": others}
             message = store.archive_session(
                 conn, session, step, settings.checkouts_dir, store.archive_text(step["id"]), None
             )

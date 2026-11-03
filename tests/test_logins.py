@@ -173,6 +173,26 @@ def test_sessions_that_did_not_lose_a_turn_or_are_working_or_archived_are_left_a
     assert len(sent) == 1
 
 
+def test_a_session_an_agent_closed_after_its_stop_stays_closed(
+    world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
+) -> None:
+    personal, _ = claude_accounts
+    sign_in(personal, NOW - timedelta(minutes=1))
+    world.cache.sessions = [make_session(SESSION_B, pid=None, state="stopped")]
+    transcript(transcripts, SESSION_B, login_expired(STOPPED))
+    conn = db.connect(world.db_path)
+    try:
+        # The sweep closed it after the stop, its work being finished.
+        conn.execute(
+            "INSERT INTO events (at, kind, actor, data) VALUES (?, 'session.closed', 'agent:sweep', ?)",
+            ((STOPPED + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"), json.dumps({"session_id": SESSION_B})),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert sync(world) == ([], None)
+
+
 def test_the_sweeper_gets_a_full_sweep_in_place_of_the_wake_up_it_lost(
     world: World, transcripts: Path, claude_accounts: tuple[config.Account, config.Account],
 ) -> None:

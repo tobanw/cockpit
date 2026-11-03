@@ -65,27 +65,32 @@ def check(command: list[str]) -> str:
     return error_text(result.stderr.splitlines()) or f"gcloud exited with {result.returncode}"
 
 
-def record_check(conn: sqlite3.Connection, error: str, now: datetime) -> None:
-    """Save a check's outcome. `since` is when the sign-in last turned good or bad; a sign-in
-    made elsewhere shows as turning good, so its time is known to within a check."""
-    before = db.kv_get(conn, KV_KEY)
-    ok = not error
-    turned = before is None or before["ok"] != ok
-    signed_in_at = before["signed_in_at"] if before is not None and before["ok"] and ok else None
-    if turned and ok and before is not None:
-        signed_in_at = _iso(now)
-    if turned and not ok and before is not None and before["signed_in_at"]:
-        lasted = now - rank.parse_time(before["signed_in_at"])  # ty: ignore[unsupported-operator]
-        log.warning("the gcloud sign-in from %s lapsed after %s: %s", before["signed_in_at"], lasted, error)
-    elif turned and not ok:
-        log.warning("gcloud cannot refresh its token: %s", error)
-    db.kv_set(conn, KV_KEY, {
-        "ok": ok,
-        "error": error,
-        "checked_at": _iso(now),
-        "since": _iso(now) if turned else before["since"],
-        "signed_in_at": signed_in_at,
-    })
+def record_check(conn: sqlite3.Connection, error: str, started: datetime, now: datetime) -> None:
+    """Save the outcome of a check that began at `started`. `since` is when the sign-in last turned good or bad; a
+    sign-in made elsewhere shows as turning good, so its time is known to within a check."""
+    with db.transaction(conn):
+        before = db.kv_get(conn, KV_KEY)
+        # Stored times are whole seconds, so a sign-in in the second the check began counts as after it.
+        if before is not None and rank.parse_time(before["checked_at"]) >= started.replace(microsecond=0):  # ty: ignore[unsupported-operator]
+            # The user signed in while gcloud ran this check: the sign-in is newer than its outcome.
+            return
+        ok = not error
+        turned = before is None or before["ok"] != ok
+        signed_in_at = before["signed_in_at"] if before is not None and before["ok"] and ok else None
+        if turned and ok and before is not None:
+            signed_in_at = _iso(now)
+        if turned and not ok and before is not None and before["signed_in_at"]:
+            lasted = now - rank.parse_time(before["signed_in_at"])  # ty: ignore[unsupported-operator]
+            log.warning("the gcloud sign-in from %s lapsed after %s: %s", before["signed_in_at"], lasted, error)
+        elif turned and not ok:
+            log.warning("gcloud cannot refresh its token: %s", error)
+        db.kv_set(conn, KV_KEY, {
+            "ok": ok,
+            "error": error,
+            "checked_at": _iso(now),
+            "since": _iso(now) if turned else before["since"],
+            "signed_in_at": signed_in_at,
+        })
 
 
 def record_sign_in(conn: sqlite3.Connection, now: datetime) -> None:

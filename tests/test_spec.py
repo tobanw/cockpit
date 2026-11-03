@@ -39,6 +39,17 @@ def test_blocks_split_headings_paragraphs_items_and_rows() -> None:
     assert found[6]["label"] == "a list item under Notes"
 
 
+def test_a_fence_line_with_text_after_it_stays_inside_the_code_block() -> None:
+    text = "# Run\n\n```bash\ncat <<'EOF'\n```python\n# not a heading\nEOF\n```\n\nAfter the block.\n"
+    found = spec.blocks(text, "skill:cockpit:")
+    assert [entry["kind"] for entry in found] == ["heading", "code", "paragraph"]
+    assert found[1]["text"].endswith("EOF\n```") and found[2]["text"] == "After the block."
+    # Backticks closed on the same line are inline code, so the line is a paragraph, not a fence.
+    assert [(entry["kind"], entry["text"]) for entry in spec.blocks("```inline```\nmore\n", "skill:cockpit:")] == [
+        ("paragraph", "```inline```\nmore")
+    ]
+
+
 def test_numbered_steps_are_items_of_their_own_with_their_number() -> None:
     text = "# Sweep\n\nDo this in order:\n1. Start the sweep.\n2. Collect what needs Sam:\n   - **Sessions**: the state.\n10. Finish.\n"
     found = spec.page_blocks(text, "skill:cockpit:")

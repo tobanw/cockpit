@@ -488,8 +488,12 @@ def _codex_thread(state: dict[str, Any]) -> str | None:
     return None
 
 
-def send(text: str, provider: str, account_name: str | None, model: str, effort: str, cwd: Path) -> None:
-    """Start a turn with the user's `text` on `model` at `effort`, in the session's folder (`cwd` for a new session):
+def send(
+    session_id: str | None, count: int, text: str, provider: str, account_name: str | None, model: str, effort: str,
+    cwd: Path,
+) -> None:
+    """Start a turn with the user's `text` in the session the user saw (`session_id`, `count` turns; None for none)
+    on `model` at `effort`, in the session's folder (`cwd` for a new session):
     a Claude turn on the account `account_name`, a Codex turn with none. `provider` is the session's agent, which
     only its first message picks."""
     if provider not in config.setup().providers:
@@ -506,11 +510,12 @@ def send(text: str, provider: str, account_name: str | None, model: str, effort:
         raise ValueError("The message holds characters that are not valid text")
     with _lock:
         state = _read_state()
+        _expect(state, session_id, count)
         if _running(state):
             raise Busy("The session is still answering; wait for it or stop it first")
         if state["session_id"] and state["provider"] != provider:
             raise Changed(f"The emergency session runs on {state['provider']}; close it to start one on {provider}.")
-        session_id = state["session_id"] or str(uuid.uuid4())
+        session_id = session_id or str(uuid.uuid4())
         folder = Path(state.get("cwd") or cwd)
         number = len(state["turns"]) + 1
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

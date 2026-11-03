@@ -34,6 +34,8 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
+from markdown_it import MarkdownIt
+
 from cockpit import db, rank, store
 from cockpit.sessions import Session, last_message
 
@@ -43,8 +45,9 @@ ACTOR = "cockpit"
 NEED = re.compile(r"^question:(?P<session_id>[0-9a-f-]{36}):(?P<stopped_at>.*)$")
 # The line in which a background session says what it needs from the user.
 NEEDS_INPUT = re.compile(r"^\W*needs input:", re.IGNORECASE | re.MULTILINE)
-# A line of a list, such as the options under a question.
-LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+# Parses a message into blocks, to find the last one (`asks_in`).
+MARKDOWN = MarkdownIt("commonmark").enable("table")
+SUPPORTING = ("fence", "code_block", "table_open")
 
 
 def sync(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> None:
@@ -120,12 +123,24 @@ def stopped_asking(session: Session) -> bool:
 
 
 def asks_in(text: str) -> bool:
-    """The message asks the user something: its last line of prose (only a list, such as the options, may
-    follow it) ends in a question mark, or a line says what input it needs."""
+    """The message asks the user something: its last line of prose, or an item of a list that ends the message
+    (such as numbered questions) or the line before that list, ends in a question mark, or a line says what input
+    it needs. Code blocks and tables support the words around them and count as none. Markdown's own parse finds
+    where each block starts, so a line belongs to a list item exactly when Markdown shows it in one."""
     if NEEDS_INPUT.search(text):
         return True
-    prose = [line for line in text.splitlines() if line.strip() and not LIST_ITEM.match(line)]
-    return bool(prose) and prose[-1].rstrip(" *_`\")").endswith("?")
+    blocks = [token for token in MARKDOWN.parse(text) if token.level == 0 and token.map is not None]
+    # Code and tables support the words around them, such as the command a question asks to run.
+    blocks = [block for block in blocks if block.type not in SUPPORTING] or blocks
+    if not blocks:
+        return False
+    lines = text.splitlines()
+    last = blocks[-1]
+    if last.type in ("bullet_list_open", "ordered_list_open"):
+        candidates = lines[last.map[0]:last.map[1]] + ([lines[blocks[-2].map[1] - 1]] if len(blocks) > 1 else [])
+    else:
+        candidates = [lines[last.map[1] - 1]]
+    return any(line.rstrip(" *_`\")").endswith("?") for line in candidates)
 
 
 def _open_questions(conn: sqlite3.Connection) -> list[dict[str, Any]]:

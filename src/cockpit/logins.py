@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from cockpit import accounts, config, store
+from cockpit import accounts, config, limits, store
 from cockpit.config import Account
 from cockpit.sessions import Session, login_stop
 
@@ -253,6 +253,9 @@ def lost(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> li
             " AND failure = ''",
             (session.session_id,),
         ).fetchone():
+            continue
+        # Closed by an agent, such as the sweep, after the stop: it ended on purpose, as after a usage limit.
+        if limits.ended_on_purpose(conn, session.session_id, stopped):
             continue
         found.append(Lost(session, changed))
     return found

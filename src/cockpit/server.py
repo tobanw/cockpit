@@ -343,10 +343,11 @@ def check_gcloud_forever() -> None:
     """Check the user's gcloud sign-in at startup and every gcloud.CHECK_MINUTES (SPEC UI-17)."""
     while True:
         try:
+            started = datetime.now(UTC)
             error = gcloud.check([str(config.setup().gcloud)])
             conn = db.connect(config.DB_PATH)
             try:
-                gcloud.record_check(conn, error, datetime.now(UTC))
+                gcloud.record_check(conn, error, started, datetime.now(UTC))
             finally:
                 conn.close()
         except Exception:

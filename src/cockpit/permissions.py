@@ -1281,7 +1281,7 @@ def report(
     why = None
     if kind == "asked" and own_worktree(tool_name, tool_input, cwd, checkouts_dir):
         why = f"a worktree of {user_name()}'s checkouts"
-    elif kind == "asked" and (earlier := allowed_before_restart(conn, session_id, tool_name, text, now)) is not None:
+    elif kind == "asked" and (earlier := allowed_before_restart(conn, session_id, cwd, tool_name, text, now)) is not None:
         why = f"{user_name()} allowed it at {earlier['resolved_at'][11:16]} UTC on request {earlier['id']}, then Cockpit restarted the session"
     if why is not None:
         with db.transaction(conn):
@@ -1798,21 +1798,22 @@ def at_dialog(request: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
 
 
 def allowed_before_restart(
-    conn: sqlite3.Connection, session_id: str, tool_name: str, tool_input: str, now: str
+    conn: sqlite3.Connection, session_id: str, cwd: str, tool_name: str, tool_input: str, now: str
 ) -> dict[str, Any] | None:
-    """The request of this same call that the user allowed from a dialog whose hook had stopped waiting, when Cockpit
-    restarted the session for it (`restart_with_answer`) at most ONCE_MINUTES ago and the session has not made
-    the call since. The call the session makes again is then allowed at once, once."""
+    """The request of this same call, from the same folder, that the user allowed from a dialog whose hook had
+    stopped waiting, when Cockpit restarted the session for it (`restart_with_answer`) at most ONCE_MINUTES ago and
+    the session has not made the call since. The call the session makes again is then allowed at once, once."""
     since = _iso(datetime.fromisoformat(now) - timedelta(minutes=ONCE_MINUTES))
     return db.row(
         conn.execute(
             "SELECT * FROM permission_requests AS allowed WHERE kind = 'asked' AND state = 'allowed'"
-            " AND message_id IS NOT NULL AND session_id = ? AND tool_name = ? AND tool_input = ? AND resolved_at >= ?"
+            " AND message_id IS NOT NULL AND session_id = ? AND cwd = ? AND tool_name = ? AND tool_input = ?"
+            " AND resolved_at >= ?"
             " AND NOT EXISTS (SELECT 1 FROM permission_requests AS later WHERE later.id > allowed.id"
-            " AND later.session_id = allowed.session_id AND later.tool_name = allowed.tool_name"
-            " AND later.tool_input = allowed.tool_input)"
+            " AND later.session_id = allowed.session_id AND later.cwd = allowed.cwd"
+            " AND later.tool_name = allowed.tool_name AND later.tool_input = allowed.tool_input)"
             " ORDER BY id DESC LIMIT 1",
-            (session_id, tool_name, tool_input, since),
+            (session_id, cwd, tool_name, tool_input, since),
         ).fetchone()
     )
 

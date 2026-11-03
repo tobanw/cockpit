@@ -3634,7 +3634,8 @@ def mark_sender(conn: sqlite3.Connection, message_id: int, session_id: str) -> d
 
 def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
     """A message to an archived session brings it back (SPEC SESSION-4): Cockpit leaves it running and shows
-    it in Sessions again. Cockpit's archive message, when it still waits, is set aside unsent."""
+    it in Sessions again. Cockpit's archive message, when it still waits, is set aside unsent; the user's own
+    closing words that the archive waited on still go."""
     now = db.now_iso()
     for archive in db.rows(
         conn.execute(
@@ -3647,7 +3648,7 @@ def _revive_archives(conn: sqlite3.Connection, session_id: str) -> None:
         if archive["message_id"] is not None:
             conn.execute(
                 "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'cockpit',"
-                " dismiss_reason = ? WHERE id = ? AND state = 'queued'",
+                " dismiss_reason = ? WHERE id = ? AND state = 'queued' AND author = 'cockpit'",
                 (
                     "Not sent: a later message to the session brought it back first.", now,
                     "a later message to the session brought it back before this one went out", archive["message_id"],

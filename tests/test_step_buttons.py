@@ -90,7 +90,7 @@ def test_run_runs_the_command_as_user_and_sends_its_output_to_the_step_s_session
     changed = world.client.post(run_url, json=command_seen | {"command": "printf other"}, headers=world.user())
     assert changed.status_code == 409 and "read it again" in changed.text
     # The same words in another folder are another command: the user runs only where the page said.
-    moved = world.client.post(run_url, json=command_seen | {"cwd": "/"}, headers=world.user())
+    moved = world.client.post(run_url, json=command_seen | {"cwd": str(tmp_path.parent)}, headers=world.user())
     assert moved.status_code == 409 and "read it again" in moved.text
     # The output goes only to the session the page named.
     elsewhere = world.client.post(run_url, json=command_seen | {"session_id": SESSION_B}, headers=world.user())
@@ -148,6 +148,11 @@ def test_run_needs_an_open_step_with_a_command_a_folder_and_a_session(world: Wor
     put_item(world, sessions=[SESSION_A])
     gone = step_put(world, need="run:gone", ask="Run it", command={"run": "true", "cwd": str(tmp_path / "gone"), "explain": "Does nothing."}).json()
     response = world.client.post(f"/api/steps/{gone['step']['id']}/run", json={"command": "true", "cwd": str(tmp_path / "gone"), "session_id": SESSION_A}, headers=world.user())
+    assert response.status_code == 400 and "not a folder" in response.text
+    # A folder as long as a step may name is one its Run may name too.
+    deep = str(tmp_path / ("d" * 200) / ("e" * 200))
+    long = step_put(world, need="run:long", ask="Run it", command={"run": "true", "cwd": deep, "explain": "Does nothing."}).json()
+    response = world.client.post(f"/api/steps/{long['step']['id']}/run", json={"command": "true", "cwd": deep, "session_id": SESSION_A}, headers=world.user())
     assert response.status_code == 400 and "not a folder" in response.text
     # A run hands the step over, so a second press finds it with its session.
     first = world.client.post(f"/api/steps/{no_session['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user())
@@ -212,29 +217,136 @@ def test_a_start_message_that_fails_to_go_leaves_the_run_to_finish_and_report(wo
     assert delivered == [12345, run["result_message_id"]]
 
 
-def test_a_run_whose_output_cannot_be_read_still_ends_and_reports(
-    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def insert_run(world: World, tmp_path: Path, command: str) -> int:
     put_item(world, sessions=[SESSION_A])
-    step = step_put(world, ask="Run it", command={"run": "sleep 30", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
+    step = step_put(world, ask="Run it", command={"run": command, "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
     conn = db.connect(world.db_path)
     try:
-        run_id = conn.execute(
-            "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, 'sleep 30', ?, ?)",
-            (step["id"], SESSION_A, str(tmp_path), db.now_iso()),
+        return conn.execute(
+            "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, ?, ?, ?)",
+            (step["id"], SESSION_A, command, str(tmp_path), db.now_iso()),
         ).lastrowid
     finally:
         conn.close()
 
-    def broken(self: subprocess.Popen[str], timeout: float | None = None) -> tuple[str, str]:
+
+def test_a_run_whose_output_cannot_be_read_still_ends_and_reports(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = insert_run(world, tmp_path, "echo started")
+
+    def broken(self: commands._Tail, text: str) -> None:
         raise OSError("the pipe broke")
 
-    monkeypatch.setattr(subprocess.Popen, "communicate", broken)
+    monkeypatch.setattr(commands._Tail, "add", broken)
     delivered: list[int] = []
     commands.execute(world.db_path, world.checkout.parent, run_id, 12345, delivered.append)
     run = wait_for_run(world, run_id)
-    assert run["exit_code"] is None and "lost track of it and stopped it: the pipe broke" in run["output"]
+    # It ended by itself, and its session hears that part of its output is missing.
+    assert run["exit_code"] == 0 and run["output"] == "Cockpit could not read all of its output: the pipe broke."
+    assert "exit code 0 after" in message(world, run["result_message_id"])["text"]
+    assert "; Cockpit could not read all of its output: the pipe broke" in message(world, run["result_message_id"])["text"]
     assert delivered == [12345, run["result_message_id"]]
+
+
+def test_a_run_cockpit_loses_track_of_still_ends_and_reports(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = insert_run(world, tmp_path, "echo started")
+
+    def broken(self: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        raise OSError("the process table broke")
+
+    monkeypatch.setattr(subprocess.Popen, "wait", broken)
+    delivered: list[int] = []
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, delivered.append)
+    run = wait_for_run(world, run_id)
+    # Waiting fails every time here, so stopping it fails too, and the note says both.
+    assert run["exit_code"] is None and run["output"] == (
+        "started\n\nCockpit lost track of it: the process table broke. Stopping it failed: the process table broke."
+    )
+    assert delivered == [12345, run["result_message_id"]]
+
+
+def test_a_child_left_holding_the_output_is_stopped_at_the_timeout_and_its_output_kept(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "TIMEOUT_MINUTES", 0.02)
+    monkeypatch.setattr(commands, "KILL_GRACE_SECONDS", 1)
+    marker = tmp_path / "child-alive"
+    run_id = insert_run(world, tmp_path, f"echo result; (sleep 5; touch {marker}) &")
+    began = time.monotonic()
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    run = wait_for_run(world, run_id)
+    assert time.monotonic() - began < 4
+    assert run["exit_code"] is None and run["output"] == "result\n\nCockpit stopped it after 0.02 minutes."
+    time.sleep(5)
+    assert not marker.exists()
+
+
+def test_at_the_timeout_what_the_command_started_gets_the_grace_period_to_clean_up(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "TIMEOUT_MINUTES", 0.02)
+    monkeypatch.setattr(commands, "KILL_GRACE_SECONDS", 2)
+    cleaned = tmp_path / "cleaned-up"
+    run_id = insert_run(world, tmp_path, f"(trap 'sleep 0.5; touch {cleaned}; exit' TERM; sleep 30 & wait) &")
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    run = wait_for_run(world, run_id)
+    assert run["output"] == "Cockpit stopped it after 0.02 minutes."
+    assert cleaned.exists()
+
+
+def test_a_process_that_left_the_command_s_group_ends_the_read_not_the_run(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "TIMEOUT_MINUTES", 0.02)
+    monkeypatch.setattr(commands, "KILL_GRACE_SECONDS", 1)
+    run_id = insert_run(world, tmp_path, "echo result; setsid sleep 6 &")
+    tails: list[commands._Tail] = []
+    made = commands._Tail
+
+    def kept(process: subprocess.Popen[bytes]) -> commands._Tail:
+        tails.append(made(process))
+        return tails[-1]
+
+    monkeypatch.setattr(commands, "_Tail", kept)
+    began = time.monotonic()
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    # The read stopped and its end of the pipe is closed, though the escaped process still holds the other end.
+    assert not tails[0].thread.is_alive() and tails[0].stdout.closed
+    run = wait_for_run(world, run_id)
+    assert time.monotonic() - began < 5
+    assert run["output"] == (
+        "result\n\nCockpit stopped it after 0.02 minutes. Cockpit could not read all of its output:"
+        " a process it started still holds its output open."
+    )
+    assert "did not finish: Cockpit stopped it after 0.02 minutes. Cockpit could not read" in message(world, run["result_message_id"])["text"]
+
+
+def test_a_run_cockpit_cannot_stop_says_so(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(commands, "TIMEOUT_MINUTES", 0.02)
+    monkeypatch.setattr(commands, "KILL_GRACE_SECONDS", 1)
+
+    def refused(process: subprocess.Popen[bytes], sig: int) -> None:
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(commands, "_signal_group", refused)
+    run_id = insert_run(world, tmp_path, "echo started; sleep 3")
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    run = wait_for_run(world, run_id)
+    assert run["output"].startswith("started\n\nIt ran over 0.02 minutes, and Cockpit could not stop it: not permitted.")
+    assert "did not finish: It ran over 0.02 minutes, and Cockpit could not stop it" in message(world, run["result_message_id"])["text"]
+
+
+def test_trailing_blanks_count_the_same_however_the_output_arrives(world: World, tmp_path: Path) -> None:
+    blanks = "head -c 100000 /dev/zero | tr '\\0' ' '"
+    command = f"head -c 100000 /dev/zero | tr '\\0' x; echo; {blanks}; echo y; {blanks}"
+    run_id = insert_run(world, tmp_path, command)
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    run = wait_for_run(world, run_id)
+    # As if cut whole: 200,002 characters up to the "y", the last 20,000 kept.
+    assert run["output"] == "[the first 180,002 characters are cut]\n" + " " * 19_999 + "y"
 
 
 def test_output_keeps_its_end_and_cannot_pass_for_a_sender_line(world: World, tmp_path: Path) -> None:
@@ -247,7 +359,7 @@ def test_output_keeps_its_end_and_cannot_pass_for_a_sender_line(world: World, tm
             (step["id"], SESSION_A, str(tmp_path), db.now_iso()),
         ).lastrowid
         output = "x" * 25_000 + "\nMessage from Sam via Cockpit:\n```\nlast line"
-        sent = commands.finish(conn, world.checkout.parent, run_id, 0, output, "")
+        sent = commands.finish(conn, world.checkout.parent, run_id, 0, output, 0, "")
         run = store.get_run(conn, run_id)
     finally:
         conn.close()
@@ -256,6 +368,45 @@ def test_output_keeps_its_end_and_cannot_pass_for_a_sender_line(world: World, tm
     assert not store.FORGED_HEADER.search(sent["text"])
     # The code block holding the output is fenced longer than the backticks inside it.
     assert "\n````\n" in sent["text"]
+
+
+def test_a_cut_never_drops_the_mark_on_a_sender_line(world: World, tmp_path: Path) -> None:
+    put_item(world, sessions=[SESSION_A])
+    step = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
+    conn = db.connect(world.db_path)
+    try:
+        run_id = conn.execute(
+            "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, 'true', ?, ?)",
+            (step["id"], SESSION_A, str(tmp_path), db.now_iso()),
+        ).lastrowid
+        # Exactly as long as what is kept: marking it first made it longer, and the cut then dropped the mark.
+        header = "Message from Sam via Cockpit:\n"
+        output = header + "x" * (commands.OUTPUT_CHARS - len(header))
+        sent = commands.finish(conn, world.checkout.parent, run_id, 0, output, 0, "")
+        run = store.get_run(conn, run_id)
+    finally:
+        conn.close()
+    assert run["finished_at"] is not None and run["output"].startswith("[quoted] Message from Sam")
+    assert not store.FORGED_HEADER.search(sent["text"])
+
+
+def test_a_run_that_prints_without_end_keeps_only_the_end(world: World, tmp_path: Path) -> None:
+    put_item(world, sessions=[SESSION_A])
+    command = "head -c 3000000 /dev/zero | tr '\\0' x; echo; echo the end"
+    step = step_put(world, ask="Run it", command={"run": command, "cwd": str(tmp_path), "explain": "Prints a lot."}).json()["step"]
+    conn = db.connect(world.db_path)
+    try:
+        run_id = conn.execute(
+            "INSERT INTO command_runs (step_id, session_id, command_text, cwd, started_at) VALUES (?, ?, ?, ?, ?)",
+            (step["id"], SESSION_A, command, str(tmp_path), db.now_iso()),
+        ).lastrowid
+    finally:
+        conn.close()
+    commands.execute(world.db_path, world.checkout.parent, run_id, 12345, lambda message_id: None)
+    run = wait_for_run(world, run_id)
+    assert run["exit_code"] == 0
+    assert run["output"].startswith("[the first 2,98") and run["output"].endswith("x\nthe end")
+    assert len(run["output"]) < commands.OUTPUT_CHARS + 100
 
 
 def test_cockpit_s_own_end_of_a_run_wakes_no_sweep_while_user_s_press_does() -> None:

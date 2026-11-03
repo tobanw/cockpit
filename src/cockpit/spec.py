@@ -173,10 +173,11 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             end = next((number for number in range(1, len(lines)) if lines[number] == "---"), len(lines) - 1)
             found.append(_block("code", lines[: end + 1], 0, section, prefix))
             index = end + 1
-        elif fence := render.FENCE.match(line):
+        elif (fence := render.fence_after(None, line)) is not None:
+            # CommonMark's closing rule, as the page renders it: a "```python" line inside the block stays code.
             start = index
             index += 1
-            while index < len(lines) and not lines[index].lstrip().startswith(fence.group(1)):
+            while index < len(lines) and render.fence_after(fence, lines[index]) is not None:
                 index += 1
             index = min(index + 1, len(lines))
             found.append(_block("code", lines[start:index], start, section, prefix))
@@ -206,7 +207,7 @@ def blocks(markdown: str, prefix: str) -> list[dict[str, Any]]:
             while (
                 index < len(lines) and lines[index].strip()
                 and not lines[index].startswith(("#", "|", "- ")) and not NUMBERED.match(lines[index])
-                and not render.FENCE.match(lines[index])
+                and render.fence_after(None, lines[index]) is None
             ):
                 index += 1
             found.append(_block("paragraph", lines[start:index], start, section, prefix))

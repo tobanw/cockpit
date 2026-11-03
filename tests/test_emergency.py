@@ -101,7 +101,7 @@ def wait_until_answered(world: World) -> dict:
 
 def test_user_sends_a_message_on_the_account_they_pick_and_reads_the_reply(world: World, fake_claude: Path) -> None:
     sent = world.client.post(
-        "/api/emergency/send", json={"text": "The page is blank", "account": "work", **CLAUDE}, headers=world.user()
+        "/api/emergency/send", json={**seen(world), "text": "The page is blank", "account": "work", **CLAUDE}, headers=world.user()
     )
     assert sent.status_code == 200
     view = wait_until_answered(world)
@@ -122,12 +122,12 @@ def test_user_sends_a_message_on_the_account_they_pick_and_reads_the_reply(world
 
 
 def test_the_next_message_resumes_the_session_on_another_account(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "work", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "work", **CLAUDE}, headers=world.user())
     session_id = wait_until_answered(world)["session_id"]
     transcript = config.account("personal").folder / "projects" / "-home" / f"{session_id}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}\n")
-    world.client.post("/api/emergency/send", json={"text": "second", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "second", "account": "personal", **CLAUDE}, headers=world.user())
     view = wait_until_answered(world)
     assert view["session_id"] == session_id
     assert [turn["account"] for turn in view["turns"]] == ["work", "personal"]
@@ -137,7 +137,7 @@ def test_the_next_message_resumes_the_session_on_another_account(world: World, f
 
 def test_the_main_page_lists_the_session_once_it_has_a_message(world: World, fake_claude: Path) -> None:
     assert world.client.get("/api/state").json()["emergency"] is None
-    world.client.post("/api/emergency/send", json={"text": "slow", "account": "work", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "slow", "account": "work", **CLAUDE}, headers=world.user())
     listed = world.client.get("/api/state").json()["emergency"]
     assert listed["text"] == "slow" and listed["account"] == "work" and listed["running"]
     stop(world)
@@ -157,10 +157,10 @@ def test_an_unreadable_session_leaves_the_main_page_working(
 
 
 def test_a_running_turn_refuses_another_message_until_stopped(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
     view = world.client.get("/api/emergency", headers=world.user()).json()
     assert view["turns"][0]["running"]
-    busy = world.client.post("/api/emergency/send", json={"text": "again", "account": "personal", **CLAUDE}, headers=world.user())
+    busy = world.client.post("/api/emergency/send", json={**seen(world), "text": "again", "account": "personal", **CLAUDE}, headers=world.user())
     assert busy.status_code == 409
     stop(world)
     view = wait_until_answered(world)
@@ -172,7 +172,7 @@ def test_a_running_turn_refuses_another_message_until_stopped(world: World, fake
 def test_close_ends_every_process_of_a_running_answer_and_forgets_the_session(
     world: World, fake_claude: Path, prompt: str
 ) -> None:
-    world.client.post("/api/emergency/send", json={"text": prompt, "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": prompt, "account": "personal", **CLAUDE}, headers=world.user())
     turn = dict(emergency._read_state()["turns"][0])
     assert emergency._alive(turn)
     child = Path(f"{fake_claude}.child")
@@ -195,7 +195,7 @@ def test_close_ends_every_process_of_a_running_answer_and_forgets_the_session(
         assert not alive(pid)
     assert not output.exists() and not output.with_suffix(".prompt").exists()
     assert world.client.get("/api/state").json()["emergency"] is None
-    sent = world.client.post("/api/emergency/send", json={"text": "hello", "account": "work", **CLAUDE}, headers=world.user())
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "hello", "account": "work", **CLAUDE}, headers=world.user())
     assert sent.status_code == 200 and sent.json()["session_id"] not in (None, closed.json()["session_id"])
 
 
@@ -216,7 +216,7 @@ def test_in_a_systemd_unit_close_and_a_damaged_state_file_end_every_process_of_t
 
     def started(prompt: str) -> int:
         child.unlink(missing_ok=True)
-        sent = world.client.post("/api/emergency/send", json={"text": prompt, "account": "personal", **CLAUDE}, headers=world.user())
+        sent = world.client.post("/api/emergency/send", json={**seen(world), "text": prompt, "account": "personal", **CLAUDE}, headers=world.user())
         assert sent.status_code == 200
         for _ in range(100):
             if child.exists() and child.read_text().strip():
@@ -243,7 +243,7 @@ def test_in_a_systemd_unit_close_and_a_damaged_state_file_end_every_process_of_t
 
 
 def test_stop_ends_a_turn_that_ignores_sigterm(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "stubborn", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "stubborn", "account": "personal", **CLAUDE}, headers=world.user())
     turn = dict(emergency._read_state()["turns"][0])
     assert stop(world).status_code == 200
     assert not emergency._alive(turn)
@@ -251,21 +251,21 @@ def test_stop_ends_a_turn_that_ignores_sigterm(world: World, fake_claude: Path) 
 
 
 def test_a_turn_runs_while_its_process_does_whatever_its_output_says(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "lingers", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "lingers", "account": "personal", **CLAUDE}, headers=world.user())
     time.sleep(0.3)
     assert world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
-    busy = world.client.post("/api/emergency/send", json={"text": "again", "account": "personal", **CLAUDE}, headers=world.user())
+    busy = world.client.post("/api/emergency/send", json={**seen(world), "text": "again", "account": "personal", **CLAUDE}, headers=world.user())
     assert busy.status_code == 409
     stop(world)
     assert not world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
 
 
 def test_stop_and_close_from_an_old_page_leave_a_newer_session_alone(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     old = seen(world)
     assert close(world).status_code == 200
-    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
     for path, body in (("stop", old), ("close", {**old, "end_answer": True})):
         refused = world.client.post(f"/api/emergency/{path}", json=body, headers=world.user())
         assert refused.status_code == 412 and "changed" in refused.json()["detail"]
@@ -276,8 +276,24 @@ def test_stop_and_close_from_an_old_page_leave_a_newer_session_alone(world: Worl
     close(world)
 
 
+def test_a_message_from_a_page_that_saw_another_session_is_refused(world: World, fake_claude: Path) -> None:
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    wait_until_answered(world)
+    old = seen(world)
+    close(world)
+    # Another tab closed it: the message would otherwise start a new session without the old one's context.
+    refused = world.client.post("/api/emergency/send", json={**old, "text": "more", "account": "personal", **CLAUDE}, headers=world.user())
+    assert refused.status_code == 409 and "changed" in refused.json()["detail"]
+    # Nor does a page that saw no session join the one another tab started.
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "new", "account": "personal", **CLAUDE}, headers=world.user())
+    wait_until_answered(world)
+    blank = {"session_id": None, "count": 0, "text": "hi", "account": "personal", **CLAUDE}
+    assert world.client.post("/api/emergency/send", json=blank, headers=world.user()).status_code == 409
+    assert world.client.get("/api/emergency", headers=world.user()).json()["count"] == 1
+
+
 def test_close_ends_an_answer_only_when_the_user_agreed(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
     refused = world.client.post("/api/emergency/close", json={**seen(world), "end_answer": False}, headers=world.user())
     assert refused.status_code == 409
     assert world.client.get("/api/emergency", headers=world.user()).json()["turns"][0]["running"]
@@ -291,7 +307,7 @@ def test_a_first_turn_that_cannot_start_leaves_no_session(
         raise OSError("no such program")
 
     monkeypatch.setattr(emergency.subprocess, "Popen", broken)
-    failed = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work", **CLAUDE}, headers=world.user())
+    failed = world.client.post("/api/emergency/send", json={**seen(world), "text": "hi", "account": "work", **CLAUDE}, headers=world.user())
     assert failed.status_code == 500
     assert emergency._load() == emergency.EMPTY
 
@@ -323,7 +339,7 @@ def test_recovery_ends_units_that_are_still_stopping(monkeypatch: pytest.MonkeyP
 
 
 def test_closing_a_session_that_is_already_closed_does_nothing(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     old = seen(world)
     assert close(world).status_code == 200
@@ -332,7 +348,7 @@ def test_closing_a_session_that_is_already_closed_does_nothing(world: World, fak
 
 
 def test_a_turn_that_ends_early_says_so_after_what_claude_said(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "slow", "account": "personal", **CLAUDE}, headers=world.user())
     output = Path(emergency._read_state()["turns"][0]["output"])
     output.write_text('{"type":"assistant","message":{"content":[{"type":"text","text":"Restarting Cockpit."}]}}\n')
     stop(world)
@@ -344,12 +360,12 @@ def test_a_turn_that_ends_early_says_so_after_what_claude_said(world: World, fak
 
 
 def test_the_session_resumes_from_a_transcript_only_the_work_account_holds(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "work", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "work", **CLAUDE}, headers=world.user())
     session_id = wait_until_answered(world)["session_id"]
     transcript = config.account("work").folder / "projects" / "-home" / f"{session_id}.jsonl"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}\n")
-    world.client.post("/api/emergency/send", json={"text": "second", "account": "work", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "second", "account": "work", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     assert f"--resume {session_id}" in Path(f"{fake_claude}.args").read_text()
 
@@ -379,12 +395,12 @@ def test_a_damaged_state_file_is_set_aside_and_the_page_keeps_working(
     view = world.client.get("/api/emergency", headers=world.user())
     assert view.status_code == 200 and view.json()["turns"] == []
     assert [path.read_text() for path in emergency.STATE_PATH.parent.glob("emergency.broken-*.json")] == [damaged]
-    sent = world.client.post("/api/emergency/send", json={"text": "help", "account": "personal", **CLAUDE}, headers=world.user())
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "help", "account": "personal", **CLAUDE}, headers=world.user())
     assert sent.status_code == 200
 
 
 def test_output_with_line_separators_and_lone_surrogates_reads_as_written(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     output = Path(emergency._read_state()["turns"][0]["output"])
     output.write_text(
@@ -398,7 +414,7 @@ def test_output_with_line_separators_and_lone_surrogates_reads_as_written(world:
 
 def test_a_long_output_is_read_from_its_end(world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emergency, "OUTPUT_READ_BYTES", 200)
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     output = Path(emergency._read_state()["turns"][0]["output"])
     output.write_text("x" * 5000 + '\n{"type":"result","subtype":"success","is_error":false,"result":"done"}\n')
@@ -409,7 +425,7 @@ def test_a_long_output_is_read_from_its_end(world: World, fake_claude: Path, mon
 
 
 def test_an_output_cockpit_cannot_read_shows_why(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     output = Path(emergency._read_state()["turns"][0]["output"])
     output.unlink()
@@ -421,7 +437,7 @@ def test_an_output_cockpit_cannot_read_shows_why(world: World, fake_claude: Path
 
 
 def test_an_output_folder_cockpit_cannot_open_shows_why(world: World, fake_claude: Path) -> None:
-    world.client.post("/api/emergency/send", json={"text": "first", "account": "personal", **CLAUDE}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", "account": "personal", **CLAUDE}, headers=world.user())
     wait_until_answered(world)
     emergency._parsed.clear()
     emergency.OUTPUT_DIR.chmod(0)
@@ -436,7 +452,7 @@ def test_an_output_folder_cockpit_cannot_open_shows_why(world: World, fake_claud
 def test_only_the_shown_turns_stay_read(world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(emergency, "SHOWN_TURNS", 1)
     for text in ("first", "second"):
-        world.client.post("/api/emergency/send", json={"text": text, "account": "personal", **CLAUDE}, headers=world.user())
+        world.client.post("/api/emergency/send", json={**seen(world), "text": text, "account": "personal", **CLAUDE}, headers=world.user())
         wait_until_answered(world)
     assert list(emergency._parsed) == [emergency._read_state()["turns"][-1]["output"]]
 
@@ -455,7 +471,7 @@ def test_a_turn_stays_recorded_while_systemd_does_not_answer(
     for answer in (
         world.client.get("/api/emergency", headers=world.user()),
         world.client.post("/api/emergency/close", json=seen_now, headers=world.user()),
-        world.client.post("/api/emergency/send", json={"text": "hi", "account": "work", **CLAUDE}, headers=world.user()),
+        world.client.post("/api/emergency/send", json={"session_id": "s", "count": 1, "text": "hi", "account": "work", **CLAUDE}, headers=world.user()),
     ):
         assert answer.status_code == 503 and "systemd" in answer.json()["detail"]
     assert "u" not in emergency._ended_units
@@ -478,7 +494,7 @@ def test_a_damaged_state_file_stays_while_its_turns_cannot_be_ended(
 
 def test_a_message_that_is_not_valid_text_is_refused(world: World, fake_claude: Path) -> None:
     refused = world.client.post(
-        "/api/emergency/send", content='{"text": "\\ud800", "account": "work", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"}',
+        "/api/emergency/send", content='{"session_id": null, "count": 0, "text": "\\ud800", "account": "work", "provider": "claude", "model": "claude-opus-5-5", "effort": "high"}',
         headers={**world.user(), "content-type": "application/json"},
     )
     assert refused.status_code in (400, 422)
@@ -486,7 +502,7 @@ def test_a_message_that_is_not_valid_text_is_refused(world: World, fake_claude: 
 
 
 def test_an_unknown_account_is_refused(world: World, fake_claude: Path) -> None:
-    refused = world.client.post("/api/emergency/send", json={"text": "hi", "account": "other", **CLAUDE}, headers=world.user())
+    refused = world.client.post("/api/emergency/send", json={**seen(world), "text": "hi", "account": "other", **CLAUDE}, headers=world.user())
     assert refused.status_code == 400
     assert "no Claude account 'other'" in refused.json()["detail"]
 
@@ -503,14 +519,14 @@ def test_the_page_lists_each_account_and_whether_it_is_signed_in(world: World, f
 def test_the_page_works_while_the_database_is_broken(world: World, fake_claude: Path) -> None:
     world.db_path.write_text("not a database")
     assert world.client.get("/api/emergency", headers=world.user()).status_code == 200
-    sent = world.client.post("/api/emergency/send", json={"text": "help", "account": "personal", **CLAUDE}, headers=world.user())
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "help", "account": "personal", **CLAUDE}, headers=world.user())
     assert sent.status_code == 200
 
 
 def test_only_the_signed_in_user_reaches_the_emergency_session(world: World, anonymous, fake_claude: Path) -> None:
     assert anonymous.get("/emergency").status_code == 302
     assert anonymous.get("/api/emergency").status_code == 401
-    assert anonymous.post("/api/emergency/send", json={"text": "x", "account": "personal", **CLAUDE}).status_code in (401, 403)
+    assert anonymous.post("/api/emergency/send", json={**seen(world), "text": "x", "account": "personal", **CLAUDE}).status_code in (401, 403)
 
 
 def test_the_permission_hook_leaves_dialogs_to_an_emergency_turn(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,7 +544,7 @@ def codex_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_each_message_runs_on_the_model_and_effort_the_user_picks(world: World, fake_claude: Path) -> None:
-    sent = world.client.post("/api/emergency/send", headers=world.user(), json={
+    sent = world.client.post("/api/emergency/send", headers=world.user(), json={**seen(world),
         "text": "first", "account": "work", "provider": "claude", "model": "claude-sonnet-5-5", "effort": "low"})
     assert sent.status_code == 200
     view = wait_until_answered(world)
@@ -536,20 +552,20 @@ def test_each_message_runs_on_the_model_and_effort_the_user_picks(world: World, 
     assert "--model claude-sonnet-5-5" in args and "--effort low" in args
     assert (view["turns"][0]["model"], view["turns"][0]["effort"]) == ("claude-sonnet-5-5", "low")
     assert view["provider"] == "claude" and list(view["options"]) == ["claude"]
-    refused = world.client.post("/api/emergency/send", headers=world.user(), json={
+    refused = world.client.post("/api/emergency/send", headers=world.user(), json={**seen(world),
         "text": "second", "account": "work", "provider": "claude", "model": "gpt-6.1-sol", "effort": "low"})
     assert refused.status_code == 400 and "claude offers no model gpt-6.1-sol" in refused.json()["detail"]
 
 
 def test_codex_runs_here_only_once_it_is_on(world: World, fake_claude: Path) -> None:
-    refused = world.client.post("/api/emergency/send", headers=world.user(), json={
+    refused = world.client.post("/api/emergency/send", headers=world.user(), json={**seen(world),
         "text": "hi", "account": None, "provider": "codex", "model": "gpt-6.1-sol", "effort": "high"})
     assert refused.status_code == 400 and "codex is not enabled" in refused.json()["detail"]
 
 
 def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claude: Path, codex_on: None) -> None:
     codex = {"account": None, "provider": "codex", "model": "gpt-6-luna", "effort": "medium"}
-    assert world.client.post("/api/emergency/send", json={"text": "first", **codex}, headers=world.user()).status_code == 200
+    assert world.client.post("/api/emergency/send", json={**seen(world), "text": "first", **codex}, headers=world.user()).status_code == 200
     view = wait_until_answered(world)
     [turn] = view["turns"]
     assert view["provider"] == "codex" and turn["account"] is None
@@ -563,13 +579,13 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
     # The thread's first message carries the note about this page, as Codex takes no system prompt.
     prompt = Path(f"{fake_claude}.codex-prompt").read_text()
     assert "emergency page" in prompt and prompt.endswith("first")
-    world.client.post("/api/emergency/send", json={"text": "second", **codex}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "second", **codex}, headers=world.user())
     wait_until_answered(world)
     args = Path(f"{fake_claude}.codex-args").read_text()
     assert args.startswith("exec resume --json") and "thread-1 -" in args
     assert Path(f"{fake_claude}.codex-prompt").read_text() == "second"
     # The session keeps its agent; a Claude message waits for a new session.
-    switched = world.client.post("/api/emergency/send", json={"text": "third", "account": "work", **CLAUDE}, headers=world.user())
+    switched = world.client.post("/api/emergency/send", json={**seen(world), "text": "third", "account": "work", **CLAUDE}, headers=world.user())
     assert switched.status_code == 409 and "runs on codex" in switched.json()["detail"]
     summary = emergency.summary()
     assert summary is not None and (summary["provider"], summary["account"]) == ("codex", None)
@@ -578,7 +594,7 @@ def test_a_codex_session_starts_a_thread_and_resumes_it(world: World, fake_claud
 def test_a_codex_turn_names_no_account_and_a_claude_turn_one(world: World, fake_claude: Path, codex_on: None) -> None:
     for body in ({"account": "work", "provider": "codex", "model": "gpt-6.1-sol", "effort": "high"},
                  {"account": None, **CLAUDE}):
-        refused = world.client.post("/api/emergency/send", json={"text": "hi", **body}, headers=world.user())
+        refused = world.client.post("/api/emergency/send", json={**seen(world), "text": "hi", **body}, headers=world.user())
         assert refused.status_code == 400 and "names its account" in refused.json()["detail"]
 
 
@@ -595,35 +611,35 @@ def test_a_session_from_before_agents_and_models_reads_as_claude(world: World, f
 
 
 def test_a_page_loaded_before_agents_and_models_still_sends_on_claude(world: World, fake_claude: Path) -> None:
-    sent = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work"}, headers=world.user())
+    sent = world.client.post("/api/emergency/send", json={**seen(world), "text": "hi", "account": "work"}, headers=world.user())
     assert sent.status_code == 200, sent.text
     [turn] = wait_until_answered(world)["turns"]
     assert (turn["model"], turn["effort"], turn["account"]) == ("claude-opus-5-5", "high", "work")
-    half = world.client.post("/api/emergency/send", json={"text": "hi", "account": "work", "model": "claude-sonnet-5-5"},
+    half = world.client.post("/api/emergency/send", json={**seen(world), "text": "hi", "account": "work", "model": "claude-sonnet-5-5"},
                              headers=world.user())
     assert half.status_code == 400 and "go together" in half.json()["detail"]
 
 
 def test_a_codex_session_keeps_its_thread_when_an_output_is_gone(world: World, fake_claude: Path, codex_on: None) -> None:
     codex = {"account": None, "provider": "codex", "model": "gpt-6-luna", "effort": "medium"}
-    world.client.post("/api/emergency/send", json={"text": "first", **codex}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", **codex}, headers=world.user())
     wait_until_answered(world)
-    world.client.post("/api/emergency/send", json={"text": "second", **codex}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "second", **codex}, headers=world.user())
     wait_until_answered(world)
     state = json.loads(emergency.STATE_PATH.read_text())
     assert state["thread"] == "thread-1"
     # The second message found the thread and the state keeps it, so a first output gone since changes nothing.
     Path(state["turns"][0]["output"]).unlink()
-    world.client.post("/api/emergency/send", json={"text": "third", **codex}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "third", **codex}, headers=world.user())
     wait_until_answered(world)
     assert "thread-1 -" in Path(f"{fake_claude}.codex-args").read_text()
 
 
 def test_a_codex_thread_that_cannot_be_read_is_not_started_again(world: World, fake_claude: Path, codex_on: None) -> None:
     codex = {"account": None, "provider": "codex", "model": "gpt-6-luna", "effort": "medium"}
-    world.client.post("/api/emergency/send", json={"text": "first", **codex}, headers=world.user())
+    world.client.post("/api/emergency/send", json={**seen(world), "text": "first", **codex}, headers=world.user())
     wait_until_answered(world)
     Path(json.loads(emergency.STATE_PATH.read_text())["turns"][0]["output"]).chmod(0)
-    refused = world.client.post("/api/emergency/send", json={"text": "second", **codex}, headers=world.user())
+    refused = world.client.post("/api/emergency/send", json={**seen(world), "text": "second", **codex}, headers=world.user())
     assert refused.status_code == 400 and "find the Codex thread" in refused.json()["detail"]
     assert len(json.loads(emergency.STATE_PATH.read_text())["turns"]) == 1

@@ -282,7 +282,8 @@ form.addEventListener("submit", async (event) => {
   const account = provider === "claude" ? accountsBox.querySelector("input:checked")?.value : null;
   if (!text || (provider === "claude" && !account)) return;
   sendButton.disabled = true;
-  const body = { text, provider, account, model: modelBox.value, effort: effortBox.value };
+  // The session as the page shows it: should it have changed since, the message waits in the box.
+  const body = { ...seen, text, provider, account, model: modelBox.value, effort: effortBox.value };
   if (await act("POST", "/api/emergency/send", body, "Sending…")) {
     // Only the message sent: anything written while it went stays.
     if (textBox.value.trim() === text) textBox.value = "";

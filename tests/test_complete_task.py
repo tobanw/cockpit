@@ -219,6 +219,22 @@ def test_task_done_with_a_last_message_completes_the_item_and_tells_the_session(
     assert archive["message_id"] == sent["id"]
 
 
+def test_a_later_message_keeps_the_last_message_of_task_done(world: World, monkeypatch) -> None:
+    stops_and_resumes(world, live("done", "idle"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    finished = _finish(world, item_id, step["id"], "complete", None, "", note="Tell Tony the result").json()
+    response = world.client.post(
+        "/api/messages", json={"text": "One more thing", "target": {"session_id": SESSION_A}}, headers=world.user()
+    )
+    assert response.status_code == 200, response.text
+    # The later message brings the session back; the user's closing words still go, ahead of it.
+    [archive] = _archives(world)
+    assert archive["revived_at"] is not None
+    kept = message(world, finished["message"]["id"])
+    assert (kept["state"], kept["dismissed_at"]) == ("queued", None)
+
+
 def test_a_last_message_goes_only_with_task_done(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply", ["Not yet", CLOSING])
