@@ -1164,8 +1164,9 @@ function act(step, action, body = {}) {
   const outcome = { answer: null };
   // Words in an open Add more box for this step, which the notice Take back replaces would drop (MSG-10).
   const following = action === "return" ? (document.querySelector(`#toast .toast-follow[data-step="${step.id}"] textarea`)?.value || "").trim() : "";
-  // The sent mark of the message a Take back undoes, as the press found it.
+  // The sent mark of the message a Take back undoes, as the press found it, and the box its words go back to.
   const takenMark = action === "return" ? ui.sent.get(step.id) : undefined;
+  const draftKey = backKey(step, takenMark);
   // Settles with whether Cockpit took this press, before the redraw that follows it: the next press waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
@@ -1177,7 +1178,7 @@ function act(step, action, body = {}) {
         if (undoing) await afterTimerPresses();
         const path = `/api/steps/${step.id}/${action}`;
         // A Take back keeps its step's reply box with it, for the words it stops and those in Add more.
-        return action === "return" ? apiWritten("POST", path, body, { key: `msg:step:${step.id}`, text: following, back: true }) : api("POST", path, body);
+        return action === "return" ? apiWritten("POST", path, body, { key: draftKey, text: following, back: true }) : api("POST", path, body);
       });
       answered(true);
     } catch (error) {
@@ -1185,8 +1186,7 @@ function act(step, action, body = {}) {
       const failure = refused(ACTION_REFUSALS[action], error);
       if (!following) throw failure;
       // The Add more box went with the notice: its words wait in the step's reply box and in the error's tip.
-      const key = `msg:step:${step.id}`;
-      if (!(ui.drafts.get(key) || "").includes(following)) restoreDraft(key, following);
+      if (!(ui.drafts.get(draftKey) || "").includes(following)) restoreDraft(draftKey, following);
       throw Object.assign(failure, { tip: `${failure.tip}\nYour words, not sent: ${following}` });
     }
   }, action === "return" ? () => tookBack(step, outcome.answer, following, takenMark) : null);
@@ -1195,10 +1195,15 @@ function act(step, action, body = {}) {
   actToast(step, action, body, acting, outcome);
   if (action === "return") {
     acting.then((done) => {
-      if (done && outcome.answer && (outcome.answer.unsent || following)) document.querySelector(`textarea[data-key="msg:step:${step.id}"]`)?.focus();
+      if (done && outcome.answer && (outcome.answer.unsent || following)) document.querySelector(`textarea[data-key="${CSS.escape(draftKey)}"]`)?.focus();
     });
   }
   return acting;
+}
+
+// The box a Take back puts its words in: the one the message was sent from, else the step's reply box.
+function backKey(step, takenMark) {
+  return (takenMark && takenMark.key) || `msg:step:${step.id}`;
 }
 
 // Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
@@ -1206,7 +1211,7 @@ function act(step, action, body = {}) {
 // again, and the sent mark of the failed send goes. One that had already gone stays with the session.
 function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
-  const key = `msg:step:${step.id}`;
+  const key = backKey(step, takenMark);
   const words = [answer.unsent, following].filter(Boolean).join("\n\n");
   // The message was not sent, so the box writes where it was going, also when only page comments went with it;
   // a box the user set to another To while Take back was on its way keeps it, and the words stay in the notice.
@@ -2901,7 +2906,9 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   ui.removedByUser.set(step.id, Date.now());
   // The step's sent mark, for its closed row: the message, once the server names it.
   const earlier = ui.sent.get(step.id);
-  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, earlier };
+  // `key`: the box the words were written in, where Take back puts them (the step's reply box, or a session's
+  // conversation box, sidebar.js's drawSessionComposer).
+  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, key: words ? words.key : `msg:step:${step.id}`, earlier };
   ui.sent.set(step.id, mark);
   saveSent();
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.

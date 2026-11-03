@@ -1063,7 +1063,7 @@ function showItemDraftMarks() {
 // session's transcript every few seconds while it shows.
 // `item` is the item the user opened it from, which its Back and its messages go to; `turn` counts the openings, so a
 // reading that comes back after the view closed or opened again is dropped.
-const sessionView = { id: null, item: null, turn: 0, log: null, error: "", timer: null, printed: "", open: new Set() };
+const sessionView = { id: null, item: null, from: null, drawnFor: null, turn: 0, log: null, error: "", timer: null, printed: "", open: new Set() };
 
 function sessionViewButton(session, props, ...children) {
   return h("button", {
@@ -1137,7 +1137,9 @@ function openSessionView(sessionId, itemId) {
   return slideView("in", () => {
     if (fromList) showPhoneItem(false);
     clearTimeout(sessionView.timer);
-    Object.assign(sessionView, { id: sessionId, item: itemId, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
+    // The step the card showed for this item and session, which the conversation's Send then answers (viewedStep).
+    const from = ui.next && ui.next.item_id === itemId && ui.next.target && ui.next.target.session_id === sessionId ? ui.next.id : null;
+    Object.assign(sessionView, { id: sessionId, item: itemId, from, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
     document.body.classList.add("viewing-session");
     if (itemId !== null && ui.shownItem !== itemId) keepSelected(itemId);
     drawSessionView();
@@ -1185,19 +1187,48 @@ function drawSessionView() {
   drawSessionComposer();
 }
 
+// The step a message from the conversation answers: the viewed item's step that waits for the user and goes to this
+// session. Send hands it off as the step's own reply box does (CONTROL-5), so it leaves the user's queue (to-do 518,
+// 3 Nov: "I send a message when I was in the "classic/conversation" view then I have no way to take it out of the inbox").
+// Of several such steps it is the one the card showed when the conversation opened, else the first in the order the
+// queue shows, then Waiting next, then Snoozed.
+function viewedStep() {
+  const item = viewedItem();
+  if (!item) return null;
+  const lists = drawn(ui.state);
+  const queued = new Map(lists.queue.map((step) => [step.id, step]));
+  const steps = [...shownOrder(lists.queue).map((id) => queued.get(id)), ...(lists.ready_next || []), ...(lists.snoozed || [])]
+    .filter((step) => step && step.item_id === item.id && !step.left && step.target && step.target.session_id === sessionView.id);
+  return steps.find((step) => step.id === sessionView.from) || steps[0] || null;
+}
+
 const sessionKey = () => `msg:view:${sessionView.id}`;
 
-// The message box under the conversation. It is drawn again only when its words changed outside it, as after Send.
+// What the box shows besides its words: the step it answers and the page comments and choices that go with it.
+function sessionComposerShape(step) {
+  if (!step) return "";
+  return JSON.stringify([step.id, stepPageComments(step, ui.state), stepPageChoices(step, ui.state)]);
+}
+
+// The message box under the conversation, with its own draft. It is drawn again when its words changed outside it, as
+// after Send or Take back, and when what it shows besides them changed, as once Send handed the step off. The focus and the caret stay.
 function drawSessionComposer() {
   const el = document.getElementById("session-composer");
   if (!el) return;
   const session = viewedSession();
   const item = viewedItem();
+  const step = viewedStep();
+  sessionView.drawnFor = sessionComposerShape(step);
+  const before = el.querySelector("textarea");
+  const focused = before && document.activeElement === before ? [before.selectionStart, before.selectionEnd] : null;
   const made = composer(sessionKey(), {
     session: { session_id: session.session_id, name: session.name || "", state: session.state || "stopped", alive: Boolean(session.alive), working_now: Boolean(session.working_now), provider: session.provider },
-    context: item ? { item_id: item.id } : {}, project: item ? item.project : null, step: null, handOff: false, toSession: true,
+    context: item ? (step ? { item_id: item.id, step_id: step.id } : { item_id: item.id }) : {}, project: item ? item.project : null,
+    step, handOff: Boolean(step), toSession: true,
   });
   el.replaceChildren(made);
+  const after = el.querySelector("textarea");
+  if (focused && after) { after.focus({ preventScroll: true }); after.setSelectionRange(...focused); }
 }
 
 // The session's name and one line of where it stands: what it does now, what it waits on, and when it last wrote.
@@ -1374,6 +1405,7 @@ document.addEventListener("cockpit:redraw", () => {
   if (!SIDEBAR || !sessionView.id) return;
   drawSessionHead();
   drawSessionLog(false);
+  const step = viewedStep();
   const area = document.querySelector(`#session-composer textarea[data-key="${CSS.escape(sessionKey())}"]`);
-  if (!area || area.value !== (ui.drafts.get(sessionKey()) || "")) drawSessionComposer();
+  if (!area || area.value !== (ui.drafts.get(sessionKey()) || "") || sessionComposerShape(step) !== sessionView.drawnFor) drawSessionComposer();
 });
