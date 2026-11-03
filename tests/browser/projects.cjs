@@ -1,9 +1,11 @@
 // Projects and Inbox settings (SPEC VIEW-34, UI-70). Checks, at 390 and 1280 px in the light and the dark theme:
 // - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
 //   logo the project has (loaded, 14 px), else the project's first letter;
-// - the Inbox heading's settings key opens a dialog with two text boxes, each holding Cockpit's words;
-// - words the user wrote reach the server on Save, and the box shows them when it opens again, with a key that puts
-//   Cockpit's words back;
+// - the Inbox heading's settings key opens a dialog: How to rank as numbered points, What to check as a text box,
+//   each holding Cockpit's own at first;
+// - a point dragged by its grip, a point moved with the arrow keys, an edited point and one added with Enter, and words
+//   added to the text box, all reach the server on Save in that order; the dialog shows them when it opens again,
+//   and the default key puts Cockpit's points back;
 // - two presses on the key while the settings load open one editor, which keeps the words typed in it (CODEX-183);
 // - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (CODEX-182);
 // - the page does not scroll sideways, and has no page errors.
@@ -124,37 +126,65 @@ async function main() {
       const open = await page.locator(".sidebar-group.queue").evaluate((el) => el.open);
       await key.click();
       const dialog = page.locator("#inbox-settings-dialog");
-      await dialog.locator(".inbox-text").first().waitFor();
+      await dialog.locator(".inbox-point-text").first().waitFor();
       check(`${at}: the key leaves Inbox as it was`, await page.locator(".sidebar-group.queue").evaluate((el) => el.open) === open, "toggled");
-      const parts = await dialog.locator(".inbox-part").evaluateAll((all) => all.map((part) => ({
-        title: part.querySelector(".inbox-part-title").textContent, words: part.querySelector("textarea").value,
-      })));
-      // The first pass sees Cockpit's words; later passes see the words the checks before them saved.
+      const points = () => dialog.locator(".inbox-point-text").evaluateAll((all) => all.map((box) => box.value));
+      const titles = await dialog.locator(".inbox-part-title").allTextContents();
+      const sources = dialog.locator("#inbox-sources");
+      // The first pass sees Cockpit's own; later passes see what the checks before them saved.
       const kept = await user("GET", "/api/inbox-settings");
-      check(`${at}: the dialog has the two text boxes, holding the stored words`,
-        parts.length === 2 && parts[0].title === "How to rank your work" && parts[1].title === "What to check for new work"
-        && parts[0].words === kept.rules.text && parts[1].words === kept.sources.text
-        && (saved || parts[0].words.includes("Urgent first")), JSON.stringify(parts));
+      const shownPoints = await points();
+      const ranks = await dialog.locator(".inbox-rank").allTextContents();
+      check(`${at}: the dialog shows the stored points, numbered, and the stored text`,
+        titles.join("|") === "How to rank your work|What to check for new work"
+        && JSON.stringify(shownPoints) === JSON.stringify(kept.rules.points) && ranks[0] === "1."
+        && await sources.inputValue() === kept.sources.text
+        && (saved || shownPoints[0].startsWith("Urgency")), JSON.stringify({ titles, shownPoints, ranks }));
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       check(`${at}: no sideways scroll`, !sideways, "scrolls");
 
       if (!saved) {
-        const sources = dialog.locator(".inbox-part").nth(1).locator("textarea");
+        const ours = kept.rules.default_points;
+        const grip = (n) => dialog.locator(".inbox-grip").nth(n);
+        // Drag the third point above the first.
+        const from = await grip(2).boundingBox();
+        const top = await dialog.locator(".inbox-point").nth(0).boundingBox();
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        for (let step = 1; step <= 8; step += 1) {
+          await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + (top.y + 4 - from.y - from.height / 2) * step / 8);
+        }
+        await page.mouse.up();
+        // Move the last point up one with the keyboard.
+        await grip(ours.length - 1).focus();
+        await page.keyboard.press("ArrowUp");
+        // Rewrite the new second point, then start a point below it with Enter.
+        const second = dialog.locator(".inbox-point-text").nth(1);
+        await second.fill("Urgency, edited.");
+        await second.press("End");
+        await second.press("Enter");
+        await page.keyboard.type("Interview feedback soon.");
         const theirs = `${await sources.inputValue()}\n- Jira: tickets assigned to me.`;
         await sources.fill(theirs);
+        const want = [ours[2], "Urgency, edited.", "Interview feedback soon.", ours[1], ...ours.slice(3, -2), ours.at(-1), ours.at(-2)];
+        const drawn = await points();
+        check(`${at}: drag, arrow keys, edit and Enter put the points in the order wanted`,
+          JSON.stringify(drawn) === JSON.stringify(want), JSON.stringify(drawn));
         await page.screenshot({ path: path.join(work, `inbox-settings-edit-${width}-${scheme}.png`) });
         await dialog.locator("button[type=submit]").click();
         const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.sources.text === theirs);
-        check(`${at}: Save stores the words written`,
-          stored.sources.text === theirs && stored.rules.text === stored.rules.default_text, JSON.stringify(stored.sources));
+        check(`${at}: Save stores the points in their new order and the words written`,
+          JSON.stringify(stored.rules.points) === JSON.stringify(want) && stored.sources.text === theirs,
+          JSON.stringify(stored));
         await key.click();
-        await dialog.locator(".inbox-text").first().waitFor();
-        const shown = await dialog.locator(".inbox-part").nth(1).evaluate((part) => ({
-          words: part.querySelector("textarea").value, reset: !part.querySelector(".inbox-reset").hidden,
-          rulesReset: !document.querySelector(".inbox-part .inbox-reset").hidden,
-        }));
-        check(`${at}: the box shows the words written, with Cockpit's words a press away`,
-          shown.words === theirs && shown.reset && !shown.rulesReset, JSON.stringify(shown));
+        await dialog.locator(".inbox-point-text").first().waitFor();
+        const again = await points();
+        const resets = await dialog.locator(".inbox-reset").evaluateAll((all) => all.map((button) => button.disabled));
+        await dialog.locator(".inbox-reset").first().click();
+        const reloaded = await points();
+        check(`${at}: the dialog shows them again, and the default key reloads Cockpit's points`,
+          JSON.stringify(again) === JSON.stringify(want) && resets.join() === "false,false"
+          && JSON.stringify(reloaded) === JSON.stringify(ours), JSON.stringify({ again, resets, reloaded }));
         saved = true;
       }
       await page.screenshot({ path: path.join(work, `inbox-settings-${width}-${scheme}.png`) });
@@ -162,7 +192,7 @@ async function main() {
 
       if (!raced) {
         raced = true;
-        const rules = () => dialog.locator(".inbox-part").nth(0).locator("textarea");
+        const first = () => dialog.locator(".inbox-point-text").first();
         // The first answer waits until both presses are in; a second request would wait until the words are typed.
         let gets = 0;
         let letFirst = null;
@@ -178,10 +208,10 @@ async function main() {
         await key.click();
         await settled(async () => letFirst, Boolean);
         letFirst();
-        await rules().fill("Typed while it loads.");
+        await first().fill("Typed while it loads.");
         if (letGet) letGet();
         await sleep(800);
-        const typed = await rules().inputValue();
+        const typed = await first().inputValue();
         check(`${at}: two presses while the settings load open one editor, which keeps the words typed`,
           gets === 1 && typed === "Typed while it loads.", JSON.stringify({ gets, typed }));
         await page.keyboard.press("Escape");
@@ -199,19 +229,19 @@ async function main() {
           return leaving.defaultPrevented;
         });
         await key.click();
-        await rules().fill("First save.");
+        await first().fill("First save.");
         await dialog.locator("button[type=submit]").click();
         await key.click();
-        await rules().fill("Second save.");
+        await first().fill("Second save.");
         await dialog.locator("button[type=submit]").click();
         const asked = await asks();
         await settled(async () => letPut, Boolean);
         letPut();
-        const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.rules.text === "Second save.");
+        const stored = await settled(() => user("GET", "/api/inbox-settings"), (got) => got.rules.points[0] === "Second save.");
         await page.waitForFunction(() => !ui.busy.has("inbox-settings:set"));
         const after = await asks();
         check(`${at}: a Save behind another makes leaving ask, then goes`,
-          asked && !after && stored.rules.text === "Second save.", JSON.stringify({ asked, after, text: stored.rules.text }));
+          asked && !after && stored.rules.points[0] === "Second save.", JSON.stringify({ asked, after, first: stored.rules.points[0] }));
         await page.unroute("**/api/inbox-settings");
       }
       check(`${at}: no page errors`, errors.length === 0, errors.join(" | "));
