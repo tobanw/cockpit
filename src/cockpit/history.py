@@ -50,8 +50,8 @@ VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command"
 VERSION_JSON = ("details", "answers", "command", "permission", "closes")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
-# A to-do started from the sweeper's ideas opens with this (app.start_idea, SPEC NEXT-45). The words after it are
-# the sweeper's, so the story tells them as the sweeper's idea.
+# A to-do started from the sweeper's ideas opens with this (the Start key ideas had until 2026-11-03, SPEC NEXT-45).
+# The words after it are the sweeper's, so the story tells them as the sweeper's idea.
 STARTED_IDEA = "Started the sweeper's idea: "
 # A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the
 # current reply whole (feedback 251), and 4,000 characters cut off an answer at its end.

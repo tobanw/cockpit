@@ -460,7 +460,7 @@ function renderSidebar(state) {
   // ones should go in waiting but have a special icon").
   // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
   const mine = [
-    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow(state)], true, queueRows.length],
+    ["queue", "Inbox", queueRows.length ? queueRows : [inboxEmptyRow()], true, queueRows.length],
     ["ready", "Waiting next", stepRows(state.ready_next, "ready"), !RAIL_FOLDED.has("ready")],
   ];
   // A handed step shows in its item's group: in Waiting once its agent stopped more than an hour ago.
@@ -790,18 +790,14 @@ function warningRow(warning) {
 }
 
 // The empty Inbox's one row (to-do 433, 1 Nov: "when the inbox is empty after the last task it should still select
-// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked, and it names how
-// many ideas for a next step the card lists (SPEC NEXT-45).
-function inboxEmptyRow(state) {
+// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked.
+function inboxEmptyRow() {
   const selected = ui.shownItem === null && ui.shownWarning === null;
-  const ideas = state.ideas.length;
   return h("li", { class: `side-item inbox-empty${selected ? " sel" : ""}`, "data-glide": "inbox-empty" },
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
-      title: ideas ? `Nothing waits for you. ${plural(ideas, "idea", "ideas")} for a next step on the card.` : "Nothing waits for you",
-      onclick: () => showOnCard(null, null) },
+      title: "Nothing waits for you", onclick: () => showOnCard(null, null) },
     h("span", { class: "sidebar-lead" }, icon("check")),
-    h("span", { class: "sidebar-title", text: "Nothing waiting" }),
-    ideas > 0 && h("span", { class: "sidebar-age", text: plural(ideas, "idea", "ideas") })));
+    h("span", { class: "sidebar-title", text: "Nothing waiting" })));
 }
 
 // The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).
