@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import uvicorn
@@ -30,7 +31,7 @@ sys.path.insert(0, str(ROOT / "tests" / "browser"))
 from parent_watch import stop_with_parent, stopped
 
 import serve_slow
-from cockpit import auth, codex, config, db, delivery, emergency, sessions, sidechat, spend
+from cockpit import auth, codex, config, db, delivery, emergency, gcloud, machine, sessions, sidechat, spend
 from cockpit.app import Settings, create_app
 from tests.conftest import COOKIE_KEY, EMAIL, TOKEN, FakeCache, FakeRunner, make_session
 
@@ -222,8 +223,18 @@ def seed(client: TestClient) -> None:
     for text in ("Attractiveness hit rate to 50 %", "Final Judge on prod", "Handover by Friday"):
         client.post("/api/goals", json={"text": text}).raise_for_status()
 
+    # gcloud signed in five hours ago, so its cloud shows two thirds of the sign-in left.
+    with db.connect(client.db_path) as conn:  # type: ignore[attr-defined]
+        gcloud.record_sign_in(conn, datetime.now(UTC) - timedelta(hours=5))
+
     # The morning briefing's first-run card stays away.
     client.put("/api/team", json={"team": "Ana Ruiz, engineer on search"}).raise_for_status()
+
+
+def busy_devbox() -> dict:
+    """A made-up devbox reading with some work on it, so the rack shows three partly filled slots."""
+    meminfo = "MemTotal: 67108864 kB\nMemAvailable: 24117248 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
+    return machine.measure("9.4 8.8 8.1 3/900 1234", meminfo, 16, 1500 * machine.GB, 880 * machine.GB)
 
 
 def main(work: Path) -> None:
@@ -313,6 +324,7 @@ def serve(work: Path) -> None:
 
     deliverer.send = send_and_work  # type: ignore[method-assign]
     threading.Thread(target=explain_calls, args=(settings.db_path,), daemon=True).start()
+    machine.read = busy_devbox
     app = create_app(settings, deliverer, cache, spend_index, codex_index)
     client = TestClient(app, base_url=origin)
     client.cookies.set(auth.SESSION_COOKIE, auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 86400))

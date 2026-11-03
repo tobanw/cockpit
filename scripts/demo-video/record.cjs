@@ -320,13 +320,25 @@ const SCENES = [
     await shot("search");
   }],
   ["foot", async () => {
+    // The sidebar's foot: the weekly-usage lanes, the devbox rack and gcloud's cloud, each with its own hover card.
     await demo("tips", true);
-    await moveTo("#usage .usage", 900, 0.3);
-    await wait(700);
     const foot = await box(".rail-foot");
-    await cam({ x: foot.x, y: foot.y - 260, width: foot.width + 160, height: foot.height + 260 }, { pad: 16 });
-    say("Usage and machine load, always in view.");
-    await wait(3200);
+    await cam({ x: foot.x, y: foot.y - 40, width: foot.width, height: foot.height + 40 }, { pad: 12, most: 3.2 });
+    say("Usage, devbox load and gcloud, always in view.");
+    await wait(2600);
+    const parts = [
+      ["#usage .usage", "Each account's week at a glance. Hover for the numbers."],
+      [".machine-lamp", "The devbox: processor, memory and disk."],
+      [".gcloud-chip", "gcloud's sign-in, and how long it has left."],
+    ];
+    for (const [target, words] of parts) {
+      await moveTo(target, 700);
+      await wait(600);
+      await cam([".rail-foot", page.locator(".tip").first()], { pad: 14, most: 2.6 });
+      say(words);
+      await wait(3000);
+    }
+    await page.mouse.move(W * 0.7, H * 0.4);
     await demo("tips", false);
     await shot("foot");
   }],
