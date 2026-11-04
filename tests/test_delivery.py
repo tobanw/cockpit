@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
 import subprocess
@@ -10,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import cli, config, db, delivery, store
@@ -1099,6 +1101,51 @@ def test_trust_adds_an_entry_for_a_checkout_that_is_a_linked_worktree(tmp_path: 
     delivery.trust_checkout(checkouts, claude_state, skills / "user-skills")
     projects = json.loads(claude_state.read_text())["projects"]
     assert projects == {str(checkouts): {"hasTrustDialogAccepted": True}, str(skills): delivery.TRUSTED_PROJECT}
+
+
+def test_trust_state_is_private_from_creation(tmp_path, monkeypatch):
+    state = tmp_path / "claude.json"
+    state.write_text('{"private": "kept"}')
+    state.chmod(0o600)
+    original_open, original_replace = Path.open, Path.replace
+    replaced = []
+
+    def checked_open(path, *args, **kwargs):
+        handle = original_open(path, *args, **kwargs)
+        if path.parent == tmp_path and path != state:
+            assert os.fstat(handle.fileno()).st_mode & 0o077 == 0
+        return handle
+
+    def checked_replace(path, target):
+        assert path.parent == state.parent
+        assert path.stat().st_mode & 0o777 == 0o600
+        replaced.append(path)
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "open", checked_open)
+    monkeypatch.setattr(Path, "replace", checked_replace)
+    previous = os.umask(0o022)
+    try:
+        delivery.trust_checkout(tmp_path, state, tmp_path)
+    finally:
+        os.umask(previous)
+    assert len(replaced) == 1
+    assert json.loads(state.read_text())["private"] == "kept"
+
+
+def test_trust_removes_the_temporary_file_when_writing_fails(tmp_path, monkeypatch):
+    state = tmp_path / "claude.json"
+    state.write_text("{}")
+    state.chmod(0o600)
+
+    def fail(*args, **kwargs):
+        raise OSError("write failed")
+
+    monkeypatch.setattr(delivery.json, "dumps", fail)
+    with pytest.raises(OSError, match="write failed"):
+        delivery.trust_checkout(tmp_path, state, tmp_path)
+    assert list(tmp_path.iterdir()) == [state]
+    assert state.read_text() == "{}"
 
 
 def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_folder(tmp_path: Path) -> None:

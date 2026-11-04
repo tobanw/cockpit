@@ -11,6 +11,33 @@ from cockpit import cli, config, spec
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
 
 
+@pytest.mark.parametrize("method,path", [("GET", "/api/state"), ("POST", "/api/permissions/requests")])
+def test_loopback_requests_bypass_http_proxy(monkeypatch, method, path):
+    from io import BytesIO
+    from urllib.response import addinfourl
+
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.delenv("http_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setattr(cli.urllib.request, "_opener", None)
+    monkeypatch.setattr(cli, "read_or_create_secret", lambda path: "private-test-token")
+    monkeypatch.setattr(config, "api_base", lambda: "http://127.0.0.1:8790")
+    seen = []
+
+    def http_open(handler, request):
+        seen.append(request.host)
+        assert request.host == "127.0.0.1:8790"
+        assert request.get_header("Authorization") == "Bearer private-test-token"
+        response = addinfourl(BytesIO(b'{"ok": true}'), {}, request.full_url, 200)
+        response.msg = "OK"
+        return response
+
+    monkeypatch.setattr(cli.urllib.request.HTTPHandler, "http_open", http_open)
+    assert cli.call(method, path, None if method == "GET" else {}, "test") == {"ok": True}
+    assert seen == ["127.0.0.1:8790"]
+
+
 @pytest.mark.parametrize("contents", [None, "name = [", 'name = "Sam"'])
 @pytest.mark.parametrize("args", [["--help"], ["item", "put", "--help"], ["step", "put", "--help"]])
 def test_help_works_without_a_valid_setup(tmp_path, monkeypatch, capsys, contents, args):

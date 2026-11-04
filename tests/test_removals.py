@@ -216,6 +216,21 @@ def test_a_message_adds_the_worktree_claude_rm_deleted_again(world: World, tmp_p
     assert _git(tree, "rev-parse", "HEAD") == commit
 
 
+def test_a_removed_worktree_of_a_bare_repository_can_be_restored(world: World, tmp_path: Path) -> None:
+    repo, tree, commit, _ = _worktree_session(world, tmp_path)
+    bare = tmp_path / "app.git"
+    _git(tmp_path, "clone", "--bare", str(repo), str(bare))
+    _git(repo, "worktree", "remove", str(tree))
+    _git(bare, "worktree", "add", str(tree), "worktree-task")
+    world.deliverer.remove(SESSION_A, set)
+    assert json.loads(_rows(world)[0]["worktree"])["repo"] == str(bare)
+    _claude_rm_deletes(bare, tree)
+    [removed] = removals.listed(world.db_path)
+    world.cache.sessions = [removed]
+    _resumes(world, removed)
+    assert _git(tree, "rev-parse", "HEAD") == commit
+
+
 def test_a_shared_worktree_stays_while_a_session_runs_in_it_and_comes_back_for_the_others(
     world: World, tmp_path: Path
 ) -> None:

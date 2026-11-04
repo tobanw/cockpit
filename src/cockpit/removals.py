@@ -168,7 +168,8 @@ def worktree(path: Path) -> dict[str, str]:
         return {"path": str(path)}
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    return {"path": str(path), "repo": str(Path(common).parent), "branch": "" if branch == "HEAD" else branch,
+    repo = Path(common).parent if Path(common).name == ".git" else Path(common)
+    return {"path": str(path), "repo": str(repo), "branch": "" if branch == "HEAD" else branch,
             "commit": git("rev-parse", "HEAD")}
 
 

@@ -6,7 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { chromium } = require(path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
-const staticDir = path.join(__dirname, "../../src/cockpit/static");
+const staticDir = process.argv[2] || path.join(__dirname, "../../src/cockpit/static");
 const origin = "http://127.0.0.1:8790";
 const elsewhere = "http://127.0.0.1:8791";
 const secret = "test-page-secret";
@@ -16,6 +16,7 @@ const secret = "test-page-secret";
   try {
     const context = await browser.newContext();
     const requests = [];
+    let used = false;
     await context.route("**/*", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -24,7 +25,9 @@ const secret = "test-page-secret";
         return route.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(staticDir, path.basename(url.pathname)), "utf8") });
       }
       if (url.pathname === "/auth/local" && request.method() === "POST") {
-        assert.equal(request.postDataJSON().token, "test-login-token");
+        assert.deepEqual(request.postDataJSON(), { code: "test-one-time-code" });
+        if (used) return route.fulfill({ status: 403, contentType: "application/json", body: '{}' });
+        used = true;
         return route.fulfill({ contentType: "application/json", headers: { "set-cookie": "cockpit_local_session=test-session; Path=/; HttpOnly; SameSite=Strict" }, body: JSON.stringify({ ok: true, page_secret: secret }) });
       }
       if (url.pathname === "/api/state") {
@@ -39,7 +42,7 @@ const secret = "test-page-secret";
       return route.fulfill({ contentType: "text/html", body: html });
     });
     const page = await context.newPage();
-    await page.goto(origin + "/auth/local#test-login-token");
+    await page.goto(origin + "/auth/local#test-one-time-code");
     await page.waitForURL(origin + "/");
     assert.equal(await page.evaluate(() => localStorage.getItem("cockpit.local-secret")), secret);
     assert.equal(await page.evaluate(async () => (await fetch("/api/state")).status), 200);
@@ -68,6 +71,13 @@ const secret = "test-page-secret";
     assert.equal(next.url(), origin + "/auth/local");
     assert.equal(requests.filter((r) => r.url === origin + "/auth/local" && r.method === "GET").length, 2, "missing token leaves the login page waiting for cockpit login");
     console.log("ok a cookie without the page secret returns to sign-in without a token loop");
+
+    await next.goto("about:blank");
+    await next.goto(origin + "/auth/local#test-one-time-code");
+    await next.waitForFunction(() => document.getElementById("status").textContent.includes("Run cockpit login again"));
+    assert.equal(next.url(), origin + "/auth/local", "the used code is removed from history too");
+    assert.equal(await next.evaluate(() => localStorage.getItem("cockpit.local-secret")), null);
+    console.log("ok a used or expired code stays signed out and asks for cockpit login again");
   } finally {
     await browser.close();
   }

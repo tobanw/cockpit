@@ -7,7 +7,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { chromium } = require(path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
-const staticDir = path.join(__dirname, "../../src/cockpit/static");
+const staticDir = process.argv[2] || path.join(__dirname, "../../src/cockpit/static");
 const source = (name) => fs.readFileSync(path.join(staticDir, name), "utf8");
 const between = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
 
@@ -187,8 +187,77 @@ async function machine(browser) {
   console.log("ok unavailable machine readings leave the rack out");
 }
 
+async function commentDeletions(browser) {
+  for (const refused of [false, true]) {
+    const page = await setup(browser);
+    const comment = { id: 1, step_id: 7, step_open: true, state: "unsent", text: "Remove this comment",
+      anchor: { kind: "text", quote: "words", prefix: "", suffix: "" } };
+    let comments = [comment];
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let deleting = false;
+    const handed = [];
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      if (request.method() === "DELETE") {
+        deleting = true;
+        await held;
+        if (refused) return route.fulfill({ status: 409, contentType: "application/json", body: '{"detail":"delete refused"}' });
+        comments = [];
+      } else if (request.url().endsWith("/hand-off")) {
+        handed.push(comments.map((entry) => entry.id));
+      }
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ id: 9, comments }) });
+    });
+    await page.addScriptTag({ content: `
+      const Icons = { icon: () => document.createElement('span') };
+      function logError() {}
+      let busy = false, replyError = '', sent = null;
+      const TAKE_BACK_SHOWN_MS = 60000;
+      const CockpitChoices = { settled: async () => {} };
+      const theStep = () => ({ id: 7 });
+      const stepTakes = () => true;
+      const replyKey = () => 'reply';
+      const savedReply = () => 'Keep these words';
+      function keepReply() {} function notice() {} function release() {}
+      function renderReply() { document.getElementById('reply').textContent = replyError; }
+      async function reload() { renderReply(); }
+      async function write(path, body) {
+        const response = await fetch(path, { method: 'POST', body: JSON.stringify(body) });
+        return response.json();
+      }
+      document.body.innerHTML = '<iframe></iframe><aside></aside><p id="reply" role="alert"></p>';
+      ${between(source("pages.js"), "async function send()", "async function release()")}
+    ` });
+    await page.addScriptTag({ content: source("page-comments.js") });
+    await page.evaluate(() => {
+      window.column = PageComments.attach({ frame: document.querySelector('iframe'), page: { id: 3, revision: 1 },
+        stepId: 7, column: document.querySelector('aside'), onPlace: null, onChange: () => {}, onStale: () => {},
+        onUnsaved: () => {}, onPick: () => {}, carried: '', kept: null });
+    });
+    await page.getByRole("button", { name: "Delete comment" }).click();
+    for (let i = 0; !deleting && i < 100; i++) await page.waitForTimeout(10);
+    assert.equal(deleting, true);
+    await page.evaluate(() => { window.sending = send(); });
+    await page.waitForTimeout(100);
+    assert.deepEqual(handed, [], "Send waits while Delete is pending");
+    release();
+    await page.evaluate(() => window.sending);
+    if (refused) {
+      assert.deepEqual(handed, [], "a refused deletion stops the hand-off");
+      assert.match(await page.locator('#reply').textContent(), /Not sent: delete refused/);
+      await page.evaluate(() => send());
+      assert.deepEqual(handed, [], "the refusal also stops a later Send");
+    } else {
+      assert.deepEqual(handed, [[]], "the deleted comment is absent from the hand-off");
+    }
+    await page.close();
+  }
+  console.log("ok Pages Send waits for deletions and shows refused deletions in the reply area");
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: CHROMIUM });
-  try { await rules(browser); await refusedRules(browser); await preferences(browser); await saves(browser); await machine(browser); }
+  try { await rules(browser); await refusedRules(browser); await preferences(browser); await saves(browser); await machine(browser); await commentDeletions(browser); }
   finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1115,7 +1115,7 @@ def create_app(
         # Cookie-carrying writes (sign-out included) must come from Cockpit's own page.
         if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
             return _error(403, "writes from the browser must come from Cockpit's own page")
-        public = (path in PUBLIC_PATHS or (local and path == auth.LOCAL_SIGN_IN_PATH)
+        public = (path in PUBLIC_PATHS or (local and path in {auth.LOCAL_SIGN_IN_PATH, auth.LOCAL_SIGN_IN_PATH + "/code"})
                   or path == "/auth/sign-out" or path.startswith("/static/"))
         if not public and me is None:
             if path.startswith("/api/"):
@@ -1256,28 +1256,44 @@ def create_app(
         response.headers["Set-Cookie"] = f"{session_cookie}=; Max-Age=0; {cookie_attributes}"
         return response
 
-    @app.get(auth.LOCAL_SIGN_IN_PATH)
-    def local_sign_in() -> Response:
-        if not local:
-            return _error(404, "local sign-in is disabled")
-        return _page("Local sign-in", "<h1>Sign in on this Mac</h1>"
-                     "<p id='status'>Run <code>cockpit login</code> in your terminal to open Cockpit.</p>"
-                     "<script src='/static/local-login.js'></script>", 200,
-                     )
+    if local:
+        # Codes live only in this process. The async routes consume them without yielding between checks.
+        local_codes: dict[str, float] = {}
 
-    @app.post(auth.LOCAL_SIGN_IN_PATH)
-    def local_sign_in_finish(body: dict[str, str]) -> Response:
-        if not local or not hmac.compare_digest(body.get("token", ""), settings.local_login_token):
-            return _error(403, "invalid local sign-in token; run cockpit login")
-        expires = int(time.time()) + auth.SESSION_MAX_AGE
-        session = auth.local_session_cookie_value(key, settings.email, expires)
-        response = JSONResponse({"ok": True, "page_secret": auth.local_page_secret(key, session)},
-                                headers={"Cache-Control": "no-store"})
-        response.headers["Set-Cookie"] = (
-            f"{session_cookie}={session}; "
-            f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
-        )
-        return response
+        @app.get(auth.LOCAL_SIGN_IN_PATH)
+        def local_sign_in() -> Response:
+            return _page("Local sign-in", "<h1>Sign in on this Mac</h1>"
+                         "<p id='status'>Run <code>cockpit login</code> in your terminal to open Cockpit.</p>"
+                         "<script src='/static/local-login.js'></script>", 200,
+                         )
+
+        @app.post(auth.LOCAL_SIGN_IN_PATH + "/code")
+        async def local_sign_in_code(request: Request) -> Response:
+            if not auth.bearer_matches(request.headers.get("authorization"), settings.local_login_token):
+                return _error(403, "invalid local sign-in token; run cockpit login again")
+            now = time.monotonic()
+            for code, expires in list(local_codes.items()):
+                if expires <= now:
+                    del local_codes[code]
+            code = secrets.token_urlsafe(32)
+            local_codes[code] = now + 120
+            return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+        @app.post(auth.LOCAL_SIGN_IN_PATH)
+        async def local_sign_in_finish(body: dict[str, str]) -> Response:
+            supplied = body.get("code", "").encode()
+            code = next((code for code in local_codes if hmac.compare_digest(code.encode(), supplied)), None)
+            if code is None or local_codes.pop(code) <= time.monotonic():
+                return _error(403, "local sign-in code used or expired; run cockpit login again")
+            expires = int(time.time()) + auth.SESSION_MAX_AGE
+            session = auth.local_session_cookie_value(key, settings.email, expires)
+            response = JSONResponse({"ok": True, "page_secret": auth.local_page_secret(key, session)},
+                                    headers={"Cache-Control": "no-store"})
+            response.headers["Set-Cookie"] = (
+                f"{session_cookie}={session}; "
+                f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
+            )
+            return response
 
     # Page
 

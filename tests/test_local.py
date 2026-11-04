@@ -4,17 +4,31 @@ import dataclasses
 import fcntl
 import plistlib
 import subprocess
+import time
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, config, local
+from cockpit import app, cli, config, local
 from cockpit.app import create_app
 from tests.test_setup import write_setup
 
 ORIGIN = "http://127.0.0.1:8790"
 LOGIN_TOKEN = "l" * 40
+
+
+def login_code(browser, origin):
+    response = browser.post("/auth/local/code", headers={"Authorization": f"Bearer {LOGIN_TOKEN}", "Origin": origin})
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    return response.json()["code"]
+
+
+def sign_in(browser, origin):
+    return browser.post("/auth/local", json={"code": login_code(browser, origin)}, headers={"Origin": origin})
 
 
 def client(world, peer="127.0.0.1", **changes):
@@ -29,9 +43,10 @@ def test_local_login_needs_its_own_secret_and_cookie(world):
     assert browser.get("/api/state").status_code == 401
     assert browser.get("/").headers["location"] == "/auth/local"
     assert "cockpit login" in browser.get("/auth/local").text
-    for secret in ("wrong", world.settings.token):
+    for secret in ("wrong", world.settings.token, LOGIN_TOKEN):
         assert browser.post("/auth/local", json={"token": secret}, headers={"Origin": ORIGIN}).status_code == 403
-    response = browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": ORIGIN})
+        assert browser.post("/auth/local", json={"code": secret}, headers={"Origin": ORIGIN}).status_code == 403
+    response = sign_in(browser, ORIGIN)
     assert response.status_code == 200
     cookie = response.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Secure" not in cookie
@@ -55,6 +70,37 @@ def test_local_mode_rejects_cross_origin_rebinding_and_proxy_requests(world):
 def test_local_token_is_not_a_user_credential_in_google_mode(world):
     browser = TestClient(world.client.app, base_url=world.settings.origin, follow_redirects=False)
     assert browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers=world.user()).status_code != 200
+    assert browser.post("/auth/local/code", headers=world.user() | {"Authorization": f"Bearer {LOGIN_TOKEN}"}).status_code != 200
+    assert not any(route.path.startswith("/auth/local") for route in world.client.app.routes)
+
+
+def test_local_codes_are_private_single_use_and_expire_after_two_minutes(world, monkeypatch):
+    browser = client(world)
+    clock = [100.0]
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    for token in ("wrong", world.settings.token):
+        assert browser.post("/auth/local/code", headers={"Origin": ORIGIN,
+                            "Authorization": f"Bearer {token}", "X-Cockpit-As": "test"}).status_code == 403
+    for origin in (None, "https://evil.test"):
+        headers = {"Authorization": f"Bearer {LOGIN_TOKEN}"}
+        if origin:
+            headers["Origin"] = origin
+        assert browser.post("/auth/local/code", headers=headers).status_code == 403
+    code = login_code(browser, ORIGIN)
+    assert len(code) == 43 and code != LOGIN_TOKEN
+    headers = {"Origin": ORIGIN}
+    assert browser.post("/auth/local", json={"code": "☃"}, headers=headers).status_code == 403
+    assert browser.post("/auth/local", json={"code": code + "wrong"}, headers=headers).status_code == 403
+    clock[0] += 119
+    assert browser.post("/auth/local", json={"code": code}, headers=headers).status_code == 200
+    assert browser.post("/auth/local", json={"code": code}, headers=headers).status_code == 403
+    expired = login_code(browser, ORIGIN)
+    clock[0] += 120
+    response = browser.post("/auth/local", json={"code": expired}, headers=headers)
+    assert response.status_code == 403 and "run cockpit login again" in response.text
+    fresh = login_code(browser, ORIGIN)
+    assert client(world).post("/auth/local", json={"code": fresh}, headers=headers).status_code == 403
+    assert browser.post("/auth/local", json={"code": fresh}, headers=headers).status_code == 200
 
 
 @pytest.mark.parametrize("origin", ["http://0.0.0.0:8790", "http://127.0.0.1.evil.test:8790", "http://localhost:8790/",
@@ -88,9 +134,17 @@ def test_bootstrap_and_login_work_without_existing_setup(tmp_path, monkeypatch):
         assert cli.main(["setup", "--local"]) == 1
         opened = []
         monkeypatch.setattr(local.webbrowser, "open", lambda url: opened.append(url) or True)
+
+        def issue(request, timeout):
+            assert request.full_url == ORIGIN + "/auth/local/code"
+            assert request.method == "POST"
+            assert request.get_header("Authorization").startswith("Bearer ")
+            assert request.get_header("Origin") == ORIGIN
+            return BytesIO(b'{"code": "one-time-test-code"}')
+
+        monkeypatch.setattr(cli.LOCAL_OPENER, "open", issue)
         assert cli.main(["login"]) == 0
-        assert opened[0].startswith(ORIGIN + "/auth/local#")
-        assert "?" not in opened[0]
+        assert opened == [ORIGIN + "/auth/local#one-time-test-code"]
     finally:
         config.setup.cache_clear()
 
@@ -100,6 +154,52 @@ def test_launch_agent_keeps_paths_with_spaces_as_arguments(tmp_path):
     plist = plistlib.loads(local.launch_agent(python, tmp_path, "/usr/bin:/bin"))
     assert plist["ProgramArguments"] == [str(python), "-m", "cockpit.server"]
     assert plist["KeepAlive"] and plist["RunAtLoad"]
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, "http://localhost:8790"])
+def test_login_exchanges_the_token_on_loopback_without_a_proxy(monkeypatch, origin):
+    from urllib.response import addinfourl
+
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=origin)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    opened, requests = [], []
+    monkeypatch.setattr(local.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    def http_open(handler, request):
+        requests.append(request.full_url)
+        assert request.host == "127.0.0.1:8790"
+        assert request.get_header("Authorization") == f"Bearer {LOGIN_TOKEN}"
+        assert request.get_header("Origin") == origin
+        assert request.get_header("Host") == origin.removeprefix("http://")
+        response = addinfourl(BytesIO(b'{"code": "one-time-test-code"}'), {}, request.full_url, 200)
+        response.msg = "OK"
+        return response
+
+    monkeypatch.setattr(cli.urllib.request.HTTPHandler, "http_open", http_open)
+    assert cli.main(["login"]) == 0
+    assert requests == [ORIGIN + "/auth/local/code"]
+    assert opened == [origin + "/auth/local#one-time-test-code"]
+    assert LOGIN_TOKEN not in opened[0]
+
+
+def test_login_reports_a_stopped_server_without_opening_the_browser(monkeypatch, capsys):
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=ORIGIN)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    opened = []
+    monkeypatch.setattr(local.webbrowser, "open", lambda url: opened.append(url))
+
+    def stopped(*args, **kwargs):
+        raise local.urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", stopped)
+    assert cli.main(["login"]) == 1
+    assert "Cockpit is not running" in capsys.readouterr().err
+    assert opened == []
 
 
 def test_local_setup_preserves_unicode_in_toml(tmp_path, monkeypatch):
@@ -352,7 +452,7 @@ def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
 @pytest.mark.parametrize("origin", [ORIGIN, "http://localhost:8790"])
 def test_local_api_requires_the_origin_secret_for_reads_and_writes(world, origin):
     browser = client(world, origin=origin)
-    response = browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": origin})
+    response = sign_in(browser, origin)
     secret = response.json()["page_secret"]
     write = {"text": "A private task", "part": None, "pinned": False}
     assert browser.get("/api/state").status_code == 401
@@ -362,7 +462,7 @@ def test_local_api_requires_the_origin_secret_for_reads_and_writes(world, origin
     assert browser.post("/api/items/add", json=write, headers=headers).status_code == 200
     # Another sign-in creates a separate session even when both sign in within the same second.
     other = client(world, origin=origin)
-    other_secret = other.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": origin}).json()["page_secret"]
+    other_secret = sign_in(other, origin).json()["page_secret"]
     assert other_secret != secret
     for path, method in (("/api/state", "GET"), ("/api/items/add", "POST")):
         assert browser.request(method, path, json=write if method == "POST" else None,
@@ -378,7 +478,7 @@ def test_local_api_requires_the_origin_secret_for_reads_and_writes(world, origin
 
 def test_local_subresources_work_with_only_a_cookie_and_api_aliases_require_secret(world):
     browser = client(world)
-    response = browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": ORIGIN})
+    response = sign_in(browser, ORIGIN)
     headers = {"Origin": ORIGIN, "X-Cockpit-Local": response.json()["page_secret"]}
     item = browser.post("/api/items/add", json={"text": "An image", "part": None, "pinned": False}, headers=headers).json()
     image = browser.post(f"/api/items/{item['id']}/images", content=b"GIF89a" + b"\x00" * 8,
@@ -412,7 +512,7 @@ def test_cli_uses_the_configured_local_host(world, monkeypatch, origin):
         result.headers = response.headers
         return result
 
-    monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", urlopen)
     assert "items" in cli.call("GET", "/api/state", None, None)
 
 
