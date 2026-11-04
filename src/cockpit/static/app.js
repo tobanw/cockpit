@@ -6778,10 +6778,10 @@ function signedOut(account) {
 function usageBar(limit) {
   const bar = h("span", { class: "acct-bar" });
   if (limit.used === null) return bar;
-  bar.classList.add(limit.used >= 100 ? "full" : limit.pace);
-  bar.style.setProperty("--used", `${Math.min(100, limit.used)}%`);
+  bar.classList.add(limit.room_used >= 100 ? "full" : limit.pace);
+  bar.style.setProperty("--used", `${Math.min(100, limit.room_used)}%`);
   bar.style.setProperty("--gone", `${Math.min(100, limit.elapsed)}%`);
-  if (limit.used > 0) bar.append(h("span", { class: "acct-fill" }));
+  if (limit.room_used > 0) bar.append(h("span", { class: "acct-fill" }));
   bar.append(h("span", { class: "acct-tick" }));
   return bar;
 }
@@ -6818,7 +6818,8 @@ function family(name, mark, lane) {
 }
 
 // How much of a full seven days a week has used up, in percent, held to 0–100 however the meter reports it. A week
-// counted to an earlier end than its reset (SPEC UI-75) reports its share of that shorter span.
+// counted to an earlier end than its reset (SPEC UI-75) reports its share of that shorter span. The bar's use is the
+// share of all the account's room, its banked resets included (SPEC UI-76).
 function weekGone(week) {
   return (Math.min(100, Math.max(0, week.elapsed)) * week.span) / 100;
 }
@@ -6835,7 +6836,7 @@ function laneBar(week, stale, from, start) {
     bar.classList.add("unused");
     return bar;
   }
-  bar.classList.add(week.used >= 100 ? "full" : week.pace);
+  bar.classList.add(week.room_used >= 100 ? "full" : week.pace);
   const inBar = (x) => ((Math.min(R, Math.max(L, x)) - L) / (R - L)) * 100;
   const part = (cls, x1, x2) => {
     const piece = h("i", { class: cls });
@@ -6843,7 +6844,7 @@ function laneBar(week, stale, from, start) {
     piece.style.setProperty("--w", `${(inBar(x2) - inBar(x1)).toFixed(2)}%`);
     return piece;
   };
-  const end = 50 - weekGone(week) + (week.used * week.span) / 100;
+  const end = 50 - weekGone(week) + (week.room_used * week.span) / 100;
   const striped = Math.min(end, 50);
   if (inBar(striped) > 0) bar.append(part(inBar(striped) >= 99.9 ? "s whole" : "s", L, striped));
   if (end > 50) bar.append(part(inBar(striped) <= 0 ? "a whole" : "a", 50, end));
@@ -6895,11 +6896,12 @@ function ramped(node, t) {
 function usageWindowLine(limit, reported) {
   if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
   return [
-    h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
+    h("span", { class: `uc-label ${limit.room_used >= 100 ? "full" : limit.pace}`, text: limit.label }),
     h("span", { class: "uc-window" },
       h("span", { text: limit.counted_until
         ? `${limit.used}% used, ${limit.elapsed}% of the time until ${dayWords(new Date(limit.counted_until))} at ${clock(limit.counted_until)} gone`
         : `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
+      limit.banked > 0 && h("span", { text: `With ${limit.banked === 1 ? "1 banked reset" : `${limit.banked} banked resets`}, that is ${limit.room_used}% of all its room` }),
       h("span", { text: `Resets ${inAndAt(limit.resets_at)}` })),
   ];
 }
@@ -6956,6 +6958,7 @@ function usageCardCodex({ email, folder, week }) {
   const lines = [];
   if (!week) lines.push(h("span", { class: "uc-dim", text: "No Codex session here has read its meter yet" }));
   else if (usageStale(week)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(week.captured_at)}` }));
+  if (week) lines.push(...bankedLines(week.resets));
   return h("div", { class: "uc-account" },
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
