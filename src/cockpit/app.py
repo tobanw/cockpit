@@ -1431,7 +1431,7 @@ def create_app(
             "steps": store.listed_steps(conn, now),
             # The items the state lists: All work's (store.on_all_work).
             "items": [
-                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, pinned_at FROM items WHERE archived = 0")
+                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, done_at, pinned_at FROM items WHERE archived = 0")
                 if store.on_all_work(row, now)
             ],
             **{key: [card["id"] for card in cards] for key, cards in blocked.items()},

@@ -134,7 +134,8 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
               question under the item's title, such as "Change the attractiveness scoring job order?"
   why         one line, at most 160 characters: why now
-  body        Markdown context, at most 1,800 characters. Link URLs do not count.
+  body        Markdown context, at most 1,800 characters. Link URLs do not count, but the source
+              with them stays under 20,000 characters.
               Commit hashes and session ids go in details, not in ask, why or body.
   details     [{"title": "...", "body": "<Markdown>"}], shown collapsed. At most 3, each body at most
               2,500 characters, counted like the body.
@@ -1294,7 +1295,7 @@ def main(argv: list[str] | None = None) -> int:
     sweep_commands = sweep.add_subparsers(dest="action", required=True)
     sweep_request = sweep_commands.add_parser(
         "request", parents=[agent],
-        help="ask the sweeper to decide priorities again; Cockpit wakes it within minutes",
+        help="ask the sweeper to decide priorities again; Cockpit wakes it within minutes, or after a pause of sweeps",
     )
     sweep_request.add_argument("--reason", required=True, help="one line: what changed")
     sweep_start = sweep_commands.add_parser("start", parents=[agent], help="claim the sweep; prints its id")
@@ -1498,7 +1499,7 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "sweep":
         if args.action == "request":
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
-            return "requested; Cockpit wakes the sweeper once changes have been quiet for a minute"
+            return "requested; Cockpit wakes the sweeper once changes have been quiet for a minute, and waits while sweeps are paused"
         if args.action == "start":
             return call("POST", "/api/sweeps/start", {"reorder": args.reorder}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
