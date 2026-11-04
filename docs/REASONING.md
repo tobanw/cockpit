@@ -351,6 +351,14 @@ Tags: **firm** (The user said it clearly, or the code depends on it), **soft** (
 - soft [my choice]: An example stores a copy of the text as marked (Markdown for a step, HTML for a page). Steps and pages get rewritten or removed; the example is what the user praised.
 - soft [my choice]: The list lives at `/writing`, linked from the Skills list, because examples serve the same purpose as skills: guidance for agents' writing.
 
+## Codex sign-in
+
+- firm: UI-77's warning before Start comes from Codex 0.166.0's source (`run_login_with_device_code` calls `clear_existing_auth_before_login`): the press revokes the refresh token and deletes the sign-in file before Codex asks for a code. So a press, not a finished sign-in, is what ends the old sign-in, and a cancel button would give nothing back. The page has none.
+- soft [my choice]: Cockpit detects a signed-out account by asking Codex's usage question, which spends no usage, and treats only an answer of 401 Unauthorized, authentication required or "log out and sign in again" as signed out, asked twice 30 seconds apart. `codex login status` reads only the file, so it cannot see a dead token, and a 503 or a timeout must not invite a sign-in that itself signs the account out.
+- soft [my choice]: The database keeps the address each folder first held, since OpenAI's page signs in whichever account the browser has open. A folder that later holds another address shows as a warning until the user keeps it or signs in again.
+- soft [my choice]: Codex's error text reaches the user's page alone, with long runs masked, and the log holds only the exit code, because Codex can repeat a server's reply that holds a credential.
+- soft [my choice]: A waiting login ends when Cockpit restarts, as the service's KillMode is control-group. The account then shows as signed out and a press gets a new code, which costs less than tracking logins across restarts.
+
 ## Name
 
 - firm: The tool is called Cockpit (NAME-1). The user picked it from the name list at 12:47 ("how do I enable cockpit sounds cool"). Until then it was called Desk, for everything on the user's desk, not only sessions.
