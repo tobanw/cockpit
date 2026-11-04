@@ -53,7 +53,7 @@ sys.path.insert(0, str(ROOT))
 
 from parent_watch import stop_with_parent, stopped
 
-from cockpit import auth, codex, config, db, delivery, emergency, resets, sessions, sidechat, spend, usage
+from cockpit import auth, codex, config, db, delivery, emergency, resets, sessions, sidechat, spend
 from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
@@ -140,8 +140,6 @@ def remove_copy(work: Path) -> None:
 
 
 def main(work: Path) -> None:
-    # Tests write their own weeks under the live addresses and expect the pace those numbers give.
-    usage.LAST_USE = {}
     # The server's own git, such as a spec edit's commit, stays in the harness's repos too.
     for name in OUTER_GIT:
         os.environ.pop(name, None)

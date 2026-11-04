@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,22 @@ def test_the_example_setup_holds_every_key() -> None:
 def test_the_timezone_is_read(tmp_path: Path) -> None:
     read = config.read_setup(write_setup(tmp_path, {}))
     assert read.timezone.key == "Etc/GMT-7"
+
+
+def test_last_use_gives_each_address_its_end_in_seconds(tmp_path: Path) -> None:
+    assert config.read_setup(write_setup(tmp_path, {})).last_use == {}
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + 'last_use = {"sam@work.example" = 2026-11-06T12:00:00Z}\n')
+    assert config.read_setup(path).last_use == {"sam@work.example": datetime(2026, 11, 6, 12, tzinfo=UTC).timestamp()}
+
+
+@pytest.mark.parametrize("value", ['{"sam@work.example" = 2026-11-06T12:00:00}', '{"sam" = 2026-11-06T12:00:00Z}',
+                                   '{"sam@work.example" = "Friday"}', '"Friday"'])
+def test_a_wrong_last_use_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + f"last_use = {value}\n")
+    with pytest.raises(config.SetupError, match="last_use must give each address a time with its offset"):
+        config.read_setup(path)
 
 
 def test_paths_may_start_with_home(tmp_path: Path) -> None:

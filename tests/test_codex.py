@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
 import time
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from cockpit import codex, usage
+from cockpit import codex, config, usage
 
 NOW = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
 SESSION = "01a12f79-df9d-79e3-ad34-6b3671db75bf"
@@ -120,7 +121,8 @@ def test_a_codex_week_counts_to_the_accounts_last_use(tmp_path: Path, monkeypatc
     [account] = index.accounts
     account.email = "sam@example.com"
     resets_at = datetime.fromisoformat(account.week(NOW)["resets_at"]).timestamp()
-    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": resets_at - 86400})
+    setup = dataclasses.replace(config.read_setup(config.SETUP_PATH), last_use={"sam@example.com": resets_at - 86400})
+    monkeypatch.setattr(config, "setup", lambda: setup)
     week = account.week(NOW)
     assert week["counted_until"] is not None
     assert week["span"] < 100

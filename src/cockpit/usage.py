@@ -19,7 +19,7 @@ coloured by pace exactly as the status line colours it.
 Each window's share passed counts over the window's own length, also while another account's week is
 used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the same way.
 
-An account the user can use up before its week resets (LAST_USE) has its 7-day window counted up to that time instead
+An account the user can use up before its week resets (`last_use` in the setup file) has its 7-day window counted up to that time instead
 of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
 numbers, stay as Claude and Codex report them.
 Each banked usage-limit reset that clears the week adds a week of room to the estimate (week_counted); the new-session pick does not count them as room (Room.banked).
@@ -40,7 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, resets
+from cockpit import accounts, config, resets
 from cockpit.config import Account
 
 log = logging.getLogger(__name__)
@@ -85,10 +85,6 @@ WEEK_EARLY_SPREAD = 6
 WEEK_EARLY_FLOOR = 0.05
 # The week's rate counts over at least this many hours, so a busy first day is the pace, not its first hour.
 WEEK_MIN_HOURS = 24
-# When the week of an account stops mattering, by address, as Unix seconds: until then its week counts to this time
-# rather than its later reset (week_counted). The work account's last useful evening is Friday 6 Nov 2026, 20:00 at the
-# user's UTC+8; the user leaves Keeper that day (SPEC UI-75).
-LAST_USE = {"fela@keeper.ai": datetime(2026, 11, 6, 12, tzinfo=UTC).timestamp()}
 PLAN_NAMES = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
 
 
@@ -112,13 +108,13 @@ def pace(used: float, elapsed_share: float) -> str:
 
 
 def week_counted(email: str, used: float, resets_at: float, now: float, banked: int) -> dict[str, Any]:
-    """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's LAST_USE when that falls
+    """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's `last_use` (config.Setup) when that falls
     before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
     and `span` the counted length in percent of seven days, which the weekly lanes draw. Each of the `banked` usage-limit
     resets adds a full week of room, so `room_used` is `used` as a share of all that room, and the pace goes by it."""
     length = WINDOWS["seven_day"][2]
     start = resets_at - length
-    last_use = LAST_USE.get(email)
+    last_use = config.setup().last_use.get(email)
     ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
     elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
     room_used = used / (1 + banked)
