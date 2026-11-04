@@ -597,7 +597,7 @@ async function send() {
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
     await CockpitChoices.settled(step.id);
     const message = await write(`/api/steps/${step.id}/hand-off`, { text }, null);
-    if (message.reopened) notice(`Reopened “${page.item_title}”. It is back in Busy.`);
+    if (message.reopened) notice(`Reopened “${step.item.title}”. It is back in Busy.`);
     if (savedReply(replyKey(true)) === text) keepReply(replyKey(true), "");
     sent = { message };
     // The message waits for Take back (SPEC MSG-8); once the notice goes, it goes at once.

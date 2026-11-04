@@ -7,7 +7,8 @@
 // - with Busy opened, the row is in Busy, and first;
 // - the server agrees (group busy, stage building), and after the next read of the state it is still in Busy;
 // - the heading is plain again after its few seconds;
-// - a refused Send leaves the task finished, and a Send behind a finish still on its way reaches the server after it.
+// - a refused Send leaves the task finished, one or two Sends behind a finish still on its way reach the server after it,
+//   and a reply from a page says the task reopened.
 // Saves screenshots in the work dir.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs; nothing
@@ -131,6 +132,7 @@ async function main() {
       say("the heading is plain again after its few seconds",
         !(await page.locator(`${busy} > summary`).evaluate((summary) => summary.classList.contains("holding"))), "still lit");
       if (look === LOOKS[0]) await refusedAndInTurn(page, say, target, state, used, { done, busy, openIt, closeIt, countOf });
+      if (look === LOOKS[0]) await pageReply(context, info.origin, { cookie }, say);
       say("no page errors", errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -189,6 +191,50 @@ async function refusedAndInTurn(page, say, reopened, state, used, { done, busy, 
   await waitFor(() => posted, (at) => at > 0, 5000);
   page.off("request", posting);
   say("a Send reaches the server after a finish still on its way", posted >= finishEnds - 100, `${posted - finishEnds} ms after its end`);
+
+  // A second Send, right behind the first, also waits behind the finish.
+  const twice = pick();
+  const area3 = await write(twice, "First of two");
+  const postedAt = [];
+  const counting = (request) => { if (request.method() === "POST" && request.url().endsWith("/api/messages")) postedAt.push(Date.now()); };
+  page.on("request", counting);
+  const twiceEnds = await page.evaluate(() => { inTurn(() => new Promise((resolve) => setTimeout(resolve, 1500))); return Date.now() + 1500; });
+  await sendOf(area3).click();
+  await page.waitForTimeout(300);
+  const again = page.locator(".item-card .composer textarea").first();
+  await again.fill("Second of two");
+  await sendOf(again).click();
+  await waitFor(() => postedAt.length, (count) => count === 2, 6000);
+  page.off("request", counting);
+  say("two Sends both reach the server after the finish", postedAt.length === 2 && postedAt[0] >= twiceEnds - 100 && postedAt[1] >= twiceEnds - 100,
+    `${postedAt.map((at) => at - twiceEnds).join(", ")} ms after its end`);
+}
+
+// A reply from a page, on a step still open on a finished task: it goes, and the page says the task reopened.
+async function pageReply(browserContext, origin, user, say) {
+  const run = Date.now();
+  const write = (method, url, body, headers) => fetch(`${origin}${url}`, { method, headers, body: JSON.stringify(body) }).then(async (response) => {
+    if (!response.ok) throw new Error(`${url} ${response.status}: ${await response.text()}`);
+    return response.json();
+  });
+  const key = `note:reopen-page-${run}`;
+  const item = await write("PUT", "/api/items", { key, title: "Page reply test", project: "cockpit", sessions: [WORKING_SESSION] }, AGENT);
+  const report = await write("POST", `/api/items/${item.id}/pages`, { title: "A report", html: "<!doctype html><p>Words</p>" }, AGENT);
+  const { step } = await write("POST", "/api/steps", { item_key: key, need: "reply:page", ask: "Ship the report?" }, AGENT);
+  await write("PUT", "/api/items", { key, stage: "done" }, { ...user, origin, "content-type": "application/json" });
+  const page = await browserContext.newPage();
+  await page.goto(`${origin}/pages?id=${report.id}&step=${step.id}`);
+  await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
+  await page.locator("#pages-reply-text").fill("One more thing");
+  const hint = await page.locator("#pages-reply-text").getAttribute("placeholder");
+  say("a page's reply box says sending reopens the task", /reopens this task/.test(hint || ""), hint);
+  await page.locator(".pages-reply-buttons .button.primary").click();
+  await page.locator(".pages-reply-sent").waitFor();
+  const banner = await page.locator("#banner").innerText();
+  say("a page's reply says the task reopened", banner === "Reopened “Page reply test”. It is back in Busy.", banner);
+  const state = await fetch(`${origin}/api/state`, { headers: user }).then((response) => response.json());
+  say("the server has it in Busy", state.items.find((one) => one.id === item.id)?.stage === "building", "not reopened");
+  await page.close();
 }
 
 async function waitFor(read, done, ms = 5000) {

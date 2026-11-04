@@ -3202,12 +3202,17 @@ def reopen_for_message(conn: sqlite3.Connection, item_id: int) -> bool:
     )
     asks = db.rows(conn.execute(
         "SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL"
-        " AND handoff_message_id IS NULL AND snoozed_until IS NULL",
-        (item_id,),
+        " AND handoff_message_id IS NULL AND (snoozed_until IS NULL OR snoozed_until <= ?)",
+        (item_id, now),
     ).fetchall())
     for ask in asks:
         _stop_timer(conn, ask["id"], "withdraw", now)
-        conn.execute("UPDATE steps SET withdrawn_at = ?, queued_at = NULL, held_at = NULL WHERE id = ?", (now, ask["id"]))
+        # An agent's change that waited for the step's timer would put the ask back when the timer stops.
+        conn.execute("DELETE FROM held_changes WHERE step_id = ?", (ask["id"],))
+        conn.execute(
+            "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, held_at = NULL, snoozed_until = NULL WHERE id = ?",
+            (now, ask["id"]),
+        )
         patterns.record_step(conn, "withdraw", "user", get_step(conn, ask["id"]))
     finish = get_finish(conn, item_id)
     if finish is not None:
@@ -4306,13 +4311,16 @@ MESSAGE_GOES_WITHIN = timedelta(minutes=5)
 
 
 def messaged_item_ids(conn: sqlite3.Connection, now: datetime) -> set[int]:
-    """The items with a message from the user just written and on its way to a session, or sent to one in the last
-    moment. The agents have that work from Send on, so the item shows in Busy (SPEC CONTROL-28), not as idle until the
-    session starts."""
+    """The items with a message from the user on its way to a session, written or with its item changed just now (a
+    retried message keeps its old time, and its reopening changes the item), or sent to one in the last moment. The
+    agents have that work from Send on, so the item shows in Busy (SPEC CONTROL-28), not as idle until the session
+    starts."""
+    goes_since = _iso(now - MESSAGE_GOES_WITHIN)
     return {row[0] for row in conn.execute(
-        "SELECT DISTINCT item_id FROM messages WHERE author = 'user' AND item_id IS NOT NULL"
-        " AND ((state IN ('queued', 'sending') AND created_at >= ?) OR (state = 'sent' AND sent_at >= ?))",
-        (_iso(now - MESSAGE_GOES_WITHIN), _iso(now - MESSAGE_STARTS_WITHIN)),
+        "SELECT DISTINCT m.item_id FROM messages m JOIN items i ON i.id = m.item_id WHERE m.author = 'user'"
+        " AND ((m.state IN ('queued', 'sending') AND (m.created_at >= ? OR i.updated_at >= ?))"
+        " OR (m.state = 'sent' AND m.sent_at >= ?))",
+        (goes_since, goes_since, _iso(now - MESSAGE_STARTS_WITHIN)),
     )}
 
 

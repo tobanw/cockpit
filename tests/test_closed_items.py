@@ -319,4 +319,50 @@ def test_a_message_stuck_on_its_way_for_long_shows_its_session_s_stall_again(wor
     message_id = _on_a_finished_task(world, item_id, "queued")
     assert state_item(world, item_id)["stalled_since"] is None
     run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
+    assert state_item(world, item_id)["stalled_since"] is None, "its item changed just now"
+    run_sql(world, "UPDATE items SET updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
     assert state_item(world, item_id)["stalled_since"] is not None
+
+
+def test_a_retried_old_message_keeps_the_reopened_task_in_busy_until_it_goes(world: World) -> None:
+    item_id = put_item(world, stage="building", sessions=[SESSION_A])["id"]
+    world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
+    message_id = _on_a_finished_task(world, item_id, "failed")
+    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
+    run_sql(world, "UPDATE items SET stage = 'done', updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
+    assert world.client.post(f"/api/messages/{message_id}/retry", headers=world.user()).status_code == 200
+    run_sql(world, "UPDATE messages SET state = 'queued' WHERE id = ?", (message_id,))
+    shown = state_item(world, item_id)
+    assert (shown["group"], shown["stalled_since"]) == ("busy", None)
+
+
+def test_an_ask_whose_snooze_ran_out_goes_too_and_a_running_snooze_stays(world: World) -> None:
+    item_id = _item(world)
+    woken = _step(world, "reply:woken", [CLOSING])
+    asleep = _step(world, "reply:asleep", [CLOSING])
+    run_sql(world, "UPDATE steps SET snoozed_until = '2026-01-01T00:00:00Z' WHERE id = ?", (woken["id"],))
+    run_sql(world, "UPDATE steps SET snoozed_until = '2099-01-01T00:00:00Z' WHERE id = ?", (asleep["id"],))
+    assert world.client.put("/api/items", json={"key": ITEM, "archived": True}, headers=world.user()).status_code == 200
+    assert _message(world, item_id, world.user()).status_code == 200
+    assert _step_state(world, woken["id"])["withdrawn_at"] is not None
+    assert _step_state(world, asleep["id"])["withdrawn_at"] is None
+
+
+def test_an_agent_s_change_held_behind_the_timer_does_not_bring_a_withdrawn_ask_back(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply:1", [CLOSING])
+    assert world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user()).status_code == 200
+    assert _put_step(world, "reply:1")[0] == 200
+    conn = db.connect(world.db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM held_changes WHERE step_id = ?", (step["id"],)).fetchone()[0] == 1
+    finally:
+        conn.close()
+    assert world.client.put("/api/items", json={"key": ITEM, "archived": True}, headers=world.user()).status_code == 200
+    assert _message(world, item_id, world.user()).status_code == 200
+    conn = db.connect(world.db_path)
+    try:
+        store.release_held(conn)
+    finally:
+        conn.close()
+    assert _step_state(world, step["id"])["withdrawn_at"] is not None
