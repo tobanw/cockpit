@@ -1558,11 +1558,12 @@ def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
 # What a refusal names as the session to put a finish step with, when a hand-off's new session has no id yet.
 UNKNOWN_HOLDER = "<your session id>"
 # Why a handed step whose message is not yet `sent` stays open on shipped work (SPEC STATE-5). A message being sent can
-# still go back to waiting, so only `sent` counts as having reached the session.
+# still go back to waiting, so only `sent` counts as having reached the session. Delivery may have got through all the
+# same, so the text says it is unconfirmed, and return is the way out when the state does not move.
 UNREACHED = (
-    "{user}'s message on step {step} has not reached its session yet, so a close or a finish step would answer"
-    " nothing. Read the message when it arrives and do this again; if it failed to send, give the step back with"
-    ' `cockpit step return {step} --note "<your reply>"`.'
+    "Cockpit has not confirmed that {user}'s message on step {step} reached its session, so a close or a finish step"
+    " waits for now. Read the message when it arrives and do this again; if it failed to send or this refusal keeps"
+    ' coming, give the step back with `cockpit step return {step} --note "<your reply>"`.'
 )
 
 

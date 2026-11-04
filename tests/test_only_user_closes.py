@@ -692,10 +692,10 @@ def test_a_hand_off_still_waiting_to_go_keeps_its_step_from_a_finish_step_put(wo
     message = hand_off(world, step["id"], text="One more thing to check first")
     # Both refusals say to wait for the message, or to return the step if it failed, not to try each other again.
     refused = _put_finish(world, session_id=SESSION_A)
-    assert refused.status_code == 409 and "has not reached its session yet" in refused.json()["detail"]
+    assert refused.status_code == 409 and "has not confirmed" in refused.json()["detail"]
     assert "that one put closes" not in refused.json()["detail"]
     closing = _agent(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
-    assert closing.status_code == 400 and "has not reached its session yet" in closing.json()["detail"]
+    assert closing.status_code == 400 and "has not confirmed" in closing.json()["detail"]
     assert "session_id" not in closing.json()["detail"]
     assert _open_needs(world) == ["try:prod"]
     # A message being sent can still go back to waiting, so it has not reached the session either.
