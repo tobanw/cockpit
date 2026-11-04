@@ -3130,6 +3130,20 @@ function handedNotice(step, label, sent, gone, reopens) {
 // The notice waits while the box is open, and so does the message on the server (FOLLOW_HOLD_MS). The follow-up
 // joins the first message while that waits for the notice; once the first went, it goes after it.
 const FOLLOW_HOLD_MS = 20 * 1000;
+// A notice stays while the box is open, the pointer rests on it or focus is in it (runToast), and Take back keeps its
+// promise only while the server's wait runs (MSG-8), so the wait starts again for as long as the notice stays.
+function holdWhileNoticeStays(shown, mark) {
+  if (mark.holdsFor === shown) return;
+  mark.holdsFor = shown;
+  const el = document.getElementById("toast");
+  const holding = setInterval(() => {
+    if (shown !== ui.toastShown || el.hidden) { clearInterval(holding); return; }
+    if (el.matches(":hover, :focus-within, .following")) holdMessage(mark);
+  }, FOLLOW_HOLD_MS);
+}
+function holdMessage(mark) {
+  if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
+}
 // This box belongs to the notice and has no stored draft. Leaving asks while it holds words still being written.
 addEventListener("beforeunload", (event) => {
   const box = document.querySelector("#toast:not([hidden]) .toast-follow textarea");
@@ -3143,6 +3157,7 @@ function offerFollowUp(shown, handing, mark, label, stepId) {
   }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
+  holdWhileNoticeStays(shown, mark);
   el.insertBefore(h("button", { type: "button", class: "toast-more",
     onclick: () => openFollowUp(shown, handing, mark, label, stepId) }, "Add more"), el.querySelector(".toast-time"));
 }
@@ -3151,14 +3166,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
   const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
-  const hold = () => {
-    // The notice went (Take back, another notice, or its time ran out) or the box closed: nothing to hold.
-    if (shown !== ui.toastShown || el.hidden || !form.isConnected) { clearInterval(holding); return; }
-    if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
-  };
-  const holding = setInterval(hold, FOLLOW_HOLD_MS);
   const close = () => {
-    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     offerFollowUp(shown, handing, mark, label, stepId);
@@ -3168,7 +3176,6 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   const send = () => {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
-    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     sendFollowUp(shown, handing, mark, label, stepId, text);
@@ -3184,7 +3191,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   el.querySelector(".toast-more")?.remove();
   el.classList.add("following");
   el.insertBefore(form, el.querySelector(".toast-time"));
-  hold();
+  holdMessage(mark);
   holdToast();
   box.focus();
 }

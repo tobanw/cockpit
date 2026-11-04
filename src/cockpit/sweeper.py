@@ -373,9 +373,12 @@ def stall_wakes(conn: sqlite3.Connection, items: list[dict[str, Any]], cwd: Path
         # One item's failure, such as a locked database, leaves the other items' messages to be delivered.
         try:
             with db.transaction(conn):
-                # `items` is a snapshot: a rest put or an item closed since then keeps its session asleep.
+                # `items` is a snapshot: the user back, or a rest put, a finish or a close since then, keeps the session asleep.
                 fresh = store.get_item(conn, item["id"])
-                if fresh["archived"] or fresh["waiting_on"] != item["waiting_on"]:
+                if (
+                    paused(conn) is None or fresh["archived"] or fresh["stage"] == "done" or fresh["priority"] == "low"
+                    or fresh["waiting_on"] != item["waiting_on"]
+                ):
                     continue
                 if store.target_session(conn, item["id"], None) is None:
                     continue

@@ -944,3 +944,32 @@ def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World
     moved = [item | {"waiting_on": [{"kind": "agent", "who": session}]} for item in items]
     assert sweeper.stall_wakes(conn, moved, Path("/tmp"), now + timedelta(hours=5)) == []
     conn.close()
+
+
+def test_a_stall_wake_rereads_what_changed_since_the_board_was_read(world: World) -> None:
+    """Pattern 12: the board is a snapshot, so a finish, a lower priority or the user's return since it was read keep
+    the session asleep. A wake on a finished task would also bring its archived session back."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    session = "11111111-2222-3333-4444-555555555555"
+    agent.put("/api/items", json={"key": "note:a", "title": "Work note:a", "sessions": [session]}, headers=world.agent("sweep"))
+    item_id = world.client.get("/api/state").json()["items"][0]["id"]
+    items = [{"id": item_id, "title": "Work note:a", "priority": "normal", "stalled_since": "2026-11-04T17:00:00Z", "waiting_on": []}]
+    conn = db.connect(world.db_path)
+    now = datetime(2026, 11, 4, 19, 0, tzinfo=UTC)
+    pause = {"at": "2026-11-04T18:40:00Z", "away_since": "2026-11-04T16:40:00Z"}
+
+    conn.execute("UPDATE items SET stage = 'done' WHERE id = ?", (item_id,))
+    db.kv_set(conn, "sweeps_paused", pause)
+    assert sweeper.stall_wakes(conn, items, Path("/tmp"), now) == []
+    conn.execute("UPDATE items SET stage = 'building', priority = 'low' WHERE id = ?", (item_id,))
+    assert sweeper.stall_wakes(conn, items, Path("/tmp"), now) == []
+    conn.execute("UPDATE items SET priority = 'normal' WHERE id = ?", (item_id,))
+    real_paused = sweeper.paused
+    answers = iter([pause, None])  # the user comes back after the first read, and sweeps run again
+    sweeper.paused = lambda _conn: next(answers)
+    try:
+        assert sweeper.stall_wakes(conn, items, Path("/tmp"), now) == []
+    finally:
+        sweeper.paused = real_paused
+    assert len(sweeper.stall_wakes(conn, items, Path("/tmp"), now)) == 1
+    conn.close()

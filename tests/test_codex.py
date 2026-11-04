@@ -330,3 +330,66 @@ def test_a_codex_that_gives_no_resets_answer_keeps_the_last_reading(tmp_path, ca
     assert codex.read_resets(tmp_path, str(fake), NOW) is None
     assert codex.read_resets(tmp_path, str(tmp_path / "missing"), NOW) is None
     assert "banked resets" in caplog.text
+
+
+def _answer(used: float, resets_at: datetime) -> dict:
+    window = {"usedPercent": used, "windowDurationMins": codex.WEEK_MINUTES, "resetsAt": int(resets_at.timestamp())}
+    return {"result": {"rateLimits": {"limitId": "codex", "planType": "pro", "primary": window, "secondary": None},
+                       "rateLimitResetCredits": {"credits": []}}}
+
+
+def _signed_in(home: Path, address: str) -> None:
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    (home / "auth.json").write_text(json.dumps({"tokens": {"id_token": f"{part({'alg': 'none'})}.{part({'email': address})}.x"}}))
+
+
+def test_a_folder_signed_in_to_another_account_drops_the_old_account_s_meter(tmp_path, monkeypatch):
+    """SPEC UI-77: the page must not put the old account's use under the new address."""
+    _signed_in(tmp_path, "old@example.com")
+    account = codex.AccountIndex(tmp_path)
+    resets_at = NOW + timedelta(days=3)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: _answer(96.0, resets_at))
+    account.ask("codex", NOW)
+    assert account.week(NOW)["used"] == 96.0
+    # Sign-in again removes the file first; the meter stays for the same account coming back.
+    (tmp_path / "auth.json").unlink()
+    account.refresh(NOW)
+    _signed_in(tmp_path, "old@example.com")
+    account.refresh(NOW)
+    assert account.week(NOW)["used"] == 96.0
+
+    (tmp_path / "auth.json").unlink()
+    account.refresh(NOW)
+    _signed_in(tmp_path, "new@example.com")
+    account.refresh(NOW)
+    assert account.email == "new@example.com"
+    assert account.week(NOW) is None
+
+
+def test_asking_codex_reads_the_weekly_meter_of_the_account_signed_in(tmp_path, monkeypatch):
+    """A restart reads the last session file's meter, which can be the old account's; the first answer replaces it."""
+    _signed_in(tmp_path, "new@example.com")
+    account = codex.AccountIndex(tmp_path)
+    account._week = {"used": 96.0, "resets_at": (NOW + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro",
+                     "captured_at": "2026-01-01T00:00:00.000Z"}
+    resets_at = NOW + timedelta(days=6)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: _answer(4.0, resets_at))
+    account.ask("codex", NOW)
+    week = account.week(NOW)
+    assert (week["used"], week["plan"]) == (4.0, "pro")
+    assert week["resets_at"] == resets_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert account.email == "new@example.com"
+
+
+def test_an_answer_without_a_readable_meter_keeps_the_one_known(tmp_path, monkeypatch, caplog):
+    _signed_in(tmp_path, "new@example.com")
+    account = codex.AccountIndex(tmp_path)
+    resets_at = NOW + timedelta(days=6)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: _answer(4.0, resets_at))
+    account.ask("codex", NOW)
+    monkeypatch.setattr(codex, "ask_limits", lambda home, command: {"result": {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 1}, "secondary": None}, "rateLimitResetCredits": {"credits": []}}})
+    account.ask("codex", NOW + timedelta(minutes=15))
+    assert account.week(NOW)["used"] == 4.0
+    assert "weekly meter" in caplog.text

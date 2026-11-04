@@ -357,10 +357,10 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
     first pin while the item stays pinned.
     """
     now = db.now_iso()
-    _check_goal(conn, fields)
     note = fields.get("note", "")
     merged = _merged_pull(conn, fields, actor)
     with db.transaction(conn):
+        _check_goal(conn, fields)  # here: asking GitHub above takes seconds, and the user can drop the goal meanwhile
         existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
         # Only a put that leaves shipped work with no next move is refused (SPEC STATE-5): one that finds it so goes
         # through, so a finish step the user dismissed is not asked for again on every put.
@@ -441,6 +441,8 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         values = _encode(changes, ITEM_JSON) | {"updated_at": now, "updated_by": actor}
         if changes.get("stage") == "done" and not (existing and existing["stage"] == "done"):
             values["done_at"] = now
+        if changes.get("archived") and not (existing and existing["archived"]):
+            values |= {"archived_at": now, "archived_by": actor}
         if existing is None:
             if fields["key"].startswith("todo-"):
                 raise NotFound(f"no item with key {fields['key']}; only {user_name()}'s Add makes a todo- item")
@@ -1145,10 +1147,11 @@ def item_page(conn: sqlite3.Connection, page_id: int) -> dict[str, Any]:
 
 def on_all_work(item: dict[str, Any], now: datetime) -> bool:
     """Whether All work shows the item: open, or done in the last DONE_RECENT_DAYS, or pinned however long ago it
-    was done (SPEC CONTROL-13)."""
+    was done (SPEC CONTROL-13). A later put on a done item moves its `updated_at`, not when it was done."""
     if item["archived"]:
         return False
-    return item["stage"] != "done" or item["updated_at"] >= _iso(now - timedelta(days=DONE_RECENT_DAYS)) or bool(item["pinned_at"])
+    done_at = item["done_at"] or item["updated_at"]
+    return item["stage"] != "done" or done_at >= _iso(now - timedelta(days=DONE_RECENT_DAYS)) or bool(item["pinned_at"])
 
 
 CLOSED_FOUND_MAX = 50
@@ -1172,7 +1175,7 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
         return "'#' || id = ?" if ITEM_ID_WORD.fullmatch(word) else f"instr({text}, ?) > 0"
 
     rows = db.rows(conn.execute(
-        "SELECT id, key, title, project, stage, archived, updated_at, updated_by, pinned_at, done_at FROM items"
+        "SELECT id, key, title, project, stage, archived, archived_at, archived_by, updated_at, updated_by, pinned_at, done_at FROM items"
         f" WHERE (archived = 1 OR stage = 'done') AND {' AND '.join(map(matching, words))}"
         " ORDER BY updated_at DESC, id DESC",
         words,
@@ -1183,8 +1186,8 @@ def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dic
         {
             "id": row["id"], "key": row["key"], "title": row["title"], "project": row["project"], "stage": row["stage"],
             "action": "archived" if row["archived"] else "stage done",
-            "closed_at": row["updated_at"] if row["archived"] else row["done_at"] or row["updated_at"],
-            "closed_by": row["updated_by"], "note": "", "ended": ended.get(row["id"]),
+            "closed_at": row["archived_at"] if row["archived"] else row["done_at"] or row["updated_at"],
+            "closed_by": row["archived_by"] if row["archived"] else row["updated_by"], "note": "", "ended": ended.get(row["id"]),
             "done_at": row["done_at"], "updated_at": row["updated_at"],
         }
         for row in found
@@ -1198,12 +1201,12 @@ def all_pages(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     pages = db.rows(conn.execute(
         "SELECT p.id, p.title, p.size, p.created_at, p.updated_at, p.revision, p.added_by, p.item_id,"
         " i.title AS item_title, i.project AS item_project, i.stage AS item_stage, i.archived AS item_archived, i.sessions != '[]' AS item_has_session,"
-        " i.updated_at AS item_updated_at, i.pinned_at AS item_pinned_at"
+        " i.updated_at AS item_updated_at, i.done_at AS item_done_at, i.pinned_at AS item_pinned_at"
         " FROM item_pages p JOIN items i ON i.id = p.item_id ORDER BY p.updated_at DESC, p.id DESC"
     ).fetchall())
     for page in pages:
         item = {"archived": page["item_archived"], "stage": page["item_stage"], "updated_at": page.pop("item_updated_at"),
-                "pinned_at": page.pop("item_pinned_at")}
+                "done_at": page.pop("item_done_at"), "pinned_at": page.pop("item_pinned_at")}
         page["item_on_board"] = on_all_work(item, now)
         page["item_has_session"] = bool(page["item_has_session"])
     return pages
@@ -3151,8 +3154,9 @@ def finish_item(
         else:
             chosen = sorted(set(item["user_fields"]) | {"archived"})
             conn.execute(
-                "UPDATE items SET archived = 1, user_fields = ?, updated_at = ?, updated_by = 'user' WHERE id = ?",
-                (json.dumps(chosen), now, item_id),
+                "UPDATE items SET archived = 1, archived_at = ?, archived_by = 'user', user_fields = ?, updated_at = ?,"
+                " updated_by = 'user' WHERE id = ?",
+                (now, json.dumps(chosen), now, item_id),
             )
         send = None
         session_end = None
@@ -3676,7 +3680,11 @@ def create_message(
     arrives as the user's own prompt (SPEC MSG-3, delivery.py)."""
     if not text.strip():
         raise Invalid("the message is empty")
-    if author != "user" and FORGED_HEADER.search(text):
+    if author == "cockpit":
+        # Cockpit's own words carry a title, the user's reason or a check's output: the action goes, and a line in
+        # them that reads as a sender header is marked.
+        text = defused(text)
+    elif author != "user" and FORGED_HEADER.search(text):
         raise Invalid("a message from an agent may not contain a line like Cockpit's sender header ('Message from … via Cockpit' or 'Message from Cockpit itself')")
     item_id = target.get("item_id")
     step_id = target.get("step_id")
@@ -3866,10 +3874,16 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
     return get_message(conn, message_id) | {"reopened": reopened}
 
 
+def from_ask(conn: sqlite3.Connection, message_id: int) -> bool:
+    """The message takes an Ask's question and answer to the session (SPEC MSG-11)."""
+    return conn.execute("SELECT 1 FROM side_chats WHERE sent_message_id = ?", (message_id,)).fetchone() is not None
+
+
 def _retry_reopens(conn: sqlite3.Connection, message: dict[str, Any], actor: str) -> bool:
     """The user sends their own words again, which take up a finished task as they would the first time (SPEC
-    CONTROL-28). The closing answer or last message of the finish that holds is part of that finish."""
-    if actor != "user" or message["author"] != "user" or message["item_id"] is None:
+    CONTROL-28). The closing answer or last message of the finish that holds is part of that finish, and an Ask's
+    answer handed on is no new words."""
+    if actor != "user" or message["author"] != "user" or message["item_id"] is None or from_ask(conn, message["id"]):
         return False
     finish = get_finish(conn, message["item_id"])
     return finish is None or finish["message_id"] != message["id"]
@@ -4642,23 +4656,23 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime, refs: Refs) -> dic
             (since,),
         ).fetchall()
     )
-    # An archived item closed at its last update, with the reason of the user's Close item when that close is the
+    # An archived item closed when it was archived (a later put moves its updated_at, not this), with the reason of the user's Close item when that close is the
     # latest of the user's closes, Undos and archive edits of it since its latest close (events order by id, as two
     # in one second share their time); an item still at stage done, at the agent's closure that moved it there (the item's own
     # updated_at moves with every later put).
     items = db.rows(
         conn.execute(
             "SELECT * FROM ("
-            " SELECT i.id, i.key, i.title, i.project, i.stage, 'archived' AS action, i.updated_at AS closed_at,"
-            " i.updated_by AS closed_by, COALESCE(c.note, (SELECT CASE WHEN e.kind = 'item.closed'"
+            " SELECT i.id, i.key, i.title, i.project, i.stage, 'archived' AS action, i.archived_at AS closed_at,"
+            " i.archived_by AS closed_by, COALESCE(c.note, (SELECT CASE WHEN e.kind = 'item.closed'"
             " THEN json_extract(e.data, '$.reason') END FROM events e WHERE e.item_id = i.id AND e.at >= (SELECT MAX(at)"
             " FROM item_finishes WHERE item_id = i.id AND how = 'close')"
             " AND (e.kind IN ('item.closed', 'item.reopened')"
             " OR (e.kind = 'item.edited' AND json_extract(e.data, '$.archived') IS NOT NULL))"
             " ORDER BY e.id DESC LIMIT 1), '') AS note FROM items i"
             " LEFT JOIN closures c"
-            " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.updated_at"
-            " WHERE i.archived = 1 AND i.updated_at >= ?"
+            " ON c.kind = 'item' AND c.ref_id = i.id AND c.action = 'archived' AND c.closed_at = i.archived_at"
+            " WHERE i.archived = 1 AND i.archived_at >= ?"
             " UNION ALL"
             " SELECT i.id, i.key, i.title, i.project, i.stage, 'stage done', c.closed_at, c.closed_by, c.note FROM closures c"
             " JOIN items i ON i.id = c.ref_id"
