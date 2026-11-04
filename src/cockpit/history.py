@@ -67,6 +67,8 @@ MODEL = "haiku"
 TIMEOUT_SECONDS = 120
 # The most of the priorities that fits on the Priorities line at the rail's width, beside the word Priorities (UI-65).
 GOALS_CHARS = 26
+# The label has to keep what matters in very few words; on "get admin portal changes in staging" haiku dropped "staging".
+GOALS_MODEL = "sonnet"
 # A summary of the priorities that failed, such as while both accounts were at their limit, is asked for again after this.
 GOALS_RETRY = timedelta(hours=1)
 # A story takes judgement on what mattered, so a larger model writes it, with more time.
@@ -837,7 +839,9 @@ def ask_claude(account: Account, kind: str, text: str) -> str:
     """Claude's one-line summary of `text`, or an item's story: one `claude -p` run on `account` (the one new work
     goes to, accounts.pick) with no tools, no settings files, no MCP servers and no transcript kept."""
     WORK_DIR.mkdir(parents=True, exist_ok=True)
-    model, timeout = (STORY_MODEL, STORY_TIMEOUT_SECONDS) if kind == "story" else (MODEL, TIMEOUT_SECONDS)
+    model, timeout = {"story": (STORY_MODEL, STORY_TIMEOUT_SECONDS), "goals": (GOALS_MODEL, TIMEOUT_SECONDS)}.get(
+        kind, (MODEL, TIMEOUT_SECONDS)
+    )
     args = [
         "claude", "-p", "--model", model, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
         "--no-session-persistence", "--output-format", "json", "--system-prompt", system_prompt(kind),
