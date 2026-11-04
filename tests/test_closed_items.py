@@ -3,13 +3,15 @@ closed is refused, and so is an item put that would move a completed item back t
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from cockpit import db, store
 from tests.conftest import SESSION_A, World, make_session
 from tests.test_add_more import add_more
 from tests.test_api import add_item, put_item, run_sql, state_item
-from tests.test_complete_task import CLOSING, ITEM, _agent, _finish, _item, _item_state, _step, _step_state
+from tests.test_complete_task import CLOSING, ITEM, _agent, _finish, _item, _item_state, _step, _step_state, live, message, stops_and_resumes
 from tests.test_page_comments import WORDS, comment, setup
 
 
@@ -297,7 +299,36 @@ def test_a_follow_up_takes_a_task_finished_since_the_hand_off_back_to_busy(world
     added = world.client.post(f"/api/messages/{handed['id']}/follow-up", json={"text": "and delete it"}, headers=world.user())
     assert added.status_code == 200, added.text
     assert added.json()["joined"] is joined
+    assert added.json()["reopened"] is True
     assert _item_state(world, item_id)["stage"] == "building"
+
+
+def test_a_follow_up_on_an_open_task_says_it_reopened_nothing(world: World) -> None:
+    """The page may still draw the task as finished when the server finds it open, and then says nothing about Busy."""
+    _item(world)
+    step = _step(world, "reply:1", [CLOSING])
+    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Merge it"}, headers=world.user()).json()
+    added = world.client.post(f"/api/messages/{handed['id']}/follow-up", json={"text": "and delete it"}, headers=world.user())
+    assert added.status_code == 200, added.text
+    assert added.json()["reopened"] is False
+
+
+def test_a_reopening_records_why_it_set_the_finish_s_message_aside(world: World, monkeypatch) -> None:
+    """A message to the finish's own session sets Cockpit's message aside first, when it brings the session back; a
+    reopening by any other session's message does so here, and the history says why."""
+    stops_and_resumes(world, live("working", "busy"), monkeypatch)
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    told = _finish(world, item_id, step["id"], "complete", None, "").json()["send"]["id"]
+    assert message(world, told)["state"] == "queued"
+    conn = db.connect(world.db_path)
+    try:
+        assert store.reopen_for_message(conn, item_id) is True
+        event = conn.execute("SELECT data FROM events WHERE kind = 'message.dismissed' ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    assert message(world, told)["dismiss_reason"] == "Sam took the item up again with a message"
+    assert json.loads(event["data"])["reason"] == "Sam took the item up again with a message"
 
 
 def test_an_ask_a_close_left_open_goes_so_the_task_is_in_busy(world: World) -> None:

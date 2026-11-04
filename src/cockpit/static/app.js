@@ -3202,7 +3202,7 @@ function sendFollowUp(shown, handing, mark, label, stepId, text) {
       const added = await afterFinishes(() => api("POST", `/api/messages/${mark.id}/follow-up`, { text }));
       if (added.joined) { mark.text = `${mark.text}\n\n${text}`; saveSent(); }
       else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, "");
-      if (reopens) { showReopened(reopens); reopenConfirmed(reopens); }
+      if (reopens && added.reopened) { showReopened(reopens); reopenConfirmed(reopens); }
     } catch (error) {
       throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
     }

@@ -2678,7 +2678,8 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     """The user adds to a message they sent, from the notice with Take back (SPEC MSG-10). While the first message
     has not gone, the follow-up joins its end, so the session reads both as one message, in order. Once it went,
     the follow-up goes as a new message to the session the first one reached, and delivery keeps it after the
-    first. Returns the message that carries the follow-up, with `joined` saying which happened."""
+    first. Returns the message that carries the follow-up, with `joined` saying which happened and `reopened` whether
+    it took a finished task up again."""
     if not text.strip():
         raise Invalid("the follow-up is empty")
     until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
@@ -2708,11 +2709,10 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
                 raise Conflict(f"message {message_id} has not reached a session: {first['detail'] or first['state']}")
             target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
             carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
-        if first["item_id"] is not None:
-            reopen_for_message(conn, first["item_id"])
+        reopened = first["item_id"] is not None and reopen_for_message(conn, first["item_id"])
         patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
                         {"message_id": message_id, "joined": joined})
-    return carrier | {"joined": joined}
+    return carrier | {"joined": joined, "reopened": reopened}
 
 
 def _takes_page_answers(conn: sqlite3.Connection, step_id: int) -> bool:
@@ -2991,7 +2991,7 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str, w
     if updated.rowcount:
         patterns.record(
             conn, "message.dismissed", "user", told["item_id"], told["step_id"], None,
-            {"message_id": told["id"], "reason": f"{user_name()} finished the item again"},
+            {"message_id": told["id"], "reason": f"{user_name()} {why}"},
         )
 
 
