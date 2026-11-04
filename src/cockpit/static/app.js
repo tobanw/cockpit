@@ -5460,7 +5460,7 @@ function warmNext(state) {
     warmHistory(step.item_id, state);
     for (const id of figureImages(step)) {
       const image = warmImages.get(id) || new Image();
-      if (!image.src) image.src = `/api/item-images/${id}`;
+      if (!image.src) image.src = `/item-images/${id}`;
       images.set(id, image);
     }
     const holder = document.createElement("template");
@@ -7083,7 +7083,7 @@ function usageCaps(accounts, codex, machine) {
 // own hover card, which the tooltip picks over the lanes' as the innermost, holds the numbers. A reading that failed
 // shows the rack empty and grey.
 function machineLamp(machine) {
-  if (!machine) return null;
+  if (!machine || machine.unavailable) return null;
   const rows = machine.error ? [] : machineRows(machine);
   const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
   const shares = machine.error ? null : machineShares(machine);
@@ -10036,7 +10036,7 @@ function localImage(file) {
 function shownImages(item) {
   const savedIds = new Set(item.images.map((image) => image.id));
   const saved = item.images.filter((image) => !ui.removedImages.has(image.id))
-    .map((image) => ({ id: image.id, url: `/api/item-images/${image.id}`, saved: true, by: image.added_by }));
+    .map((image) => ({ id: image.id, url: `/item-images/${image.id}`, saved: true, by: image.added_by }));
   const local = (ui.uploading.get(item.id) || []).filter((entry) => !savedIds.has(entry.savedId))
     .map((entry) => ({ id: entry.id, url: entry.url, saved: false, by: "user" }));
   return [...saved, ...local];
@@ -11605,6 +11605,8 @@ const RULE_LISTS = {
 
 // Rule changes show in the lists at once; if the settings file refuses one, the
 // lists go back, `undo` (or null) puts back what else changed, and the toast says why.
+let ruleChanges = Promise.resolve();
+
 function changeRules(list, rule, change, words, undo) {
   const before = ui.permissions;
   const loaded = before && before !== "loading";
@@ -11613,7 +11615,7 @@ function changeRules(list, rule, change, words, undo) {
     ui.permissions = { ...before, [list]: rules };
     renderPermissions();
   }
-  return run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
+  const changing = ruleChanges.then(() => run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
     try {
       const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
       const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
@@ -11626,7 +11628,10 @@ function changeRules(list, rule, change, words, undo) {
       renderPermissions();
       throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
     }
-  }, null);
+  }, null));
+  ruleChanges = changing.catch(() => {});
+  holdLeave(changing);
+  return changing;
 }
 
 // The new rule shows in its list in place; an empty box adds nothing (its Add is hidden).
@@ -11648,7 +11653,7 @@ function changeRuleBack(list, rule, old) {
     ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
     renderPermissions();
   }
-  return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
+  const changing = ruleChanges.then(() => run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
     try {
       ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
       ui.pendingRender = true;
@@ -11657,7 +11662,10 @@ function changeRuleBack(list, rule, old) {
       renderPermissions();
       throw new Error(`Not changed back: ${error.message}`, { cause: error });
     }
-  }, null);
+  }, null));
+  ruleChanges = changing.catch(() => {});
+  holdLeave(changing);
+  return changing;
 }
 
 function removeRule(list, rule, announce) {

@@ -349,3 +349,14 @@ def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_res
 def test_session_log_without_transcript_is_empty(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     assert sessions.session_log(SESSION) == {"parts": [], "total": 0}
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_jsonl_tail_preserves_unicode_line_separators(tmp_path: Path, monkeypatch, separator) -> None:
+    monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
+    project = tmp_path / "-home-x"
+    project.mkdir()
+    words = f"Before{separator}after"
+    entry = assistant("m1", text(words))
+    (project / f"{SESSION}.jsonl").write_text(json.dumps(entry, ensure_ascii=False) + "\n")
+    assert sessions.last_message(SESSION) == words

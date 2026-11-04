@@ -316,12 +316,12 @@ def _after(request: dict[str, Any]) -> str:
 
 
 def _global_instructions(home: Path) -> str:
-    """The user's global instructions; a missing file, or one Cockpit may not hand to Claude (a link to a credential
-    file, `permissions.showable`), raises, so the card shows the error rather than an explanation written without
-    the user's rules."""
+    """The user's global instructions, or an empty section when absent. An unreadable file or a link to a
+    credential raises, so the card shows the error rather than an explanation without the user's rules."""
     path = home / GLOBAL_INSTRUCTIONS
-    # A missing file reads as missing: showable has no file to check.
-    shown = permissions.showable(path, home) if path.exists() else path
+    if not path.exists() and not path.is_symlink():
+        return ""
+    shown = permissions.showable(path, home)
     if shown is None:
         raise ValueError(f"{path} leads to a file Cockpit does not hand to Claude, such as a credential file")
     text = shown.read_text(errors="replace")[:GLOBAL_INSTRUCTIONS_CHARS]

@@ -193,7 +193,7 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
         content, headers["Content-Type"] = data
     if agent is not None:
         headers["X-Cockpit-As"] = agent
-    request = urllib.request.Request(config.API_BASE + path, data=content, headers=headers, method=method)
+    request = urllib.request.Request(config.api_base() + path, data=content, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read(), response.headers.get("Content-Type", "")
@@ -205,7 +205,7 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
         raise CockpitError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
     except OSError as exc:
         raise CockpitError(
-            f"Cockpit is not reachable at {config.API_BASE}: {exc}. Check whether cockpit.service is running."
+            f"Cockpit is not reachable at {config.api_base()}: {exc}. Check whether cockpit.service is running."
         ) from exc
 
 
@@ -785,7 +785,7 @@ def _blocks(entry: Any) -> list[dict[str, Any]]:
 
 def _transcript_blocks(data: bytes) -> list[dict[str, Any]]:
     blocks = []
-    for line in data.splitlines():
+    for line in data.split(b"\n"):
         try:
             blocks += _blocks(json.loads(line))
         except ValueError:

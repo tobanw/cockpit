@@ -81,3 +81,54 @@ def test_an_unknown_timezone_is_refused(world: World) -> None:
 def test_only_the_user_reads_snooze_words(world: World) -> None:
     response = world.client.post("/api/snooze/read", json={"text": "tomorrow", "tz": "Europe/Amsterdam"})
     assert response.status_code in (401, 403)
+
+
+def test_codex_only_install_reads_words_in_an_ephemeral_thread(tmp_path, monkeypatch):
+    import dataclasses
+    import json
+    from cockpit import config
+
+    setup = dataclasses.replace(config.setup(), providers=("codex",), default_provider="codex")
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(snooze_words, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(snooze_words.accounts, "in_use", lambda *args: pytest.fail("Claude is disabled"))
+    calls = []
+
+    class Rpc:
+        def __init__(self, command, event):
+            assert command == setup.codex_command
+            self.event = event
+
+        def request(self, method, params):
+            calls.append((method, params))
+            if method == "thread/start":
+                return {"thread": {"id": "temporary"}}
+            self.event({"method": "item/completed", "params": {"threadId": "temporary", "item": {
+                "type": "agentMessage", "text": json.dumps({"at": "2026-11-06T09:00", "unclear": ""})}}})
+            self.event({"method": "turn/completed", "params": {"threadId": "temporary", "turn": {"status": "completed"}}})
+            return {}
+
+        def close(self):
+            calls.append(("close", {}))
+
+    monkeypatch.setattr(snooze_words.codex_agent, "AppServer", Rpc)
+    assert snooze_words.read("Friday morning", ZONE, NOW) == datetime(2026, 11, 6, 8, 0, tzinfo=UTC)
+    start, turn, close = calls
+    assert start[1]["ephemeral"] is True
+    assert start[1]["sandbox"] == "read-only" and start[1]["approvalPolicy"] == "never"
+    assert "Use no tools" in start[1]["baseInstructions"]
+    assert turn[1]["outputSchema"] == snooze_words.SCHEMA
+    assert "Friday morning" in turn[1]["input"][0]["text"]
+    assert close[0] == "close"
+
+
+def test_claude_stays_preferred_when_both_providers_are_enabled(monkeypatch):
+    import dataclasses
+    from cockpit import config
+
+    setup = dataclasses.replace(config.setup(), providers=("codex", "claude"))
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(snooze_words.accounts, "usable", lambda *args: [config.ACCOUNTS[0]])
+    monkeypatch.setattr(snooze_words, "ask", lambda *args: {"at": "2026-11-06T09:00", "unclear": ""})
+    monkeypatch.setattr(snooze_words, "ask_codex", lambda *args: pytest.fail("Claude is enabled"))
+    assert snooze_words.read("Friday morning", ZONE, NOW) == datetime(2026, 11, 6, 8, 0, tzinfo=UTC)
