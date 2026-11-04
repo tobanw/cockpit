@@ -873,6 +873,12 @@ def iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+@pytest.fixture
+def rest_past_leaving(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rests days ahead, whatever today's date: the refusal of a rest past the user's last day has a test of its own."""
+    monkeypatch.setattr("cockpit.app.USER_LEAVES_AT", "2100-01-01T00:00:00Z")
+
+
 def run_sql(world: World, sql: str, params: tuple = ()) -> None:
     conn = db.connect(world.db_path)
     try:
@@ -1663,7 +1669,7 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "nobody"
 
 
-def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World) -> None:
+def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World, rest_past_leaving: None) -> None:
     """SPEC VIEW-27: Busy holds the agents' work while it moves, its hover line the agent's goal; Waiting holds the
     rest, its hover line what the work waits for. Agent work that stopped an hour ago or picks up later waits."""
     def group(**fields) -> tuple[str, str, str | None]:
@@ -1693,7 +1699,7 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     # An agent that picks up within the hour is busy; later, the work waits, named by when.
     world.cache.sessions = [replace(stopped, name="PR 1")]
     soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the questions"}])[0] == "busy"
     # The item's own session, named as the item, is "its agent".
     assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "its agent resumes", later)
@@ -1713,7 +1719,7 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     assert f"  waiting: {item['id']} PR 1 (on dev)" in cli.summary(state)
 
 
-def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
+def test_waiting_work_is_sorted_by_what_it_waits_for(world: World, rest_past_leaving: None) -> None:
     """To-do 467: Waiting has a part per kind of wait, which `wait` names; work outside Waiting has none."""
     def wait(**fields) -> tuple[str, str | None]:
         put_item(world, **fields)
@@ -1723,7 +1729,7 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     item = put_item(world, stage="building", sessions=[SESSION_A])
     world.cache.sessions = [replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")]
     assert wait() == ("busy", None)
-    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "resumes")
     assert wait(waiting_on=[]) == ("waiting", "stopped")
@@ -1736,12 +1742,12 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
 
 
-def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World) -> None:
+def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World, rest_past_leaving: None) -> None:
     """To-do 513: an agent entry with until says why the work rests until then, which the row's hover shows; a rest
     the user chose (a reminder they asked for) sits under Snoozed by you."""
     item = put_item(world, stage="building", sessions=[SESSION_A])
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
-    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     refused = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
         {"kind": "agent", "who": SESSION_A, "until": later}]}, headers=world.agent())
     assert refused.status_code == 400 and "needs why" in refused.text, refused.text
