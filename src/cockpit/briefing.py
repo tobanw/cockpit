@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, projects, render, store
+from cockpit import config, db, projects, render, store, sweeper
 from cockpit.config import Setup
 
 BRIEFING_HOUR = 7
@@ -291,7 +291,8 @@ def ask_to_read(conn: sqlite3.Connection, found: dict[str, Any], origin: str) ->
     each day with the rest of the user's work (SPEC VIEW-8). The item has no session: Task done tells no one, and the
     long-lived briefing session is never archived with it. A second put the same day rewrites the open step; once
     the user read it, the step stays closed. Only the first put sets the project and the starting score, so a rewrite
-    leaves what the sweeper or the tidy session decided since. A briefing the user already opened on its page gets no
+    leaves what the sweeper or the tidy session decided since; it also asks for one reorder of the queue, so the
+    order is right for the morning although sweeps are usually stopped by then (SPEC SWEEP-25). A briefing the user already opened on its page gets no
     step: the check and the put are one transaction, so an open of the page either comes first and is seen, or comes after and
     completes the step (`mark_read`; CODEX-179)."""
     day = datetime.fromisoformat(found["day"])
@@ -317,6 +318,8 @@ def ask_to_read(conn: sqlite3.Connection, found: dict[str, Any], origin: str) ->
             return
         score = {"score": READ_SCORE, "reasons": READ_REASONS} if first_put else {}
         store.upsert_step(conn, {"item_id": item["id"], "need": READ_NEED} | step_text(found, origin) | score, "cockpit")
+        if first_put:
+            sweeper.reorder_soon(conn, "the morning briefing just came in")
 
 
 def _read_items(conn: sqlite3.Connection, day: str) -> list[dict[str, Any]]:

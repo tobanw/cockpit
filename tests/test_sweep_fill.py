@@ -47,7 +47,7 @@ def test_a_queue_about_to_run_dry_the_user_looks_at_gets_a_quick_sweep_every_fil
 
     world.deliverer.send(message["id"])
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Fill: nothing new", "error": ""}, headers=world.agent("sweep"))
     assert fill(world, lambda session_id: True) is None  # a sweep started within the interval
 
@@ -73,10 +73,10 @@ def test_a_queue_about_to_run_dry_the_user_looks_at_gets_a_quick_sweep_every_fil
 
 def test_sweep_times_show_the_median_and_slowest_per_kind_for_the_last_week(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    assert world.client.get("/api/state").json()["sweep_times"] == {"full": None, "light": None, "fill": None}
+    assert world.client.get("/api/state").json()["sweep_times"] == {"full": None, "light": None, "fill": None, "reorder": None}
     sweeps = (("Full: ranked 9", ""), ("Light: one step", ""), ("Light: two steps", ""), ("Light: three", ""), ("", "gh is down"), ("Fill: GitHub 1", ""))
     for summary, error in sweeps:
-        sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+        sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
         agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": summary, "error": error}, headers=world.agent("sweep"))
     # The sweeps take 10, 20, 30, 40, 50 and 60 s.
     now = datetime.now(UTC)
@@ -98,6 +98,7 @@ def test_sweep_times_show_the_median_and_slowest_per_kind_for_the_last_week(worl
         "full": {"count": 1, "median_seconds": 10, "slowest_seconds": 10},
         "light": {"count": 2, "median_seconds": 25, "slowest_seconds": 30},
         "fill": {"count": 1, "median_seconds": 60, "slowest_seconds": 60},
+        "reorder": None,
     }
     report = world.client.get("/api/patterns", params={"days": 7}).json()
     assert "Light sweeps: 2, median 25 s, slowest 30 s" in cli.patterns_text(report)

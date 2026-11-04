@@ -14,7 +14,7 @@ from tests.test_sweeper import age_everything, iso, run_sql, wake
 
 def finish(world: World, summary: str, error: str = "") -> dict:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     response = agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": summary, "error": error}, headers=world.agent("sweep"))
     assert response.status_code == 200, response.text
     return response.json()

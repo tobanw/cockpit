@@ -131,6 +131,15 @@ short. Finish with "prepared: <n>" in the summary.
 Check only the specified steps against live state and mark them with `cockpit step
 checked --help`. Revise or withdraw stale steps, preserving the user's work and edits.
 
+# Reorder
+
+A short sweep that rescores the user's queue and ready next from what their steps and items say now, so the order is
+right when the user looks. Run `cockpit sweep start --as sweep --reorder`, which leaves what changed for the next
+wake-up. Read `cockpit get --json` and `cockpit inbox-settings`, and put only `item_key`, `need`, `score` and `reasons`
+for the steps whose score changes. Collect nothing and ask no session for anything. When the message says the user is
+still away, keep first a quick step that will hold, as under "Pause". Finish within two minutes with
+`cockpit sweep finish <id> --as sweep --summary "Reorder: what moved; what is first"`.
+
 # Pause
 
 Check the specified top steps, leave a useful next action for the returning user, and

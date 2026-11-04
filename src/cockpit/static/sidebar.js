@@ -22,7 +22,9 @@ const sidebar = { restored: false };
 // it; Priorities as one box (to-do 430, 1 Nov: "move the priorities above the search bar"), Search, Pinned, the list
 // of items, and a foot
 // with both accounts' use, gcloud and the light (to-do 417, 1 Nov: "all itmes here should move to the menu, + and
-// feedback instead move to the top + bar ... sweeper active and restart can be deleted"). The parts move here whole,
+// feedback instead move to the top + bar ... sweeper active and restart can be deleted"). Above that line, the foot
+// says when sweeps are paused and holds their Restart key (step 1093, 4 Nov: "a notification above the current
+// bottom left indicators, that sweeping was paused"), so the line stays as it was. The parts move here whole,
 // so every script that fills or reads them by id keeps working; keyboard.js has put Search into the top bar before
 // this runs. The page tabs stay in the hidden header, where views.js still marks them.
 function buildRail() {
@@ -55,6 +57,16 @@ function buildRail() {
   add.addEventListener("click", () => (ui.adding ? closeAddBox() : openAddBox()));
   const feedback = byId("feedback-mode");
   feedback.classList.add("small", "ghost");
+  const resume = byId("resume-sweeps");
+  resume.classList.add("small");
+  resume.querySelector(".label").textContent = "Restart";
+  const pausedWords = document.createElement("span");
+  pausedWords.className = "sweeps-paused-words";
+  pausedWords.textContent = "Sweeps paused";
+  const paused = div("sweeps-paused", Icons.icon("pause"), pausedWords, resume);
+  paused.id = "sweeps-paused";
+  paused.setAttribute("role", "status");
+  paused.hidden = true;
   const rail = document.createElement("aside");
   rail.className = "rail";
   rail.setAttribute("aria-label", "Menu, priorities and your items");
@@ -63,7 +75,7 @@ function buildRail() {
     byId("goals"),
     div("rail-search", document.querySelector(".command-trigger")),
     byId("pinned"), byId("sidebar"),
-    div("rail-foot", div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
+    div("rail-foot", paused, div("rail-line", byId("usage"), div("rail-keys", byId("live"), byId("unsent"), byId("reload")))));
   document.querySelector("main.layout").prepend(rail);
   // The notices above the foot stand on its height, which grows when its line wraps.
   const foot = rail.querySelector(".rail-foot");

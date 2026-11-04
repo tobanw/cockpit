@@ -4186,7 +4186,7 @@ def sweep_running(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | N
     return sweep
 
 
-def start_sweep(conn: sqlite3.Connection, actor: str) -> dict[str, Any]:
+def start_sweep(conn: sqlite3.Connection, actor: str, reorder: bool) -> dict[str, Any]:
     with db.transaction(conn):
         running = sweep_running(conn, datetime.now(UTC))
         if running is not None:
@@ -4198,19 +4198,22 @@ def start_sweep(conn: sqlite3.Connection, actor: str) -> dict[str, Any]:
             "finished_at": None,
             "summary": "",
             "error": "",
+            "reorder": reorder,
         }
         db.kv_set(conn, "last_sweep", sweep)
-        # The sweep reads the whole state now, so earlier changes no longer call for a wake-up.
-        db.kv_set(conn, "sweep_seen_event", conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
+        # The sweep reads the whole state now, so earlier changes no longer call for a wake-up. A reorder (SPEC SWEEP-25)
+        # reads only what it scores, so they still do.
+        if not reorder:
+            db.kv_set(conn, "sweep_seen_event", conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
         patterns.record(conn, "sweep.started", actor, None, None, None, {"sweep_id": sweep["id"]})
     return sweep
 
 
 def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: str, actor: str) -> dict[str, Any]:
-    """Record the sweep's end. `warning` is set when a light sweep or fill finished while a full one was due (SPEC
+    """Record the sweep's end. `warning` is set when a light sweep or fill, not a reorder, finished while a full one was due (SPEC
     SCOPE-3)."""
     warning = ""
-    if not error and patterns.sweep_kind(summary) != "full" and patterns.full_sweep_due(conn, datetime.now(UTC)):
+    if not error and patterns.sweep_kind(summary) not in ("full", "reorder") and patterns.full_sweep_due(conn, datetime.now(UTC)):
         warning = (
             f"no full sweep finished in the last {patterns.FULL_SWEEP_HOURS} hours. Run one next, and read every"
             " source in sweep.md step 4."

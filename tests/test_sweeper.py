@@ -69,7 +69,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     assert args[-1].startswith("Message from Cockpit itself (automatic, not from Sam or an agent):")
     assert wake(world, lambda session_id: True) is None  # launched, not checked in yet
 
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/steps", json={"item_key": "note:a", "need": "deploy", "ask": "Deploy it"}, headers=world.agent("sweep"))
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     age_everything(world, 2)
@@ -257,7 +257,7 @@ def test_update_runs_a_full_sweep_when_the_queue_is_empty(world: World) -> None:
     world.deliverer.send(launched.json()["id"])
     assert launch_state() == "starting"  # sent, and the sweep not started yet
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     assert launch_state() == "running"
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "", "error": "gh is down"}, headers=world.agent("sweep"))
     assert launch_state() == "failed"
@@ -267,7 +267,7 @@ def test_update_runs_a_full_sweep_when_the_queue_is_empty(world: World) -> None:
 def test_checks_and_score_changes_leave_the_check_stamp_and_the_sweeper_alone(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     step = put_steps(world, 1)[0]
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     stamp = set_checked(world, 40)
     rescored = agent.post(
@@ -427,7 +427,7 @@ def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: Wor
     agent = TestClient(world.client.app, base_url=ORIGIN)
 
     def sweep(*writes: dict) -> None:
-        started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+        started = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
         for body in writes:
             assert agent.put("/api/items", json=body, headers=world.agent("sweep")).status_code == 200
         agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""},
@@ -466,7 +466,7 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("algo-1"))
     item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
-    started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    started = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     world.runner.returncode, world.runner.output = 1, "resume failed"
     note = agent.post(
@@ -484,7 +484,7 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
 
     # The sweeper's own message that failed after its sweep ended wakes it as well.
     run_sql(world, "UPDATE messages SET state = 'sent', sent_at = ? WHERE id = ?", (iso(datetime.now(UTC)), message["id"]))
-    started =agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    started =agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     own = agent.post(
         "/api/messages", json={"text": "Get it ready", "target": {"item_id": item["id"]}}, headers=world.agent("sweep")
@@ -503,7 +503,7 @@ def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(wor
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("algo-1"))
     item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
-    started = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    started = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": started["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     now = iso(datetime.now(UTC))
     run_sql(
@@ -612,7 +612,7 @@ def test_sweeps_keep_running_when_the_user_comes_back_while_the_pause_check_laun
 
 def test_wake_ups_wait_the_slow_gap_once_user_has_been_away_an_hour(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
     agent.post("/api/sweeps/request", json={"reason": "PR 7 is green"}, headers=world.agent("algo-1"))
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
@@ -708,3 +708,196 @@ def test_writing_the_goal_list_wakes_the_sweeper_with_each_change(world: World) 
         f'Sam moved goal {ids["Reviews"]} ("Reviews") from place 2 to place 3 of their goals',
         f"Sam added goal {ids['Extra'] + 1} at place 4 of their goals: Slack replies",
     ]
+
+
+def reorder(world: World) -> dict | None:
+    conn = db.connect(world.db_path)
+    try:
+        message_id = sweeper.reorder_once(conn, world.checkout, lambda session_id: False)
+        return store.get_message(conn, message_id) if message_id is not None else None
+    finally:
+        conn.close()
+
+
+def agent_of(world: World) -> TestClient:
+    return TestClient(world.client.app, base_url=ORIGIN)
+
+
+def run_reorder(world: World, summary: str = "Reorder: nothing moved", reorder_flag: bool = True, error: str = "") -> None:
+    agent = agent_of(world)
+    started = agent.post("/api/sweeps/start", json={"reorder": reorder_flag}, headers=world.agent("sweep")).json()
+    finish = {"sweep_id": started["id"], "summary": "" if error else summary, "error": error}
+    assert agent.post("/api/sweeps/finish", json=finish, headers=world.agent("sweep")).status_code == 200
+
+
+def paused_with_a_step(world: World) -> None:
+    """Sweeps stopped, a step in the queue, and the last check of the pause long over."""
+    agent = agent_of(world)
+    assert agent.put("/api/items", json={"key": "note:top", "title": "Top"}, headers=world.agent("algo-1")).status_code == 200
+    step = {"item_key": "note:top", "need": "top", "ask": "Top ask"}
+    assert agent.post("/api/steps", json=step, headers=world.agent("algo-1")).status_code == 200
+    world.client.post("/api/goals", json={"text": "Groom first"}, headers=world.user())
+    user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
+    last_check = pause(world, lambda session_id: False)
+    assert last_check is not None
+    long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.CHECK_MINUTES + 1))
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = ?, created_at = ? WHERE id = ?", (long_ago, long_ago, last_check["id"]))
+
+
+def restarted(world: World) -> None:
+    """Sweeps paused and restarted, with the reorder falling due a few seconds ago, as sweep times have whole seconds."""
+    paused_with_a_step(world)
+    assert reorder(world) is None  # nothing is due while sweeps stay stopped
+    assert world.client.post("/api/sweeps/resume", headers=world.user()).json() == {"resumed": True}
+    conn = db.connect(world.db_path)
+    try:
+        due = db.kv_get(conn, "reorder_due")
+        db.kv_set(conn, "reorder_due", due | {"at": iso(datetime.now(UTC) - timedelta(seconds=5))})
+    finally:
+        conn.close()
+
+
+def due_now(world: World) -> dict | None:
+    conn = db.connect(world.db_path)
+    try:
+        return db.kv_get(conn, "reorder_due")
+    finally:
+        conn.close()
+
+
+def mark_sent(world: World, message: dict, minutes_ago: int = 0) -> None:
+    sent_at = iso(datetime.now(UTC) - timedelta(minutes=minutes_ago))
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = ? WHERE id = ?", (sent_at, message["id"]))
+
+
+def test_a_restart_starts_with_a_reorder_and_the_wake_up_follows_with_what_changed(world: World) -> None:
+    """Step 1093, 4 Nov: "activating sweeping should start with a quick reordering". On 4 Nov the restart at 00:22 woke
+    the sweeper only at 00:28, after its quiet time and its gap."""
+    restarted(world)
+
+    # At the first poll, with no quiet time, though the wake-up still waits for its own.
+    assert wake(world, lambda session_id: False) is None
+    message = reorder(world)
+    assert message is not None
+    assert message["text"].startswith("Cockpit reorder: sweeps restarted because Sam pressed Restart on the page.")
+    assert 'section "Reorder"' in message["text"] and "--reorder" in message["text"] and "still away" not in message["text"]
+    assert reorder(world) is None  # one at a time
+
+    # Until the sweeper checks in, nothing else goes to the session.
+    mark_sent(world, message)
+    age_events = iso(datetime.now(UTC) - timedelta(seconds=sweeper.WAKE_QUIET_SECONDS + 1))
+    run_sql(world, "UPDATE events SET at = ?", (age_events,))
+    assert wake(world, lambda session_id: False) is None
+
+    # The wake-up carries the changes, with no gap after the reorder, as the reorder marked none seen.
+    run_reorder(world)
+    assert reorder(world) is None and due_now(world) is None
+    run_sql(world, "UPDATE events SET at = ?", (age_events,))
+    woken = wake(world, lambda session_id: False)
+    assert woken is not None
+    assert woken["text"].startswith("Cockpit wake-up")
+    assert "pressed Restart on the page" in woken["text"]
+
+
+def test_a_reorder_s_scores_count_together_when_it_finishes(world: World) -> None:
+    """Scores put one at a time would swap on the way (Sol's review): B to 86 pushes A out, and A's later 90 is within the margin."""
+    agent = agent_of(world)
+    for need, score in (("a", 75), ("c", 95), ("d", 96), ("e", 97), ("b", 70)):
+        step = {"item_key": f"note:{need}", "need": need, "ask": f"Ask {need}", "score": score, "reasons": ["r"]}
+        put = {"key": f"note:{need}", "title": need}
+        assert agent.put("/api/items", json=put, headers=world.agent("sweep")).status_code == 200
+        assert agent.post("/api/steps", json=step, headers=world.agent("sweep")).status_code == 200
+    started = agent.post("/api/sweeps/start", json={"reorder": True}, headers=world.agent("sweep")).json()
+    for need, score in (("b", 86), ("a", 90)):
+        step = {"item_key": f"note:{need}", "need": need, "score": score, "reasons": ["r"]}
+        assert agent.post("/api/steps", json=step, headers=world.agent("sweep")).status_code == 200
+    finish = {"sweep_id": started["id"], "summary": "Reorder: a up", "error": ""}
+    assert agent.post("/api/sweeps/finish", json=finish, headers=world.agent("sweep")).json()["warning"] == ""
+    state = world.client.get("/api/state", headers=world.user()).json()
+    assert {step["need"] for step in state["queue"]} == {"a", "c", "d", "e"}
+
+
+def test_a_reorder_leaves_an_abandoned_sweep_behind(world: World) -> None:
+    """Writes by the sweeper would otherwise make a silent sweep look alive again."""
+    agent = agent_of(world)
+    old = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
+    long_ago = iso(datetime.now(UTC) - timedelta(minutes=store.SWEEP_SILENT_MINUTES + 1))
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "last_sweep", db.kv_get(conn, "last_sweep") | {"started_at": long_ago})
+    finally:
+        conn.close()
+    run_sql(world, "UPDATE events SET at = ?", (long_ago,))
+    new = agent.post("/api/sweeps/start", json={"reorder": True}, headers=world.agent("sweep")).json()
+    assert new["id"] != old["id"]
+
+
+def test_a_reorder_that_did_not_arrive_or_finish_is_sent_again_then_dropped(world: World) -> None:
+    restarted(world)
+    first = reorder(world)
+    assert first is not None
+    # Its message failed: after the gap it goes again.
+    failed_at = iso(datetime.now(UTC))
+    run_sql(world, "UPDATE messages SET state = 'failed', detail = 'no', created_at = ? WHERE id = ?", (failed_at, first["id"]))
+    assert reorder(world) is None
+    run_sql(world, "UPDATE messages SET created_at = ? WHERE id = ?", (iso(datetime.now(UTC) - timedelta(minutes=sweeper.WAKE_GAP_MINUTES + 1)), first["id"]))
+    second = reorder(world)
+    assert second is not None and second["id"] != first["id"]
+    # The sweeper never checked in: after its time it goes again, and after that it is dropped.
+    mark_sent(world, second, sweeper.CHECK_IN_MINUTES + 1)
+    third = reorder(world)
+    assert third is not None
+    mark_sent(world, third, sweeper.CHECK_IN_MINUTES + 1)
+    assert reorder(world) is None and due_now(world) is None
+
+
+def test_only_a_later_sweep_that_finished_well_and_scored_takes_the_reorder_s_place(world: World) -> None:
+    restarted(world)
+    agent = agent_of(world)
+    # Running: it holds the reorder back.
+    started = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
+    assert reorder(world) is None and due_now(world) is not None
+    # It failed before scoring, then a fill finished: neither covers it.
+    finish = {"sweep_id": started["id"], "summary": "", "error": "lost the session"}
+    assert agent.post("/api/sweeps/finish", json=finish, headers=world.agent("sweep")).status_code == 200
+    run_reorder(world, summary="Fill: found work", reorder_flag=False)
+    assert due_now(world) is not None
+    # A light sweep does.
+    run_reorder(world, summary="Light: done", reorder_flag=False)
+    assert reorder(world) is None and due_now(world) is None
+
+
+def test_a_sweep_in_the_same_second_as_the_reorder_does_not_cover_it(world: World) -> None:
+    restarted(world)
+    run_reorder(world, summary="Light: done", reorder_flag=False)
+    conn = db.connect(world.db_path)
+    try:
+        started = db.kv_get(conn, "last_sweep")["started_at"]
+        db.kv_set(conn, "reorder_due", db.kv_get(conn, "reorder_due") | {"at": started})
+    finally:
+        conn.close()
+    assert reorder(world) is not None
+
+
+def test_update_sends_the_due_reorder_before_any_check(world: World) -> None:
+    paused_with_a_step(world)
+    message = world.client.post("/api/update", headers=world.user())
+    assert message.status_code == 200, message.text
+    assert message.json()["text"].startswith("Cockpit reorder: sweeps restarted because Sam pressed Update")
+    assert due_now(world)["sent"] == 1
+
+
+def test_update_right_after_a_reorder_finished_checks_rather_than_reorders(world: World) -> None:
+    restarted(world)
+    run_reorder(world)
+    assert due_now(world) is not None  # no poll has run yet
+    answer = world.client.post("/api/update", headers=world.user())
+    assert answer.status_code == 200 and answer.json()["text"].startswith("Cockpit check")
+
+
+def test_an_empty_queue_has_nothing_to_reorder(world: World) -> None:
+    user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
+    pause(world, lambda session_id: False)
+    world.client.post("/api/sweeps/resume", headers=world.user())
+    assert due_now(world) is not None
+    assert reorder(world) is None and due_now(world) is None

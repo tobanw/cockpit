@@ -224,6 +224,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                         except store.Conflict:
                             message_id = None  # a sweep is under way; the next poll tries again
                     if message_id is None:
+                        message_id = sweeper.reorder_once(conn, config.setup().checkouts, exists)
+                        purpose = f"rescoring {user_name()}'s queue"
+                    if message_id is None:
                         message_id = sweeper.wake_once(conn, config.setup().checkouts, exists)
                         purpose = "waking the sweeper"
                     if message_id is None:
