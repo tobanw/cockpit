@@ -555,7 +555,7 @@ function renderReply() {
   const area = (takes || toItem) && h("textarea", {
     class: "field", id: "pages-reply-text", rows: 2, disabled: busy,
     "aria-label": takes ? "Your answer to the step" : "Your message to the item's session",
-    placeholder: takes ? "Your answer to the step (optional with page comments)" : "A message to go with the comments (optional)",
+    placeholder: `${takes ? "Your answer to the step (optional with page comments)" : "A message to go with the comments (optional)"}${page && (page.item_stage === "done" || page.item_archived) ? ". Sending reopens this task" : ""}`,
   });
   if (area) area.value = savedReply(key);
   const sendButton = (takes || toItem) && h("button", { class: "button primary", type: "button", disabled: !ready(savedReply(key)), onclick: sending },
@@ -597,6 +597,7 @@ async function send() {
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
     await CockpitChoices.settled(step.id);
     const message = await write(`/api/steps/${step.id}/hand-off`, { text }, null);
+    if (message.reopened) notice(`Reopened “${step.item.title}”. It is back in Busy.`);
     if (savedReply(replyKey(true)) === text) keepReply(replyKey(true), "");
     sent = { message };
     // The message waits for Take back (SPEC MSG-8); once the notice goes, it goes at once.
@@ -659,9 +660,9 @@ async function sendToItem() {
   replyError = "";
   renderReply();
   try {
-    await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) }, null);
+    const message = await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) }, null);
     keepReply(key, "");
-    notice(`Sent to the session working on ${page.item_title}.`);
+    notice(message.reopened ? `Reopened “${page.item_title}”. It is back in Busy.` : `Sent to the session working on ${page.item_title}.`);
   } catch (error) {
     replyError = `Not sent: ${error.message}`;
     logError("sending page comments to the item's session", error);

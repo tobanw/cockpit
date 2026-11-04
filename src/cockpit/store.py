@@ -953,7 +953,7 @@ def add_item(
             )
             conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
+        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
         item |= work_group(item, {}, {}, False, datetime.now(UTC))
         refs = mention_refs(conn)
         item |= {"summary_html": mentions_html(item["summary"], refs), "agent_summary_html": mentions_html(item["agent_summary"], refs)}
@@ -1009,6 +1009,7 @@ def add_more(conn: sqlite3.Connection, item_id: int, text: str, checkouts_dir: P
             message = add_follow_up(conn, first[0], text, checkouts_dir)
         else:
             message = None
+        reopen_for_message(conn, item_id)
         patterns.record(conn, "item.added_more", "user", item_id, None, None, {"message_id": message and message["id"]})
     return {"item": get_item(conn, item_id), "message": message}
 
@@ -1424,12 +1425,13 @@ def send_page_comments(
         body = "\n\n".join(part for part in (text.strip(), f"{user_name()}'s {count}:", _comment_lines(conn, comments)) if part)
         target = {"item_id": page["item_id"], "step_id": None, "session_id": None, "new_cwd": None}
         message = create_message(conn, "user", body, target, checkouts_dir)
+        reopened = reopen_for_message(conn, page["item_id"])
         conn.execute(
             f"UPDATE page_comments SET state = 'sent', message_id = ?, updated_at = ?"
             f" WHERE id IN ({','.join('?' * len(comments))})",
             (message["id"], db.now_iso(), *[comment["id"] for comment in comments]),
         )
-    return message
+    return message | {"reopened": reopened}
 
 
 # Choices on shared pages (SPEC NEXT-48): a page's named form controls (radio buttons, checkboxes, selects, text
@@ -2640,10 +2642,11 @@ def hand_off_step(
     """
     with db.transaction(conn):
         message = hand_off(conn, step_id, "user", text, target, checkouts_dir, "hand_off")
+        reopened = reopen_for_message(conn, message["item_id"])
         until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
         conn.execute("UPDATE messages SET take_back_until = ? WHERE id = ?", (until, message["id"]))
     release_held(conn)
-    return get_message(conn, message["id"])
+    return get_message(conn, message["id"]) | {"reopened": reopened}
 
 
 def release_message(conn: sqlite3.Connection, message_id: int) -> bool:
@@ -2675,7 +2678,8 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
     """The user adds to a message they sent, from the notice with Take back (SPEC MSG-10). While the first message
     has not gone, the follow-up joins its end, so the session reads both as one message, in order. Once it went,
     the follow-up goes as a new message to the session the first one reached, and delivery keeps it after the
-    first. Returns the message that carries the follow-up, with `joined` saying which happened."""
+    first. Returns the message that carries the follow-up, with `joined` saying which happened and `reopened` whether
+    it took a finished task up again."""
     if not text.strip():
         raise Invalid("the follow-up is empty")
     until = _iso(datetime.now(UTC) + TAKE_BACK_LIMIT)
@@ -2705,9 +2709,10 @@ def add_follow_up(conn: sqlite3.Connection, message_id: int, text: str, checkout
                 raise Conflict(f"message {message_id} has not reached a session: {first['detail'] or first['state']}")
             target = {"item_id": first["item_id"], "step_id": first["step_id"], "session_id": first["session_id"], "new_cwd": None}
             carrier = create_message(conn, "user", text.strip(), target, checkouts_dir)
+        reopened = first["item_id"] is not None and reopen_for_message(conn, first["item_id"])
         patterns.record(conn, "message.followed_up", "user", first["item_id"], first["step_id"], None,
                         {"message_id": message_id, "joined": joined})
-    return carrier | {"joined": joined}
+    return carrier | {"joined": joined, "reopened": reopened}
 
 
 def _takes_page_answers(conn: sqlite3.Connection, step_id: int) -> bool:
@@ -2958,11 +2963,12 @@ def _finish_archive(conn: sqlite3.Connection, finish: dict[str, Any]) -> dict[st
     )
 
 
-def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -> None:
-    """The item's work went on after `finish` (its stage moved back, or it was unarchived), and the user finishes
-    it again: Undo no longer puts the old finish back. Its archive, while still to happen, is called off, and
-    Cockpit's message that announced it is set aside while it still waits, so the new finish archives the session
-    and tells it, and the new finish's Undo calls both off."""
+def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str, why: str) -> None:
+    """The item's work went on after `finish`: its stage moved back or it was unarchived and the user finishes it
+    again, or the user's message took it up again. Undo no longer puts the old finish back. Its archive, while still
+    to happen, is called off, and Cockpit's message that announced it is set aside while it still waits, so a new
+    finish archives the session and tells it, and that finish's Undo calls both off. `why` ends "Not sent: <user>
+    ..." and the dismissal's reason."""
     conn.execute("UPDATE item_finishes SET reopened_at = ? WHERE id = ?", (now, finish["id"]))
     archive = _finish_archive(conn, finish)
     if archive is not None and archive["stopped_at"] is None and archive["revived_at"] is None and not archive["failure"]:
@@ -2976,16 +2982,16 @@ def _retire_finish(conn: sqlite3.Connection, finish: dict[str, Any], now: str) -
         "UPDATE messages SET state = 'failed', detail = ?, dismissed_at = ?, dismissed_by = 'user', dismiss_reason = ?,"
         " take_back_until = NULL WHERE id = ? AND state = 'queued'",
         (
-            f"Not sent: {user_name()} finished the item again, and that finish tells the session.",
+            f"Not sent: {user_name()} {why}.",
             now,
-            f"{user_name()} finished the item again",
+            f"{user_name()} {why}",
             told["id"],
         ),
     )
     if updated.rowcount:
         patterns.record(
             conn, "message.dismissed", "user", told["item_id"], told["step_id"], None,
-            {"message_id": told["id"], "reason": f"{user_name()} finished the item again"},
+            {"message_id": told["id"], "reason": f"{user_name()} {why}"},
         )
 
 
@@ -3022,7 +3028,7 @@ def finish_item(
         if item["archived"] or (earlier is not None and earlier["how"] == "complete" and item["stage"] == "done"):
             raise Conflict(f"item {item_id} is already {'closed' if item['archived'] else 'complete'}")
         if earlier is not None:
-            _retire_finish(conn, earlier, now)
+            _retire_finish(conn, earlier, now, "finished the item again, and that finish tells the session")
         step = get_step(conn, step_id)
         if step["item_id"] != item_id:
             raise Invalid(f"step {step_id} belongs to item {step['item_id']}, not item {item_id}")
@@ -3176,6 +3182,48 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
         patterns.record(conn, "item.reopened", "user", item_id, finish["step_id"], None, {"how": finish["how"]})
         fill_queue(conn, now_moment)
     return {"finish": finish, "send": send}
+
+
+def reopen_for_message(conn: sqlite3.Connection, item_id: int) -> bool:
+    """The user's message on a finished task takes it up again (SPEC CONTROL-28): the task leaves Finished this week
+    for Busy, at stage building with nothing to wait on, whatever stage it ended at, and its session answers on it
+    as on any open task (CONTROL-27 refuses a step only while the task is closed). The steps the finish closed stay
+    closed, and asks a close left open are withdrawn, so the task is the agents' and not back in the Inbox: the message
+    is the new ask, and the session puts again what it still needs. Undo no longer puts the finish back. No change to
+    an open task. Returns whether it reopened."""
+    item = get_item(conn, item_id)
+    if not item["archived"] and item["stage"] != "done":
+        return False
+    now = db.now_iso()
+    conn.execute(
+        "UPDATE items SET stage = 'building', waiting_on = '[]', archived = 0, user_fields = ?, updated_at = ?,"
+        " updated_by = 'user' WHERE id = ?",
+        (json.dumps([name for name in item["user_fields"] if name != "archived"]), now, item_id),
+    )
+    asks = db.rows(conn.execute(
+        "SELECT * FROM steps WHERE item_id = ? AND status = 'open' AND withdrawn_at IS NULL"
+        " AND handoff_message_id IS NULL AND (snoozed_until IS NULL OR snoozed_until <= ?)",
+        (item_id, now),
+    ).fetchall())
+    for ask in asks:
+        _stop_timer(conn, ask["id"], "withdraw", now)
+        # An agent's change that waited for the step's timer would put the ask back when the timer stops.
+        conn.execute("DELETE FROM held_changes WHERE step_id = ?", (ask["id"],))
+        conn.execute(
+            "UPDATE steps SET withdrawn_at = ?, queued_at = NULL, held_at = NULL, snoozed_until = NULL WHERE id = ?",
+            (now, ask["id"]),
+        )
+        patterns.record_step(conn, "withdraw", "user", get_step(conn, ask["id"]))
+    finish = get_finish(conn, item_id)
+    if finish is not None:
+        _retire_finish(conn, finish, now, "took the item up again with a message")
+    patterns.record(
+        conn, "item.reopened", "user", item_id, finish["step_id"] if finish else None, None,
+        {"how": finish["how"] if finish else "agent", "by": "message"},
+    )
+    if asks:
+        fill_queue(conn, datetime.now(UTC))
+    return True
 
 
 def cancel_archive(conn: sqlite3.Connection, step_id: int, checkouts_dir: Path) -> dict[str, Any] | None:
@@ -3730,20 +3778,31 @@ def retry_message(conn: sqlite3.Connection, message_id: int, actor: str) -> dict
     message = get_message(conn, message_id)
     if actor != "user" and message["author"] != actor:
         raise Forbidden(f"message {message_id} is {message['author']}'s; an agent can retry only its own messages")
-    updated = conn.execute(
-        "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL"
-        " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
-        (message_id,),
-    )
-    if updated.rowcount == 0:
-        message = get_message(conn, message_id)
-        if message["dismissed_at"] is not None:
-            raise Conflict(
-                f"message {message_id} was dismissed by {message['dismissed_by']}; {user_name()} restores it before a"
-                " retry"
-            )
-        raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be retried")
-    return get_message(conn, message_id)
+    with db.transaction(conn):
+        updated = conn.execute(
+            "UPDATE messages SET state = 'queued', detail = '', waits_since = NULL"
+            " WHERE id = ? AND state = 'failed' AND dismissed_at IS NULL",
+            (message_id,),
+        )
+        if updated.rowcount == 0:
+            message = get_message(conn, message_id)
+            if message["dismissed_at"] is not None:
+                raise Conflict(
+                    f"message {message_id} was dismissed by {message['dismissed_by']}; {user_name()} restores it before"
+                    " a retry"
+                )
+            raise Conflict(f"message {message_id} is {message['state']}; only failed messages can be retried")
+        reopened = _retry_reopens(conn, message, actor) and reopen_for_message(conn, message["item_id"])
+    return get_message(conn, message_id) | {"reopened": reopened}
+
+
+def _retry_reopens(conn: sqlite3.Connection, message: dict[str, Any], actor: str) -> bool:
+    """The user sends their own words again, which take up a finished task as they would the first time (SPEC
+    CONTROL-28). The closing answer or last message of the finish that holds is part of that finish."""
+    if actor != "user" or message["author"] != "user" or message["item_id"] is None:
+        return False
+    finish = get_finish(conn, message["item_id"])
+    return finish is None or finish["message_id"] != message["id"]
 
 
 def send_now_message(conn: sqlite3.Connection, message_id: int) -> dict[str, Any]:
@@ -4218,11 +4277,13 @@ def is_read(step: dict[str, Any]) -> bool:
 
 
 def ball_holder(
-    item: dict[str, Any], asking_items: set[int], reading_items: set[int], working_items: set[int], handed_items: set[int]
+    item: dict[str, Any], asking_items: set[int], reading_items: set[int], working_items: set[int], handed_items: set[int],
+    messaged_items: set[int],
 ) -> str:
     """Who the item's work waits for (SPEC VIEW-2). An open, unsnoozed step that asks the user to act puts it with the
     user. A read step leaves the work with whoever does it, and with the user, who has the result left to read, once
-    nothing else holds it: no session working on it, nothing in `waiting_on`."""
+    nothing else holds it: no session working on it, nothing in `waiting_on`. An item in `messaged_items`, with the
+    user's message on its way to a session that may not exist yet, is the agents' as well."""
     if item["id"] in asking_items:
         return "you"
     if item["id"] in handed_items:
@@ -4238,9 +4299,29 @@ def ball_holder(
     reading = item["id"] in reading_items
     if reading:
         return "agents" if item["id"] in working_items else "you"
-    if item["stage"] in (None, "planning", "building", "review") and item["sessions"]:
+    if item["stage"] in (None, "planning", "building", "review") and (item["sessions"] or item["id"] in messaged_items):
         return "agents"
     return "nobody"
+
+
+# A session sent the user's message shows as working a moment later; until then its last change can be days old. A
+# message still on its way after MESSAGE_GOES_WITHIN is stuck, and its session's stall shows again.
+MESSAGE_STARTS_WITHIN = timedelta(minutes=1)
+MESSAGE_GOES_WITHIN = timedelta(minutes=5)
+
+
+def messaged_item_ids(conn: sqlite3.Connection, now: datetime) -> set[int]:
+    """The items with a message from the user on its way to a session, written or with its item changed just now (a
+    retried message keeps its old time, and its reopening changes the item), or sent to one in the last moment. The
+    agents have that work from Send on, so the item shows in Busy (SPEC CONTROL-28), not as idle until the session
+    starts."""
+    goes_since = _iso(now - MESSAGE_GOES_WITHIN)
+    return {row[0] for row in conn.execute(
+        "SELECT DISTINCT m.item_id FROM messages m JOIN items i ON i.id = m.item_id WHERE m.author = 'user'"
+        " AND ((m.state IN ('queued', 'sending') AND (m.created_at >= ? OR i.updated_at >= ?))"
+        " OR (m.state = 'sent' AND m.sent_at >= ?))",
+        (goes_since, goes_since, _iso(now - MESSAGE_STARTS_WITHIN)),
+    )}
 
 
 # Agent work on an item has stalled once every session on it has sat this long with nothing under way (SPEC
@@ -4257,17 +4338,18 @@ def working(session: Session | None) -> bool:
 
 
 def stalled_since(
-    item: dict[str, Any], step_sessions: list[str], snoozed: bool, by_id: dict[str, Session], now: datetime
+    item: dict[str, Any], step_sessions: list[str], snoozed: bool, messaged: bool, by_id: dict[str, Session], now: datetime
 ) -> str | None:
     """When the agents' work on `item` stopped: the last change of its sessions (the item's own, the agents it waits
     on and those its open steps name), once none of them has had a turn under way, a background command, subagent
     or scheduled prompt, or a dialog waiting in its terminal for STALL_AFTER. An agent it waits on `until` a time
     rests until then, also with its session stopped (a handover days away needs no running session), and the work
     stalls STALL_AFTER after it, which wakes the sweeper for urgent and high work (sweeper.note_stalls). None for an item whose next move is not the agents', one with a step the user snoozed (theirs to come
-    back to), while one of its sessions works, and while Cockpit does not list one of the item's or its steps'
+    back to), while the user's message is on its way to a session (`messaged`, `messaged_items`), while one of its
+    sessions works, and while Cockpit does not list one of the item's or its steps'
     sessions (an interactive session, which has no job file, may be working, as `page_state`'s working_items
     counts it)."""
-    if item["archived"] or item["ball"] != "agents" or snoozed:
+    if item["archived"] or item["ball"] != "agents" or snoozed or messaged:
         return None
     if any(session_id not in by_id for session_id in item["sessions"] + step_sessions):
         return None
@@ -4404,6 +4486,7 @@ def _on_board(
     reading_items: set[int],
     working_items: set[int],
     handed_items: set[int],
+    messaged_items: set[int],
     last_send_by_item: dict[int, str],
     untriaged: set[int],
     item_time: dict[int, dict[str, Any]],
@@ -4413,7 +4496,7 @@ def _on_board(
     ref = github.pull_ref(item)
     return item | {
         "open_steps": queued_by_item.get(item["id"], 0),
-        "ball": ball_holder(item, asking_items, reading_items, working_items, handed_items),
+        "ball": ball_holder(item, asking_items, reading_items, working_items, handed_items, messaged_items),
         # An open, unsnoozed step asks the user to act: a held ball with only results to read does not.
         "asks_user": item["id"] in asking_items,
         "last_agent_message_at": last_send_by_item.get(item["id"]),
@@ -4702,6 +4785,7 @@ def page_state(
     asking_items = {step["item_id"] for step in queue + ordered["ready_next"] if not is_read(step)}
     reading_items = {step["item_id"] for step in queue + ordered["ready_next"] if is_read(step)}
     handed_items = {step["item_id"] for step in ordered["with_agents"]}
+    messaged_items = messaged_item_ids(conn, now)
     step_sessions = sessions_of_steps([step for group in ordered.values() for step in group])
     # A session Cockpit does not list (an interactive one, with no job file) may be working: only a listed one
     # shows that its work stopped, as in `stalled_since`.
@@ -4716,7 +4800,7 @@ def page_state(
     pulls = github.pulls(conn)
     item_list = _with_attachments(conn, [
         _on_board(
-            item, queued_by_item, asking_items, reading_items, working_items, handed_items, last_send_by_item,
+            item, queued_by_item, asking_items, reading_items, working_items, handed_items, messaged_items, last_send_by_item,
             untriaged, item_time, pulls,
         )
         for item in items.values()
@@ -4752,7 +4836,7 @@ def page_state(
         # The page's lamp counts these with the item's own sessions, as working_items does (VIEW-2).
         item["step_sessions"] = list(dict.fromkeys(step_sessions.get(item["id"], [])))
         item["stalled_since"] = stalled_since(
-            item, item["step_sessions"], item["id"] in snoozed_items, by_session, now
+            item, item["step_sessions"], item["id"] in snoozed_items, item["id"] in messaged_items, by_session, now
         )
         held_by = item["sessions"] + [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"]
         active = any(working(by_session[sid]) for sid in held_by + item["step_sessions"] if sid in by_session)

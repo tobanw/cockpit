@@ -873,6 +873,12 @@ def iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+@pytest.fixture
+def rest_past_leaving(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rests days ahead, whatever today's date: the refusal of a rest past the user's last day has a test of its own."""
+    monkeypatch.setattr("cockpit.app.USER_LEAVES_AT", "2100-01-01T00:00:00Z")
+
+
 def run_sql(world: World, sql: str, params: tuple = ()) -> None:
     conn = db.connect(world.db_path)
     try:
@@ -1663,7 +1669,7 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     assert state_item(world, item["id"])["ball"] == "nobody"
 
 
-def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World) -> None:
+def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_waits_for(world: World, rest_past_leaving: None) -> None:
     """SPEC VIEW-27: Busy holds the agents' work while it moves, its hover line the agent's goal; Waiting holds the
     rest, its hover line what the work waits for. Agent work that stopped an hour ago or picks up later waits."""
     def group(**fields) -> tuple[str, str, str | None]:
@@ -1713,7 +1719,7 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     assert f"  waiting: {item['id']} PR 1 (on dev)" in cli.summary(state)
 
 
-def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
+def test_waiting_work_is_sorted_by_what_it_waits_for(world: World, rest_past_leaving: None) -> None:
     """To-do 467: Waiting has a part per kind of wait, which `wait` names; work outside Waiting has none."""
     def wait(**fields) -> tuple[str, str | None]:
         put_item(world, **fields)
@@ -1736,7 +1742,7 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     assert set(store.WAIT_KINDS) == {"nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes"}
 
 
-def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World) -> None:
+def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(world: World, rest_past_leaving: None) -> None:
     """To-do 513: an agent entry with until says why the work rests until then, which the row's hover shows; a rest
     the user chose (a reminder they asked for) sits under Snoozed by you."""
     item = put_item(world, stage="building", sessions=[SESSION_A])
@@ -1838,9 +1844,10 @@ def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed
     other = replace(make_session(SESSION_B, pid=98, state="working"), status="busy", tempo="active", job_state="working")
     world.cache.sessions = [stopped, other]
     step = put_step(world)["step"]
-    hand_off(world, step["id"], session_id=SESSION_B)
+    handed = hand_off(world, step["id"], session_id=SESSION_B)
     assert state_item(world, item["id"])["stalled_since"] is None  # the session it was handed to works
     world.cache.sessions = [stopped, replace(other, pid=None, state="stopped", status="", tempo="", job_state="")]
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = '2026-10-04T09:00:00Z' WHERE id = ?", (handed["id"],))
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
     # A decision the user snoozed is theirs to come back to.
     snoozed = put_item(world, key="gh:Keeper-Dating/algo#2", title="PR 2", stage="building", priority="high", sessions=[SESSION_A])

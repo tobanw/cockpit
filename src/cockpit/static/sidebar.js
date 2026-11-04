@@ -520,17 +520,18 @@ function renderSidebar(state) {
   // to-do in, and its Undo sits at the heading's right (headingUndo).
   // Likewise, while Finished this week is folded, a close whose Undo is on offer lights up its heading, with that
   // Undo at the heading's right (closeHeld). And while the group a sent step went to is folded, the hand-off's Undo
-  // sits on that heading (handsHeading); Busy shows the newer of an Add's and a Send's.
+  // sits on that heading (handsHeading); Busy shows the newest of an Add's, a Send's and a reopened task's.
   const newer = (a, b) => (!a || (b && b.at > a.at) ? b : a);
+  const reopened = ui.reopenedHeld;
   const held = {
-    busy: newer(busyHeld(state), handsHeading(handedIds("busy"))),
+    busy: newer(newer(busyHeld(state), handsHeading(handedIds("busy"))), reopened),
     waiting: handsHeading(handedIds("waiting")),
     done: doneHeld(doneIds),
   };
   fill("sidebar", h("div", { class: "sidebar-groups" }, [emergency, ...groups].filter(([, , rows]) => rows.length).map(([key, label, rows, open, count = rows.length]) => {
     const holding = held[key];
     const group = disclosure(`sidebar:${key}`, `sidebar-group ${key}`, [icon(GROUP_ICONS[key]), h("span", { class: "sidebar-group-name", text: label }),
-      holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count }),
+      holding && holding === reopened ? reopenedHeading(count) : holding ? headingUndo(holding, count) : h("span", { class: "group-count", text: count }),
       // Inbox's settings (SPEC UI-70): how the sweeper ranks the work, and what it checks for new work.
       key === "queue" && iconButton("tune", "Inbox settings\nHow your inbox is ranked, and what the sweeper checks for new work",
         { class: "button small ghost inbox-settings-open", "aria-haspopup": "dialog",
@@ -636,6 +637,8 @@ function busyArrivals(rows, items) {
   for (const row of rows) {
     const id = row.dataset.item;
     if (row.classList.contains("held") || id in ids) continue;
+    // A task the user's message just reopened came in now, also when it was made a moment ago.
+    if (ui.reopenedHeld && String(ui.reopenedHeld.id) === id) { ids[id] = ui.reopenedHeld.at; continue; }
     if (id in busySeen.ids) { ids[id] = busySeen.ids[id]; continue; }
     const made = Date.parse(items.get(Number(id))?.created_at || "") - (ui.clockOffset || 0);
     ids[id] = now - made <= ARRIVED_MS ? Math.min(made, now) : watched ? now : 0;
@@ -947,6 +950,17 @@ function headingUndo(held, count) {
     h("span", { class: "undo-add-secs", "aria-hidden": "true", "data-until": String(held.at + held.ms), text: undoSeconds(left) }));
   tickUndo();
   return [roll, undo];
+}
+
+// Busy's folded heading just after a message took a finished task back to Busy (SPEC CONTROL-28): the count rolls up as
+// for an Add, and the word at its right says what came in. `ui.reopenedHeld` ends it; there is nothing to undo.
+function reopenedHeading(count) {
+  return [
+    h("span", { class: "group-count count-roll" },
+      h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - 1) }),
+      h("span", { class: "count-now", text: count })),
+    h("span", { class: "busy-reopened", text: "Reopened" }),
+  ];
 }
 
 // The row of a task in Finished this week while its close's Undo is on offer (to-do 468): the whole row is an Undo

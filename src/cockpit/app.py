@@ -1709,6 +1709,7 @@ def create_app(
         with secret_files.staged(settings.secrets_dir, body.name, body.value) as secret, db.transaction(conn):
             message = store.hand_off(conn, step_id, "user", secret_files.message(body.name, secret.path, body.text),
                                      target, settings.checkouts_dir, "hand_off")
+            store.reopen_for_message(conn, message["item_id"])
             secret.publish()
         store.release_held(conn)
         background.add_task(deliverer.send, message["id"])
@@ -2082,6 +2083,8 @@ def create_app(
             )
             if body.from_session is not None:
                 message = store.mark_sender(conn, message["id"], body.from_session)
+            if request.state.me == "user" and message["item_id"] is not None:
+                store.reopen_for_message(conn, message["item_id"])
         background.add_task(deliverer.send, message["id"])
         return message
 

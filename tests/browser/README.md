@@ -10,6 +10,14 @@ within a second of the process that started them ending (`parent_watch.py`), and
 folder to exist when it starts, and a preview started by hand runs as long as the command that started it. A new
 test uses `workFolder` too: folders kept by runs filled the devbox disk on 2026-10-29 (item 366).
 
+## Reopening a finished task by message
+
+`reopen_by_message.cjs` sends a message on a task in Finished this week at desktop light, desktop dark and phone
+width, on a copy of the live database through `serve_preview.py` (nothing reaches a real session), and checks the box's
+hint, Busy's lit heading and rolled count, Finished's count, the notice, the row's place in Busy and the server's
+state. At desktop light it also checks that a refused Send leaves the task finished with the words back in the box, and
+that a Send behind a finish still on its way reaches the server after it (SPEC CONTROL-28).
+
 ## Vim prompt editor
 
 `vim_editor.cjs` uses the same isolated fixture as `keyboard.cjs`, with no live data or real
