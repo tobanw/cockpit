@@ -21,6 +21,8 @@ const PRESS_CLICK_WAIT_MS = 400;
 const QUEUE_TOP = 6;
 // The user's places (store.QUEUE_LIMIT).
 const QUEUE_LIMIT = 4;
+// How long Busy's folded heading stays lit after a message took a finished task back to Busy (SPEC CONTROL-28).
+const REOPENED_HEADING_MS = 8000;
 // The closed steps shown in Finished this week before their "Show N more" (SPEC VIEW-4).
 const CLOSED_TOP = 8;
 const SESSIONS_TOP = 10;
@@ -381,6 +383,8 @@ const ui = {
   addsHeld: new Map(),
   // Closes whose Undo sits in Finished this week (`closedNotice`), while it is on offer: {at, itemIds, timer, undo, end}.
   closesHeld: new Set(),
+  // Busy's folded heading says a message took a finished task back to Busy (showReopened).
+  reopenedHeld: null,
   // Hand-offs whose Undo sits in Busy (`handedNotice`), while it is on offer: {at, stepId, to, timer, undo, end, drop}.
   handsHeld: new Set(),
   // The interval that counts the held rows' seconds down (sidebar.js `tickUndo`), or null.
@@ -1807,16 +1811,18 @@ function sendSecret(step, replyKey, key, name, value, target) {
   let answered;
   const taken = new Promise((resolve) => { answered = resolve; });
   let back = true;
+  const reopens = reopening(step.item_id);
   const giving = run(key, async () => {
     try {
-      await optimistic((state) => handedOff(state, step, handoff),
+      await optimistic((state) => reopenedByMessage(handedOff(state, step, handoff), step.item_id),
         async () => {
           await choicesSaved(step);
-          return apiCredential(`/api/steps/${step.id}/secret`,
-            { name, value, text: sent.trim(), session_id: step.target.session_id });
+          return afterFinishes(reopens, () => apiCredential(`/api/steps/${step.id}/secret`,
+            { name, value, text: sent.trim(), session_id: step.target.session_id }));
         },
         () => {
           back = putBack(replyKey, sent, choice, picks) !== false;
+          takeBackReopened(reopens);
           if (!secretFields.has(key)) secretFields.set(key, { name, value });
           ui.expanded.add(key);
         });
@@ -1825,7 +1831,8 @@ function sendSecret(step, replyKey, key, name, value, target) {
       answered(false);
       throw keptInNotice(refused("Secret not given", error), back, sent.trim());
     }
-    toast(`Gave ${target} the secret ${name}`);
+    if (reopens) reopenConfirmed(reopens);
+    else toast(`Gave ${target} the secret ${name}`);
   }, null);
   track(step.id, taken, false);
   return giving;
@@ -2689,7 +2696,7 @@ function sendMessage(key, context, where, label, step) {
   // default, a new session, go as Add more's do: they join that first message while it waits, rather than start a
   // second session without the to-do's text (to-do 504). Another checkout, or picks for the new session, start one.
   const todo = where.new_cwd && !step && !ui.starts.has(key) && drawn(ui.state).items.find((one) => one.id === context.item_id);
-  if (todo && todo.todo && todo.key.startsWith("todo-") && !todo.sessions.length
+  if (todo && todo.stage !== "done" && !todo.archived && todo.todo && todo.key.startsWith("todo-") && !todo.sessions.length
     && where.new_cwd === defaultCheckout(todo.project || null, ui.state.checkouts)) {
     const wasOpen = ui.expanded.has(key);
     const choice = ui.choices.get(key) || null;
@@ -2725,14 +2732,16 @@ function sendMessage(key, context, where, label, step) {
   return run(`${key}:${local.id}`, async () => {
     try {
       const words = { key, text: sent, choice, picks };
-      const answer = await optimistic((state) => ({ ...state, messages: [local, ...state.messages] }),
+      const reopens = reopening(context.item_id);
+      const answer = await optimistic((state) => reopenedByMessage({ ...state, messages: [local, ...state.messages] }, context.item_id),
         async () => {
           if (handing) await handing;
-          return apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words);
+          return afterFinishes(reopens, () => apiWritten("POST", "/api/messages", { text, target: { ...context, ...where } }, words));
         },
         () => {
           back = putBack(key, sent, choice, picks);
           if (wasOpen) ui.expanded.add(key);
+          takeBackReopened(reopens);
           // Only while the mark is still this message's: a later send keeps its own. It goes back to the
           // latest earlier send that was not refused too.
           mark.refused = true;
@@ -2745,10 +2754,76 @@ function sendMessage(key, context, where, label, step) {
         });
       mark.id = answer.id;
       if (step) saveSent();
+      reopenConfirmed(reopens);
     } catch (error) {
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
     }
   }, () => setTimeout(refresh, 2500));
+}
+
+// The task as the page lists it when it has ended, which the user's message takes up again (SPEC CONTROL-28): its item,
+// or its row in Finished this week when the task was closed as not needed and has only that row. Null while open.
+function finishedTask(state, itemId) {
+  if (itemId == null) return null;
+  const item = state.items.find((one) => one.id === itemId);
+  if (item) return item.stage === "done" || item.archived ? item : null;
+  return state.closed_recently.items.find((one) => one.id === itemId) || null;
+}
+
+// The state with a finished task back in Busy, as the server has it once it took the message
+// (store.reopen_for_message). It reads the state it is given, so a second Send on the task keeps it in Busy when the
+// first is refused. A task with only a closed row has no item to show in Busy until the page reads it.
+function reopenedByMessage(state, itemId) {
+  if (!finishedTask(state, itemId) || !state.items.some((item) => item.id === itemId)) return state;
+  const items = state.items.map((item) => (item.id === itemId
+    ? { ...item, stage: "building", waiting_on: [], archived: 0, ball: "agents", group: "busy", tip: "", tip_at: null, why: "", ended: null }
+    : item));
+  const closed = { ...state.closed_recently, items: state.closed_recently.items.filter((other) => other.id !== itemId) };
+  return closedAs(closedAs({ ...state, items, closed_recently: closed }, "finished", itemId, false), "archived", itemId, false);
+}
+
+// The finished task the user's words are about to reopen, with the page saying so, or null.
+function reopening(itemId) {
+  const task = finishedTask(drawn(ui.state), itemId);
+  if (task) showReopened(task);
+  return task;
+}
+
+// Says it three ways, since the task left the place the user last saw it: a notice, its row first and lit in Busy, and
+// Busy's heading lit while Busy is folded (sidebar.js `reopenedHeading`), which the list scrolls to.
+function showReopened(task) {
+  clearTimeout(ui.reopenedHeld?.timer);
+  const hold = { id: task.id, at: Date.now(), timer: null };
+  hold.timer = setTimeout(() => {
+    if (ui.reopenedHeld === hold) ui.reopenedHeld = null;
+    safeRender();
+  }, REOPENED_HEADING_MS);
+  ui.reopenedHeld = hold;
+  ui.arrived = { sent: null, id: task.id, scrolled: false };
+  toast(`Reopened “${task.title}”. It is back in Busy.`);
+}
+
+// A finish pressed just before may still wait in `inTurn`, with the task finished only on this page. The words that
+// reopen it go after that finish, or the server would see an open task and the finish would close it again.
+function afterFinishes(reopens, send) {
+  return reopens ? inTurn(send) : send();
+}
+
+// The server took the words. A close whose Undo is still on offer ends now, as the words took the task up again.
+function reopenConfirmed(task) {
+  if (!task) return;
+  for (const hold of [...ui.closesHeld]) if (hold.itemIds.includes(task.id)) hold.end();
+  refresh();
+}
+
+// The server refused the words, so the task stayed finished. Another task's notice and lit heading stay.
+function takeBackReopened(task) {
+  if (!task) return;
+  if (ui.reopenedHeld?.id === task.id) {
+    clearTimeout(ui.reopenedHeld.timer);
+    ui.reopenedHeld = null;
+  }
+  if (ui.arrived?.id === task.id) ui.arrived = null;
 }
 
 // A refusal whose words did not go back into their box (`putBack`) says so, and its tooltip holds them.
@@ -2922,7 +2997,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   const earlier = ui.sent.get(step.id);
   // `key`: the box the words were written in, where Take back puts them (the step's reply box, or a session's
   // conversation box, sidebar.js's drawSessionComposer).
-  const mark = { text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, key: words ? words.key : `msg:step:${step.id}`, earlier };
+  const mark = { itemId: step.item_id, text, at: handoff.created_at, version: stepVersion(step), to: label, id: `local-${++ui.sendCount}`, key: words ? words.key : `msg:step:${step.id}`, earlier };
   ui.sent.set(step.id, mark);
   saveSent();
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
@@ -2931,16 +3006,18 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   // A Take back still on its way goes first, as a press after it waits for it (`act`, CODEX-190).
   const before = ui.inFlight.get(step.id);
   let back = true;
+  const reopens = reopening(step.item_id);
   const handing = run(`hand-off:${step.id}:${mark.id}`, async () => {
     try {
-      const message = await optimistic((state) => handedOff(state, step, handoff),
+      const message = await optimistic((state) => reopenedByMessage(handedOff(state, step, handoff), step.item_id),
         async () => {
           if (before) await before.request;
           await choicesSaved(step);
-          return words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where });
+          return afterFinishes(reopens, () => (words ? apiWritten("POST", `/api/steps/${step.id}/hand-off`, { text, ...where }, words) : api("POST", `/api/steps/${step.id}/hand-off`, { text, ...where })));
         },
         () => {
           if (undo) back = undo() !== false;
+          takeBackReopened(reopens);
           // As in `sendMessage`: back to the latest earlier send that went, while the mark is still this one's.
           mark.refused = true;
           let previous = earlier;
@@ -2952,6 +3029,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
       answered(true);
       mark.id = message.id;
       saveSent();
+      reopenConfirmed(reopens);
     } catch (error) {
       answered(false);
       throw keptInNotice(refused(`Not sent to ${label}`, error), back, text);
@@ -3097,13 +3175,16 @@ function openFollowUp(shown, handing, mark, label, stepId) {
 function sendFollowUp(shown, handing, mark, label, stepId, text) {
   retoast(shown, `Added for ${label}; it goes with your message once this notice is gone.`, "");
   offerFollowUp(shown, handing, mark, label, stepId);
+  // The task can have finished elsewhere since the hand-off; the server then reopens it for these words.
   // It waits in the page behind its hand-off, so leaving asks first until it went.
   holdLeave(run(`follow-up:${mark.id}:${++ui.sendCount}`, async () => {
     if (!(await handing) || typeof mark.id !== "number") throw Object.assign(new Error("Not added: your message did not go"), { tip: `Your words: ${text}` });
     try {
+      const reopens = finishedTask(drawn(ui.state), mark.itemId);
       const added = await api("POST", `/api/messages/${mark.id}/follow-up`, { text });
       if (added.joined) { mark.text = `${mark.text}\n\n${text}`; saveSent(); }
       else retoast(shown, `Sent to ${label} after your first message, which had already gone.`, "");
+      if (reopens) { showReopened(reopens); reopenConfirmed(reopens); }
     } catch (error) {
       throw Object.assign(refused("Not added", error), { tip: `${error.message}\nYour words: ${text}` });
     }
@@ -4545,7 +4626,8 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const starting = startOptions(key, saved);
   const name = () => select.selectedOptions[0].dataset.name;
   // The step's reply hint says what kind of answer it expects (NEXT-51); it is a placeholder, never a draft.
-  const area = draftArea(key, step ? step.reply_hint || "Reply…" : "Message…", 1, "");
+  const hint = step ? step.reply_hint || "Reply…" : "Message…";
+  const area = draftArea(key, finishedTask(state, step ? step.item_id : context.item_id) ? `${hint} Sending reopens this task` : hint, 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
   // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
   const box = h("div", { class: "composer inline-send" });
@@ -10400,7 +10482,8 @@ function addMore() {
 function sendMore(target, key, sent, choice, staged, putWordsBack) {
   const itemId = target.id;
   const text = sent.trim();
-  toast(`Added to ${clip(target.title, 60)}. Its session gets your words.`, false, { label: "Open", run: () => openAdded(itemId) });
+  const reopens = reopening(itemId);
+  if (!reopens) toast(`Added to ${clip(target.title, 60)}. Its session gets your words.`, false, { label: "Open", run: () => openAdded(itemId) });
   if (staged.length) ui.uploading.set(itemId, staged);
   let back = true;
   const adding = run(`add-more:${itemId}:${++ui.sendCount}`, async () => {
@@ -10408,9 +10491,10 @@ function sendMore(target, key, sent, choice, staged, putWordsBack) {
     await ui.addsRunning.get(itemId);
     await Promise.all(staged.map((entry) => sendImage(itemId, entry)));
     try {
-      await optimistic((state) => ({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}`, summary_html: undefined } : one) }),
-        () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent, choice }),
-        () => { back = putWordsBack() !== false; });
+      await optimistic((state) => reopenedByMessage({ ...state, items: state.items.map((one) => one.id === itemId ? { ...one, summary: `${one.summary}\n\n${text}`, summary_html: undefined } : one) }, itemId),
+        () => afterFinishes(reopens, () => apiWritten("POST", `/api/items/${itemId}/add-more`, { text }, { key, text: sent, choice })),
+        () => { back = putWordsBack() !== false; takeBackReopened(reopens); });
+      reopenConfirmed(reopens);
     } catch (error) {
       throw keptInNotice(refused(staged.length ? "Images added, words not" : "Not added", error), back, text);
     }
@@ -10983,9 +11067,11 @@ function retryMessage(message) {
   ui.retried.add(message.id);
   return run(`retry:${message.id}`, async () => {
     try {
-      await optimistic(
+      const task = finishedTask(drawn(ui.state), message.item_id);
+      const sent = await optimistic(
         (shown) => ({ ...shown, messages: shown.messages.map((other) => other.id === message.id ? { ...other, state: "sending", detail: "" } : other) }),
         () => api("POST", `/api/messages/${message.id}/retry`), null);
+      if (sent.reopened && task) { showReopened(task); reopenConfirmed(task); }
     } catch (error) {
       throw refused("Not sent again", error);
     }

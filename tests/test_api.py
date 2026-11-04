@@ -1693,7 +1693,7 @@ def test_busy_and_waiting_groups_say_on_hover_what_the_agent_does_or_the_work_wa
     # An agent that picks up within the hour is busy; later, the work waits, named by when.
     world.cache.sessions = [replace(stopped, name="PR 1")]
     soon = (datetime.now(UTC) + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": soon, "why": "recount the questions"}])[0] == "busy"
     # The item's own session, named as the item, is "its agent".
     assert group(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "its agent resumes", later)
@@ -1723,7 +1723,7 @@ def test_waiting_work_is_sorted_by_what_it_waits_for(world: World) -> None:
     item = put_item(world, stage="building", sessions=[SESSION_A])
     world.cache.sessions = [replace(make_session(SESSION_A, pid=99, state="working"), status="busy", tempo="active", job_state="working")]
     assert wait() == ("busy", None)
-    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     assert wait(waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}]) == ("waiting", "resumes")
     assert wait(waiting_on=[]) == ("waiting", "stopped")
@@ -1741,7 +1741,7 @@ def test_a_resting_agent_says_why_and_a_rest_the_user_chose_is_their_snooze(worl
     the user chose (a reminder they asked for) sits under Snoozed by you."""
     item = put_item(world, stage="building", sessions=[SESSION_A])
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
-    later = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     refused = agent_client(world).put("/api/items", json={"key": item["key"], "waiting_on": [
         {"kind": "agent", "who": SESSION_A, "until": later}]}, headers=world.agent())
     assert refused.status_code == 400 and "needs why" in refused.text, refused.text
@@ -1838,9 +1838,10 @@ def test_stalled_work_counts_the_session_a_step_went_to_and_leaves_out_a_snoozed
     other = replace(make_session(SESSION_B, pid=98, state="working"), status="busy", tempo="active", job_state="working")
     world.cache.sessions = [stopped, other]
     step = put_step(world)["step"]
-    hand_off(world, step["id"], session_id=SESSION_B)
+    handed = hand_off(world, step["id"], session_id=SESSION_B)
     assert state_item(world, item["id"])["stalled_since"] is None  # the session it was handed to works
     world.cache.sessions = [stopped, replace(other, pid=None, state="stopped", status="", tempo="", job_state="")]
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = '2026-10-04T09:00:00Z' WHERE id = ?", (handed["id"],))
     assert state_item(world, item["id"])["stalled_since"] == "2026-10-04T09:00:00Z"
     # A decision the user snoozed is theirs to come back to.
     snoozed = put_item(world, key="gh:Keeper-Dating/algo#2", title="PR 2", stage="building", priority="high", sessions=[SESSION_A])

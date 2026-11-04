@@ -649,7 +649,8 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
 .busy-undo > .icon { width: 12px; height: 12px; color: var(--accent); }
 .busy-undo > .undo-add-secs { font-weight: 400; }
 /* Open, the heading reads Busy and its count as always. */
-.sidebar-group[open] > summary :is(.busy-undo, .count-was) { display: none; }
+.sidebar-group[open] > summary :is(.busy-undo, .busy-reopened, .count-was) { display: none; }
+.busy-reopened { flex: none; font-size: .86em; font-weight: 600; color: var(--accent-text); white-space: nowrap; }
 .sidebar-group[open] > summary > .count-roll > .count-now { animation: none; font-weight: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-group:not([open]) > summary.holding { animation: none; }
