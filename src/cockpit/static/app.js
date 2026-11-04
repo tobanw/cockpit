@@ -191,7 +191,8 @@ const ui = {
   // A sign-in waiting for the code its page shows, on its warning (waitForCode).
   signIn: null,
   expanded: new Set(reopened.expanded),
-  open: new Set(reopened.open),
+  // Inbox's extra steps fold again after a reload: folded is their default (SPEC VIEW-30).
+  open: new Set(reopened.open.filter((key) => key !== "sidebar:more")),
   // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
   confirmSnooze: new Map(),
   // Warning snoozes on their way to Cockpit (`setWarningSnooze`): key → { until (null to unsnooze), confirmed }. One stays

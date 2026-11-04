@@ -548,22 +548,25 @@ function renderSidebar(state) {
 }
 
 // The ready-next steps: ranked work that waits for one of the user's four places. They show under Inbox's own rows,
-// folded into one "N more" row that shows them all; the same row at their end folds them again. While folded, the
-// picked item's row stays, so search and links still find it. The user, 3 Nov
-// (step 1018): "I would also call waiting next as 5 more that can be clicked to show all; and inbox logo should be what
-// currently is waiting next logo; those two sections should not really be different".
+// folded into one "Show N more" row that shows them all; the same row at their end folds them again. While folded, the
+// picked item's row stays, so search and links still find it. The page opens with them folded, also after its Reload
+// (reloadKeepingPlace). The user, 3 Nov (step 1018): "I would also call waiting next as 5 more that can be clicked to
+// show all; and inbox logo should be what currently is waiting next logo; those two sections should not really be
+// different"; 4 Nov (to-do 538): "the default should be show more and it should indicate how many".
 function moreRows(rows) {
   if (!rows.length) return [];
   const open = ui.open.has("sidebar:more");
-  const shown = open ? rows : rows.filter((row) => row.classList.contains("sel"));
+  const picked = rows.filter((row) => row.classList.contains("sel"));
+  const hidden = rows.length - picked.length;
+  const shown = open ? rows : picked;
   const more = h("li", { class: "sidebar-more", "data-glide": "sidebar more" },
     // The name stays the same when the row opens or folds, so focus stays on it after the redraw (restoreFocus).
-    h("button", { class: "side-row", type: "button", "aria-expanded": String(open), "aria-label": `${rows.length} more steps`,
+    h("button", { class: "side-row", type: "button", "aria-expanded": String(open), "aria-label": `${hidden} more steps`,
       title: "Ranked steps that wait for one of your four places",
       onclick: () => {
         if (open) ui.open.delete("sidebar:more"); else ui.open.add("sidebar:more");
         render(false);
-      } }, h("span", { class: "sidebar-more-words", text: open ? "Show fewer" : `${rows.length - shown.length} more` })));
+      } }, h("span", { class: "sidebar-more-words", text: open ? "Show fewer" : `Show ${hidden} more` })));
   return shown.length === rows.length && !open ? shown : [...shown, more];
 }
 

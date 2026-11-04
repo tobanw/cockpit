@@ -170,8 +170,8 @@ async function main() {
         group: Boolean(document.querySelector("#sidebar .sidebar-group.ready")),
         more: document.querySelector("#sidebar .sidebar-group.queue li.sidebar-more")?.textContent || null,
       }));
-      check(!waitingNext.group && (waitingNext.more === null || /^\d+ more$/.test(waitingNext.more)),
-        `${at}: the ready-next steps fold into Inbox's "N more" row ${JSON.stringify(waitingNext)}`);
+      check(!waitingNext.group && (waitingNext.more === null || /^Show \d+ more$/.test(waitingNext.more)),
+        `${at}: the ready-next steps fold into Inbox's "Show N more" row ${JSON.stringify(waitingNext)}`);
       await page.screenshot({ path: path.join(work, `queue-warnings-${width}-next.png`) });
 
       if (card.steps === 0) check(false, `${at}: the preview's queue has a step to stand on`);

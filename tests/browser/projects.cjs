@@ -1,7 +1,7 @@
 // Projects and Inbox settings (SPEC VIEW-34, UI-70). Checks, at 390 and 1280 px in the light and the dark theme:
 // - each task's row in the list at the left leads with its project's logo: Cockpit's tag for Cockpit's work, the
 //   logo the project has (loaded, 14 px), else the project's first letter;
-// - the steps past the four places fold into Inbox's "N more" row, which shows them all;
+// - the steps past the four places fold into Inbox's "Show N more" row, which shows them all, and the page's Reload folds them again;
 // - the Inbox heading's settings key opens a dialog: How your inbox is ranked as numbered points, What to check as a text box,
 //   each holding Cockpit's own at first;
 // - a point dragged by its grip, a point moved with the arrow keys, an edited point and one added with Enter, and words
@@ -112,12 +112,12 @@ async function main() {
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error") console.error("console:", message.text().slice(0, 300)); });
       await page.goto(`${info.origin}/`);
-      // Steps past the four places fold into Inbox's "N more" row (VIEW-30); the test's own steps can be among them.
+      // Steps past the four places fold into Inbox's "Show N more" row (VIEW-30); the test's own steps can be among them.
       await page.waitForFunction(() => document.querySelector("#sidebar .sidebar-group.queue li"), null, { timeout: 90e3 });
       const more = page.locator("#sidebar .sidebar-group.queue li.sidebar-more > button");
       if (await more.count()) {
         const words = (await more.textContent()).trim();
-        check(`${at}: the steps past the four places fold into one "N more" row`, /^\d+ more$/.test(words)
+        check(`${at}: the steps past the four places fold into one "Show N more" row`, /^Show \d+ more$/.test(words)
           && !(await page.locator("#sidebar .sidebar-group.ready").count()), words);
         await more.evaluate((el) => el.click());
         await page.waitForFunction(() => document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() === "Show fewer");
@@ -126,7 +126,14 @@ async function main() {
           return { last: list.at(-1).classList.contains("sidebar-more"), ready: list.filter((li) => li.dataset.step).length };
         });
         check(`${at}: pressing it shows them in Inbox, with Show fewer at their end`, shown.last && shown.ready > 0, JSON.stringify(shown));
-      } else console.log(`note ${at}: no step waits past the four places, so the "N more" row is not checked`);
+        // Folded is the default: the page's Reload keeps other open rows but folds these again (to-do 538).
+        await page.evaluate(() => reloadKeepingPlace());
+        await page.waitForFunction(() => /^Show \d+ more$/.test(document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() || ""));
+        check(`${at}: the page's Reload folds them again`, true);
+        await page.screenshot({ path: path.join(work, `inbox-folded-${width}-${scheme}.png`) });
+        await page.locator("#sidebar .sidebar-group.queue li.sidebar-more > button").evaluate((el) => el.click());
+        await page.waitForFunction(() => document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() === "Show fewer");
+      } else console.log(`note ${at}: no step waits past the four places, so the "Show N more" row is not checked`);
       const row = (item) => page.locator(`#sidebar li.side-item[data-item="${item.id}"]`).first();
       await row(withLogo).waitFor({ state: "attached", timeout: 90e3 });
       // On a phone the item and the list are two screens (UI-56): the item screen's bar opens the list.
@@ -215,6 +222,8 @@ async function main() {
 
       if (!raced) {
         raced = true;
+        // A save still on its way opens the dialog at the first press, with no request to hold.
+        await page.waitForFunction(() => !ui.inboxUnsaved && !ui.inboxNext && !ui.inboxSaving);
         const first = () => dialog.locator(".inbox-point-text").first();
         // The first answer waits until both presses are in; a second request would wait until the words are typed.
         let gets = 0;
