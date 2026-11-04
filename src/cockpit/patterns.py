@@ -141,8 +141,12 @@ FULL_SWEEP_HOURS = 3
 
 
 def sweep_kind(summary: str) -> str:
-    """A finished sweep's kind, from its summary's first word: "full", "fill" or "light"."""
-    return "full" if summary.startswith("Full") else "fill" if summary.startswith("Fill") else "light"
+    """A finished sweep's kind, from its summary's first word: "full", "fill", "reorder" or "light"."""
+    if summary.startswith("Full"):
+        return "full"
+    if summary.startswith("Fill"):
+        return "fill"
+    return "reorder" if summary.startswith("Reorder") else "light"
 
 
 def full_sweep_due(conn: sqlite3.Connection, now: datetime) -> bool:
@@ -160,7 +164,7 @@ def sweep_times(conn: sqlite3.Connection, days: int, now: datetime) -> dict[str,
     (SPEC SWEEP-16). The kind is the summary's first word ("Full:", "Fill:", else light). A sweep that failed or has
     not finished is left out."""
     started: dict[str, datetime] = {}
-    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": []}
+    seconds: dict[str, list[int]] = {"full": [], "light": [], "fill": [], "reorder": []}
     since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for event in conn.execute(
         # By time, so the events_at index serves it rather than a scan of the whole log.

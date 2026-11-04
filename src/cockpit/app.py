@@ -884,6 +884,10 @@ class WritingIn(Body):
     session_id: str | None
 
 
+class SweepStart(Body):
+    reorder: bool
+
+
 class SweepFinish(Body):
     sweep_id: str
     summary: Line
@@ -2413,8 +2417,8 @@ def create_app(
         return {"entries": store.put_in_progress(conn, request.state.actor, entries)}
 
     @app.post("/api/sweeps/start")
-    def sweep_start(request: Request, conn: Conn) -> dict[str, Any]:
-        return store.start_sweep(conn, request.state.actor)
+    def sweep_start(body: SweepStart, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.start_sweep(conn, request.state.actor, body.reorder)
 
     @app.post("/api/sweeps/finish")
     def sweep_finish(body: SweepFinish, request: Request, conn: Conn) -> dict[str, Any]:

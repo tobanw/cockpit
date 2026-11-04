@@ -62,7 +62,7 @@ def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
 
 def test_sweeps_carry_their_summary(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    sweep = agent.post("/api/sweeps/start", headers=world.agent("sweep")).json()
+    sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post(
         "/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "Full: 2 steps for Sam", "error": ""},
         headers=world.agent("sweep"),

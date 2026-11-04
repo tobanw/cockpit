@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import briefing, cli, config, db, render, store
+from cockpit import briefing, cli, config, db, render, store, sweeper
 from tests.conftest import ORIGIN, SESSION_B, World
 from tests.test_cli import route_cli_to
 
@@ -388,6 +388,19 @@ def test_a_briefing_arriving_while_sweeps_are_paused_has_a_logo_and_a_place(worl
     # 90 passes the lowest queued step, at 77, by more than the margin, so it takes that step's place.
     assert step["queued_at"] is not None
 
+    # The first put also asks for one reorder, which leaves the pause as it is (step 1093, 4 Nov: "maybe daily briefing
+    # generation should include a reordering as well").
+    conn = db.connect(world.db_path)
+    try:
+        message_id = sweeper.reorder_once(conn, world.checkout, lambda session_id: False)
+        message = store.get_message(conn, message_id)
+        assert message["text"].startswith("Cockpit reorder: the morning briefing just came in. Sam is still away")
+        assert sweeper.paused(conn) is not None
+        conn.execute("UPDATE messages SET state = 'failed' WHERE id = ?", (message_id,))
+        asked = db.kv_get(conn, "reorder_due")
+    finally:
+        conn.close()
+
     # A rewrite the same day keeps what the sweeper and the tidy session decided since.
     moved = {"key": step["item"]["key"], "project": ""}
     assert agent.put("/api/items", json=moved, headers=sweep).status_code == 200
@@ -397,6 +410,11 @@ def test_a_briefing_arriving_while_sweeps_are_paused_has_a_logo_and_a_place(worl
     step = _read_step(world, "2026-10-08")
     assert (step["score"], step["reasons"], step["item"]["project"]) == (60, ["judged again"], "")
     assert step["body"].startswith("Quiet day.")
+    conn = db.connect(world.db_path)
+    try:
+        assert db.kv_get(conn, "reorder_due") == asked  # the rewrite asks for no second one
+    finally:
+        conn.close()
 
 
 @pytest.mark.usefixtures("team")

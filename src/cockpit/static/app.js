@@ -3870,14 +3870,14 @@ function updateFinished(state) {
     toast("What your Update started has ended; another sweep or check has started since");
     return;
   }
-  const sweep = launch.kind === "sweep";
-  const what = sweep ? "The sweep" : "The check of your top steps";
+  const sweep = launch.kind !== "check";
+  const what = launch.kind === "reorder" ? "The reorder" : sweep ? "The sweep" : "The check of your top steps";
   if (launch.state !== "done") {
     toast(`${what} ${launch.state === "failed" ? "failed" : "timed out"}: ${launch.detail}`, true);
     return;
   }
   if (sweep) {
-    toast("The sweep finished", false, null, (state.last_sweep && state.last_sweep.summary) || "");
+    toast(`${what} finished`, false, null, (state.last_sweep && state.last_sweep.summary) || "");
     return;
   }
   toast(`Your top ${plural(launch.step_ids.length, "step is", "steps are")} checked against live state`);
@@ -7381,7 +7381,7 @@ function sweepInfo(state) {
 // full 9 min, light 5 min". `cockpit patterns` gives the counts and medians.
 function sweepTimesWords(state) {
   const span = (seconds) => seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-  const kinds = [["full", "full"], ["light", "light"], ["fill", "quick"]].filter(([kind]) => state.sweep_times[kind]);
+  const kinds = [["full", "full"], ["light", "light"], ["fill", "quick"], ["reorder", "reorder"]].filter(([kind]) => state.sweep_times[kind]);
   if (!kinds.length) return "";
   return `Slowest in ${state.sweep_time_days} days: ${kinds.map(([kind, name]) => `${name} ${span(state.sweep_times[kind].slowest_seconds)}`).join(", ")}`;
 }
@@ -7427,13 +7427,18 @@ function checkWords(step, state) {
 // Update is an icon with a dot for how fresh the check of the top steps is; its hover is short: what it
 // does and where the check stands, how long a running one has run (SPEC SWEEP-6). The menu beside it runs
 // a full sweep and says when the last sweep, full or light, ran. A failed sweep turns that menu red.
-// Sweeps stopped while the user was away show as one button beside them, Restart sweeps (SPEC SWEEP-11):
-// in the rail's foot above Update, as an icon in the top bar on /classic. Writing on Cockpit starts them again too.
+// Sweeps stopped while the user was away show as one button, Restart sweeps (SPEC SWEEP-11): in a "Sweeps paused"
+// line above the rail's foot, as an icon in the top bar on /classic. Writing on Cockpit starts them again too.
 function renderSweep(state) {
   const resume = document.getElementById("resume-sweeps");
   resume.hidden = !state.sweeps_paused;
   resume.disabled = ui.busy.has("resume");
   resume.title = state.sweeps_paused ? `Restart sweeps: they stopped at ${clock(state.sweeps_paused.at)} while you were away` : "";
+  const pausedLine = document.getElementById("sweeps-paused");
+  if (pausedLine) {
+    pausedLine.hidden = !state.sweeps_paused;
+    pausedLine.title = state.sweeps_paused ? `Sweeps stopped at ${clock(state.sweeps_paused.at)} while you were away` : "";
+  }
   const sweep = sweepInfo(state);
   const starting = ui.busy.has("update");
   const blocked = updateBlocked(state);

@@ -107,7 +107,7 @@ COMMAND = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 #   script       a prompt to `claude -p` or the Agent SDK
 #   unknown      calls whose prompt was not read
 ORIGINS = ("typed", "user_cockpit", "sweep", "sweeper_asks", "session_asks", "cockpit", "script", "unknown")
-SWEEPER_PROMPTS = ("Cockpit wake-up", "Cockpit check", "Cockpit pause", config.SWEEP_PROMPT)
+SWEEPER_PROMPTS = ("Cockpit wake-up", "Cockpit check", "Cockpit pause", "Cockpit fill", "Cockpit reorder", config.SWEEP_PROMPT)
 SWEEPER_AGENTS = ("sweep", "check")
 COCKPIT_ITSELF = "Message from Cockpit itself"
 AGENT_MESSAGE = re.compile(r"Message from agent ([a-z0-9-]+) via Cockpit")

@@ -686,8 +686,8 @@ def test_feedback_says_how_long_user_wrote_it(world: World) -> None:
 
 def test_sweep_guard_and_token(world: World) -> None:
     client = agent_client(world)
-    sweep = client.post("/api/sweeps/start", headers=world.agent()).json()
-    assert client.post("/api/sweeps/start", headers=world.agent()).status_code == 409
+    sweep = client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent()).json()
+    assert client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent()).status_code == 409
     wrong = client.post(
         "/api/sweeps/finish", json={"sweep_id": "nope", "summary": "x", "error": ""}, headers=world.agent()
     )
@@ -1877,17 +1877,17 @@ def set_sweep_started(world: World, minutes_ago: int) -> None:
 
 def test_silent_sweep_counts_as_abandoned(world: World) -> None:
     client = agent_client(world)
-    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper"))
     set_sweep_started(world, 30)
     state = world.client.get("/api/state").json()
     assert not state["sweep_running"]
     assert any("stopped without finishing" in warning for warning in state["warnings"])
-    assert client.post("/api/sweeps/start", headers=world.agent("sweeper")).status_code == 200
+    assert client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper")).status_code == 200
 
 
 def test_a_restart_that_marks_a_dead_sweep_s_message_failed_leaves_the_sweep_abandoned(world: World) -> None:
     client = agent_client(world)
-    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper"))
     old = iso(datetime.now(UTC) - timedelta(minutes=29))
     run_sql(
         world, "INSERT INTO messages (author, session_id, text, state, created_at, as_prompt) VALUES (?, ?, 'ready?', 'sending', ?, 0)",
@@ -1904,18 +1904,18 @@ def test_a_restart_that_marks_a_dead_sweep_s_message_failed_leaves_the_sweep_aba
 
 def test_writing_sweep_keeps_its_claim(world: World) -> None:
     client = agent_client(world)
-    client.post("/api/sweeps/start", headers=world.agent())
+    client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent())
     set_sweep_started(world, 30)
     put_item(world)  # written by the same agent just now
     assert world.client.get("/api/state").json()["sweep_running"]
-    assert client.post("/api/sweeps/start", headers=world.agent("other")).status_code == 409
+    assert client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("other")).status_code == 409
 
 
 def test_a_sweep_that_checks_steps_keeps_its_claim_whoever_edits_after_it(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]
     client = agent_client(world)
-    client.post("/api/sweeps/start", headers=world.agent("sweeper"))
+    client.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweeper"))
     run_sql(world, "UPDATE steps SET updated_at = '2026-01-01T00:00:00Z'")
     run_sql(world, "UPDATE items SET updated_at = '2026-01-01T00:00:00Z'")
     set_sweep_started(world, 30)
