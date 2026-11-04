@@ -904,7 +904,7 @@ def test_an_empty_queue_has_nothing_to_reorder(world: World) -> None:
     assert reorder(world) is None and due_now(world) is None
 
 
-def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World) -> None:
+def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World, tmp_path: Path) -> None:
     """SPEC SWEEP-26: no sweep runs during a pause, so Cockpit asks the session; at most once in two hours an item."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
     session = "11111111-2222-3333-4444-555555555555"
@@ -937,9 +937,9 @@ def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World
     agent.put("/api/items", json={"key": "note:a", "title": "Work note:a", "waiting_on": [
         {"kind": "agent", "who": session, "until": "2026-11-04T20:00:00Z", "why": "a run ends"},
     ]}, headers=world.agent("sweep"))
-    for row in store.page_state(conn, "cockpit", [], [], Path("/tmp"))["items"]:
+    for row in store.page_state(conn, "cockpit", [], [], tmp_path)["items"]:
         assert row["waiting_on"] == store.get_item(conn, row["id"])["waiting_on"]
-    assert any(row["waiting_on"] for row in store.page_state(conn, "cockpit", [], [], Path("/tmp"))["items"])
+    assert any(row["waiting_on"] for row in store.page_state(conn, "cockpit", [], [], tmp_path)["items"])
     # A rest the session put after the poll read the board keeps it asleep.
     moved = [item | {"waiting_on": [{"kind": "agent", "who": session}]} for item in items]
     assert sweeper.stall_wakes(conn, moved, Path("/tmp"), now + timedelta(hours=5)) == []
