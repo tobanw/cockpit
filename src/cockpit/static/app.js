@@ -6817,9 +6817,10 @@ function family(name, mark, lane) {
   return group;
 }
 
-// The share of a week gone, in percent, held to 0–100 however the meter reports it.
+// How much of a full seven days a week has used up, in percent, held to 0–100 however the meter reports it. A week
+// counted to an earlier end than its reset (SPEC UI-75) reports its share of that shorter span.
 function weekGone(week) {
-  return Math.min(100, Math.max(0, week.elapsed));
+  return (Math.min(100, Math.max(0, week.elapsed)) * week.span) / 100;
 }
 
 function laneBar(week, stale, from, start) {
@@ -6827,7 +6828,7 @@ function laneBar(week, stale, from, start) {
   // Window percent → percent of the lane, and → percent of the bar.
   const lane = (x) => ((Math.min(100, Math.max(from, x)) - from) / (100 - from)) * 100;
   const known = week && Number.isFinite(week.elapsed);
-  const L = known ? start : from, R = known ? 150 - weekGone(week) : 100;
+  const L = known ? start : from, R = known ? Math.min(100, 50 - weekGone(week) + week.span) : 100;
   bar.style.setProperty("--x", `${lane(L).toFixed(2)}%`);
   bar.style.setProperty("--w", `${(lane(R) - lane(L)).toFixed(2)}%`);
   if (!known || week.used === null) {
@@ -6842,7 +6843,7 @@ function laneBar(week, stale, from, start) {
     piece.style.setProperty("--w", `${(inBar(x2) - inBar(x1)).toFixed(2)}%`);
     return piece;
   };
-  const end = 50 - weekGone(week) + week.used;
+  const end = 50 - weekGone(week) + (week.used * week.span) / 100;
   const striped = Math.min(end, 50);
   if (inBar(striped) > 0) bar.append(part(inBar(striped) >= 99.9 ? "s whole" : "s", L, striped));
   if (end > 50) bar.append(part(inBar(striped) <= 0 ? "a whole" : "a", 50, end));
@@ -6896,7 +6897,9 @@ function usageWindowLine(limit, reported) {
   return [
     h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
     h("span", { class: "uc-window" },
-      h("span", { text: `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
+      h("span", { text: limit.counted_until
+        ? `${limit.used}% used, ${limit.elapsed}% of the time until ${dayWords(new Date(limit.counted_until))} at ${clock(limit.counted_until)} gone`
+        : `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
       h("span", { text: `Resets ${inAndAt(limit.resets_at)}` })),
   ];
 }

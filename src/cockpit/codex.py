@@ -315,18 +315,17 @@ class AccountIndex:
                 "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
 
     def week(self, now: datetime) -> dict[str, Any] | None:
-        """The latest weekly meter {used, resets_at, plan, captured_at} with its share of the week gone (`elapsed`)
-        and its pace at `now`, as Claude's (usage.pace); None before any reading."""
+        """The latest weekly meter {used, resets_at, plan, captured_at} with its share of the week gone (`elapsed`),
+        its pace at `now` and the end it counts to, as Claude's (usage.week_counted); None before any reading."""
         with self._lock:
             week = self._week and dict(self._week)
         if not week:
             return None
-        left = (datetime.fromisoformat(week["resets_at"]) - now).total_seconds() / (WEEK_MINUTES * 60)
+        resets_at = datetime.fromisoformat(week["resets_at"]).timestamp()
         # A week that reset since its last count has unknown use.
-        if left <= 0:
-            return week | {"used": None, "elapsed": None, "pace": None}
-        elapsed = min(1.0, 1 - left)
-        return week | {"elapsed": round(elapsed * 100), "pace": usage.pace(week["used"], elapsed)}
+        if resets_at <= now.timestamp():
+            return week | {"used": None, "elapsed": None, "pace": None, "counted_until": None, "span": 100}
+        return week | usage.week_counted(self.email, week["used"], resets_at, now.timestamp())
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Codex use per hour since `since`: its calls, tokens and share of the weekly limit, for the graph per day."""

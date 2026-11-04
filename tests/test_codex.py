@@ -7,7 +7,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import codex
+import pytest
+
+from cockpit import codex, usage
 
 NOW = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
 SESSION = "01a12f79-df9d-79e3-ad34-6b3671db75bf"
@@ -107,6 +109,21 @@ def test_the_usage_display_gets_each_accounts_week(tmp_path: Path) -> None:
     assert [row["folder"] for row in weeks] == [".codex"]
     assert weeks[0]["week"] == index.summary(NOW - timedelta(days=1), NOW)["accounts"][0]["week"]
     assert (weeks[0]["week"]["used"], weeks[0]["week"]["pace"]) == (42.0, "near")
+
+
+def test_a_codex_week_counts_to_the_accounts_last_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex's week counts as Claude's does (usage.week_counted), by the account's address (SPEC UI-75)."""
+    home = tmp_path / ".codex"
+    rollout(home, SESSION, [meta(1, "exec"), count(1, 100, 0, 10, used=40.0)])
+    index = indexed(home)
+    [account] = index.accounts
+    account.email = "sam@example.com"
+    resets_at = datetime.fromisoformat(account.week(NOW)["resets_at"]).timestamp()
+    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": resets_at - 86400})
+    week = account.week(NOW)
+    assert week["counted_until"] is not None
+    assert week["span"] < 100
+    assert week == week | usage.week_counted("sam@example.com", 40.0, resets_at, NOW.timestamp())
 
 
 def test_the_usage_display_has_each_accounts_week_before_the_first_count(tmp_path: Path) -> None:

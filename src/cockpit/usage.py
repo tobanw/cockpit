@@ -17,8 +17,11 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped on 2026-10-30). The status line script keeps UI-21's rule until the user
-changes it there too.
+used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the same way.
+
+An account the user can use up before its week resets (LAST_USE) has its 7-day window counted up to that time instead
+of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
+numbers, stay as Claude and Codex report them.
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
 the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
@@ -81,6 +84,10 @@ WEEK_EARLY_SPREAD = 6
 WEEK_EARLY_FLOOR = 0.05
 # The week's rate counts over at least this many hours, so a busy first day is the pace, not its first hour.
 WEEK_MIN_HOURS = 24
+# When the week of an account stops mattering, by address, as Unix seconds: until then its week counts to this time
+# rather than its later reset (week_counted). The work account's last useful evening is Friday 6 Nov 2026, 20:00 at the
+# user's UTC+8; the user leaves Keeper that day (SPEC UI-75).
+LAST_USE = {"fela@keeper.ai": datetime(2026, 11, 6, 12, tzinfo=UTC).timestamp()}
 PLAN_NAMES = {"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
 
 
@@ -103,13 +110,35 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def _window(key: str, reported: dict[str, Any] | None, now: float) -> dict[str, Any]:
+def week_counted(email: str, used: float, resets_at: float, now: float) -> dict[str, Any]:
+    """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's LAST_USE when that falls
+    before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
+    and `span` the counted length in percent of seven days, which the weekly lanes draw."""
+    length = WINDOWS["seven_day"][2]
+    start = resets_at - length
+    last_use = LAST_USE.get(email)
+    ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
+    elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
+    return {
+        "elapsed": round(elapsed_share * 100),
+        "pace": pace(used, elapsed_share),
+        "counted_until": _iso(ends) if ends != resets_at else None,
+        "span": round((ends - start) / length * 100, 2),
+    }
+
+
+def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
     label, name, length = WINDOWS[key]
-    window: dict[str, Any] = {"key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None}
+    window: dict[str, Any] = {
+        "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
+        "counted_until": None, "span": 100,
+    }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
+    if key == "seven_day":
+        return window | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
     elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
@@ -341,7 +370,7 @@ def read(
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds) for key in WINDOWS],
+                "windows": [_window(key, limits.get(key), seconds, email) for key in WINDOWS],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -368,7 +397,7 @@ def read(
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds) for key in WINDOWS],
+            "windows": [_window(key, None, seconds, email) for key in WINDOWS],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

@@ -406,3 +406,35 @@ def test_a_broken_sign_in_file_logs_no_token(tmp_path: Path, caplog: pytest.LogC
     account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
     assert resets.fetch(account, NOW) is None
     assert "JSONDecodeError" in caplog.text and "secret" not in caplog.text
+
+
+def test_a_week_counts_to_the_accounts_last_use_while_that_comes_before_its_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two days of a week with five days left, and an end three days from now: 2/5 of the time is gone, not 2/7, so the
+    same use reads as closer to its pace, and the lanes draw the shorter week (SPEC UI-75)."""
+    now = NOW.timestamp()
+    day = 86400
+    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now + 3 * day})
+    resets = now + 5 * day
+    assert usage.week_counted("sam@example.com", 35, resets, now) == {
+        "elapsed": 40, "pace": "under", "counted_until": "2026-10-08T08:30:00Z", "span": 71.43,
+    }
+    # Another account, an end after the reset and an end already gone all count to the reset.
+    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0}
+    assert usage.week_counted("other@example.com", 35, resets, now) == plain
+    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now + 6 * day})
+    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
+    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now - day})
+    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
+
+
+def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": NOW.timestamp() + 86400})
+    path = tmp_path / "rate-limits.json"
+    limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33, 0.26, SEVEN_DAYS)}
+    save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
+    [account] = usage.read(path, NOW, [], None, {})["accounts"]
+    five, seven = account["windows"]
+    assert (five["elapsed"], five["counted_until"], five["span"]) == (16, None, 100)
+    assert seven["counted_until"] == "2026-10-06T08:30:00Z"
+    assert seven["elapsed"] > 26
+    assert seven["used"] == 33

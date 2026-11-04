@@ -271,9 +271,10 @@ function sumMeter(name, used, count) {
     h("span", { class: "meter-line", text: `of ${count * 100} % for ${count} accounts` }));
 }
 
-function weekLine(used, elapsed, resetsAt) {
-  if (used === null) return "No use since its week reset";
-  return `${elapsed} % of its week gone · resets ${moment(resetsAt)}, in ${countdown(resetsAt)}`;
+function weekLine(week) {
+  if (week.used === null) return "No use since its week reset";
+  const gone = week.counted_until ? `${week.elapsed} % of the time until ${moment(week.counted_until)} gone` : `${week.elapsed} % of its week gone`;
+  return `${gone} · resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
 }
 
 function renderLimits(data) {
@@ -288,7 +289,7 @@ function renderLimits(data) {
     accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length),
     ...weeks.map(({ account, week }) => meter({
       name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
-      line: weekLine(week.used, week.elapsed, week.resets_at),
+      line: weekLine(week),
       title: `Reported ${moment(account.captured_at)}`,
     })),
   ];
@@ -297,7 +298,7 @@ function renderLimits(data) {
     ...codex.map(({ email, folder, week }) => week
       ? meter({
           name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
-          elapsed: week.elapsed, pace: week.pace, line: weekLine(week.used, week.elapsed, week.resets_at),
+          elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
           title: `Codex's own weekly limit\nReported ${moment(week.captured_at)}`,
         })
       : meter({
