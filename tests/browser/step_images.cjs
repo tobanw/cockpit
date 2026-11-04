@@ -84,7 +84,7 @@ async function main() {
       const card = page.locator(`[data-step="${stepId}"]`).first();
       // The first drawing can take a while on a busy devbox.
       await card.waitFor({ timeout: 30e3 });
-      const src = (image) => `/api/item-images/${image.id}`;
+      const src = (image) => `/item-images/${image.id}`;
       const strip = card.locator(".thumbs").first();
 
       check(`${width} px: the image the body places shows in the body`,

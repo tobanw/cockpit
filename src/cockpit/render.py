@@ -42,8 +42,8 @@ FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 QUOTE = re.compile(r" {0,3}>")
 # A figure's target: one of the item's shared pages or images (an id SQLite can hold).
 FIGURE = re.compile(r"(page|image):(\d{1,9})")
-FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/api/item-images/{}"}
-LINK_PATHS = {"page": "/pages/{}", "image": "/api/item-images/{}"}
+FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/item-images/{}"}
+LINK_PATHS = {"page": "/pages/{}", "image": "/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
 # A mention of other items: the word, then one number ("item 253", "to-do 501", an item's key "todo-526"), or after the
