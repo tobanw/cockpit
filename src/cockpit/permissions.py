@@ -232,7 +232,8 @@ def _edited(conn: sqlite3.Connection, edit: dict[str, str]) -> bool:
 # answer then restarts the session (SPEC PERM-8).
 ASK_WAIT_SECONDS = 1500
 ASKED_SHOWN_SECONDS = ASK_WAIT_SECONDS + 60
-# The session's job file marks it at a dialog within seconds of the hook's report.
+# The session's job file marks it at a dialog within seconds of the hook's report, or of the hook giving up: the file
+# of session e1995cd8 changed then, 25 minutes after the report, on 4 Nov 2026 (SPEC PERM-8).
 DIALOG_MATCH_SECONDS = 60
 # Once the user answered a dialog, the session listing (reused for sessions.CACHE_SECONDS) and the job file can show
 # the session at it a while longer; a dialog still open after this long is one the answer did not reach.
@@ -1540,7 +1541,7 @@ def open_requests(
     dialog came (store.open_dialogs). A dialog keeps its card while its session waits at it, after the hook stopped
     waiting too (SPEC PERM-8); `hook_ended_at` says since when."""
     asked_since = min([now - timedelta(seconds=ASKED_SHOWN_SECONDS)] + [
-        opened - timedelta(seconds=DIALOG_MATCH_SECONDS) for opened in dialogs.values()
+        opened - timedelta(seconds=ASK_WAIT_SECONDS + DIALOG_MATCH_SECONDS) for opened in dialogs.values()
     ])
     requests = db.rows(
         conn.execute(
@@ -1561,7 +1562,7 @@ def open_requests(
             "settled": request["state"] == "answered",
         }
         for request in requests
-        if request["state"] == "answered" or on_page(request, now, dialogs)
+        if request["state"] == "answered" or on_page(conn, request, now, dialogs)
     ]
 
 
@@ -1585,12 +1586,12 @@ def moved_past(request: dict[str, Any]) -> bool:
     )
 
 
-def on_page(request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]) -> bool:
+def on_page(conn: sqlite3.Connection, request: dict[str, Any], now: datetime, dialogs: dict[str, datetime]) -> bool:
     """The page shows this request's card: an open refusal, or a dialog that Cockpit's hook or its session still
     waits at (SPEC PERM-8). `dialogs`: session UUID to when its open dialog came."""
     if request["kind"] == "denied":
         return request["state"] == "open"
-    return hook_waits(request, now) or at_dialog(request, dialogs)
+    return hook_waits(request, now) or at_dialog(conn, request, dialogs)
 
 
 def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, datetime]) -> set[str]:
@@ -1602,7 +1603,7 @@ def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, da
     `dialogs`: session UUID to when its open dialog came."""
     answered = db.rows(
         conn.execute(
-            "SELECT session_id, created_at, resolved_at FROM permission_requests"
+            "SELECT id, session_id, created_at, resolved_at FROM permission_requests"
             " WHERE kind = 'asked' AND state IN ('allowed', 'denied', 'answered') AND resolved_at >= ?",
             (_iso(now - timedelta(seconds=ANSWER_SETTLE_SECONDS)),),
         ).fetchall()
@@ -1610,7 +1611,7 @@ def just_answered(conn: sqlite3.Connection, now: datetime, dialogs: dict[str, da
     return {
         request["session_id"]
         for request in answered
-        if at_dialog(request, dialogs)
+        if at_dialog(conn, request, dialogs)
         and dialogs[request["session_id"]].replace(microsecond=0) <= datetime.fromisoformat(request["resolved_at"])
     }
 
@@ -1628,13 +1629,21 @@ def hook_ended_at(request: dict[str, Any], now: datetime) -> str | None:
     return request["resolved_at"] or _iso(datetime.fromisoformat(request["created_at"]) + timedelta(seconds=ASK_WAIT_SECONDS))
 
 
-def at_dialog(request: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
+def at_dialog(conn: sqlite3.Connection, request: dict[str, Any], dialogs: dict[str, datetime]) -> bool:
     """The session still waits at the dialog this request reported. `dialogs`: session UUID to when its open
-    dialog came."""
+    dialog came: when the hook reported it, or when the hook gave up on it. A later report from the session means its
+    open dialog is that one."""
     opened = dialogs.get(request["session_id"])
-    return opened is not None and abs(datetime.fromisoformat(request["created_at"]) - opened) <= timedelta(
-        seconds=DIALOG_MATCH_SECONDS
-    )
+    if opened is None:
+        return False
+    since_report = opened - datetime.fromisoformat(request["created_at"])
+    window = timedelta(seconds=DIALOG_MATCH_SECONDS)
+    if abs(since_report) <= window:
+        return True
+    return abs(since_report - timedelta(seconds=ASK_WAIT_SECONDS)) <= window and conn.execute(
+        "SELECT 1 FROM permission_requests WHERE kind = 'asked' AND session_id = ? AND id > ? LIMIT 1",
+        (request["session_id"], request["id"]),
+    ).fetchone() is None
 
 
 def allowed_before_restart(

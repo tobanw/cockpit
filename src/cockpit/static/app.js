@@ -8898,7 +8898,7 @@ function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
   const restarting = restartUnderWay(session, state);
-  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const { heading: needs, command } = dialogAsk(session);
   const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "Terminal dialog" }, icon("shield"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
@@ -8914,6 +8914,7 @@ function waitingCard(session, state) {
         }, icon("retry"), "Restart"),
       itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Reply", { class: "button small ghost", onclick: () => toggle(key) })),
+    command && clampedText(`call:session:${session.session_id}`, [shellCall(command)], command),
     h("p", {
       class: "dialog-note",
       text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
@@ -8922,6 +8923,14 @@ function waitingCard(session, state) {
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }));
+}
+
+// What a dialog in a session's terminal asks, as a heading in words, with the shell command apart: Claude Code's own
+// line is "approve Bash:" and then the whole command (to-do 564).
+function dialogAsk(session) {
+  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const bash = needs.match(/^approve Bash: ([\s\S]*)$/);
+  return bash ? { heading: "The session asks to run a command", command: bash[1] } : { heading: needs, command: null };
 }
 
 // A restart is under way from the user's press until its message has gone out, and for 20 s after: the
@@ -9106,7 +9115,7 @@ function blockedWarnings(state) {
     };
   });
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session)).map((session) => {
-    const needs = session.needs || session.detail || "A dialog waits for an answer";
+    const needs = dialogAsk(session).heading;
     return {
       key: `session:${session.session_id}`, tone: "fail", mark: "shield", tip: `${needs}\n${who(session, session.session_id)}`,
       short: needs, title: needs, more: null, fix: null, close: null, extra: null, row: { "data-session": session.session_id },
