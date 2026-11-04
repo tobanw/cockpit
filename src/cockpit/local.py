@@ -14,11 +14,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import IO
 
-from cockpit import auth, config
+from cockpit import auth, cli, config
 
 LABEL = "com.keeper.cockpit"
 
@@ -273,7 +275,19 @@ def main(argv: list[str]) -> int:
                 webbrowser.open(setup.origin)
             else:
                 token = auth.read_or_create_secret(config.LOCAL_LOGIN_PATH)
-                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + token):
+                request = urllib.request.Request(
+                    config.API_BASE + auth.LOCAL_SIGN_IN_PATH + "/code", method="POST",
+                    headers={"Authorization": f"Bearer {token}", "Origin": setup.origin,
+                             "Host": setup.origin.removeprefix("http://")},
+                )
+                try:
+                    with cli.LOCAL_OPENER.open(request, timeout=10) as response:
+                        code = json.load(response)["code"]
+                except urllib.error.HTTPError as exc:
+                    raise ValueError(f"Cockpit refused local sign-in (HTTP {exc.code}); run cockpit login again") from exc
+                except OSError as exc:
+                    raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
+                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code):
                     raise ValueError("could not open your browser; check your default browser and run cockpit login again")
             print("Opened Cockpit in your browser.")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

@@ -54,6 +54,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -393,10 +394,15 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
         else:
             project["hasTrustDialogAccepted"] = True
         # Claude Code rewrites this file often; replacing it whole keeps any reader from seeing half of it.
-        temporary = claude_state.with_name(f".claude.json.cockpit-{os.getpid()}")
-        temporary.write_text(json.dumps(state, indent=2))
-        temporary.chmod(claude_state.stat().st_mode & 0o777)
-        temporary.replace(claude_state)
+        descriptor, name = tempfile.mkstemp(prefix=".claude.json.cockpit-", dir=claude_state.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(descriptor, "w") as handle:
+                handle.write(json.dumps(state, indent=2))
+                os.fchmod(handle.fileno(), claude_state.stat().st_mode & 0o777)
+            temporary.replace(claude_state)
+        finally:
+            temporary.unlink(missing_ok=True)
     log.warning("marked %s trusted in %s so claude --bg can start there", checkout, claude_state)
 
 

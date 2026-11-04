@@ -594,6 +594,7 @@ async function send() {
   renderReply();
   try {
     const text = savedReply(replyKey(true));
+    await PageComments.settled(step.id);
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
     await CockpitChoices.settled(step.id);
     const message = await write(`/api/steps/${step.id}/hand-off`, { text }, null);

@@ -32,6 +32,9 @@ from cockpit import attach, config, moves, permissions, rank, removals, sessions
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
+# Requests to Cockpit stay on loopback even when the shell configures an HTTP proxy.
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
 # command timeout (60 s) plus the wait for its process (30 s); a new session the
 # command timeout plus the UUID lookup window (30 s) plus a last `claude agents`
@@ -195,7 +198,7 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
         headers["X-Cockpit-As"] = agent
     request = urllib.request.Request(config.api_base() + path, data=content, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with LOCAL_OPENER.open(request, timeout=60) as response:
             return response.read(), response.headers.get("Content-Type", "")
     except urllib.error.HTTPError as exc:
         try:
