@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -901,3 +902,45 @@ def test_an_empty_queue_has_nothing_to_reorder(world: World) -> None:
     world.client.post("/api/sweeps/resume", headers=world.user())
     assert due_now(world) is not None
     assert reorder(world) is None and due_now(world) is None
+
+
+def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World) -> None:
+    """SPEC SWEEP-26: no sweep runs during a pause, so Cockpit asks the session; at most once in two hours an item."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    session = "11111111-2222-3333-4444-555555555555"
+    for key, priority in (("note:a", "normal"), ("note:low", "low"), ("note:lost", "normal")):
+        sessions = [] if key == "note:lost" else [session]
+        agent.put("/api/items", json={"key": key, "title": f"Work {key}", "priority": priority, "sessions": sessions},
+                  headers=world.agent("sweep"))
+    ids = {item["key"]: item["id"] for item in world.client.get("/api/state").json()["items"]}
+    since = "2026-11-04T17:00:00Z"
+    items = [{"id": item_id, "title": f"Work {key}", "priority": "low" if key == "note:low" else "normal", "stalled_since": since,
+              "waiting_on": []}
+             for key, item_id in ids.items()]
+    conn = db.connect(world.db_path)
+    now = datetime(2026, 11, 4, 19, 0, tzinfo=UTC)
+    assert sweeper.stall_wakes(conn, items, Path("/tmp"), now) == []  # sweeps run: the sweeper wakes it
+    db.kv_set(conn, "sweeps_paused", {"at": "2026-11-04T18:40:00Z", "away_since": "2026-11-04T16:40:00Z"})
+
+    sent = sweeper.stall_wakes(conn, items, Path("/tmp"), now)
+    assert len(sent) == 1  # not the low one, nor the one without a session
+    message = conn.execute("SELECT * FROM messages WHERE id = ?", (sent[0],)).fetchone()
+    assert message["author"] == "cockpit"
+    assert message["item_id"] == ids["note:a"]
+    assert "since 17:00 UTC" in message["text"]
+    assert "away since 16:40 UTC" in message["text"]
+
+    assert sweeper.stall_wakes(conn, items, Path("/tmp"), now + timedelta(minutes=119)) == []
+    assert len(sweeper.stall_wakes(conn, items, Path("/tmp"), now + timedelta(minutes=120))) == 1
+    assert sweeper.stall_wakes(conn, [item | {"stalled_since": None} for item in items], Path("/tmp"), now + timedelta(hours=5)) == []
+    # The comparison below holds for what the poll really reads, a waiting_on included.
+    agent.put("/api/items", json={"key": "note:a", "title": "Work note:a", "waiting_on": [
+        {"kind": "agent", "who": session, "until": "2026-11-04T20:00:00Z", "why": "a run ends"},
+    ]}, headers=world.agent("sweep"))
+    for row in store.page_state(conn, "cockpit", [], [], Path("/tmp"))["items"]:
+        assert row["waiting_on"] == store.get_item(conn, row["id"])["waiting_on"]
+    assert any(row["waiting_on"] for row in store.page_state(conn, "cockpit", [], [], Path("/tmp"))["items"])
+    # A rest the session put after the poll read the board keeps it asleep.
+    moved = [item | {"waiting_on": [{"kind": "agent", "who": session}]} for item in items]
+    assert sweeper.stall_wakes(conn, moved, Path("/tmp"), now + timedelta(hours=5)) == []
+    conn.close()
