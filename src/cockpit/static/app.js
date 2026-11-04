@@ -10525,11 +10525,11 @@ function sendMore(target, key, sent, choice, staged, putWordsBack) {
   return adding;
 }
 
-// The user's priorities (SPEC CONTROL-12, UI-65): a line at the top of the rail, above Search, reading
-// "Priorities" and then the list run together, most important first, or "[empty]" while there is none. The words
-// wrap onto up to three lines, so a short list shows whole in the narrow rail, and only a longer one is cut off with
-// an ellipsis (to-do 520). Its hover holds the whole list, one per line. A click opens the editor, one text area with
-// one priority per line; Save writes the whole list at once and wakes the sweeper.
+// The user's priorities (SPEC CONTROL-12, UI-65): one row at the top of the rail, above Search, reading "Priorities"
+// and then a short summary Claude wrote of the list, or the list itself when it fits the row, or "[empty]" while
+// there is none. Until the summary is written the row shows the list, cut off with an ellipsis. Its hover holds the
+// whole list, one per line. A click opens the editor, one text area with one priority per line; Save writes the whole
+// list at once and wakes the sweeper.
 function renderGoals(state) {
   const lines = state.goals.map((goal) => goal.text);
   fill("goals",
@@ -10542,7 +10542,7 @@ function renderGoals(state) {
     h("span", { class: "goals-line" },
       h("span", { class: "goals-label", text: "Priorities" }),
       " ",
-      h("span", { class: "goals-text", text: lines.length ? lines.join("; ") : "[empty]" }))));
+      h("span", { class: "goals-text", text: lines.length ? state.goals_summary ?? lines.join("; ") : "[empty]" }))));
 }
 
 function goalsDialog() {
@@ -10808,7 +10808,7 @@ function saveGoals(value) {
   });
   ui.goalsSent = run("goals:set", async () => {
     try {
-      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+      await optimistic((state) => ({ ...state, goals: local(state.goals), goals_summary: null }),
         () => api("PUT", "/api/goals", { texts }),
         () => { ui.goalsUnsaved = value; });
     } catch (error) {

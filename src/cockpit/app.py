@@ -1450,6 +1450,7 @@ def create_app(
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
         result["attach"] = settings.attach
+        result["goals_summary"] = history.goals_summary(conn, [goal["text"] for goal in result["goals"]])
         result["projects"] = projects.listing(conn)
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider

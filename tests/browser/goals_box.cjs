@@ -5,8 +5,9 @@
 // - with no priorities the line reads "Priorities [empty]";
 // - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in
 //   that order, with the whole list in its hover;
-// - one short priority shows whole in the rail; a long list wraps to at most three lines and ends in an ellipsis
-//   (to-do 520: "I asked to get summary displayed here but it displayes just the start");
+// - the line stays one row whatever the list's length, and shows the summary the server gives, not the list's start
+//   (to-do 520: "I asked to get summary displayed here but it displayes just the start"; to-do 546: "this should be a
+//   single line and a summary");
 // - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back
 //   to the box;
 // - G P opens the editor;
@@ -20,7 +21,7 @@
 // Usage, from the checkout: node tests/browser/goals_box.cjs
 "use strict";
 
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -59,7 +60,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: headers.cookie });
     const page = await context.newPage();
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(45000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const boxText = () => page.locator("#goals .goals-text").innerText();
@@ -98,19 +99,28 @@ async function main() {
     const measure = () => page.evaluate(() => {
       const box = document.querySelector("#goals .goals-box");
       const text = box.querySelector(".goals-line");
-      return { height: Math.round(box.getBoundingClientRect().height), cut: text.scrollHeight > text.clientHeight + 1, title: box.dataset.tip || box.title };
+      return { height: Math.round(box.getBoundingClientRect().height), cut: text.scrollWidth > text.clientWidth, title: box.dataset.tip || box.title };
     });
-    await call("PUT", "/api/goals", { texts: ["get admin portal changes in staging"] });
-    await waitFor(boxText, (text) => text.includes("admin portal"));
-    const short = await measure();
-    check("one short priority shows whole in the rail", !short.cut && short.height <= 56, JSON.stringify(short));
-    await page.screenshot({ path: path.join(work, "goals-box-short-1280.png") });
+    const fits = await measure();
+    check("a list that is short for the row fits it whole", !fits.cut && fits.height <= 32, JSON.stringify(fits));
+    const longText = "get admin portal changes in staging";
+    await call("PUT", "/api/goals", { texts: [longText] });
+    await waitFor(boxText, (text) => text === longText);
+    const waiting = await measure();
+    check("until its summary is written, a longer priority stays one row, cut off", waiting.cut && waiting.height <= 32, JSON.stringify(waiting));
+    writeSummary(path.join(work, "cockpit.db"), longText, "admin portal in staging");
+    await waitFor(boxText, (text) => text === "admin portal in staging");
+    const summarised = await measure();
+    check("a longer priority shows its summary on the one row, with its own words in the hover",
+      (await boxText()) === "admin portal in staging" && !summarised.cut && summarised.height <= 32 && summarised.title === `1. ${longText}`,
+      JSON.stringify(summarised));
+    await page.screenshot({ path: path.join(work, "goals-box-summary-1280.png") });
     await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others",
       "A fifth priority, also long enough that the list runs past three lines of the rail"] });
     await waitFor(boxText, (text) => text.includes("fifth"));
     const line = await measure();
-    check("a long list wraps to at most three lines, cut off, with the whole list in its hover",
-      line.height <= 76 && line.cut && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
+    check("a long list with no summary yet stays one row, with the whole list in its hover",
+      line.height <= 32 && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
       JSON.stringify(line));
     await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews"] });
     await waitFor(boxText, (text) => !text.includes("fifth"));
@@ -167,8 +177,16 @@ async function main() {
   if (results.some((result) => !result.ok)) process.exitCode = 1;
 }
 
+// What history.summarize_next stores once Claude has written the label; the harness runs no Claude.
+function writeSummary(database, listed, summary) {
+  const script = "import hashlib, sys; import sqlite3; c = sqlite3.connect(sys.argv[1]); "
+    + "ref = 'goals:' + hashlib.sha256(sys.argv[2].encode()).hexdigest()[:16]; "
+    + "c.execute('INSERT OR REPLACE INTO summaries (ref, at, text, asked_at, summary, made_at) VALUES (?, ?, ?, ?, ?, ?)', (ref, '2026-11-04T00:00:00Z', sys.argv[2], '2026-11-04T00:00:00Z', sys.argv[3], '2026-11-04T00:00:00Z')); c.commit()";
+  execFileSync(path.join(__dirname, "..", "..", ".venv", "bin", "python"), ["-c", script, database, listed, summary]);
+}
+
 async function waitFor(read, ok) {
-  const end = Date.now() + 15000;
+  const end = Date.now() + 45000;
   let value = await read();
   while (!ok(value) && Date.now() < end) {
     await sleep(100);

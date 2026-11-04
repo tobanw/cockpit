@@ -2347,10 +2347,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's priorities (UI-65): the word Priorities and then the list run together, or "[empty]"; a click opens
-   the editor over the page. The words wrap onto up to three lines, so a short list shows whole in the narrow rail,
-   and a longer one ends in an ellipsis (to-do 520). One line is Search's height. It has no white field: it takes the
-   colour of what it sits on and shades on hover, as a row of the list does (to-do 450). */
+/* The user's priorities (UI-65): one row of Search's height, the word Priorities and then their short summary, or
+   "[empty]"; a click opens the editor over the page. It has no white field: it takes the colour of what it sits on
+   and shades on hover, as a row of the list does (to-do 450). */
 .goals-box {
   display: block;
   width: 100%;
@@ -2367,12 +2366,10 @@ details.menu:not([open]) > .menu-list { display: none; }
   cursor: pointer;
 }
 .goals-line {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  display: block;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .goals-label { margin-right: 4px; color: var(--text-2); font-weight: 600; }
 .goals-box.empty .goals-text { color: var(--text-3); }
