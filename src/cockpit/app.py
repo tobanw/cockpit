@@ -42,6 +42,7 @@ from cockpit import (
     emergency,
     flashes,
     gcloud,
+    codex_login,
     history,
     inbox_settings,
     logins,
@@ -203,6 +204,8 @@ class Settings:
     gcloud: list[str]
     # The command that runs Claude Code, which the page signs an account in again with (logins.py).
     claude: list[str]
+    # The command that runs Codex, which the page signs an account in with (codex_login.py).
+    codex: str
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
     attach: str
     exchange: Exchange
@@ -1068,6 +1071,7 @@ def create_app(
     static_tag = f"{version}-{secrets.token_hex(4)}"
     gcloud_sign_in = gcloud.SignIn(settings.gcloud)
     claude_sign_in = logins.SignIn(settings.claude)
+    codex_sign_in = codex_login.SignIn(settings.codex)
     local = settings.auth_mode == "local"
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
     cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
@@ -1491,6 +1495,7 @@ def create_app(
         result["claude_sign_ins"] = [
             entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
         ] if "claude" in settings.providers else []
+        result["codex_sign_ins"] = codex_login.status(conn, codex_index, codex_sign_in, request.state.me == "user")
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
         result["side_chats"] = sidechat.recent(conn, now)
@@ -2245,6 +2250,29 @@ def create_app(
         found = next((account for account in settings.claude_accounts if account.name == name), None)
         if "claude" not in settings.providers or found is None:
             raise store.NotFound(f"no Claude account {name!r}")
+        return found
+
+    # Signing a Codex account in from the page (SPEC UI-77): Codex's link and code, which the state then shows.
+    @app.post("/api/codex/{folder}/sign-in", dependencies=[Depends(user_only)])
+    def codex_start(folder: str, conn: Conn) -> dict[str, bool]:
+        home = codex_home(folder)
+        address = codex.email(home)
+        codex_login.remember(conn, folder, address)
+        codex_sign_in.start(home, address or codex_login.held(conn).get(folder, ""), datetime.now(UTC))
+        return {"ok": True}
+
+    @app.post("/api/codex/{folder}/keep", dependencies=[Depends(user_only)])
+    def codex_keep(folder: str, conn: Conn) -> dict[str, bool]:
+        address = codex.email(codex_home(folder))
+        if not address:
+            raise store.Invalid(f"{folder} holds no account to keep")
+        codex_login.keep(conn, folder, address)
+        return {"ok": True}
+
+    def codex_home(folder: str) -> Path:
+        found = next((account.home for account in codex_index.accounts if account.home.name == folder), None)
+        if found is None:
+            raise store.NotFound(f"no Codex folder {folder!r}")
         return found
 
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.

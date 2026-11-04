@@ -305,6 +305,17 @@ def summary(state: dict[str, Any]) -> str:
             f"WARNING: {entry['text']} {user_name()} signs it in again with the button at the top of Cockpit's page,"
             f" or with {entry['command']} in a terminal."
         )
+    for entry in state["codex_sign_ins"]:
+        if entry["problem"] == "signed_out":
+            lines.append(
+                f"WARNING: Codex's ~/{entry['folder']} ({entry['held'] or entry['email']}) is signed out. {user_name()} signs it"
+                " in from its warning in Cockpit's Inbox."
+            )
+        elif entry["problem"] == "other_account":
+            lines.append(
+                f"WARNING: Codex's ~/{entry['folder']} now holds {entry['email']}; it held {entry['held']}. {user_name()}"
+                " decides on its warning in Cockpit's Inbox."
+            )
     for problem in state["account_problems"]:
         lines.append(f"WARNING: {problem['text']}")
         lines += [f"  {line}" for line in problem["detail"].splitlines()]

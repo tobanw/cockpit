@@ -843,6 +843,7 @@ async function refresh() {
     const usagePrint = JSON.stringify(usage);
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
+    noticeCodexSignIns(state);
     // Once Delete settled, a refreshed absence leaves nothing to retry, also after a failed request.
     for (const id of commentDeletions.keys()) {
       if (!ui.busy.has(`page-comment:${id}`) && !state.page_comments.some((comment) => comment.id === id)) commentDeletions.delete(id);
@@ -6959,13 +6960,18 @@ function usageCardCodex({ email, folder, week }) {
   if (!week) lines.push(h("span", { class: "uc-dim", text: "No Codex session here has read its meter yet" }));
   else if (usageStale(week)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(week.captured_at)}` }));
   if (week) lines.push(...bankedLines(week.resets));
+  const entry = ui.state.codex_sign_ins.find((sign) => sign.folder === folder);
+  if (entry && entry.problem === "signed_out") lines.push(h("span", { class: "uc-warn", text: "Signed out: sign in from its warning in Inbox" }));
+  else if (entry && entry.signing_in) lines.push(h("span", { class: "uc-warn", text: "Signing in: the code is on its warning in Inbox" }));
   return h("div", { class: "uc-account" },
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
       h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
     h("div", { class: "uc-graphic" }, usageBar(seven)),
     h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week))),
-    lines.length > 0 && h("div", { class: "uc-notes" }, lines));
+    lines.length > 0 && h("div", { class: "uc-notes" }, lines),
+    entry && !entry.problem && !entry.signing_in && h("div", { class: "uc-choice uc-codex-sign-in" },
+      h("button", { type: "button", "data-focus": `codex-sign-in-${folder}`, onclick: () => prepareCodexSignIn(folder) }, "Sign in again")));
 }
 
 function usageCard(lines, starting, codex) {
@@ -7241,6 +7247,126 @@ function claudeSignInWarning(entry) {
       onclick: () => startClaudeSignIn(entry.account) },
     close: null, extra: null,
   };
+}
+
+// Signing a Codex account in from the page (SPEC UI-77, codex_login.py). The reverse of a Claude sign-in: Cockpit shows
+// a code to enter on OpenAI's page, and the state says when Codex saw it. Starting ends the folder's present sign-in,
+// so the words below show before the press, on the warning a problem raises or the hover card's Sign in again opens.
+const CODEX_START_WARNING = "Starting signs this account out at once: a Codex job that starts or needs a new token before you finish fails its turn, and a code left to run out (15 minutes) leaves it signed out.";
+// The folders whose Sign in again was pressed, waiting for Start or Not now.
+const codexPrepared = new Set();
+
+function codexSignInKey(folder) {
+  return `codex-sign-in:${folder}`;
+}
+
+function codexSignInWarning(entry) {
+  const { folder, email, held, problem, signing_in: signingIn, doubled, error } = entry;
+  const key = codexSignInKey(folder);
+  const name = `~/${folder}`;
+  const base = { key, tip: null, close: null, extra: null, more: null };
+  const busy = ui.busy.has(key);
+  const start = (words, primary) => ({ words: busy ? "Starting…" : words, primary, busy, onclick: () => startCodexSignIn(folder) });
+  if (signingIn) {
+    return { ...base, tone: "soon", mark: "clock", short: `Signing in Codex ${name}`,
+      title: `Enter this code on OpenAI's page to sign in Codex ${name}`, extra: signingIn.code ? codexSignInCode(entry) : null };
+  }
+  const startWarning = email ? ` ${CODEX_START_WARNING}` : "";
+  const failed = error ? `The last sign-in ended: ${error} ` : "";
+  if (problem === "signed_out") {
+    const who = held || email;
+    return { ...base, tone: "fail", mark: "alert", short: `Codex ${name} is signed out`,
+      title: `Codex ${name}${who ? ` (${who})` : ""} is signed out`,
+      more: `${failed}Codex jobs on this account fail until it signs in.${startWarning}`,
+      fix: start(`Sign in to ${name}`, true) };
+  }
+  if (problem === "other_account") {
+    return { ...base, tone: "fail", mark: "alert", short: `Codex ${name} holds another account`,
+      title: doubled ? `Codex ${name} holds ${email}, which another Codex folder holds too` : `Codex ${name} now holds ${email}; it held ${held}`,
+      more: `${doubled ? "Sign it in with another account." : `Sign in again with ${held}, or keep ${email} if you meant it.`}${startWarning}`,
+      fix: start("Sign in again", true),
+      close: doubled ? null : { words: `Keep ${email}`, busy: ui.busy.has(`${key}:keep`), onclick: () => keepCodexAccount(folder) } };
+  }
+  if (!codexPrepared.has(folder)) return null;
+  return { ...base, tone: "soon", mark: "alert", short: `Sign Codex ${name} in again`,
+    title: `Sign Codex ${name} in again?`, more: `It holds ${email}. ${CODEX_START_WARNING}`,
+    fix: start("Start sign-in", true),
+    close: { words: "Not now", onclick: () => { codexPrepared.delete(folder); render(false); } } };
+}
+
+// OpenAI's link and code. The code sits in a field marked as a credential, which the feedback picker and a GPU close
+// leave out (pick.js, close-gpu.js).
+function codexSignInCode({ folder, held, signing_in: { url, code, ends_at: endsAt } }) {
+  const field = h("input", { class: "field codex-code", type: "text", readonly: true, "data-credential": true, autocomplete: "off",
+    spellcheck: "false", "aria-label": `Code for Codex ~/${folder}`, onfocus: (event) => event.target.select() });
+  field.value = code;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("Copied the code");
+    } catch (error) {
+      logError("copying the Codex code", error);
+      toast("The code did not copy: select it and copy it by hand", true);
+    }
+  };
+  return h("div", { class: "codex-sign-in" },
+    field,
+    h("div", { class: "codex-sign-in-keys" },
+      h("a", { class: "button primary", href: url, target: "_blank", rel: "noopener noreferrer", text: "Open OpenAI's page" }),
+      h("button", { class: "button ghost", type: "button", onclick: copy }, "Copy the code")),
+    h("p", { class: "codex-sign-in-note", text: `${held ? `Sign in with ${held}: OpenAI signs in whichever account your browser has open. ` : ""}The code ends at ${clock(endsAt)}. This card closes when Codex sees it.` }));
+}
+
+function startCodexSignIn(folder) {
+  const key = codexSignInKey(folder);
+  return run(key, async () => {
+    try {
+      await api("POST", `/api/codex/${encodeURIComponent(folder)}/sign-in`);
+    } catch (error) {
+      throw refused(`The sign-in of Codex ~/${folder} did not start`, error);
+    }
+    codexPrepared.delete(folder);
+  });
+}
+
+function keepCodexAccount(folder) {
+  return run(`${codexSignInKey(folder)}:keep`, async () => {
+    try {
+      await api("POST", `/api/codex/${encodeURIComponent(folder)}/keep`);
+    } catch (error) {
+      throw refused(`Codex ~/${folder} did not change`, error);
+    }
+  });
+}
+
+// Whether the user just asked for this sign-in, which an older snooze of its warning leaves showing.
+function codexSignInAsked(state, key) {
+  return (state.codex_sign_ins || []).some((entry) => codexSignInKey(entry.folder) === key && (entry.signing_in || codexPrepared.has(entry.folder)));
+}
+
+// The hover card's Sign in again, there while the account still works: the warning with Start opens first.
+function prepareCodexSignIn(folder) {
+  codexPrepared.add(folder);
+  if (SIDEBAR) openWarning(codexSignInKey(folder));
+  else render(false);
+}
+
+// A sign-in that finished since the last state: which account the folder held before and holds now. A mismatch also
+// stays as a warning (codex_login.status).
+const codexFinishedSeen = new Map();
+let codexFinishedRead = false;
+
+function noticeCodexSignIns(state) {
+  for (const { folder, finished, problem, signing_in: signingIn } of state.codex_sign_ins) {
+    // A problem or a login under way takes over from a Sign in again still open, which must not return after it.
+    if (problem || signingIn) codexPrepared.delete(folder);
+    if (!finished || codexFinishedSeen.get(folder) === finished.at) continue;
+    codexFinishedSeen.set(folder, finished.at);
+    if (!codexFinishedRead) continue;
+    const { before, after } = finished;
+    toast(before === after ? `Signed in: Codex ~/${folder} holds ${after}, as before` : `Signed in: Codex ~/${folder} held ${before || "no account"} and now holds ${after || "no account"}`, before !== after);
+  }
+  codexFinishedRead = true;
 }
 
 function startClaudeSignIn(account) {
@@ -7535,7 +7661,7 @@ function snoozedWarnings(state) {
 // Cockpit has it does not move the row back; a sign-in the user started brings the warning back at once.
 function warningSnoozedUntil(state, key) {
   const until = ui.snoozing.has(key) ? ui.snoozing.get(key).until : (state.snoozed_warnings || {})[key];
-  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key)) return null;
+  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key) || codexSignInAsked(state, key)) return null;
   return until;
 }
 
@@ -7543,6 +7669,7 @@ function warningSnoozedUntil(state, key) {
 function allWarnings(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
+  list.push(...state.codex_sign_ins.map(codexSignInWarning).filter(Boolean));
   if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
@@ -7693,8 +7820,9 @@ function warnCard({ key, tone, mark, tip, title, more, fix, close, extra }) {
     h("div", { class: "warn-text" },
       h("p", { class: "warn-title", text: title }),
       more && h("p", { class: "warn-more", text: more })),
-    fix && h("div", { class: "warn-actions" }, fixButton(fix)),
-    close && h("div", { class: "warn-close" }, h("button", {
+    fix && h("div", { class: "warn-actions" }, fixButton(fix), close && close.words && h("button", {
+      class: "button small ghost", type: "button", disabled: close.busy, onclick: close.onclick }, close.words)),
+    close && !close.words && h("div", { class: "warn-close" }, h("button", {
       class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning", title: close.title,
       disabled: close.busy, onclick: close.onclick }, icon("x"))),
     extra && h("div", { class: "warn-extra" }, extra));
@@ -7720,7 +7848,7 @@ function warningCard(warning) {
       warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
         h("span", { class: "answer-words", text: warning.fix.words })),
       warning.close && h("button", { class: "button answer", type: "button", disabled: warning.close.busy,
-        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: "Close this warning" }))));
+        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: warning.close.words || "Close this warning" }))));
 }
 
 // A warning's fix as a small key, on a classic page's card and in the small card under the red arrows.

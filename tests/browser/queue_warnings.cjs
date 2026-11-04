@@ -44,6 +44,7 @@ const WARNINGS = {
   warnings: ["The sweep that started at 03:10 UTC last wrote at 03:12 UTC and stopped without finishing."],
   account_problems: [{ text: "The work account has stopped sharing skills with the personal account.", detail: "/home/u/.claude-work/skills\n/home/u/.claude/skills" }],
   team: null,
+  codex_sign_ins: [],
   claude_sign_ins: [
     { account: "personal", signed_out: false, text: "The personal Claude account's sign-in ends Sat 31 Oct 18:00 UTC." },
     { account: "work", signed_out: true, text: "The work Claude account is signed out: its sessions answer \"Login expired\" and new sessions go to the other account." },

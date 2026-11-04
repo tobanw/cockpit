@@ -568,3 +568,7 @@ PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/
 ```
 
 It prints one line per width and look and the folder of its screenshots, and exits 0 when all passed.
+
+## Codex sign-in
+
+`codex_sign_in.cjs` presses the Codex sign-in (SPEC UI-77) at desktop light and phone dark: on scratch folders named in `codex-homes.json`, which `serve_slow.py` reads before it clears its work folder, with `tests/fake_codex.py` as the command. Without that file the server's sign-in command is `/bin/false`, as a real `codex login` deletes a folder's sign-in. Run it with `node tests/browser/codex_sign_in.cjs`.

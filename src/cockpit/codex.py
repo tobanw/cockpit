@@ -32,6 +32,7 @@ import binascii
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -59,6 +60,10 @@ LATEST_FILES = 5
 LATEST_TAIL_BYTES = 1 << 20
 RESETS_EVERY_SECONDS = 15 * 60
 RESETS_TIMEOUT_SECONDS = 60
+# Codex's words for a sign-in that no longer works, from its 0.166.0 source and a try on a folder with made-up tokens.
+REFUSED = re.compile(r"\b401 Unauthorized\b|authentication required|log out and sign in again", re.IGNORECASE)
+# A refusal is asked about once more after this, so one bad moment of the server shows no warning.
+REFUSED_ASK_AGAIN_SECONDS = 30
 
 
 def _tokens(total: dict[str, Any]) -> dict[str, int]:
@@ -120,9 +125,10 @@ def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
     return -row["week_percent"], -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"])
 
 
-def read_resets(home: Path, command: str, now: datetime) -> dict[str, Any] | None:
-    """The banked resets of the account signed in at `home`, from a Codex app-server started for this question and
-    in the shape resets.known gives; None, logged, when it does not answer."""
+def ask_limits(home: Path, command: str) -> dict[str, Any] | None:
+    """Codex's own answer to `account/rateLimits/read` for the account signed in at `home`, from an app-server started
+    for this question: a read of the usage endpoint, which spends none of the account's usage, whose `error` says
+    when the sign-in no longer works. None, logged, when it does not answer."""
     questions = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cockpit", "version": "0"}}},
         {"jsonrpc": "2.0", "method": "initialized", "params": {}},
@@ -147,7 +153,7 @@ def read_resets(home: Path, command: str, now: datetime) -> dict[str, Any] | Non
         for line in server.stdout:
             answer = json.loads(line)
             if answer.get("id") == 2:
-                return parse_resets(answer["result"]["rateLimitResetCredits"], now)
+                return answer
     except (OSError, ValueError, KeyError, TypeError) as exc:
         log.error("reading %s's banked resets from Codex failed: %r", home.name, exc)
         return None
@@ -158,6 +164,28 @@ def read_resets(home: Path, command: str, now: datetime) -> dict[str, Any] | Non
         server.communicate()
     log.error("Codex's app-server for %s ended or timed out before it gave its banked resets", home.name)
     return None
+
+
+def read_resets(home: Path, command: str, now: datetime) -> dict[str, Any] | None:
+    """The banked resets of the account signed in at `home`, in the shape resets.known gives; None when Codex gives
+    none."""
+    answer = ask_limits(home, command)
+    return answer and _resets_of(answer, home, now)
+
+
+def _resets_of(answer: dict[str, Any], home: Path, now: datetime) -> dict[str, Any] | None:
+    try:
+        return parse_resets(answer["result"]["rateLimitResetCredits"], now)
+    except (KeyError, TypeError):
+        # The error's code only: its message quotes the server's reply, which may echo a credential.
+        log.error("Codex gave %s no banked resets: error %s", home.name, (answer.get("error") or {}).get("code"))
+        return None
+
+
+def refused_sign_in(answer: dict[str, Any] | None) -> bool:
+    """Whether Codex's answer says the account's sign-in no longer works, as against a network or server failure."""
+    error = (answer or {}).get("error")
+    return bool(error) and REFUSED.search(str(error.get("message"))) is not None
 
 
 def parse_resets(block: dict[str, Any], now: datetime) -> dict[str, Any] | None:
@@ -182,6 +210,14 @@ def parse_resets(block: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         return None
 
 
+def _changed(home: Path) -> float | None:
+    """When the folder's sign-in file last changed; None without one."""
+    try:
+        return (home / "auth.json").stat().st_mtime
+    except OSError:
+        return None
+
+
 class AccountIndex:
     """One Codex account's use, from the session files in its folder."""
 
@@ -190,6 +226,8 @@ class AccountIndex:
         self.sessions_dir = home / "sessions"
         # Read again on each refresh; read here too, so the page names every account while the first count runs.
         self.email = email(home)
+        # The sign-in file, as _changed gives it, that Codex last refused.
+        self._refused_file: float | None = None
         self._lock = threading.Lock()
         self._files: dict[Path, Session] = {}
         # The latest weekly meter: {used, resets_at, plan, captured_at}.
@@ -388,6 +426,34 @@ class AccountIndex:
         return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": self.week(now),
                 "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
 
+    def ask(self, command: str, now: datetime) -> None:
+        """Note whether Codex's answer refuses this account's sign-in, and its banked resets; a failed read keeps what
+        was known. The refusal holds for the sign-in file as it was before the question, so a sign-in made meanwhile,
+        or Codex renewing its access, ends it."""
+        file = _changed(self.home)
+        # Read before the question: a sign-in made meanwhile must not get this account's banked resets.
+        address = email(self.home)
+        answer = ask_limits(self.home, command)
+        if refused_sign_in(answer):
+            time.sleep(REFUSED_ASK_AGAIN_SECONDS)
+            answer = ask_limits(self.home, command)
+        if refused_sign_in(answer):
+            if self._refused_file != file:
+                log.error("Codex refuses the sign-in in %s: every job on that account fails until it signs in again", self.home.name)
+            self._refused_file = file
+            return
+        if answer is None:
+            return
+        if "error" not in answer:
+            self._refused_file = None
+        resets = _resets_of(answer, self.home, now)
+        if resets is not None and address and address == email(self.home):
+            self.set_resets(address, resets)
+
+    def refused(self) -> bool:
+        """Whether Codex last refused the sign-in the folder holds now."""
+        return self._refused_file is not None and self._refused_file == _changed(self.home)
+
     def set_resets(self, address: str, answer: dict[str, Any]) -> None:
         with self._lock:
             self._resets[address] = answer
@@ -435,17 +501,11 @@ class CodexIndex:
         for account in self.accounts:
             account.refresh(now)
 
-    def read_resets_forever(self, command: str) -> None:
-        """Ask for every signed-in account's banked resets every RESETS_EVERY_SECONDS. A failed read keeps the last."""
-        while True:
-            for account in self.accounts:
-                address = account.email
-                if not address:
-                    continue
-                answer = read_resets(account.home, command, datetime.now(UTC))
-                if answer is not None:
-                    account.set_resets(address, answer)
-            time.sleep(RESETS_EVERY_SECONDS)
+    def ask_accounts(self, command: str) -> None:
+        """Ask Codex about every signed-in account: its banked resets, and whether its sign-in still works."""
+        for account in self.accounts:
+            if email(account.home):
+                account.ask(command, datetime.now(UTC))
 
     def summary(self, since: datetime, now: datetime) -> dict[str, Any]:
         """Every account's tokens and sessions since `since`, and in `accounts` each signed-in account's latest

@@ -24,6 +24,7 @@ from cockpit import (
     delivery,
     explain,
     gcloud,
+    codex_login,
     github,
     history,
     limits,
@@ -338,6 +339,23 @@ def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionC
         deliverer.send(moved["message_id"])
 
 
+def check_codex_forever(index: codex.CodexIndex, command: str) -> None:
+    """Note the address each Codex folder holds, then ask Codex about each account, every codex.RESETS_EVERY_SECONDS
+    (SPEC UI-77)."""
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                for account in index.accounts:
+                    codex_login.remember(conn, account.home.name, codex.email(account.home))
+            finally:
+                conn.close()
+            index.ask_accounts(command)
+        except Exception:
+            log.exception("checking the Codex accounts failed")
+        time.sleep(codex.RESETS_EVERY_SECONDS)
+
+
 def check_gcloud_forever() -> None:
     """Check the user's gcloud sign-in at startup and every gcloud.CHECK_MINUTES (SPEC UI-17)."""
     while True:
@@ -557,6 +575,7 @@ def main() -> None:
         claude_accounts=config.ACCOUNTS,
         gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         claude=["claude"],
+        codex=setup.codex_command,
         attach=setup.attach,
         exchange=auth.exchange_code,
         secrets_dir=config.SECRETS_DIR,
@@ -606,7 +625,7 @@ def main() -> None:
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
-    threading.Thread(target=codex_index.read_resets_forever, args=(setup.codex_command,), name="codex-banked-resets", daemon=True).start()
+    threading.Thread(target=check_codex_forever, args=(codex_index, setup.codex_command), name="codex-accounts", daemon=True).start()
     threading.Thread(target=update_tools_forever, name="tool-updates", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
 

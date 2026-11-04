@@ -292,6 +292,7 @@ def serve(work: Path) -> None:
         claude_rate_limits=work / "rate-limits.json",
         claude_accounts=accounts,
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+        codex="/bin/false",
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},

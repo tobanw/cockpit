@@ -3171,6 +3171,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .inbox-remove { color: var(--shield-label); }
 /* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+/* The Codex sign-in (UI-77): a code the user reads and types elsewhere, so the code is the largest thing on the card. */
+.codex-sign-in { display: grid; gap: 12px; margin-top: 4px; }
+.codex-sign-in > .codex-code { width: 100%; max-width: 340px; padding: 10px 12px; font: 600 26px/32px var(--mono); letter-spacing: .08em; text-align: left; }
+.codex-sign-in-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.codex-sign-in-note { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+.uc-choice.uc-codex-sign-in { margin-top: 8px; padding-top: 0; box-shadow: none; justify-items: start; }
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
 .sign-in-page { justify-self: start; font-size: var(--fs-body); }
 .sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

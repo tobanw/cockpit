@@ -242,6 +242,7 @@ def world(tmp_path: Path) -> World:
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         claude_accounts=config.ACCOUNTS,
         gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
+        codex=str(tmp_path / "codex-command"),
         claude=[sys.executable, str(FAKE_CLAUDE), str(tmp_path / "accounts" / "claude")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: exchange_result,
