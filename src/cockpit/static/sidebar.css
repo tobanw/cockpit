@@ -41,9 +41,8 @@ body[data-layout="sidebar"] #overview { display: none; }
 /* The logo turns into the menu's three lines while the pointer is on it, it has the keyboard's focus or the menu is
    open; an unread briefing lights its corner, as the menu's Briefing entry does. */
 :root .rail .brand:is(:hover, :focus-visible) .brand-mark::after, :root .rail .brand-menu[open] .brand-mark::after { --glyph: var(--mark-menu); width: 20px; height: 20px; }
-:root .rail :is(.brand:is(:hover, :focus-visible), .brand-menu[open]) .brand-mark { background: var(--hud-glass); }
 .rail .brand-mark { position: relative; }
-body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hud-amber); }
+body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 /* Feedback is the same square key as + (to-do 422): its count of notes for the sweep stays in its hover. */
 .rail-actions > #feedback-mode .feedback-count { display: none; }

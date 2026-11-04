@@ -127,8 +127,10 @@
     logout: `<path d="M6.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h2.5M10 5l3 3-3 3M13 8H6.5"/>`,
 
     // Marks that lead a section, a group or a row
-    // The head-up display's flight path marker: a ring with wings and a fin (UI-28).
-    brand: `<g stroke-width="1.75"><circle cx="8" cy="9.25" r="2.4"/><path d="M1.25 9.25h4.35M10.4 9.25h4.35M8 6.85V3"/></g>`,
+    // Graphite marker, the logo (UI-28): a ring with wings and a fin, square-ended. The drawing fills its tile, so draw
+    // it at the tile's size. brand-small is its heavier cut for tiles of 16 px and less.
+    brand: `<g stroke-width=".625" stroke-linecap="butt"><circle cx="8" cy="8.125" r="1.875"/><path d="M2.25 8.125h3.875M9.875 8.125h3.875M8 6.25V4.875"/></g>`,
+    "brand-small": `<g stroke-width="1.1" stroke-linecap="butt"><circle cx="8" cy="8.125" r="2.05"/><path d="M2.25 8.125h3.7M10.05 8.125h3.7M8 6.075V4.75"/></g>`,
     mail: `${softRect(1.75, 3.25, 12.5, 9.5, 1.5)}<path d="M2.5 4.5L8 8.75l5.5-4.25"/>`,
     chart: `<path d="M2 13.5h12M4.5 11V8M8 11V3.5M11.5 11V6"/>`,
     hourglass: `<path d="M4 2h8M4 14h8M5.25 2v1.75L8 8l2.75-4.25V2M5.25 14v-1.75L8 8l2.75 4.25V14"/>`,
@@ -175,7 +177,7 @@
   }
 
   // The Cockpit tag (SPEC UI-43, feedback 350) on an item about Cockpit itself and on each of its steps, the same on
-  // every page: the header's key in small (the amber marker on dark glass) and the word, so a card about the tool reads
+  // every page: the header's key in small (the amber marker on the graphite tile) and the word, so a card about the tool reads
   // apart from the work's. `project` is the item's project as the list carries it; other work gets null.
   function cockpitTag(project) {
     if (project !== "cockpit") return null;
