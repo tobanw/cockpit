@@ -409,7 +409,13 @@ function holdEditors() {
   for (const box of document.querySelectorAll("#doc .spec-box, #doc .row-edit")) box.inert = true;
 }
 
-async function save(work, done) {
+function save(work, done) {
+  const saving = finishSave(work, done);
+  holdLeave(saving);
+  return saving;
+}
+
+async function finishSave(work, done) {
   if (ui.busy) return;
   ui.busy = true;
   holdEditors();

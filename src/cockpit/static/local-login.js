@@ -5,8 +5,10 @@ if (token) {
   fetch("/auth/local", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token }),
-  }).then((response) => {
+  }).then(async (response) => {
     if (!response.ok) throw new Error("Sign-in failed. Run cockpit login again.");
+    const answer = await response.json();
+    localStorage.setItem("cockpit.local-secret", answer.page_secret);
     location.replace("/");
   }).catch((error) => { document.getElementById("status").textContent = error.message; });
 }

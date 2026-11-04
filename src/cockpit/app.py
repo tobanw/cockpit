@@ -988,7 +988,7 @@ def _validation_detail(exc: RequestValidationError) -> str:
 def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     return HTMLResponse(
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-        f"<title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
+        f"<script src='/static/local-auth.js'></script><title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
         f"<link rel=stylesheet href='/static/look.css'>"
         f"<body class=plain><main>{body_html}</main>",
         status_code=status,
@@ -1084,7 +1084,13 @@ def create_app(
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
             return "agent"
-        if auth.session_cookie_valid(request.cookies.get(session_cookie), key, settings.email, time.time()):
+        value = request.cookies.get(session_cookie)
+        valid = auth.local_session_cookie_valid if local else auth.session_cookie_valid
+        if value is not None and valid(value, key, settings.email, time.time()):
+            if local and request.url.path.startswith("/api/"):
+                expected = auth.local_page_secret(key, value)
+                if not hmac.compare_digest(request.headers.get("x-cockpit-local", "").encode(), expected.encode()):
+                    return None
             return "user"
         return None
 
@@ -1103,6 +1109,9 @@ def create_app(
             return _error(403, "local mode accepts only direct loopback requests to its configured host")
         me = caller(request)
         request.state.me = me
+        if local and path.startswith("/api/") and me is None:
+            return JSONResponse({"detail": "sign in first"}, status_code=401,
+                                headers={"X-Cockpit-Auth": "local", "Cache-Control": "no-store"})
         # Cookie-carrying writes (sign-out included) must come from Cockpit's own page.
         if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
             return _error(403, "writes from the browser must come from Cockpit's own page")
@@ -1261,9 +1270,11 @@ def create_app(
         if not local or not hmac.compare_digest(body.get("token", ""), settings.local_login_token):
             return _error(403, "invalid local sign-in token; run cockpit login")
         expires = int(time.time()) + auth.SESSION_MAX_AGE
-        response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+        session = auth.local_session_cookie_value(key, settings.email, expires)
+        response = JSONResponse({"ok": True, "page_secret": auth.local_page_secret(key, session)},
+                                headers={"Cache-Control": "no-store"})
         response.headers["Set-Cookie"] = (
-            f"{session_cookie}={auth.session_cookie_value(key, settings.email, expires)}; "
+            f"{session_cookie}={session}; "
             f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
         )
         return response
@@ -1384,6 +1395,12 @@ def create_app(
         except OSError as exc:
             log.exception("emergency session: could not close it")
             return _error(500, f"Cockpit could not close the session: {exc}")
+
+    @app.get("/static/local-auth.js")
+    def local_auth_script() -> Response:
+        # Google pages load the same HTML; their fetch and sign-out behaviour stays native.
+        script = (STATIC_DIR / "local-auth.js").read_text() if local else ""
+        return Response(script, media_type="text/javascript")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1585,6 +1602,7 @@ def create_app(
             conn, item_id, request.headers.get("content-type", ""), content, request.state.actor
         )
 
+    @app.get("/item-images/{image_id}")
     @app.get("/api/item-images/{image_id}")
     def get_item_image(image_id: int, conn: Conn) -> Response:
         image = store.item_image(conn, image_id)
@@ -2393,6 +2411,7 @@ def create_app(
         return projects.remove(conn, name)
 
     # The page shows a logo as an <img>, which runs nothing; the policy keeps it from loading anything either.
+    @app.get("/projects/{name}/logo.svg")
     @app.get("/api/projects/{name}/logo.svg")
     def project_logo(name: str, conn: Conn) -> Response:
         return Response(

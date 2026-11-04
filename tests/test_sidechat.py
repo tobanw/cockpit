@@ -577,7 +577,10 @@ def test_a_restart_fails_questions_still_being_answered(world: World) -> None:
         conn.close()
 
 
-def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, tmp_path: Path, transcripts) -> None:
+@pytest.mark.parametrize("has_timeout", [True, False])
+def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, tmp_path: Path, transcripts, has_timeout) -> None:
+    monkeypatch.setattr(sidechat.shutil, "which", lambda command: "/usr/bin/timeout" if has_timeout else None)
+    monkeypatch.setattr(config, "HOME", tmp_path / "home")
     session = make_session(SESSION_A, pid=101, state="working", cwd=str(tmp_path), account="work")
     project = transcripts / "-project"
     project.mkdir(parents=True)
@@ -618,7 +621,11 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     (tmp_path / "home/.npmrc").symlink_to(tmp_path / "dev/app/npm.ini")
     denied = sidechat.denied_reads(tmp_path / "home")
     assert {f"/{tmp_path}/dev/app/aws.ini", f"/{tmp_path}/dev/app/npm.ini"} <= set(denied)
-    assert args[args.index("claude") - 3:args.index("claude")] == ["timeout", "--kill-after=30", "630"]
+    if has_timeout:
+        assert args[args.index("claude") - 3:args.index("claude")] == ["timeout", "--kill-after=30", "630"]
+    else:
+        assert "timeout" not in args
+    assert seen["timeout"] == sidechat.TIMEOUT_SECONDS
     assert any("claude-work" in part for part in args)
     assert seen["input"] == "How far?" and seen["cwd"] == str(tmp_path)
 

@@ -4375,14 +4375,14 @@ def ball_holder(
         return "you"
     if item["id"] in handed_items:
         return "agents"
+    if item["stage"] == "done":
+        return "done"
     kinds = {entry["kind"] for entry in item["waiting_on"]}
     for kind in ("agent", "bot", "person"):
         if kind in kinds:
             return _WAITING_BALL[kind]
     if "release" in kinds or item["stage"] in ("dev", "staging"):
         return "merge"
-    if item["stage"] == "done":
-        return "done"
     reading = item["id"] in reading_items
     if reading:
         return "agents" if item["id"] in working_items else "you"

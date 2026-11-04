@@ -18,10 +18,10 @@ LOGIN_TOKEN = "l" * 40
 
 
 def client(world, peer="127.0.0.1", **changes):
-    settings = dataclasses.replace(world.settings, auth_mode="local", origin=ORIGIN, google=None,
-                                   local_login_token=LOGIN_TOKEN, **changes)
+    settings = dataclasses.replace(world.settings, **({"auth_mode": "local", "origin": ORIGIN, "google": None,
+                                                      "local_login_token": LOGIN_TOKEN} | changes))
     app = create_app(settings, world.deliverer, world.cache, world.spend_index, world.codex_index)
-    return TestClient(app, base_url=ORIGIN, client=(peer, 12345), follow_redirects=False)
+    return TestClient(app, base_url=settings.origin, client=(peer, 12345), follow_redirects=False)
 
 
 def test_local_login_needs_its_own_secret_and_cookie(world):
@@ -36,7 +36,8 @@ def test_local_login_needs_its_own_secret_and_cookie(world):
     cookie = response.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and "Secure" not in cookie
     assert "__Host-" not in cookie
-    assert browser.get("/api/state").status_code == 200
+    assert browser.get("/api/state").status_code == 401
+    assert browser.get("/api/state", headers={"X-Cockpit-Local": response.json()["page_secret"]}).status_code == 200
     assert browser.post("/auth/sign-out", headers={"Origin": ORIGIN}).status_code == 200
     assert browser.get("/api/state").status_code == 401
 
@@ -326,3 +327,101 @@ def test_deploy_needs_a_deploy_branch(tmp_path, monkeypatch):
         assert cli.main(["deploy"]) == 1
     finally:
         config.setup.cache_clear()
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, "http://localhost:8790"])
+def test_local_api_requires_the_origin_secret_for_reads_and_writes(world, origin):
+    browser = client(world, origin=origin)
+    response = browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": origin})
+    secret = response.json()["page_secret"]
+    write = {"text": "A private task", "part": None, "pinned": False}
+    assert browser.get("/api/state").status_code == 401
+    assert browser.post("/api/items/add", json=write, headers={"Origin": origin}).status_code == 401
+    headers = {"Origin": origin, "X-Cockpit-Local": secret}
+    assert browser.get("/api/state", headers=headers).status_code == 200
+    assert browser.post("/api/items/add", json=write, headers=headers).status_code == 200
+    # Another sign-in creates a separate session even when both sign in within the same second.
+    other = client(world, origin=origin)
+    other_secret = other.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": origin}).json()["page_secret"]
+    assert other_secret != secret
+    for path, method in (("/api/state", "GET"), ("/api/items/add", "POST")):
+        assert browser.request(method, path, json=write if method == "POST" else None,
+                               headers={"Origin": origin, "X-Cockpit-Local": other_secret}).status_code == 401
+    # An agent uses its bearer credential, with no cookie or page secret.
+    agent = client(world, origin=origin)
+    bearer = {"Authorization": f"Bearer {world.settings.token}", "X-Cockpit-As": "test"}
+    assert agent.get("/api/state", headers=bearer).status_code == 200
+    assert agent.put("/api/items", json={"key": "note:agent", "title": "Agent task"}, headers=bearer).status_code == 200
+    assert browser.get("/").status_code == 200
+    assert browser.get("/auth/local").status_code == 200
+
+
+def test_local_subresources_work_with_only_a_cookie_and_api_aliases_require_secret(world):
+    browser = client(world)
+    response = browser.post("/auth/local", json={"token": LOGIN_TOKEN}, headers={"Origin": ORIGIN})
+    headers = {"Origin": ORIGIN, "X-Cockpit-Local": response.json()["page_secret"]}
+    item = browser.post("/api/items/add", json={"text": "An image", "part": None, "pinned": False}, headers=headers).json()
+    image = browser.post(f"/api/items/{item['id']}/images", content=b"GIF89a" + b"\x00" * 8,
+                         headers=headers | {"Content-Type": "image/gif"}).json()
+    assert browser.get(f"/item-images/{image['id']}").status_code == 200
+    assert browser.get(f"/api/item-images/{image['id']}").status_code == 401
+    page = browser.post(f"/api/items/{item['id']}/pages", json={"title": "Report", "html": "<h1>Private report</h1>"},
+                        headers=headers).json()
+    assert browser.get(f"/pages/{page['id']}").status_code == 200
+    assert browser.get(f"/pages/{page['id']}/figure").status_code == 200
+    for path in ("/", "/classic", "/spec", "/skills", "/writing", "/usage", "/briefing", "/pages", "/emergency"):
+        response = browser.get(path)
+        assert response.status_code == 200
+        assert "local-auth.js" in response.text.split("<script", 1)[1].split("</script>", 1)[0]
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, "http://localhost:8790"])
+def test_cli_uses_the_configured_local_host(world, monkeypatch, origin):
+    from io import BytesIO
+
+    browser = client(world, origin=origin)
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=origin)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(cli, "read_or_create_secret", lambda path: world.settings.token)
+
+    def urlopen(request, timeout):
+        assert request.full_url.startswith(origin + "/")
+        response = browser.request(request.method, request.full_url, headers=dict(request.header_items()))
+        assert response.status_code == 200
+        result = BytesIO(response.content)
+        result.headers = response.headers
+        return result
+
+    monkeypatch.setattr(cli.urllib.request, "urlopen", urlopen)
+    assert "items" in cli.call("GET", "/api/state", None, None)
+
+
+def test_server_start_tightens_only_its_private_data_directories(tmp_path, monkeypatch):
+    from cockpit import server
+
+    data = tmp_path / "shared" / "data"
+    backups = data / "backups"
+    backups.mkdir(parents=True)
+    for folder in (data.parent, data, backups):
+        folder.chmod(0o755)
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setattr(config, "BACKUP_DIR", backups)
+
+    def stop_before_secrets(path):
+        assert data.stat().st_mode & 0o777 == 0o700
+        assert backups.stat().st_mode & 0o777 == 0o700
+        assert data.parent.stat().st_mode & 0o777 == 0o755
+        raise RuntimeError("stopped before reading sign-in files")
+
+    monkeypatch.setattr(server.auth, "read_or_create_secret", stop_before_secrets)
+    with pytest.raises(RuntimeError, match="stopped before"):
+        server.main()
+    backups.rmdir()
+    data.rmdir()
+    config.private_data_dirs()
+    assert data.stat().st_mode & 0o777 == backups.stat().st_mode & 0o777 == 0o700
+
+
+def test_google_mode_keeps_its_browser_requests_unchanged(world):
+    assert world.client.get("/static/local-auth.js").text == ""
+    assert world.client.get("/api/state").status_code == 200

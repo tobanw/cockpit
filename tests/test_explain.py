@@ -569,7 +569,7 @@ def test_a_fault_while_gathering_the_material_shows_on_the_card_rather_than_retr
     }
 
 
-def test_a_missing_global_instructions_file_shows_on_the_card(world: World, transcripts: Path, tmp_path: Path) -> None:
+def test_a_missing_global_instructions_file_leaves_the_section_out(world: World, transcripts: Path, tmp_path: Path) -> None:
     session_transcript(transcripts)
     request = report_refusal(world)
     conn = db.connect(world.db_path)
@@ -577,9 +577,9 @@ def test_a_missing_global_instructions_file_shows_on_the_card(world: World, tran
         assert explain.explain_next(conn, tmp_path, world.claude_settings, lambda text: ANSWER, soon(), {}) == request["id"]
     finally:
         conn.close()
-    error = state(world)["permission_requests"][0]["explanation"]["error"]
-    assert error.startswith("Cockpit could not read what the call runs ([Errno 2] No such file or directory")
-    assert str(tmp_path / "AGENTS.md") in error
+    explanation = state(world)["permission_requests"][0]["explanation"]
+    assert "error" not in explanation
+    assert explain._global_instructions(tmp_path) == ""
 
 
 def test_global_instructions_that_lead_to_a_credential_file_are_not_read(
@@ -762,3 +762,18 @@ def test_cockpit_offers_no_sentence_of_claudes_on_production_or_credentials() ->
         assert permissions.action_sentence(request("python check.py", sentence), [], []) is None
     # A dialog's call has no auto-mode sentence.
     assert permissions.action_sentence(request("python check.py", harmless) | {"kind": "dialog"}, [], []) is None
+
+
+def test_unreadable_global_instructions_still_raise(tmp_path, monkeypatch):
+    path = tmp_path / "AGENTS.md"
+    path.write_text("Rules")
+    read_text = Path.read_text
+
+    def read(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError("cannot read instructions")
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    with pytest.raises(PermissionError, match="cannot read"):
+        explain._global_instructions(tmp_path)
