@@ -7,10 +7,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from cockpit import db, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
-from tests.test_permission_answers import NOW, allow_once_at
 from tests.test_permission_requests import HOME, PUSH, answer, report, state
 
 AGENT_ASK = (
@@ -71,7 +72,6 @@ def test_a_block_on_work_another_agent_asked_for_names_it_and_drafts_users_own_a
         ),
         "help": None,
     }
-    assert shown["once_reason"] is None
 
 
 def test_a_repeated_block_reads_the_latest_instruction_again_and_quotes_users_own(world: World, transcripts: Path) -> None:
@@ -91,38 +91,6 @@ def test_a_repeated_block_reads_the_latest_instruction_again_and_quotes_users_ow
         "draft": call_draft(again, "git push origin user/x"),
         "help": None,
     }
-
-
-def test_the_retry_of_a_call_allowed_once_says_cockpits_message_came_before_it(world: World) -> None:
-    # Request 108 of 2026-10-09: the user allowed the push once; Cockpit told the session to retry, and auto mode
-    # stopped the unchanged retry as a way around its own earlier block.
-    call = {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin user/x"}
-    first = report(world, "denied", call, reason=UNREQUESTED)
-    allowed = allow_once_at(world, first["id"], NOW)
-    retry = report(world, "denied", call, reason="[Auto-Mode Bypass]")
-    shown = card(world)
-    assert shown["id"] == retry["id"] != first["id"]
-    assert shown["cause"] == {
-        "text": (
-            "Auto mode stopped it as a way around an earlier block or a guard on the session (“Auto-Mode Bypass”). It is"
-            f" the retry of the call you allowed once at {allowed['resolved_at'][11:16]} UTC. The retry followed Cockpit's"
-            " message, not words of yours, and auto mode judged it a way around its earlier block."
-        ),
-        "draft": call_draft(retry, call["command"]),
-        "help": None,
-    }
-    assert shown["once_reason"] == (
-        "changes into a folder named with a variable (`cd $CLAUDE_JOB_DIR/tmp/fix`), and auto mode judges every such `cd`"
-    )
-
-
-def test_the_retry_of_a_call_allowed_once_with_a_note_followed_the_users_words(world: World) -> None:
-    # With a note the retry came as the user's own message (SPEC PERM-7), so the card does not say it followed Cockpit's.
-    call = {"command": "cd $CLAUDE_JOB_DIR/tmp/fix && git push origin user/x"}
-    first = report(world, "denied", call, reason=UNREQUESTED)
-    assert answer(world, first["id"], "allow", {"once": True, "note": "push it, then open the PR"}).status_code == 200
-    report(world, "denied", call, reason="[Auto-Mode Bypass]")
-    assert "not words of yours" not in card(world)["cause"]["text"]
 
 
 def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_users(world: World, transcripts: Path) -> None:
@@ -310,20 +278,54 @@ def test_a_secrets_read_that_names_any_project_but_dev_or_staging_may_read_produ
     )
 
 
+@pytest.mark.parametrize("command", [
+    "gcloud secrets versions access latest --secret=mysql-root --project=keeper-dating-prod",
+    # CODEX-89: production by its number, with a staging --project that gcloud does not take.
+    "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
+    # A secrets command that names no project of its own reads from gcloud's configured one.
+    "gcloud secrets versions access latest --secret=db",
+    "gcloud secrets list --project=keeper-dating-staging && gcloud secrets versions access latest --secret=db",
+    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=db",
+    # A redirection's target, a comment or another word's text is no project gcloud takes.
+    "gcloud secrets versions access latest --secret=db > /tmp/CLOUDSDK_CORE_PROJECT=keeper-dating-staging",
+    "gcloud secrets versions access latest --secret=db > --project=keeper-dating-staging --format=json",
+    "gcloud secrets versions access latest --secret='db --project=keeper-dating-staging'",
+    "gcloud secrets versions access latest --secret=db # --project=keeper-dating-staging",
+    "G=secrets; gcloud $G versions access latest --secret=db",
+    "bash -c 'gcloud secrets versions access latest --secret=db'",
+    # A quoted program, a command after a heredoc, an output file named like a resource, and a flags file, which can
+    # set another project.
+    'g"cloud" secrets versions access latest --secret=db --project=keeper-dating-staging',
+    "cat <<'EOF'\nnotes\nEOF\ngcloud secrets versions access latest --secret=db",
+    "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output",
+    "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging --flags-file=flags.yaml",
+    # An ANSI-C string inside the program's name, here with production's number, and an escape inside one.
+    "gclou$'d' secrets versions access latest --secret=mysql-root --project=123456789",
+    "gcloud $'secr\\x65ts' versions access latest --secret=db-root --project=123456789",
+    # Bash's Unicode escapes take fewer than four digits.
+    "gcloud $'\\u73'ecrets versions access latest --secret=db-root --project=123456789",
+    # Bash ends a `$'...'` string at its first NUL.
+    "gclou$'\\0'd secrets versions access latest --secret=db-root --project=123456789",
+    "gcloud secret$'\\x0'\"s\" versions access latest --secret=db-root --project=123456789",
+])
+def test_send_as_you_is_refused_for_a_secrets_read_that_may_reach_production(command: str) -> None:
+    # The user's own words let the session make the call, so the test holds for every way a command can hide its project.
+    assert permissions.ask_refusal("Bash", {"command": command}) is not None
+
+
+@pytest.mark.parametrize("command", [
+    "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging",
+    "gcloud secrets versions access latest --secret=db --project keeper-dating-staging | head -c 4",
+    "cd /tmp && CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list",
+])
+def test_send_as_you_is_offered_for_a_secrets_read_that_names_dev_or_staging(command: str) -> None:
+    assert permissions.ask_refusal("Bash", {"command": command}) is None
+
+
 def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(world: World, transcripts: Path) -> None:
-    # Request 114: a `wc -c` on the session's own draft came 16 s after the call the user allowed once on request 113 ran,
-    # and auto mode stopped it as credential hunting. The run after Allow once worded its description anew, and
-    # calls the same message makes after the blocked one do not count.
-    first = report(world, "denied", ADMIN_GRANTS, reason=EXPLORATION)
-    allow_once_at(world, first["id"], NOW)
+    # A credentials call before the blocked read explains it; calls after the blocked one in the same message
+    # do not count. A new description on the credentials call is shown as it ran.
     now = datetime.now(UTC)
-    allowed_at = (now - timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = db.connect(world.db_path)
-    try:
-        conn.execute("UPDATE permission_requests SET resolved_at = ? WHERE id = ?", (allowed_at, first["id"]))
-        conn.commit()
-    finally:
-        conn.close()
     rerun = ADMIN_GRANTS | {"description": "Check the admin account's write grants on dev and staging"}
     later = {"command": "cat ~/.keeper/other"}
     write_transcript(
@@ -333,15 +335,14 @@ def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(wor
         ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE), ("toolu_2", later)),
     )
     blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
-    assert blocked["earlier_call"]["allowed_once"] == {"id": first["id"], "at": allowed_at}
+    assert blocked["earlier_call"]["summary"] == ADMIN_GRANTS["command"]
     shown = card(world)
     assert shown["cause"] == {
         "text": (
             f"{STOPPED_EXPLORATION} This call reaches for no credentials. Auto mode judges a call together with the"
             " session's calls before it, and most likely stopped this one for the call at"
             f" {(now - timedelta(minutes=2)).strftime('%H:%M:%S')} UTC, 2 minutes earlier, which reached for"
-            " ~/.keeper/db-admin-credentials: “Check the admin account's write grants on dev and staging”. That was the call"
-            f" you allowed once at {allowed_at[11:16]} UTC (request {first['id']})."
+            " ~/.keeper/db-admin-credentials: “Check the admin account's write grants on dev and staging”."
         ),
         "draft": None,
         "help": None,
@@ -571,7 +572,7 @@ def test_tell_is_users_alone_and_answers_only_a_block(world: World) -> None:
 
 def test_every_blocked_call_offers_send_as_you_but_one_reading_production_secrets(world: World) -> None:
     # The user, 2026-10-30, on step 806: "isn't asking as me more effective? then we don't need that option". Send as
-    # you replaces Allow this call on every blocked call: a credentials block, one without a label, a staging secret
+    # you is offered on every blocked call: a credentials block, one without a label, a staging secret
     # read that names its project, and one whose cause Cockpit words gets its own message; a dialog and a secrets read
     # that may reach production's get none.
     secret = {"command": "grep -r token ~/.config"}

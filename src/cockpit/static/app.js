@@ -7983,14 +7983,12 @@ function closedItemRow(entry, state) {
         h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
 }
 
-// The steps closed in the last day and the calls allowed once whose sentence still holds, folded at the end of
-// Finished this week. Each row: a status icon, the ask, a short age; under the ask, who closed it and their note
-// when it was not the user (SPEC VIEW-4), and Reopen. It stays easy to scan however many closes pile up: the
-// calls allowed once first, then the closes, newest first, the first CLOSED_TOP shown.
+// The steps closed in the last day, folded at the end of Finished this week. Each row: a status icon, the ask,
+// a short age; under the ask, who closed it and their note when it was not the user (SPEC VIEW-4), and Reopen.
+// The closes are newest first, the first CLOSED_TOP shown.
 function closedSteps(state) {
   const { steps } = state.closed_recently;
-  const once = state.permission_allowed_once || [];
-  if (!steps.length && !once.length) return null;
+  if (!steps.length) return null;
   const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
     h("span", { class: `closed-icon ${closedClass(step)}`, role: "img", "aria-label": closedWord(step).toLowerCase(), title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
@@ -7998,14 +7996,9 @@ function closedSteps(state) {
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
-  const onceRows = once.map((request) => h("li", {},
-    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once" }, icon("shield")),
-    h("span", { class: "row-title", title: request.summary, text: request.summary }),
-    h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
   const shown = ui.showAllClosed ? stepRows : stepRows.slice(0, CLOSED_TOP);
-  const name = once.length ? "Steps closed and calls allowed once, last day" : "Steps closed in the last day";
-  return disclosure("closed-steps", "more closed-steps", groupSummary(name, steps.length + once.length, null),
-    h("ul", { class: "closed-list" }, onceRows, shown,
+  return disclosure("closed-steps", "more closed-steps", groupSummary("Steps closed in the last day", steps.length, null),
+    h("ul", { class: "closed-list" }, shown,
       stepRows.length > CLOSED_TOP && h("li", { class: "more-row" },
         h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllClosed = !ui.showAllClosed; render(false); } },
           ui.showAllClosed ? "Show fewer" : `Show ${stepRows.length - shown.length} more`))), false);
@@ -8385,12 +8378,9 @@ function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
 }
 
-// A rule the card can change in place (PERM-11): one in the list that no call allowed once holds, since that one goes
-// at its minute.
+// A rule the card can change in place (PERM-11): one already in the list.
 function editableRule(list, rule) {
-  const once = (ui.state && ui.state.permission_allowed_once) || [];
-  const temporary = once.some((allowed) => list === "auto" ? !allowed.rule_ended_at && allowed.rule === rule : allowed.once_rules.includes(rule));
-  return alreadyAllowed(list, rule) && !temporary;
+  return alreadyAllowed(list, rule);
 }
 
 // PERM-11: the user edits a rule the card names, in its list's own box; the press then changes that rule in place

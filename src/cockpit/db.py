@@ -282,7 +282,7 @@ MIGRATIONS: list[str] = [
     """,
     # A session takes back a blocked call it no longer needs (state `withdrawn`)
     # and proposes the auto-mode sentence for one (`proposed_sentence`). The user can
-    # allow a blocked call once: `rule_once` marks the temporary auto-mode sentence
+    # allow a blocked call once (history from before 4 Nov 2026): `rule_once` marks the temporary auto-mode sentence
     # that names the call, which Cockpit removes at `rule_expires_at`;
     # `rule_ended_at` is when it stopped being temporary (Cockpit removed it, or
     # The user added the same text as a lasting rule). The state CHECK lists the
@@ -534,7 +534,7 @@ MIGRATIONS: list[str] = [
         checked_at TEXT NOT NULL
     );
     """,
-    # Allow once also adds exact tool rules for a blocked shell command (SPEC PERM-7): `once_rules` lists the
+    # History from before 4 Nov 2026: exact tool rules for a blocked shell command (SPEC PERM-7). `once_rules` lists the
     # ones this allowance holds in permissions.allow, which Cockpit removes at `rule_expires_at` unless another
     # allowance still holds them; [] once they are removed or made lasting.
     """
@@ -554,6 +554,7 @@ MIGRATIONS: list[str] = [
     # A call auto mode blocked under a credentials label (SPEC PERM-13): the session's latest earlier call that
     # reached for credentials, read from its transcript when the block is reported, as auto mode judges a call
     # together with the calls before it: {at, description, summary, credentials, allowed_once}, or null.
+    # `allowed_once` holds history from before 4 Nov 2026.
     """
     ALTER TABLE permission_requests ADD COLUMN credential_call TEXT NOT NULL DEFAULT 'null';
     """,

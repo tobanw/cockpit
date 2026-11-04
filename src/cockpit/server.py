@@ -74,18 +74,14 @@ def backup_forever() -> None:
         time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
-def expire_permissions_once() -> None:
-    """Remove the temporary auto-mode sentences of calls the user allowed once, when their minute has come,
-    and close the withdrawals that waited while the user worked on a call's card."""
+def finish_withdrawals() -> None:
+    """Close the withdrawals that waited while the user worked on a call's card."""
     conn = db.connect(config.DB_PATH)
     try:
         now = datetime.now(UTC)
-        ended = permissions.expire_once(conn, config.CLAUDE_SETTINGS, now)
         finished = permissions.finish_withdrawals(conn, now)
     finally:
         conn.close()
-    if ended:
-        log.info("ended the temporary sentences of permission requests %s", ", ".join(map(str, ended)))
     if finished:
         log.info("closed the withdrawn permission requests %s", ", ".join(map(str, finished)))
 
@@ -119,7 +115,7 @@ def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
 
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
-    """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
+    """Every poll: close held permission withdrawals; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
     The user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
     stopped to continue once usage is back (limits.py), and the ones a sign-out stopped once their account is
@@ -132,14 +128,13 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
-    step whose snooze ended while a place was free. The first poll runs at startup,
-    so sentences that expired while the server was down go at once.
+    step whose snooze ended while a place was free. The first poll runs at startup.
     """
     while True:
         try:
-            expire_permissions_once()
+            finish_withdrawals()
         except Exception:
-            log.exception("removing expired temporary permission sentences failed")
+            log.exception("closing held permission withdrawals failed")
         try:
             launch_briefing_once(deliverer)
         except Exception:

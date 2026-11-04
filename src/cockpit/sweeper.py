@@ -113,7 +113,6 @@ QUIET_KINDS = (
     "permission.dismissed",
     "permission.withdrawn",
     "permission.proposed",
-    "permission.rule_expired",
     "item.image_added",
     "item.image_removed",
     "item.page_added",

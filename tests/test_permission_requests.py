@@ -128,7 +128,7 @@ def test_an_auto_mode_sentence_can_allow_a_denied_call(world: World) -> None:
     assert f'auto-mode sentence "{sentence}"' in text
 
 
-def test_a_waiting_dialog_can_be_allowed_once_or_denied(world: World) -> None:
+def test_a_waiting_dialog_can_run_without_a_rule_or_be_denied(world: World) -> None:
     once = report(world, "asked", PUSH)
     allowed = answer(world, once["id"], "allow", {"rule": None, "list": None}).json()
     assert (allowed["state"], allowed["rule"], allowed["message_id"]) == ("allowed", None, None)
@@ -306,8 +306,8 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
             {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
             [],
         ),
-        # A resource-shaped output path names only a file, and a flags file may name another project: the rule follows
-        # allow once's check (from the fix reviews of CODEX-86).
+        # A resource-shaped output path names only a file, and a flags file may name another project: the rule
+        # requires a project in the command itself (`_pinned`, from the fix reviews of CODEX-86).
         (
             "Bash",
             {"command": "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output"},

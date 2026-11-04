@@ -2559,7 +2559,6 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
 .closed-icon .icon { width: 12px; height: 12px; padding: 0; }
 .closed-icon.done { color: var(--complete); }
-.closed-icon.allowed { color: var(--accent-text); }
 .closed-icon.failed { color: var(--fail); }
 .closed-list .row-title { flex: 1; min-width: 0; }
 .closed-list > li > .row-sub { flex: 0 1 auto; max-width: 30%; font-size: var(--fs-meta); }

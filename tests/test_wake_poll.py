@@ -38,7 +38,7 @@ def test_messages_found_due_go_out_when_a_later_part_of_the_poll_fails(
     """A Take back wait that ended is cleared in its own commit; were its send dropped with the poll, nothing would
     send the message again until a restart failed it."""
     monkeypatch.setattr(config, "DB_PATH", world.db_path)
-    monkeypatch.setattr(server, "expire_permissions_once", lambda: None)
+    monkeypatch.setattr(server, "finish_withdrawals", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
     monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
     monkeypatch.setattr(delivery, "take_back_due", lambda conn, now: [42])
@@ -61,7 +61,7 @@ def test_a_waiting_move_counts_as_a_delivery_under_way(world: World, monkeypatch
     """A move queues its message to the session before it sends it; a restart between the two failed the message
     at the next start, unless the stop waits for the move too (SPEC MSG-5)."""
     monkeypatch.setattr(config, "DB_PATH", world.db_path)
-    monkeypatch.setattr(server, "expire_permissions_once", lambda: None)
+    monkeypatch.setattr(server, "finish_withdrawals", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
     monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
     waiting = {"session_id": "s-1", "account": "work", "actor": "user", "asked_at": "2026-10-30T16:00:00Z"}

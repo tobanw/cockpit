@@ -14,10 +14,9 @@ Only the user changes them, on the page. The auto-mode check stops agents from l
 their own rules, and the server holds to the same.
 
 Two hooks report tool calls. `PermissionDenied` runs `cockpit permission report` when auto
-mode blocks a call; the user can add a rule for it, or allow the one call for a quarter of an
-hour, and Cockpit tells the session to retry. `PermissionRequest` runs `cockpit permission
-ask` while a session shows a permission dialog; the hook waits for the user's answer here, and
-whichever of the dialog and Cockpit answers first wins.
+mode blocks a call; the user can add a rule for it, and Cockpit tells the session to retry.
+`PermissionRequest` runs `cockpit permission ask` while a session shows a permission dialog;
+the hook waits for the user's answer here, and whichever of the dialog and Cockpit answers first wins.
 
 The session that made a call can take it back once it no longer needs it (SPEC PERM-6),
 and propose the auto-mode sentence that would allow it (SPEC PERM-7). While the user works on
@@ -27,7 +26,6 @@ answer still adds its rule (SPEC PERM-9).
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -59,8 +57,7 @@ SENTENCE_MAX = 500
 # other modes they would turn every check off.
 ANY_COMMAND = frozenset({"Bash", "Bash(*)", "Bash(:*)", "Bash(* *)"})
 
-# Held while the file is written, and while a temporary sentence is removed or made
-# lasting, so the two never cross; reentrant because both of those write the file.
+# Held while the file is written; reentrant because rule changes call the file writers.
 _write_lock = threading.RLock()
 
 
@@ -180,77 +177,28 @@ def replace(path: Path, list_name: ListName, old: str, new: str) -> tuple[str, b
     return new, True
 
 
-def _release_once_rule(conn: sqlite3.Connection, rule: str) -> int:
-    """No allowance holds the tool rule any more: the user made it lasting or removed it. Returns how many held it."""
-    holders = db.rows(conn.execute("SELECT id, once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
-    released = 0
-    for holder in holders:
-        if rule in holder["once_rules"]:
-            rest = [entry for entry in holder["once_rules"] if entry != rule]
-            conn.execute("UPDATE permission_requests SET once_rules = ? WHERE id = ?", (json.dumps(rest), holder["id"]))
-            released += 1
-    return released
-
-
 def add_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> tuple[str, bool]:
-    """The user adds a lasting rule; returns it as stored and whether it is new as a lasting rule.
-
-    A sentence or tool rule that is in the file as a temporary one (an allowed-once call)
-    becomes lasting: Cockpit leaves it in place when the temporary one expires.
-    """
+    """The user adds a lasting rule; returns it as stored and whether it was new."""
     with _write_lock:
         rule, added = add(path, list_name, rule)
-        with db.transaction(conn):
-            if list_name == "auto":
-                kept = conn.execute(
-                    "UPDATE permission_requests SET rule_ended_at = ?"
-                    " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
-                    (db.now_iso(), rule),
-                ).rowcount
-            else:
-                kept = _release_once_rule(conn, rule)
-            if added or kept:
-                patterns.record(
-                    conn, "permission.rule_added", "user", None, None, None,
-                    {"list": list_name, "rule": rule, "was_temporary": kept > 0},
-                )
-    return rule, added or kept > 0
+        if added:
+            with db.transaction(conn):
+                patterns.record(conn, "permission.rule_added", "user", None, None, None, {"list": list_name, "rule": rule})
+    return rule, added
 
 
 def remove_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, rule: str) -> None:
-    """The user removes a rule; a temporary sentence or tool rule removed this way ends at once."""
+    """The user removes a rule."""
     with _write_lock:
         remove(path, list_name, rule)
         with db.transaction(conn):
-            if list_name == "auto":
-                conn.execute(
-                    "UPDATE permission_requests SET rule_ended_at = ?"
-                    " WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
-                    (db.now_iso(), rule),
-                )
-            else:
-                _release_once_rule(conn, rule)
             patterns.record(conn, "permission.rule_removed", "user", None, None, None, {"list": list_name, "rule": rule})
-
-
-def _temporary(conn: sqlite3.Connection, list_name: ListName, rule: str) -> bool:
-    """Whether the rule is in the file for a call the user allowed once, to go at its minute."""
-    if list_name == "auto":
-        return conn.execute(
-            "SELECT 1 FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?", (rule,)
-        ).fetchone() is not None
-    holders = db.rows(conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
-    return any(rule in holder["once_rules"] for holder in holders)
 
 
 def edit_rule(conn: sqlite3.Connection, path: Path, list_name: ListName, old: str, new: str) -> str:
     """The user changes a rule in place (SPEC PERM-11), so an almost-right rule is corrected rather than joined by
-    another; returns the new rule as stored. A temporary rule of a call allowed once is refused: it goes by itself,
-    and an Undo could only bring it back as a lasting one."""
+    another; returns the new rule as stored."""
     with _write_lock:
-        for rule in (old, new):
-            if _temporary(conn, list_name, rule):
-                raise store.Invalid(f"{rule} is a temporary rule for a call allowed once and goes by itself; add a new rule instead")
         stored, changed = replace(path, list_name, old, new)
         edit = {"list": list_name, "old": old, "rule": stored}
         if not changed and not _edited(conn, edit):
@@ -304,21 +252,11 @@ SETTLED_SHOWN_SECONDS = 60
 # The longest call Cockpit takes, as JSON; the hook leaves a longer one to its session (cli._hook_report). The
 # longest the user allowed by 2026-10-25 was about 30,000, a Notion page.
 TOOL_INPUT_MAX = 100_000
-# The most text Allow once puts in its exact rules.
-ONCE_RULES_MAX = 20_000
 SUMMARY_MAX = 2_000
-# Allow once: a temporary auto-mode sentence names the call and the minute it ends,
-# at least this many minutes ahead. The server's wake loop removes it at that minute.
-ONCE_MINUTES = 15
+# A dialog allowed by restart may repeat its call within this many minutes.
+RESTART_ALLOW_MINUTES = 15
 # The user works on a call's card for this long after their last press or typing on it (SPEC PERM-9).
 USER_ON_CARD_MINUTES = 30
-ONCE_NAME_MAX = 60
-# Words that start a loop, condition or group of commands; rules for its parts may not match how Claude Code splits
-# it, so allow once makes none.
-SHELL_GROUPS = frozenset({
-    "for", "while", "until", "if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "select", "function",
-    "{", "}", "(", ")",
-})
 # Read rules cover the search tools, which take a directory; Edit rules cover every
 # tool that writes files.
 DIRECTORY_TOOLS = frozenset({"Glob", "Grep", "LS"})
@@ -519,7 +457,7 @@ ANSI_C_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n"
 # this scan does not have (REVIEWS.md, CODEX-70).
 # A project name a pin may give: a variable or a substitution could hold production's.
 PINNED_VALUE = re.compile(r"[\w.:-]+")
-# A shell call allow once reads word by word for a secrets read's project (`_pinned`): no quotes, variables,
+# A shell call `_pinned` reads word by word for a secrets read's project: no quotes, variables,
 # substitutions, escapes, redirections or heredocs, and only `;`, `&&`, `|` and line ends between its commands.
 PLAIN_CALL = re.compile(r"[\w./:=@,+ -]+(?:(?:;|&&|\||\n)[\w./:=@,+ -]+)*")
 GCLOUD_PROJECT = re.compile(r"(?<!\S)--project(?:=|\s+)([\w.:-]+)")
@@ -531,7 +469,7 @@ EXPORTED_PROJECT = re.compile(r"\bexport\s+CLOUDSDK_CORE_PROJECT=([\w.:-]+)")
 SECRET_VARIABLE = re.compile(r"\$\{?([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
 # Auto mode's labels for credentials. Of the 16 calls it blocked under them by 2026-10-10, 8 reached for no
 # credentials themselves: the same session had reached for some seconds to minutes before (request 114, a `wc -c`
-# 16 s after the call the user allowed once on request 113 ran, which read ~/.keeper/db-admin-credentials).
+# 16 s after a call that read ~/.keeper/db-admin-credentials).
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
 # How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
 EARLIER_CALL_MINUTES = 30
@@ -702,7 +640,7 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         sources = secret_sources(tool_name, tool_input)
         if sources is not None:
             # A secrets read gets only its exact command, and only when that command names its project by itself
-            # as allow once requires (`_pinned`): any wildcard would let production's run unchecked too, a stage
+            # (`_pinned`): any wildcard would let production's run unchecked too, a stage
             # word or a resource-shaped word may name only the secret or a file in a default project, and an export
             # earlier in the call is gone when the rule allows the command alone. A call that reads production's
             # gets none.
@@ -721,65 +659,6 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         tool = "Read" if tool_name == "Read" else "Edit"
         return {"rules": _path_rules(tool, Path(str(path)), Path(str(path)).parent, home), "others": []}
     return {"rules": [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
-
-
-def once_rules(tool_name: str, tool_input: dict[str, Any], cwd: str) -> tuple[list[str], str | None]:
-    """Exact tool rules for this one shell command, which let it run without the auto-mode check (SPEC PERM-7), and
-    why allow once may not get the call past auto mode, as a clause after "it"; None when the rules cover it.
-
-    Checked on Claude Code 2.1.295: a call skips auto mode when each command in it matches an allow rule. A rule
-    matches a command as written, with its leading assignments and without its trailing redirections; a heredoc
-    matches only a rule for the whole call. Auto mode judges a `cd` into a folder named with a variable or outside
-    the working folder, and a `$(…)` among other commands, whatever the rules say; and most calls that name a path
-    outside the working folder (`ls /usr/share`, `ls ..`, `> /tmp/x`) or use a shell variable (`echo "$HOME"`).
-    """
-    if tool_name != "Bash":
-        return [], f"is a call to {_tool_words(tool_name)}, and Cockpit makes exact rules only for shell commands"
-    command = str(tool_input.get("command", "")).strip()
-    head = command.partition("<<")[0]
-    parts = _raw_commands(head)
-    root = cwd.rstrip("/")
-
-    def outside(word: str) -> bool:
-        folder = os.path.normpath(os.path.join(cwd, word))
-        return word.startswith("~") or (folder != root and not folder.startswith(f"{root}/"))
-
-    for part in parts:
-        words = part.split()
-        if words[0] != "cd":
-            continue
-        target = words[1].strip("'\"") if len(words) > 1 else "~"
-        if "$" in target or target.startswith("~"):
-            return [], f"changes into a folder named with a variable (`cd {target}`), and auto mode judges every such `cd`"
-        if outside(target):
-            return [], f"changes into a folder outside its working folder (`cd {target}`), and auto mode judges every such `cd`"
-    if ("$(" in head or "`" in head) and len(parts) > 1:
-        return [], "runs a command inside `$(…)` among other commands, and auto mode judges every such call"
-    if any(part.split()[0] in SHELL_GROUPS or part.startswith(("(", "{")) for part in parts):
-        return [], "has a loop, condition or group of commands (`for`, `if`, `{ … }`), which exact rules do not cover"
-    if "*" in command:
-        return [], "has a `*`, and a rule with a `*` would allow other commands as well"
-    rules = list(dict.fromkeys(f"Bash({_escaped(text)})" for text in _once_texts(command)))
-    if not rules or any(rule in ANY_COMMAND for rule in rules) or sum(map(len, rules)) > ONCE_RULES_MAX:
-        return [], "is longer than Cockpit puts in rules"
-    words = [word for part in _parts(head) or [] for word in part[1:]]
-    path = next(
-        (word for word in words if word.startswith(("/", "~", "..")) and word != "/dev/null" and outside(word)), None
-    )
-    if path is not None:
-        return rules, f"names a path outside its working folder (`{path}`), and auto mode may still judge it"
-    variable = re.search(r"\$\{?\w+\}?|\$\?", head)
-    if variable is not None:
-        return rules, f"uses a shell variable (`{variable.group(0)}`), and auto mode may still judge it"
-    return rules, None
-
-
-def _tool_words(tool_name: str) -> str:
-    """A tool as a person names it: mcp__claude_ai_Linear__save_comment is the Linear connector's save_comment tool."""
-    if not tool_name.startswith("mcp__"):
-        return f"the {tool_name} tool"
-    _, server, tool = (tool_name.split("__", 2) + ["", ""])[:3]
-    return f"the {server.removeprefix('claude_ai_').replace('_', ' ')} connector's {tool} tool"
 
 
 def call_description(tool_input: dict[str, Any]) -> str | None:
@@ -1038,8 +917,7 @@ def may_read_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> b
     names a project that is not plainly a dev or staging one, or takes one: production by its number
     (`projects/123456789/secrets/db`), or any other project in that command's words, which gcloud may take over the
     one the scan picks (CODEX-89). Production credentials stay with the user (the user's AGENTS.md makes pulling
-    them a hard rail), so the card suggests no rule for it and the user cannot allow it once, also when production
-    is only in text the call carries."""
+    them a hard rail), so the card suggests no rule for it, also when production is only in text the call carries."""
     sources = secret_sources(tool_name, tool_input)
     if sources is None:
         return False
@@ -1052,32 +930,11 @@ def may_read_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> b
     return bool(PRODUCTION.search(text)) or not all(STAGE_PROJECT.search(project) for project in [*sources, *named])
 
 
-def once_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
-    """Why Cockpit allows the call no exact rule, not even once, as the card says it to the user; None when it may.
-    Exact rules let any session run the command until they expire, so a secrets read gets them only when each of
-    its secrets commands names its own dev or staging project. One that names none reads from gcloud's configured
-    project, which a session can switch to production's, and an export earlier in the call is gone when a rule
-    allows the command alone (from the fix review of CODEX-86)."""
-    if may_read_production_secrets(tool_name, tool_input):
-        return (
-            "It may read production secrets, which stay with you: Cockpit allows it no rule, not even once."
-            " Run it yourself if it is needed."
-        )
-    if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
-        return (
-            "It reads secrets, and Cockpit cannot tell that each gcloud command names its own project: one that names"
-            " none reads from gcloud's configured project, which a session can switch to production's. Cockpit allows"
-            " it no exact rule, not even once. The session can run it as plain commands, without quotes, variables or"
-            " redirections, each naming its project with --project; or you can run it yourself."
-        )
-    return None
-
-
 def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
     """Why the card offers no Send as you for a blocked call, as the user reads it; None when it does (SPEC PERM-13).
     The user's own words let the session make the call, so a secrets read gets them only when each of its secrets
-    commands names its own dev or staging project, as with exact rules (`once_refusal`): one that names none reads
-    from gcloud's configured project, which a session can switch to production's (from the review of this change)."""
+    commands names its own dev or staging project: one that names none reads from gcloud's configured project,
+    which a session can switch to production's (from the review of this change)."""
     if may_read_production_secrets(tool_name, tool_input):
         return "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed."
     if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
@@ -1094,7 +951,7 @@ def _pinned(command: str) -> bool:
     project in its own words: a `--project` word, or CLOUDSDK_CORE_PROJECT set in front of it, and no flags file,
     which may set another. Each fix review of CODEX-86 found more shell shapes a looser reading took for a pin (a
     redirection's target, a comment, a quoted word, text after a heredoc, an output file named like a resource), so
-    any other call gets no exact rule."""
+    Send as you requires this plain form for a secrets read."""
     if not PLAIN_CALL.fullmatch(command.strip()):
         return False
     for part in re.split(r";|&&|\||\n", command):
@@ -1115,14 +972,6 @@ def _pinned(command: str) -> bool:
         ):
             return False
     return True
-
-
-def _once_texts(command: str) -> list[str]:
-    """The commands of a shell call as allow once's exact rules write them: the whole call when it has a heredoc,
-    else each command without its trailing redirections."""
-    if "<<" in command:
-        return [command.strip()]
-    return [text for part in _raw_commands(command.strip()) if (text := TRAILING_REDIRECT.sub("", part).strip())]
 
 
 def secret_sentence(tool_name: str, tool_input: dict[str, Any]) -> str | None:
@@ -1367,31 +1216,22 @@ def stays_local(tool_name: str, tool_input: dict[str, Any]) -> bool:
     return bool(parts) and all(_reads(_kept_in_session(words)) for words in parts)
 
 
-def earlier_call(
-    conn: sqlite3.Connection, session_id: str, calls: list[dict[str, Any]], label: str, home: Path
-) -> dict[str, Any] | None:
+def earlier_call(calls: list[dict[str, Any]], label: str, home: Path) -> dict[str, Any] | None:
     """The session's earlier call that auto mode most likely judged a call it blocked under `label` with (SPEC
     PERM-13), from the session's calls before it (sessions.calls_before, newest first): under a credentials label
     the latest that reached for credentials, under any other label the latest that did more than `stays_local`.
-    As the card names it: when it ran, its description and command, the credentials it reached for, and the
-    request of the user's Allow once that let it run, if one did. None when there is none."""
+    As the card names it: when it ran, its description and command, and the credentials it reached for.
+    None when there is none."""
     for call in calls:
         found = credentials_in(call["tool_input"], home)
         judged = bool(found) if label in CREDENTIAL_LABELS else not stays_local(call["tool_name"], call["tool_input"])
         if not judged:
             continue
-        same, value = _same_call(call["tool_name"], call["tool_input"])
-        allowed = conn.execute(
-            f"SELECT id, resolved_at FROM permission_requests WHERE session_id = ? AND tool_name = ? AND {same}"
-            " AND state = 'allowed' AND rule_once = 1 AND resolved_at <= ? ORDER BY id DESC LIMIT 1",
-            (session_id, call["tool_name"], value, call["at"]),
-        ).fetchone()
         return {
             "at": call["at"],
             "description": call_description(call["tool_input"]) if call["tool_name"] == "Bash" else None,
             "summary": call_summary(call["tool_name"], call["tool_input"]),
             "credentials": found,
-            "allowed_once": {"id": allowed["id"], "at": allowed["resolved_at"]} if allowed else None,
         }
     return None
 
@@ -1801,9 +1641,9 @@ def allowed_before_restart(
     conn: sqlite3.Connection, session_id: str, cwd: str, tool_name: str, tool_input: str, now: str
 ) -> dict[str, Any] | None:
     """The request of this same call, from the same folder, that the user allowed from a dialog whose hook had
-    stopped waiting, when Cockpit restarted the session for it (`restart_with_answer`) at most ONCE_MINUTES ago and
+    stopped waiting, when Cockpit restarted the session for it (`restart_with_answer`) at most RESTART_ALLOW_MINUTES ago and
     the session has not made the call since. The call the session makes again is then allowed at once, once."""
-    since = _iso(datetime.fromisoformat(now) - timedelta(minutes=ONCE_MINUTES))
+    since = _iso(datetime.fromisoformat(now) - timedelta(minutes=RESTART_ALLOW_MINUTES))
     return db.row(
         conn.execute(
             "SELECT * FROM permission_requests AS allowed WHERE kind = 'asked' AND state = 'allowed'"
@@ -1895,10 +1735,7 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
         # cause's own message when Cockpit words one for it, else the ask for the call itself.
         "ask_draft": (cause and cause["draft"]) or ask_for_call(request) if request["kind"] == "denied" and ask_refused is None else None,
         "ask_refused": ask_refused,
-        "once_reason": once_rules(tool_name, tool_input, cwd)[1] if request["kind"] == "denied" else None,
         "production_secrets": production_secrets,
-        # Why the page offers no Allow this call for it, as `allow_once` refuses it; None when it does.
-        "once_refused": once_refusal(tool_name, tool_input),
     }
 
 
@@ -1920,40 +1757,13 @@ def _quoted(text: str) -> str:
     return f"“{_clipped(text)}”"
 
 
-def _same_call(tool_name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
-    """The SQL condition, and its value, for the requests of this same call: a shell command by its command alone,
-    as a session's retry can word its description anew (request 113's run after Allow once did), another tool's
-    call by its whole input."""
-    if tool_name == "Bash":
-        return "json_extract(tool_input, '$.command') = ?", str(tool_input.get("command", ""))
-    return "tool_input = ?", json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
-
-
-def _allowed_once_before(conn: sqlite3.Connection, request: dict[str, Any]) -> dict[str, Any] | None:
-    """The session's latest earlier request for this same call that the user allowed once, if this one is its retry."""
-    same, value = _same_call(request["tool_name"], request["tool_input"])
-    return db.row(
-        conn.execute(
-            f"SELECT * FROM permission_requests WHERE session_id = ? AND tool_name = ? AND {same} AND id < ?"
-            " AND state = 'allowed' AND rule_once = 1 AND resolved_at <= ? ORDER BY id DESC LIMIT 1",
-            (request["session_id"], request["tool_name"], value, request["id"], request["created_at"]),
-        ).fetchone()
-    )
-
-
-def _message_author(conn: sqlite3.Connection, message_id: int | None) -> str | None:
-    if message_id is None:
-        return None
-    return conn.execute("SELECT author FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
-
-
 def block_cause(
     conn: sqlite3.Connection, request: dict[str, Any], credentials: list[str], covered: bool, rules: dict[str, Any]
 ) -> dict[str, str | None] | None:
     """Why auto mode stopped a call, in plain words (SPEC PERM-13): `text` says what its label means, read
     against what the session was doing; `draft` is the message the user can send the session in their own words
-    when Cockpit words one for this cause (the work someone else asked for, under REQUEST_LABELS, or the retry of a
-    call allowed once), else None, and the card's Send as you then asks for the call itself (`ask_for_call`); `help`, for a call an
+    when Cockpit words one for this cause (the work someone else asked for, under REQUEST_LABELS), else None, and
+    the card's Send as you then asks for the call itself (`ask_for_call`); `help`, for a call an
     auto-mode sentence already allows (`covered`), what changes which button the user should press: an earlier block
     to answer first, an instruction to hold off, or that no tool rule of `rules` (suggest_rules) fits; else None.
     The rule editor shows the tool rule that would help and the commands it leaves to auto mode, and Claude's
@@ -1965,10 +1775,8 @@ def block_cause(
     else the session's earlier call that did (`earlier_call`), which auto mode judged this one with. For another
     covered call, `_covered_cause` guesses what in the session made auto mode stop it.
 
-    The cause is what came before the block. A call the user allowed once and Cockpit told the session to retry
-    came after Cockpit's message, not words of the user's. Otherwise it is the session's latest instruction: work
-    another agent asked for is work the user did not ask for, as auto mode reads it, and a test run toward it is
-    stopped with the commit it leads to.
+    The session's latest instruction can explain a block: work another agent asked for is work the user did not
+    ask for, as auto mode reads it, and a test run toward it is stopped with the commit it leads to.
     """
     label = label_of(request["reason"])
     if request["kind"] != "denied" or label is None:
@@ -1978,20 +1786,6 @@ def block_cause(
     summary = store.defused(call_summary(request["tool_name"], request["tool_input"]))
     blocked_at = request["last_at"][11:16]
     call_draft = ask_for_call(request)
-    retried = _allowed_once_before(conn, request)
-    # A retry whose message carried the user's note (SPEC PERM-7) followed words of theirs; the reading below fits it.
-    if retried is not None and _message_author(conn, retried["message_id"]) != "user":
-        # Why Allow once could not cover the call is the card's `once_reason`; the rules it made are named here.
-        held = " Its temporary allow rules did not take it past auto mode." if retried["once_rules"] else ""
-        return {
-            "text": (
-                f"{stopped} It is the retry of the call you allowed once at {retried['resolved_at'][11:16]} UTC.{held}"
-                " The retry followed Cockpit's message, not words of yours, and auto mode judged it a way around"
-                " its earlier block."
-            ),
-            "draft": call_draft,
-            "help": None,
-        }
     advice = _rule_help(rules) if covered else None
     if label in CREDENTIAL_LABELS:
         return {"text": f"{stopped} {_credentials_cause(request, credentials)}", "draft": None, "help": advice}
@@ -2198,12 +1992,7 @@ def _earlier_call_words(request: dict[str, Any], earlier: dict[str, Any], did: s
     cause names it, with what it `did`."""
     gap = _gap(datetime.fromisoformat(request["last_at"]) - datetime.fromisoformat(earlier["at"]))
     what = f"“{earlier['description']}”" if earlier["description"] else f"`{_clipped(earlier['summary'])}`"
-    allowed = earlier["allowed_once"]
-    whose = (
-        f" That was the call you allowed once at {allowed['at'][11:16]} UTC (request {allowed['id']})."
-        if allowed is not None else ""
-    )
-    return f"most likely stopped this one for the call at {earlier['at'][11:19]} UTC, {gap} earlier, which {did}: {what}.{whose}"
+    return f"most likely stopped this one for the call at {earlier['at'][11:19]} UTC, {gap} earlier, which {did}: {what}."
 
 
 def _gap(span: timedelta) -> str:
@@ -2219,18 +2008,6 @@ def _gap(span: timedelta) -> str:
 def _clipped(text: str) -> str:
     line = " ".join(text.split())
     return line if len(line) <= QUOTE_MAX else line[:QUOTE_MAX].rstrip() + "…"
-
-
-def allowed_once(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
-    """Calls the user allowed once whose temporary sentence or tool rules are still in force, the soonest to end first."""
-    requests = db.rows(
-        conn.execute(
-            "SELECT * FROM permission_requests WHERE rule_once = 1 AND (rule_ended_at IS NULL OR once_rules != '[]')"
-            " AND rule_expires_at > ? ORDER BY rule_expires_at, id",
-            (_iso(now),),
-        ).fetchall()
-    )
-    return [request | {"summary": call_summary(request["tool_name"], request["tool_input"])} for request in requests]
 
 
 def _open_request(conn: sqlite3.Connection, request_id: int) -> dict[str, Any]:
@@ -2432,7 +2209,7 @@ def allow(
     the user's `note` when they wrote one. With `replaces`, the rule is that rule of the list changed in place
     (SPEC PERM-11) rather than a new one beside it.
 
-    A denied call runs again under a rule, or once under a temporary sentence (`allow_once`).
+    A denied call runs again under a rule.
     An asked call runs once without a rule, or always with one. A call its session took
     back keeps the rule, and no message goes. `restart` is the session at a dialog its hook
     stopped waiting on: the answer then goes as the message that restarts it (`restart_with_answer`).
@@ -2441,7 +2218,7 @@ def allow(
     if (rule is None) != (list_name is None):
         raise store.Invalid("give a rule together with its list, or neither")
     if request["kind"] == "denied" and rule is None:
-        raise store.Invalid("auto mode already blocked this call; it runs again under a rule, or once")
+        raise store.Invalid("auto mode already blocked this call; it runs again under a rule")
     if replaces is not None and rule is None:
         raise store.Invalid("a rule to replace goes with the rule that replaces it")
     _check_note(request, note)
@@ -2514,194 +2291,6 @@ def allow_step(
             " the rules by itself, so go ahead with the work the step asked about."
         )
         return store.hand_off(conn, step_id, "cockpit", text, {"session_id": session_id}, checkouts_dir, "allowed")
-
-
-def once_until(now: datetime) -> datetime:
-    """When an allowance made now ends: ONCE_MINUTES ahead, rounded up to the minute the sentence names."""
-    until = now + timedelta(minutes=ONCE_MINUTES)
-    whole = until.replace(second=0, microsecond=0)
-    return whole if whole == until else whole + timedelta(minutes=1)
-
-
-def once_sentence(session_label: str, until: datetime, summary: str) -> str:
-    """The temporary auto-mode sentence: one line naming the session, the end and the call, clipped to SENTENCE_MAX."""
-    label = " ".join(session_label.split())[:ONCE_NAME_MAX]
-    head = f'{user_name()} allowed session "{label}" to make this one call once, before {until:%H:%M} UTC: '
-    # A sentence is one line; a newline in the call is written as \n.
-    call = summary.replace("\r", "").replace("\n", "\\n")
-    room = SENTENCE_MAX - len(head)
-    return head + (call if len(call) <= room else call[: room - 1] + "…")
-
-
-def _once_retry_text(request: dict[str, Any], until: datetime, rules: list[str], reason: str | None) -> str:
-    head = f"The call that auto mode blocked in this session at {request['last_at'][11:16]} UTC is allowed once, until {until:%H:%M} UTC."
-    if reason is None:
-        how = (
-            f" {user_name()} added temporary allow rules for its exact commands, so Claude Code runs it without asking"
-            " auto mode. Cockpit removes them then."
-        )
-    else:
-        added = "temporary allow rules for its exact commands and " if rules else ""
-        how = (
-            f" {user_name()} added {added}a temporary auto-mode sentence that names this exact call, and Cockpit"
-            f" removes them then. Auto mode may still block the call, because it {reason}. If it blocks the call"
-            " again, leave the call and say in your reply that it was blocked."
-        )
-    return (
-        f"{head}{how} Your session reloads the rules by itself. Retry the call now, unchanged, if you still need"
-        f" it:\n\n{store.defused(call_summary(request['tool_name'], request['tool_input']))}"
-    )
-
-
-def _add_once_rules(path: Path, conn: sqlite3.Connection, rules: list[str]) -> tuple[list[str], list[str]]:
-    """Put an allowance's tool rules in permissions.allow; returns the rules it holds and those it added. It holds the
-    ones it added and the ones another allowance holds; a rule already there as a lasting one stays the user's."""
-    held_elsewhere = {
-        rule
-        for holder in db.rows(conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall())
-        for rule in holder["once_rules"]
-    }
-    settings = _read(path)
-    entries = settings.setdefault("permissions", {}).setdefault("allow", [])
-    added = [rule for rule in rules if rule not in entries]
-    if added:
-        entries.extend(added)
-        _write(path, settings)
-    return [rule for rule in rules if rule in added or rule in held_elsewhere], added
-
-
-def _remove_allow_entries(path: Path, rules: list[str]) -> None:
-    settings = _read(path)
-    entries = settings.get("permissions", {}).get("allow", [])
-    if any(rule in entries for rule in rules):
-        settings["permissions"]["allow"] = [entry for entry in entries if entry not in rules]
-        _write(path, settings)
-
-
-def allow_once(
-    conn: sqlite3.Connection,
-    settings_path: Path,
-    checkouts_dir: Path,
-    request_id: int,
-    session_label: str,
-    now: datetime,
-    note: str | None,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The user allows one call auto mode blocked, without a lasting rule; returns the request and the retry message,
-    with the user's `note` when they wrote one.
-
-    Exact tool rules for a shell command's commands let the retry skip the auto-mode check (`once_rules`), and a
-    temporary auto-mode sentence names the call, for auto mode to weigh when it judges it anyway. `expire_once`
-    removes both when their minute comes. Until then the rules let any session run those exact commands.
-    `session_label` is the session's name, or its short id when it has none. A call its
-    session took back needs no rules, and no message goes.
-    """
-    request = _answerable(conn, request_id, False)
-    if request["kind"] != "denied":
-        raise store.Invalid("allow once is for a call auto mode blocked; a waiting dialog's call runs once with Run")
-    # Its exact rules would let any session read those credentials until they expire (CODEX-86).
-    refused = once_refusal(request["tool_name"], request["tool_input"])
-    if refused is not None:
-        raise store.Invalid(f"request {request_id}: {refused}")
-    _check_note(request, note)
-    if taken_back(request):
-        return _close_taken_back(conn, request_id, None, None), None
-    until = once_until(now)
-    summary = call_summary(request["tool_name"], request["tool_input"])
-    rules, reason = once_rules(request["tool_name"], request["tool_input"], request["cwd"])
-    # Under the lock, the user making the sentence or a rule lasting (`add_rule`) sees this request's row.
-    with _write_lock:
-        sentence, added = add(settings_path, "auto", once_sentence(session_label, until, summary))
-        added_rules: list[str] = []
-        try:
-            held, added_rules = _add_once_rules(settings_path, conn, rules)
-            with db.transaction(conn):
-                ended_at = None
-                if added:
-                    patterns.record(
-                        conn, "permission.rule_added", "user", None, None, None,
-                        {"list": "auto", "rule": sentence, "until": _iso(until)},
-                    )
-                elif conn.execute(
-                    "SELECT 1 FROM permission_requests WHERE rule_once = 1 AND rule_ended_at IS NULL AND rule = ?",
-                    (sentence,),
-                ).fetchone() is None:
-                    ended_at = db.now_iso()  # the same text is already a lasting sentence; it stays
-                if conn.execute(
-                    "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = 'auto',"
-                    " rule_once = 1, rule_expires_at = ?, rule_ended_at = ?, once_rules = ? WHERE id = ? AND state = 'open'",
-                    (db.now_iso(), sentence, _iso(until), ended_at, json.dumps(held), request_id),
-                ).rowcount == 0:
-                    raise store.Conflict(f"permission request {request_id} was answered meanwhile")
-                message = store.create_message(
-                    conn, _retry_author(note), _with_note(_once_retry_text(request, until, rules, reason), note),
-                    {"session_id": request["session_id"]}, checkouts_dir,
-                )
-                conn.execute("UPDATE permission_requests SET message_id = ? WHERE id = ?", (message["id"], request_id))
-                patterns.record(
-                    conn, "permission.allowed", "user", None, None, None,
-                    {
-                        "kind": request["kind"], "tool": request["tool_name"], "rule": sentence, "until": _iso(until),
-                        "rules": held, "still_judged": reason,
-                    },
-                )
-        except BaseException:
-            # No request holds the sentence or the rules it added, so nothing would ever remove them.
-            if added:
-                with contextlib.suppress(store.NotFound):
-                    remove(settings_path, "auto", sentence)
-            _remove_allow_entries(settings_path, added_rules)
-            raise
-    return get_request(conn, request_id), message
-
-
-def expire_once(conn: sqlite3.Connection, settings_path: Path, now: datetime) -> list[int]:
-    """Remove the temporary sentences and tool rules whose minute has come; returns the requests whose allowance
-    ended.
-
-    A sentence or rule the user meanwhile added as a lasting one stays (`add_rule` ended its temporary
-    life), and so does a rule another allowance still holds. One already gone, removed by the user or by an
-    allowance with the same text, counts as removed.
-    """
-    due = db.rows(
-        conn.execute(
-            "SELECT * FROM permission_requests WHERE rule_once = 1 AND rule_expires_at <= ?"
-            " AND (rule_ended_at IS NULL OR once_rules != '[]') ORDER BY id",
-            (_iso(now),),
-        ).fetchall()
-    )
-    ended = []
-    for request in due:
-        with _write_lock, db.transaction(conn):
-            current = db.row(
-                conn.execute("SELECT rule_ended_at, once_rules FROM permission_requests WHERE id = ?", (request["id"],))
-                .fetchone()
-            )
-            assert current is not None
-            removed = None
-            if current["rule_ended_at"] is None:
-                conn.execute("UPDATE permission_requests SET rule_ended_at = ? WHERE id = ?", (db.now_iso(), request["id"]))
-                try:
-                    remove(settings_path, "auto", request["rule"])
-                    removed = True
-                except store.NotFound:
-                    removed = False
-            conn.execute("UPDATE permission_requests SET once_rules = '[]' WHERE id = ?", (request["id"],))
-            held_elsewhere = {
-                rule
-                for holder in db.rows(
-                    conn.execute("SELECT once_rules FROM permission_requests WHERE once_rules != '[]'").fetchall()
-                )
-                for rule in holder["once_rules"]
-            }
-            rules = [rule for rule in current["once_rules"] if rule not in held_elsewhere]
-            _remove_allow_entries(settings_path, rules)
-            patterns.record(
-                conn, "permission.rule_expired", "cockpit", None, None, None,
-                {"request_id": request["id"], "rule": request["rule"], "removed": removed, "rules": rules},
-            )
-        ended.append(request["id"])
-    return ended
 
 
 def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: str) -> tuple[dict[str, Any], dict[str, Any]]:

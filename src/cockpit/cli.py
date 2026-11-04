@@ -255,7 +255,6 @@ def lean(state: dict[str, Any]) -> dict[str, Any]:
         "moved_past": [request(entry) for entry in state["moved_past"]],
         "held_requests": [request(entry) for entry in state["held_requests"]],
         "settled_requests": [request(entry) for entry in state["settled_requests"]],
-        "permission_allowed_once": [request(entry) for entry in state["permission_allowed_once"]],
     }
 
 
@@ -263,11 +262,6 @@ def _request_words(request: dict[str, Any]) -> str:
     """An open permission request on one line, after its id."""
     what = "waiting for permission" if request["kind"] == "asked" else f"blocked by auto mode ×{request['count']}"
     return f"{what}: {request['summary'].splitlines()[0][:160]}"
-
-
-def _once_words(request: dict[str, Any]) -> str:
-    """A call the user allowed once on one line, after its id."""
-    return f"allowed once until {request['rule_expires_at'][11:16]} UTC: {request['summary'].splitlines()[0][:160]}"
 
 
 def _bar_words(step: dict[str, Any]) -> str:
@@ -344,10 +338,6 @@ def summary(state: dict[str, Any]) -> str:
             lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_request_words(entry)}")
             if entry["proposed_sentence"] is not None:
                 lines.append(f"    the session proposes: {entry['proposed_sentence']}")
-    if state["permission_allowed_once"]:
-        lines.append(f"Calls {user_name()} allowed once (Cockpit's temporary rules for each end at the time shown):")
-        for entry in state["permission_allowed_once"]:
-            lines.append(f"  request {entry['id']}, session {entry['session_id']}, {_once_words(entry)}")
     untriaged = [item for item in state["items"] if item["untriaged"]]
     if untriaged:
         lines.append("")
@@ -932,14 +922,13 @@ def permission_ask(payload: Any, agent: str) -> str | None:
 
 
 def permission_list(state: dict[str, Any], session_id: str) -> str:
-    """The session's open calls as the page shows them, and the calls the user allowed it once."""
+    """The session's open calls as the page shows them."""
     # A call still held back from the page, or one the session got past, is open too (SPEC PERM-18).
     waiting = [
         entry
         for entry in state["permission_requests"] + state["moved_past"] + state["held_requests"]
         if entry["session_id"] == session_id
     ]
-    once = [entry for entry in state["permission_allowed_once"] if entry["session_id"] == session_id]
     if not waiting:
         lines = [f"Session {session_id} has no open calls on Cockpit."]
     else:
@@ -955,9 +944,6 @@ def permission_list(state: dict[str, Any], session_id: str) -> str:
             lines.append(f"  request {entry['id']}, {_request_words(entry)}")
             if entry["proposed_sentence"] is not None:
                 lines.append(f"    you proposed: {entry['proposed_sentence']}")
-    if once:
-        lines.append(f"Calls {user_name()} allowed once (retry each unchanged before its time ends):")
-        lines.extend(f"  request {entry['id']}, {_once_words(entry)}" for entry in once)
     return "\n".join(lines)
 
 
@@ -1326,7 +1312,7 @@ def main(argv: list[str] | None = None) -> int:
              f" {user_name()}'s answer on Cockpit. Give the hook a longer timeout",
     )
     listed = permission_commands.add_parser(
-        "list", help=f"your session's open calls with their request ids, and the calls {user_name()} allowed it once"
+        "list", help="your session's open calls with their request ids"
     )
     listed.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
     withdraw = permission_commands.add_parser(

@@ -703,14 +703,6 @@ class PermissionAllow(Body):
     replaces: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None = None
 
 
-class PermissionAllowOnce(Body):
-    nullable = frozenset({"note"})
-
-    # A call auto mode blocked runs once, under a temporary auto-mode sentence naming it.
-    once: Literal[True]
-    note: AllowNote | None = None
-
-
 class PermissionSettle(Body):
     state: Literal["answered", "expired"]
 
@@ -1172,13 +1164,6 @@ def create_app(
         if request.state.me != "agent":
             raise store.Forbidden(f"only the session that made the call does this; {user_name()} dismisses or answers it")
 
-    def session_label(conn: sqlite3.Connection, session_id: str) -> str:
-        """The session's name, else its short id: the start of its UUID, as `claude agents` prints it."""
-        session = next((entry for entry in session_cache.get() if entry.session_id == session_id), None)
-        if session is None:
-            return session_id[:8]
-        return store.shown_session_names(conn, [session])[session_id] or session.id
-
     # Sign-in
 
     @app.get("/healthz")
@@ -1483,7 +1468,6 @@ def create_app(
         ))
         result["waiting_sessions"] = [session for session in result["waiting_sessions"] if session["session_id"] in shown]
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
-        result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
         result["sweep_launch"] = sweeper.launch_status(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
@@ -1990,7 +1974,7 @@ def create_app(
         if body.kind == "denied" and label is not None:
             since = datetime.now(UTC) - timedelta(minutes=permissions.EARLIER_CALL_MINUTES)
             calls = calls_before(body.session_id, body.tool_use_id, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-            earlier = permissions.earlier_call(conn, body.session_id, calls, label, Path.home())
+            earlier = permissions.earlier_call(calls, label, Path.home())
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
             body.tool_use_id, body.reason, asked_by, earlier, settings.checkouts_dir,
@@ -2023,20 +2007,13 @@ def create_app(
 
     @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(user_only)])
     def allow_permission(
-        request_id: int, body: PermissionAllow | PermissionAllowOnce, background: BackgroundTasks, conn: Conn
+        request_id: int, body: PermissionAllow, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
-        restart = None
-        if isinstance(body, PermissionAllowOnce):
-            label = session_label(conn, permissions.get_request(conn, request_id)["session_id"])
-            answered, message = permissions.allow_once(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC), body.note
-            )
-        else:
-            restart = dialog_to_restart(conn, request_id)
-            answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
-                body.replaces,
-            )
+        restart = dialog_to_restart(conn, request_id)
+        answered, message = permissions.allow(
+            conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
+            body.replaces,
+        )
         deliver(message, restart, background)
         return answered
 
