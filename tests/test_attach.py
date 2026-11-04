@@ -88,6 +88,23 @@ def test_last_attached_is_none_without_a_server():
     assert attach.last_attached() is None
 
 
+def test_opens_a_new_window_when_the_old_one_runs_another_program(tmp_path):
+    window = attach.open_window("abc123", "Cockpit work", tmp_path, COMMAND)[1]
+    wait_for(window, "sleep")
+    tmux("send-keys", "-t", window, "C-c")
+    wait_for(window, "sh")
+    captured = tmp_path / "input"
+    tmux("send-keys", "-t", window, f"cat > {captured}", "Enter")
+    wait_for(window, "cat")
+
+    target, opened = attach.open_window("abc123", "Cockpit work", tmp_path, COMMAND)
+    assert opened != window
+    wait_for(opened, "sleep")
+    assert captured.read_text() == ""
+    assert attach.open_window("abc123", "Cockpit work", tmp_path, COMMAND) == (target, opened)
+    assert len(windows()) == 2
+
+
 def test_a_window_name_keeps_the_status_line_short(tmp_path, monkeypatch):
     opened = []
     monkeypatch.setattr(attach, "open_window", lambda *args: opened.append(args) or ("main", "@1"))

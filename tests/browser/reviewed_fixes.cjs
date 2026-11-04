@@ -35,18 +35,7 @@ async function rules(browser) {
     else { enabled.delete(old); enabled.add(rule); }
     await route.fulfill({ contentType: "application/json", body: JSON.stringify({ allow: [...enabled], auto: [], added: true }) });
   });
-  const app = source("app.js");
-  await page.addScriptTag({ content: `
-    const ui = { permissions: { allow: [], auto: [] }, sendCount: 0, busy: new Set(), drafts: new Map() };
-    function renderPermissions() {} function refresh() {} function toast() {}
-    async function api(method, path, body) {
-      const response = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      if (!response.ok) throw new Error('refused');
-      return response.json();
-    }
-    ${between(app, "async function run(key, work, success)", "// An undo pressed")}
-    ${between(app, "let ruleChanges =", "function removeRule(")}
-  ` });
+  await ruleFunctions(page);
   await page.evaluate(() => {
     window.added = changeRules("allow", "Bash(test)", "add", null, null);
     window.removed = changeRules("allow", "Bash(test)", "remove", null, null);
@@ -62,6 +51,92 @@ async function rules(browser) {
   assert.deepEqual(await page.evaluate(() => ui.permissions.allow), ["Bash(old)"]);
   await page.close();
   console.log("ok rule changes wait in press order, including change back");
+}
+
+async function ruleFunctions(page) {
+  const app = source("app.js");
+  await page.addScriptTag({ content: `
+    const ui = { permissions: { allow: [], auto: [] }, sendCount: 0, busy: new Set(), drafts: new Map() };
+    function renderPermissions() {} function refresh() {} function toast() {}
+    async function api(method, path, body) {
+      const response = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error('refused');
+      return response.json();
+    }
+    ${between(app, "async function run(key, work, success)", "// An undo pressed")}
+    ${between(app, "let ruleChanges =", "function removeRule(")}
+  ` });
+}
+
+async function refusedRules(browser) {
+  for (const back of [false, true]) {
+    const page = await setup(browser);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const requests = [];
+    await page.route("**/api/permissions/rules**", async (route) => {
+      requests.push(route.request().url().split("/").pop());
+      if (requests.length === 1) await held;
+      await route.fulfill({ status: 409, contentType: "application/json", body: '{}' });
+    });
+    await ruleFunctions(page);
+    const shown = await page.evaluate(async (back) => {
+      window.first = changeRules("allow", "Bash(first)", "add", null, null);
+      await Promise.resolve();
+      const immediate = [...ui.permissions.allow];
+      window.second = back ? changeRuleBack("allow", "Bash(first)", "Bash(old)")
+        : changeRules("allow", "Bash(second)", "add", null, null);
+      return immediate;
+    }, back);
+    assert.deepEqual(shown, ["Bash(first)"], "an unqueued change shows before the server answers");
+    release();
+    await page.evaluate(() => Promise.all([first, second]));
+    assert.deepEqual(requests, ["rules", back ? "edit" : "rules"]);
+    assert.deepEqual(await page.evaluate(() => ui.permissions.allow), [], "two refused changes restore the original rules");
+    await page.close();
+  }
+  console.log("ok refused adds and change back each roll back to the preceding outcome");
+}
+
+async function preferences(browser) {
+  for (const refused of [false, true]) {
+    const page = await setup(browser);
+    const requests = [];
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route("**/api/accounts/prefer", async (route) => {
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) await held;
+      await route.fulfill({ status: refused && requests.length === 1 ? 409 : 200,
+        contentType: "application/json", body: '{}' });
+    });
+    const app = source("app.js");
+    await page.addScriptTag({ content: `
+      const ui = { busy: new Set() };
+      function toast() {} function refresh() {}
+      async function api(method, path, body) {
+        const response = await fetch(path, { method, body: JSON.stringify(body) });
+        if (!response.ok) throw new Error('refused');
+        return response.json();
+      }
+      ${between(app, "async function run(key, work, success)", "// An undo pressed")}
+      ${between(app, "// The toast shows at once;", "function renderUsage(state)")}
+    ` });
+    await page.evaluate(() => { window.first = preferAccount("personal", 30, "30m"); });
+    await page.waitForFunction(() => ui.busy.has("prefer"));
+    await page.evaluate(() => {
+      window.second = preferAccount("work", 120, "2h");
+      window.third = preferAccount(null, 0, "");
+    });
+    for (let i = 0; requests.length === 0 && i < 100; i++) await page.waitForTimeout(10);
+    assert.equal(requests.length, 1, "later choices wait for the first response");
+    release();
+    await page.evaluate(() => Promise.all([first, second, third]));
+    assert.deepEqual(requests, [{ account: "personal", minutes: 30 }, { account: "work", minutes: 120 },
+      { account: null, minutes: 0 }], "every choice reaches the server in press order, also after a refusal");
+    await page.close();
+  }
+  console.log("ok header account choices wait in press order, including after a refusal");
 }
 
 async function saves(browser) {
@@ -114,6 +189,6 @@ async function machine(browser) {
 
 (async () => {
   const browser = await chromium.launch({ executablePath: CHROMIUM });
-  try { await rules(browser); await saves(browser); await machine(browser); }
+  try { await rules(browser); await refusedRules(browser); await preferences(browser); await saves(browser); await machine(browser); }
   finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -7017,11 +7017,12 @@ function preferPassed(account, cls) {
 }
 
 // The toast shows at once; a refusal replaces it with the reason (run).
+let preferring = Promise.resolve();
 function preferAccount(account, minutes, words) {
-  // A press while the last one is on its way is dropped (run drops it too), so it shows no toast either.
-  if (ui.busy.has("prefer")) return Promise.resolve(false);
   toast(account ? `New sessions start on ${account} for the next ${words}, unless it is at its usage limit` : "New sessions start by the usual order again");
-  return run("prefer", () => api("POST", "/api/accounts/prefer", { account, minutes }));
+  preferring = preferring.then(() => run("prefer", () => api("POST", "/api/accounts/prefer", { account, minutes })));
+  holdLeave(preferring);
+  return preferring;
 }
 
 function renderUsage(state) {
@@ -11490,27 +11491,29 @@ const RULE_LISTS = {
 let ruleChanges = Promise.resolve();
 
 function changeRules(list, rule, change, words, undo) {
-  const before = ui.permissions;
-  const loaded = before && before !== "loading";
-  if (loaded) {
-    const rules = change === "add" ? [...before[list].filter((other) => other !== rule), rule] : before[list].filter((other) => other !== rule);
-    ui.permissions = { ...before, [list]: rules };
-    renderPermissions();
-  }
-  const changing = ruleChanges.then(() => run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
-    try {
-      const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
-      const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
-      ui.permissions = answer;
-      ui.pendingRender = true;
-      if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
-    } catch (error) {
-      if (loaded) ui.permissions = before;
-      if (undo) undo();
+  const changing = ruleChanges.then(() => {
+    const before = ui.permissions;
+    const loaded = before && before !== "loading";
+    if (loaded) {
+      const rules = change === "add" ? [...before[list].filter((other) => other !== rule), rule] : before[list].filter((other) => other !== rule);
+      ui.permissions = { ...before, [list]: rules };
       renderPermissions();
-      throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
     }
-  }, null));
+    return run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
+      try {
+        const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
+        const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
+        ui.permissions = answer;
+        ui.pendingRender = true;
+        if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
+      } catch (error) {
+        if (loaded) ui.permissions = before;
+        if (undo) undo();
+        renderPermissions();
+        throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
+      }
+    }, null);
+  });
   ruleChanges = changing.catch(() => {});
   holdLeave(changing);
   return changing;
@@ -11529,22 +11532,24 @@ function addRule(list) {
 // `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
 // Undo of a rule changed from a blocked call's card (PERM-11): the server changes it back where it stands.
 function changeRuleBack(list, rule, old) {
-  const before = ui.permissions;
-  const loaded = before && before !== "loading";
-  if (loaded) {
-    ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
-    renderPermissions();
-  }
-  const changing = ruleChanges.then(() => run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
-    try {
-      ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
-      ui.pendingRender = true;
-    } catch (error) {
-      if (loaded) ui.permissions = before;
+  const changing = ruleChanges.then(() => {
+    const before = ui.permissions;
+    const loaded = before && before !== "loading";
+    if (loaded) {
+      ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
       renderPermissions();
-      throw new Error(`Not changed back: ${error.message}`, { cause: error });
     }
-  }, null));
+    return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
+      try {
+        ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
+        ui.pendingRender = true;
+      } catch (error) {
+        if (loaded) ui.permissions = before;
+        renderPermissions();
+        throw new Error(`Not changed back: ${error.message}`, { cause: error });
+      }
+    }, null);
+  });
   ruleChanges = changing.catch(() => {});
   holdLeave(changing);
   return changing;

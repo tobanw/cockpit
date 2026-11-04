@@ -3622,9 +3622,14 @@ def restore_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
 
 def checkouts(checkouts_dir: Path) -> list[str]:
     """Where a new session may start: the checkouts directory itself first, then each git checkout in it."""
-    return [str(checkouts_dir)] + sorted(
-        str(path) for path in checkouts_dir.iterdir() if path.is_dir() and (path / ".git").exists()
-    )
+    found = []
+    for path in checkouts_dir.iterdir():
+        try:
+            if path.is_dir() and (path / ".git").exists():
+                found.append(str(path))
+        except OSError as exc:
+            log.error("checking checkout %s failed: %s", path, exc)
+    return [str(checkouts_dir)] + sorted(found)
 
 
 START_OPTION_KEYS = ("model", "effort", "account")

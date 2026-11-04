@@ -4,10 +4,31 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import cli, spec
+from cockpit import cli, config, spec
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World
+
+
+@pytest.mark.parametrize("contents", [None, "name = [", 'name = "Sam"'])
+@pytest.mark.parametrize("args", [["--help"], ["item", "put", "--help"], ["step", "put", "--help"]])
+def test_help_works_without_a_valid_setup(tmp_path, monkeypatch, capsys, contents, args):
+    path = tmp_path / "setup.toml"
+    if contents is not None:
+        path.write_text(contents)
+    monkeypatch.setattr(config, "SETUP_PATH", path)
+    config.setup.cache_clear()
+    try:
+        with pytest.raises(SystemExit) as result:
+            cli.main(args)
+        assert result.value.code == 0
+        assert "the user" in capsys.readouterr().out
+        monkeypatch.setattr(cli, "read_or_create_secret", lambda path: "test token")
+        with pytest.raises(config.SetupError):
+            cli.main(["get"])
+    finally:
+        config.setup.cache_clear()
 
 
 def test_summary_and_lean_json(world: World) -> None:

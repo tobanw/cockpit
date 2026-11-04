@@ -102,6 +102,26 @@ def test_launch_agent_keeps_paths_with_spaces_as_arguments(tmp_path):
     assert plist["KeepAlive"] and plist["RunAtLoad"]
 
 
+def test_local_setup_preserves_unicode_in_toml(tmp_path, monkeypatch):
+    repo = tmp_path / "Projects 🚀" / 'Cockpit "desk"'
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "SPEC.md").write_text("spec\n")
+    folder = tmp_path / "config"
+    monkeypatch.setattr(config, "CONFIG_DIR", folder)
+    monkeypatch.setattr(config, "SETUP_PATH", folder / "setup.toml")
+    monkeypatch.setattr(local, "codex_command", lambda: "codex")
+    monkeypatch.setattr(local.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 0, "main\n"))
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    config.setup.cache_clear()
+    try:
+        local.initialize(repo, "codex", "Sam", "UTC")
+        setup = config.setup()
+        assert setup.spec_repo == repo and setup.checkouts == repo.parent
+        assert setup.name == "Sam"
+    finally:
+        config.setup.cache_clear()
+
+
 def deploy_world(tmp_path, monkeypatch, *, imports=True):
     """A Cockpit checkout on `me-main` with a committed file and an uncommitted edit, a LaunchAgent naming the
     service's Python, and fakes for uv, the scratch import and the restart; returns what they were asked to do."""
