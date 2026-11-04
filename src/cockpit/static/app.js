@@ -10045,7 +10045,7 @@ function shownImages(item) {
 // The item images a step's text shows as figures (SPEC NEXT-17), which its card leaves out of the strip.
 function figureImages(step) {
   const html = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
-  return new Set([...html.matchAll(/class="figure-image" src="\/api\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
+  return new Set([...html.matchAll(/class="figure-image" src="\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
 }
 
 // The item images a step's card shows besides the figures its text places (feedback 343): the user's own

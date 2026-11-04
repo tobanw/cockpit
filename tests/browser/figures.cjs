@@ -132,7 +132,7 @@ async function main() {
       check(`${width} px: the frame keeps its height through the redraw`,
         (await frame.evaluate((el) => el.style.height)) === `${Math.round(fitted)}px`, await frame.evaluate((el) => el.style.height));
       check(`${width} px: the image strip leaves out the image the text shows`,
-        (await card.locator(`.thumbs img[src="/api/item-images/${image.id}"]`).count()) === 0, "shown twice");
+        (await card.locator(`.thumbs img[src="/item-images/${image.id}"]`).count()) === 0, "shown twice");
 
       await sleep(500);
       const shot = path.join(work, `figures-${width}.png`);
@@ -171,7 +171,7 @@ async function main() {
       }, (text) => text.includes(words), 12000);
       check(`${width} px: the second of two quick updates shows in the frame`, updated.includes(words), updated.slice(0, 80));
 
-      const picture = card.locator(`img.figure-image[src="/api/item-images/${image.id}"]`);
+      const picture = card.locator(`img.figure-image[src="/item-images/${image.id}"]`);
       await picture.scrollIntoViewIfNeeded();
       check(`${width} px: the image shows`, await picture.evaluate((el) => el.complete && el.naturalWidth === 240), "not loaded");
       await picture.click();

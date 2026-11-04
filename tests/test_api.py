@@ -1487,7 +1487,7 @@ def test_a_step_shows_a_page_or_image_of_its_item_as_a_figure(world: World) -> N
                     details=[{"title": "Before", "body": f"![The old page](image:{image['id']})"}])["step"]
     shown = next(each for each in world.client.get("/api/state").json()["queue"] if each["id"] == step["id"])
     assert f'<iframe class="figure-frame" src="/pages/{page["id"]}/figure?v=1" sandbox="allow-scripts allow-popups' in shown["body_html"]
-    assert f'<img class="figure-image" src="/api/item-images/{image["id"]}" alt="The old page"' in shown["details"][0]["body_html"]
+    assert f'<img class="figure-image" src="/item-images/{image["id"]}" alt="The old page"' in shown["details"][0]["body_html"]
 
 
     # A figure from another item, or one that does not exist, is refused with what to do.
