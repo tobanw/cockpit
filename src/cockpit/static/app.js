@@ -2784,7 +2784,10 @@ function reopenedByMessage(state, itemId) {
     ? { ...item, stage: "building", waiting_on: [], archived: 0, ball: "agents", group: "busy", tip: "", tip_at: null, why: "", ended: null }
     : item));
   const closed = { ...state.closed_recently, items: state.closed_recently.items.filter((other) => other.id !== itemId) };
-  const reopened = { ...state, items, closed_recently: closed, queue: state.queue.filter(elsewhere), ready_next: state.ready_next.filter(elsewhere) };
+  const reopened = {
+    ...state, items, closed_recently: closed, queue: state.queue.filter(elsewhere), ready_next: state.ready_next.filter(elsewhere),
+    timer: state.timer && state.timer.item_id === itemId ? null : state.timer,
+  };
   return closedAs(closedAs(reopened, "finished", itemId, false), "archived", itemId, false);
 }
 
