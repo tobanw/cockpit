@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import config, db, render, store
+from cockpit import config, db, projects, render, store
 from cockpit.config import Setup
 
 BRIEFING_HOUR = 7
@@ -43,6 +43,14 @@ ITEM_PREFIX = "note:briefing-"
 READ_NEED = "read:briefing"
 READ_ASK = "Read the morning briefing on your team"
 READ_WHY = "Your daily catch-up on what the team did since the last briefing. Task done marks it read."
+# The briefing usually comes in while sweeps are paused for the night (sweeper.PAUSE_AFTER_MINUTES), so it starts with
+# a score of its own rather than an unranked step's, and the next sweep judges it like any other. The user, 2026-11-04
+# (to-do 539), on a briefing at the default score: "not sure why it has lowers priority".
+READ_SCORE = 90
+READ_REASONS = ["daily briefing"]
+# The project whose logo a new briefing shows from the start; a Cockpit without it leaves the briefing to the tidy
+# session (projects.py). The user, 2026-11-04 (to-do 539), on a briefing in the list at the left: "it has no log".
+PROJECT = "team"
 SUMMARY_TITLE = "executive summary"
 HEADING = re.compile(r"(?m)^##[ \t]+(.*)$")
 # A link's address or a bare web address (kept, group 1), or a commit hash or session id outside them.
@@ -282,25 +290,33 @@ def ask_to_read(conn: sqlite3.Connection, found: dict[str, Any], origin: str) ->
     """Put briefing `found` in the user's queue as a step to read, on a high-priority item of its own, so it comes in
     each day with the rest of the user's work (SPEC VIEW-8). The item has no session: Task done tells no one, and the
     long-lived briefing session is never archived with it. A second put the same day rewrites the open step; once
-    the user read it, the step stays closed. A briefing the user already opened on its page gets no step: the check
-    and the put are one transaction, so an open of the page either comes first and is seen, or comes after and
+    the user read it, the step stays closed. Only the first put sets the project and the starting score, so a rewrite
+    leaves what the sweeper or the tidy session decided since. A briefing the user already opened on its page gets no
+    step: the check and the put are one transaction, so an open of the page either comes first and is seen, or comes after and
     completes the step (`mark_read`; CODEX-179)."""
     day = datetime.fromisoformat(found["day"])
+    key = f"{ITEM_PREFIX}{found['day']}"
     with db.transaction(conn):
         if found["id"] <= _read_id(conn):
             return
+        first_put = conn.execute(
+            "SELECT 1 FROM steps s JOIN items i ON i.id = s.item_id WHERE i.key = ? AND s.need = ?", (key, READ_NEED)
+        ).fetchone() is None
+        project = projects.resolve(conn, PROJECT) if first_put else None
         item = store.upsert_item(
             conn,
             {
-                "key": f"{ITEM_PREFIX}{found['day']}", "title": f"Briefing {day:%a %-d %b}",
+                "key": key, "title": f"Briefing {day:%a %-d %b}",
                 "summary": f"Morning briefing for {day:%A %-d %B}", "priority": "high",
                 "links": [{"label": "Briefing page", "url": f"{origin}/briefing?id={found['id']}"}],
-            },
+            }
+            | ({"project": project} if project else {}),
             "cockpit",
         )
         if item["stage"] == "done" or item["archived"]:
             return
-        store.upsert_step(conn, {"item_id": item["id"], "need": READ_NEED} | step_text(found, origin), "cockpit")
+        score = {"score": READ_SCORE, "reasons": READ_REASONS} if first_put else {}
+        store.upsert_step(conn, {"item_id": item["id"], "need": READ_NEED} | step_text(found, origin) | score, "cockpit")
 
 
 def _read_items(conn: sqlite3.Connection, day: str) -> list[dict[str, Any]]:
