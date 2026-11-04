@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -123,7 +124,7 @@ def test_a_codex_week_counts_to_the_accounts_last_use(tmp_path: Path, monkeypatc
     week = account.week(NOW)
     assert week["counted_until"] is not None
     assert week["span"] < 100
-    assert week == week | usage.week_counted("sam@example.com", 40.0, resets_at, NOW.timestamp())
+    assert week == week | usage.week_counted("sam@example.com", 40.0, resets_at, NOW.timestamp(), 0)
 
 
 def test_the_usage_display_has_each_accounts_week_before_the_first_count(tmp_path: Path) -> None:
@@ -277,3 +278,53 @@ def test_an_account_without_a_sign_in_is_named_by_its_folder(tmp_path: Path) -> 
     summary = indexed(home).summary(NOW - timedelta(days=1), NOW)
     assert [(account["email"], account["folder"]) for account in summary["accounts"]] == [("", ".codex")]
     assert summary["sessions"][0]["account"] == ".codex"
+
+
+def test_banked_resets_are_read_from_codex_and_add_a_week_of_room_each(tmp_path, monkeypatch):
+    """Two banked resets make 88 % of the week 29 % of all the account's room, and the pace goes by that (SPEC UI-76)."""
+    account = codex.AccountIndex(tmp_path)
+    resets_at = NOW + timedelta(days=3)
+    account._week = {"used": 88.0, "resets_at": resets_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro", "captured_at": "x"}
+    assert account.week(NOW)["pace"] == "over"
+    assert account.week(NOW)["room_used"] == 88
+    credit = {"title": "Full reset", "status": "available", "resetType": "codexRateLimits", "expiresAt": (NOW + timedelta(days=30)).timestamp()}
+    answer = codex.parse_resets({"credits": [credit, credit, credit | {"status": "used"}, credit | {"resetType": "other"}]}, NOW)
+    account.set_resets(account.email, answer)
+    week = account.week(NOW)
+    assert (week["used"], week["banked"], week["room_used"], week["pace"]) == (88.0, 2, 29, "under")
+    assert len(week["resets"]["grants"]) == 2
+    # A folder signed in to another account starts without the old account's resets.
+    account.email = "other@example.com"
+    assert account.week(NOW)["banked"] == 0
+
+
+def test_a_banked_reset_past_its_end_adds_no_room(tmp_path):
+    account = codex.AccountIndex(tmp_path)
+    account._week = {"used": 88.0, "resets_at": (NOW + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"), "plan": "pro", "captured_at": "x"}
+    credit = {"title": "Full reset", "status": "available", "resetType": "codexRateLimits", "expiresAt": (NOW - timedelta(days=1)).timestamp()}
+    account.set_resets(account.email, codex.parse_resets({"credits": [credit]}, NOW))
+    assert account.week(NOW)["banked"] == 0
+
+
+def test_reading_banked_resets_asks_a_codex_app_server(tmp_path):
+    """The real exchange with a stand-in server that answers each question as Codex's does and waits for more."""
+    fake = tmp_path / "codex"
+    fake.write_text(
+        "#!/bin/sh\nread a\necho '{\"id\":1,\"result\":{}}'\nread b\nread c\n"
+        "echo '{\"id\":2,\"result\":{\"rateLimitResetCredits\":{\"credits\":[{\"title\":\"Full reset\",\"status\":\"available\",\"resetType\":\"codexRateLimits\",\"expiresAt\":1999999999}]}}}'\nsleep 60\n"
+    )
+    fake.chmod(0o755)
+    started = time.monotonic()
+    answer = codex.read_resets(tmp_path, str(fake), NOW)
+    assert answer["grants"][0]["left"] == 1
+    # The wait does not last until the stand-in's own child, the sleep, ends, as `codex` also runs its server as a child.
+    assert time.monotonic() - started < 30
+
+
+def test_a_codex_that_gives_no_resets_answer_keeps_the_last_reading(tmp_path, caplog):
+    fake = tmp_path / "codex"
+    fake.write_text("#!/bin/sh\nread a\necho 'not json'\n")
+    fake.chmod(0o755)
+    assert codex.read_resets(tmp_path, str(fake), NOW) is None
+    assert codex.read_resets(tmp_path, str(tmp_path / "missing"), NOW) is None
+    assert "banked resets" in caplog.text

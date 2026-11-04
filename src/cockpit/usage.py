@@ -22,6 +22,7 @@ used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the s
 An account the user can use up before its week resets (LAST_USE) has its 7-day window counted up to that time instead
 of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
 numbers, stay as Claude and Codex report them.
+Each banked usage-limit reset that clears the week adds a week of room to the estimate (week_counted); the new-session pick does not count them as room (Room.banked).
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
 the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
@@ -110,20 +111,24 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def week_counted(email: str, used: float, resets_at: float, now: float) -> dict[str, Any]:
+def week_counted(email: str, used: float, resets_at: float, now: float, banked: int) -> dict[str, Any]:
     """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's LAST_USE when that falls
     before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
-    and `span` the counted length in percent of seven days, which the weekly lanes draw."""
+    and `span` the counted length in percent of seven days, which the weekly lanes draw. Each of the `banked` usage-limit
+    resets adds a full week of room, so `room_used` is `used` as a share of all that room, and the pace goes by it."""
     length = WINDOWS["seven_day"][2]
     start = resets_at - length
     last_use = LAST_USE.get(email)
     ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
     elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
+    room_used = used / (1 + banked)
     return {
         "elapsed": round(elapsed_share * 100),
-        "pace": pace(used, elapsed_share),
+        "pace": pace(room_used, elapsed_share),
         "counted_until": _iso(ends) if ends != resets_at else None,
         "span": round((ends - start) / length * 100, 2),
+        "banked": banked,
+        "room_used": round(room_used),
     }
 
 
@@ -131,14 +136,15 @@ def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -
     label, name, length = WINDOWS[key]
     window: dict[str, Any] = {
         "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
-        "counted_until": None, "span": 100,
+        "counted_until": None, "span": 100, "banked": 0, "room_used": None,
     }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
     if key == "seven_day":
-        return window | week_counted(email, used, reported["resets_at"], now) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
+        banked = resets.weeks_banked(resets.known(email), datetime.fromtimestamp(now, UTC))
+        return window | week_counted(email, used, reported["resets_at"], now, banked) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
     elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),

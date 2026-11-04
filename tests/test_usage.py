@@ -415,16 +415,16 @@ def test_a_week_counts_to_the_accounts_last_use_while_that_comes_before_its_rese
     day = 86400
     monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now + 3 * day})
     resets = now + 5 * day
-    assert usage.week_counted("sam@example.com", 35, resets, now) == {
-        "elapsed": 40, "pace": "under", "counted_until": "2026-10-08T08:30:00Z", "span": 71.43,
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == {
+        "elapsed": 40, "pace": "under", "counted_until": "2026-10-08T08:30:00Z", "span": 71.43, "banked": 0, "room_used": 35,
     }
     # Another account, an end after the reset and an end already gone all count to the reset.
-    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0}
-    assert usage.week_counted("other@example.com", 35, resets, now) == plain
+    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0, "banked": 0, "room_used": 35}
+    assert usage.week_counted("other@example.com", 35, resets, now, 0) == plain
     monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now + 6 * day})
-    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
     monkeypatch.setattr(usage, "LAST_USE", {"sam@example.com": now - day})
-    assert usage.week_counted("sam@example.com", 35, resets, now) == plain
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
 
 
 def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -438,3 +438,13 @@ def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkey
     assert seven["counted_until"] == "2026-10-06T08:30:00Z"
     assert seven["elapsed"] > 26
     assert seven["used"] == 33
+
+
+def test_a_banked_reset_that_clears_the_week_adds_a_week_of_room(monkeypatch):
+    """A Claude account's banked resets count as Codex's do (SPEC UI-76); one that clears only 5 hours adds none."""
+    now = 1_800_000_000.0
+    grant = {"label": "Free", "left": 1, "total": 1, "ends_at": None, "usable_now": True, "needs_limit": False, "paused": False, "clears": ["seven_day"]}
+    answer = {"read_at": "x", "grants": [grant, grant | {"clears": ["five_hour"]}, grant | {"paused": True}], "cooldown_until": None}
+    monkeypatch.setattr(usage.resets, "known", lambda address: answer)
+    window = usage._window("seven_day", {"used_percentage": 100, "resets_at": now + 86400}, now, "sam@example.com")
+    assert (window["used"], window["banked"], window["room_used"]) == (100, 1, 50)

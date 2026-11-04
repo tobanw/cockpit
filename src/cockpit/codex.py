@@ -20,6 +20,9 @@ use of the same account elsewhere counts on the calls here. Codex often resets t
 a week starts from 0 %, except the first one on record, which starts from its first reading. Sessions running at once
 can read the meter a percent apart, so a week rises only past its highest reading.
 The index reads each session file once and then only what was appended since, with the Claude transcripts.
+
+The session files do not say how many usage-limit resets an account has banked. Codex's own app-server does, in its
+answer to `account/rateLimits/read`, so a thread asks one for each signed-in account every RESETS_EVERY_SECONDS (read_resets).
 """
 
 from __future__ import annotations
@@ -28,13 +31,17 @@ import base64
 import binascii
 import json
 import logging
+import os
+import signal
+import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import usage
+from cockpit import resets, usage
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +57,8 @@ TOKEN_COUNT = b'"type":"token_count"'
 # usage display shows each account's week at once, not only after the first full count (SPEC UI-57).
 LATEST_FILES = 5
 LATEST_TAIL_BYTES = 1 << 20
+RESETS_EVERY_SECONDS = 15 * 60
+RESETS_TIMEOUT_SECONDS = 60
 
 
 def _tokens(total: dict[str, Any]) -> dict[str, int]:
@@ -111,6 +120,68 @@ def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
     return -row["week_percent"], -(row["tokens"]["fresh"] + row["tokens"]["cached"] + row["tokens"]["output"])
 
 
+def read_resets(home: Path, command: str, now: datetime) -> dict[str, Any] | None:
+    """The banked resets of the account signed in at `home`, from a Codex app-server started for this question and
+    in the shape resets.known gives; None, logged, when it does not answer."""
+    questions = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "cockpit", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
+    ]
+    try:
+        server = subprocess.Popen(
+            [command, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            env=os.environ | {"CODEX_HOME": str(home)}, start_new_session=True,
+        )
+    except OSError as exc:
+        log.error("starting %s app-server to read %s's banked resets failed: %s", command, home.name, exc)
+        return None
+    # `codex` starts the real server as its child, so stopping it takes the whole process group. That also ends the
+    # reading below, which is how the time limit cuts a server that stays silent.
+    stop = lambda: os.killpg(server.pid, signal.SIGKILL)
+    limit = threading.Timer(RESETS_TIMEOUT_SECONDS, stop)
+    limit.start()
+    try:
+        server.stdin.write("".join(json.dumps(question) + "\n" for question in questions))
+        server.stdin.flush()
+        for line in server.stdout:
+            answer = json.loads(line)
+            if answer.get("id") == 2:
+                return parse_resets(answer["result"]["rateLimitResetCredits"], now)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error("reading %s's banked resets from Codex failed: %r", home.name, exc)
+        return None
+    finally:
+        limit.cancel()
+        limit.join()
+        stop()
+        server.communicate()
+    log.error("Codex's app-server for %s ended or timed out before it gave its banked resets", home.name)
+    return None
+
+
+def parse_resets(block: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """Codex's `rateLimitResetCredits` block in the shape resets.known gives, each credit one full reset of the week
+    that can be spent at any time; None, logged, for a shape Cockpit cannot read."""
+    try:
+        return {
+            "read_at": now.isoformat(),
+            "grants": [
+                {
+                    "label": credit["title"], "left": 1, "total": 1,
+                    "ends_at": datetime.fromtimestamp(credit["expiresAt"], UTC).isoformat(),
+                    "usable_now": True, "needs_limit": False, "paused": False, "clears": ["seven_day"],
+                }
+                for credit in block["credits"]
+                if credit["status"] == "available" and credit["resetType"] == "codexRateLimits"
+            ],
+            "cooldown_until": None,
+        }
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        log.error("Codex's banked resets have an unexpected shape: %r", exc)
+        return None
+
+
 class AccountIndex:
     """One Codex account's use, from the session files in its folder."""
 
@@ -123,6 +194,9 @@ class AccountIndex:
         self._files: dict[Path, Session] = {}
         # The latest weekly meter: {used, resets_at, plan, captured_at}.
         self._week: dict[str, Any] | None = None
+        # The last banked resets read for each address (read_resets), so a folder signed in to another account starts
+        # without the old account's.
+        self._resets: dict[str, dict[str, Any]] = {}
         # Every reading of the weekly meter: (time, share used, resets_at in epoch seconds).
         self._readings: list[tuple[str, float, int]] = []
         # Each call's share of the weekly limit, per session file in the order of its `added`, worked out again
@@ -314,18 +388,24 @@ class AccountIndex:
         return {"total": total, "calls": sum(row["calls"] for row in rows), "sessions": rows, "week": self.week(now),
                 "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
 
+    def set_resets(self, address: str, answer: dict[str, Any]) -> None:
+        with self._lock:
+            self._resets[address] = answer
+
     def week(self, now: datetime) -> dict[str, Any] | None:
         """The latest weekly meter {used, resets_at, plan, captured_at} with its share of the week gone (`elapsed`),
-        its pace at `now` and the end it counts to, as Claude's (usage.week_counted); None before any reading."""
+        its pace at `now`, the end it counts to and its banked resets (`resets`), as Claude's (usage.week_counted);
+        None before any reading."""
         with self._lock:
-            week = self._week and dict(self._week)
+            week = self._week and {**self._week, "resets": self._resets.get(self.email)}
         if not week:
             return None
         resets_at = datetime.fromisoformat(week["resets_at"]).timestamp()
         # A week that reset since its last count has unknown use.
         if resets_at <= now.timestamp():
-            return week | {"used": None, "elapsed": None, "pace": None, "counted_until": None, "span": 100}
-        return week | usage.week_counted(self.email, week["used"], resets_at, now.timestamp())
+            return week | {"used": None, "elapsed": None, "pace": None, "counted_until": None, "span": 100, "banked": 0, "room_used": None}
+        banked = resets.weeks_banked(week["resets"], now)
+        return week | usage.week_counted(self.email, week["used"], resets_at, now.timestamp(), banked)
 
     def hours(self, since: datetime) -> list[dict[str, Any]]:
         """Codex use per hour since `since`: its calls, tokens and share of the weekly limit, for the graph per day."""
@@ -354,6 +434,18 @@ class CodexIndex:
     def refresh(self, now: datetime) -> None:
         for account in self.accounts:
             account.refresh(now)
+
+    def read_resets_forever(self, command: str) -> None:
+        """Ask for every signed-in account's banked resets every RESETS_EVERY_SECONDS. A failed read keeps the last."""
+        while True:
+            for account in self.accounts:
+                address = account.email
+                if not address:
+                    continue
+                answer = read_resets(account.home, command, datetime.now(UTC))
+                if answer is not None:
+                    account.set_resets(address, answer)
+            time.sleep(RESETS_EVERY_SECONDS)
 
     def summary(self, since: datetime, now: datetime) -> dict[str, Any]:
         """Every account's tokens and sessions since `since`, and in `accounts` each signed-in account's latest

@@ -1,4 +1,4 @@
-// The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73) in both themes: each Claude account's week bar
+// The usage display's pace colours (SPEC UI-12, UI-37, UI-57, UI-73, UI-76) in both themes: each Claude account's week bar
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
 // dimmed, no bar changes width (UI-16), Claude's mark is in Claude's orange, and each family's mark sits right beside its lane
@@ -210,6 +210,29 @@ async function main() {
         widths[key] = now;
       }
     }
+
+    // A banked reset adds a week of room (UI-76): 70 % of a half-gone week is over its pace alone and under with one
+    // reset. The hover card's bar fills to 35 %, and its text keeps the reported 70 % beside the share of all the room.
+    writeUsage(work, 10, 70, 0);
+    const signedIn = fs.readdirSync(path.join(work, "accounts")).filter((file) => file.endsWith(".json"))
+      .map((file) => JSON.parse(fs.readFileSync(path.join(work, "accounts", file))).oauthAccount.emailAddress);
+    const grant = { label: "Free limit reset", left: 1, total: 1, ends_at: null, usable_now: true, needs_limit: false, paused: false, clears: ["seven_day"] };
+    fs.writeFileSync(path.join(work, "banked-resets.json"), JSON.stringify(Object.fromEntries(
+      signedIn.map((address) => [address, { read_at: new Date().toISOString(), grants: [grant], cooldown_until: null }]))));
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    await page.goto(`${info.origin}/classic`);
+    await page.waitForSelector("#usage .lane.claude .wk.under", { state: "attached", timeout: 15e3 });
+    await page.hover("#usage .lane.claude");
+    await page.waitForSelector(".tip.tip-card .uc-window", { timeout: 15e3 });
+    const card = await page.locator(".tip.tip-card").innerText();
+    check("usage card: the reported figure and the share of all the room", /70% used/.test(card) && /With 1 banked reset, that is 35% of all its room/.test(card), card.slice(0, 400));
+    check("usage card: the banked reset listed", /banked/i.test(card) && !/No banked usage-limit resets/.test(card), card.slice(0, 400));
+    const barUsed = await page.evaluate(() => getComputedStyle(document.querySelector(".tip.tip-card .uc-graphic > *")).getPropertyValue("--used").trim());
+    check("usage card: the bar fills to that share", barUsed === "35%", barUsed);
+    await context.close();
 
     check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));
   } finally {
