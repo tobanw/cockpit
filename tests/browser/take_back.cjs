@@ -1,6 +1,7 @@
 // Take back after Send says what became of the message, and gives its words back (feedback 244: "I clicked take
 // back but nothing clear happened, I wanted to add a follow up message"). Checks, at laptop and phone width:
 // - Send on Next up hands the step off, and the notice offers Take back;
+// - a notice the pointer rests on keeps the message waiting on Cockpit;
 // - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until
 //   Cockpit answers (item 362: "I clicked take back ... but it took a long time to come back");
 // - Take back brings the step back with its reply box open, holding the words that were not sent, and the
@@ -119,6 +120,10 @@ async function main() {
       const takeBack = page.locator("#toast button", { hasText: "Take back" });
       await takeBack.waitFor();
       check(`${width}: Send hands the step off and the notice offers Take back`, true, "");
+      // The pointer keeps the notice up, so Cockpit's wait starts again before its limit ends under it (CODEX-247).
+      const holding = page.waitForRequest((request) => /\/api\/messages\/\d+\/hold$/.test(request.url()), { timeout: 25000 }).catch(() => null);
+      await page.locator("#toast").hover();
+      check(`${width}: a notice the pointer rests on holds the message on Cockpit`, (await holding) !== null, "no hold in 25 s");
       await takeBack.click();
 
       await card.waitFor();

@@ -2450,9 +2450,10 @@ def allow(
             rule, _ = add_rule(conn, settings_path, list_name, rule)
         else:
             rule = edit_rule(conn, settings_path, list_name, replaces, rule)
-    if taken_back(request):
-        return _close_taken_back(conn, request_id, rule, list_name), None
     with db.transaction(conn):
+        # Read here: the session can take the call back while the rule above is saved.
+        if taken_back(get_request(conn, request_id)):
+            return _close_taken_back(conn, request_id, rule, list_name), None
         if conn.execute(
             "UPDATE permission_requests SET state = 'allowed', resolved_at = ?, rule = ?, rule_list = ?"
             " WHERE id = ? AND state = ?",
@@ -2716,7 +2717,7 @@ def tell(conn: sqlite3.Connection, checkouts_dir: Path, request_id: int, text: s
     if refused is not None:
         raise store.Invalid(refused)
     with db.transaction(conn):
-        if taken_back(request):
+        if taken_back(get_request(conn, request_id)):
             _close_taken_back(conn, request_id, None, None)
         elif conn.execute(
             "UPDATE permission_requests SET state = 'answered', resolved_at = ? WHERE id = ? AND state = 'open'",
@@ -2742,9 +2743,9 @@ def close(
     request = _answerable(conn, request_id, restart is not None)
     if state == "denied" and request["kind"] != "asked":
         raise store.Conflict("auto mode already denied this call; dismiss it instead")
-    if taken_back(request):
-        return _close_taken_back(conn, request_id, None, None), None
     with db.transaction(conn):
+        if taken_back(get_request(conn, request_id)):
+            return _close_taken_back(conn, request_id, None, None), None
         if conn.execute(
             "UPDATE permission_requests SET state = ?, resolved_at = ? WHERE id = ? AND state = ?",
             (state, db.now_iso(), request_id, request["state"]),
