@@ -53,8 +53,8 @@ def last_attached() -> str | None:
 
 def open_window(session: str, name: str, folder: Path, command: str) -> tuple[str, str]:
     """(tmux session, window id) of the window that shows `session`. A window opened for it before is
-    reused; it gets `command` typed again when its pane runs something else, such as its shell after the
-    user left the session. Otherwise a new window in `folder` gets `command`."""
+    reused while its pane runs the attach program or a shell left after the user left the session. A shell
+    gets `command` typed again; another program keeps its window and a new window gets `command`."""
     program = _program(command)
     target = last_attached()
     if target is None:
@@ -69,7 +69,10 @@ def open_window(session: str, name: str, folder: Path, command: str) -> tuple[st
             target, window, running = found[0], found[1], found[3]
             if running == program:
                 return target, window
-        else:
+            if running not in {"bash", "zsh", "fish", "sh"}:
+                _tmux("set-option", "-w", "-u", "-t", window, WINDOW_OPTION)
+                found = None
+        if found is None:
             window = _tmux("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"{target}:", "-n", name,
                            "-c", str(folder))
     _tmux("set-option", "-w", "-t", window, WINDOW_OPTION, session)

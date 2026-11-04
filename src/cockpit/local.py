@@ -55,7 +55,7 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
         "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
     }
     # Validate before writing a durable setup or any credentials.
-    text = "".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items())
+    text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
     with tempfile.TemporaryDirectory() as folder:
         trial = Path(folder) / "setup.toml"
         trial.write_text(text)
