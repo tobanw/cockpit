@@ -1297,12 +1297,14 @@ def main(argv: list[str] | None = None) -> int:
         help="ask the sweeper to decide priorities again; Cockpit wakes it within minutes",
     )
     sweep_request.add_argument("--reason", required=True, help="one line: what changed")
-    sweep_commands.add_parser("start", parents=[agent], help="claim the sweep; prints its id")
+    sweep_start = sweep_commands.add_parser("start", parents=[agent], help="claim the sweep; prints its id")
+    sweep_start.add_argument("--reorder", action="store_true", help="a reorder: rescores only, and leaves the changes"
+                             " since the last sweep for the next wake-up")
     finish = sweep_commands.add_parser("finish", parents=[agent])
     finish.add_argument("sweep_id")
     outcome = finish.add_mutually_exclusive_group(required=True)
     outcome.add_argument("--summary", help="one line that starts with the sweep's kind: 'Full:' after a full sweep,"
-                         " which read every source; 'Fill:' after a fill; 'Light:' otherwise. Only a 'Full:' summary"
+                         " which read every source; 'Fill:' after a fill; 'Reorder:' after a reorder; 'Light:' otherwise. Only a 'Full:' summary"
                          " counts as the full sweep that falls due every few hours")
     outcome.add_argument("--error", help="what failed, when the sweep could not finish")
 
@@ -1498,7 +1500,7 @@ def run(args: argparse.Namespace) -> Any:
             call("POST", "/api/sweeps/request", {"reason": args.reason}, args.agent)
             return "requested; Cockpit wakes the sweeper once changes have been quiet for a minute"
         if args.action == "start":
-            return call("POST", "/api/sweeps/start", {}, args.agent)["id"]
+            return call("POST", "/api/sweeps/start", {"reorder": args.reorder}, args.agent)["id"]
         body = {"sweep_id": args.sweep_id, "summary": args.summary or "", "error": args.error or ""}
         finished = call("POST", "/api/sweeps/finish", body, args.agent)
         if finished["warning"]:

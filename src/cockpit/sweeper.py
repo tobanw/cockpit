@@ -29,10 +29,15 @@ still be right when the user comes back, and then sends no wake-ups or checks. T
 page shows a Restart sweeps key. The user writing on Cockpit (a message, a hand-off,
 a to-do, a goal, feedback), Update, Full sweep now and Restart start
 sweeps again; the restart is a change that wakes the sweeper.
+
+A reorder (SPEC SWEEP-25) is a short sweep that only rescores the user's queue and ready next. It marks no change as seen,
+so the wake-up after a restart still lists what changed during the pause, and its scores count all at once when it
+finishes, as a sweep's do (`store._swap_places`). `reorder_due` stays until a sweep that started after it finished well.
 """
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -42,6 +47,8 @@ from typing import Any
 from cockpit import config, db, patterns, rank, store
 from cockpit.config import user_name
 
+log = logging.getLogger(__name__)
+
 # A launched sweep session has this long to call `cockpit sweep start`.
 CHECK_IN_MINUTES = 10
 # A burst of changes goes out as one wake-up once nothing new happened for this long.
@@ -49,6 +56,8 @@ WAKE_QUIET_SECONDS = 60
 # The least time from the end of a sweep, or a failed launch, to the next wake-up.
 WAKE_GAP_MINUTES = 5
 WAKE_POLL_SECONDS = 30
+# A reorder the sweeper never finishes is sent this many times, then dropped with an error in the log.
+REORDER_TRIES = 3
 WAKE_LINES = 30
 # A wake-up names a priority message the user dropped by this many of its first characters,
 # and quotes this many of an item the user added (`cockpit get` lists the whole text).
@@ -248,7 +257,7 @@ def launch(
 ) -> dict[str, Any]:
     """Queue `text` for the sweeper session, or for a new one; Conflict while a sweep or check is under way.
 
-    `kind` is "sweep" or "check"; a check names the steps it covers. The text quotes agents' asks, titles and
+    `kind` is "sweep", "check" or "reorder"; a check names the steps it covers. The text quotes agents' asks, titles and
     reasons, so a line in them that reads like a sender header is marked (store.defused).
     """
     text = store.defused(text)
@@ -349,14 +358,20 @@ def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | 
     away = last is not None and now - last >= timedelta(minutes=SLOW_AFTER_MINUTES)
     gap = timedelta(minutes=SLOW_GAP_MINUTES if away else WAKE_GAP_MINUTES)
     sweep = db.kv_get(conn, "last_sweep")
-    if sweep is not None and sweep["finished_at"] and now - rank.parse_time(sweep["finished_at"]) < gap:  # ty: ignore[unsupported-operator]
+    # A reorder read none of the changes, so the wake-up it precedes does not wait out the gap after it.
+    if sweep is not None and sweep["finished_at"] and not sweep.get("reorder") and now - rank.parse_time(sweep["finished_at"]) < gap:  # ty: ignore[unsupported-operator]
         return None
-    launch_record = db.kv_get(conn, "sweep_launch")
-    if launch_record is not None:
-        launched = store.get_message(conn, launch_record["message_id"])
-        if launched["state"] == "failed" and now - rank.parse_time(launched["created_at"]) < gap:  # ty: ignore[unsupported-operator]
-            return None
+    if _launch_failed_within(conn, now, gap):
+        return None
     return changes
+
+
+def _launch_failed_within(conn: sqlite3.Connection, now: datetime, gap: timedelta) -> bool:
+    launch_record = db.kv_get(conn, "sweep_launch")
+    if launch_record is None:
+        return False
+    launched = store.get_message(conn, launch_record["message_id"])
+    return launched["state"] == "failed" and now - rank.parse_time(launched["created_at"]) < gap  # ty: ignore[unsupported-operator]
 
 
 def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
@@ -561,7 +576,67 @@ def resume(conn: sqlite3.Connection, how: str) -> bool:
             return False
         db.kv_set(conn, "sweeps_paused", None)
         patterns.record(conn, "sweep.resumed", "user", None, None, None, {"how": how, "paused_at": pause["at"]})
+        reorder_soon(conn, f"sweeps restarted because {user_name()} {how}")
     return True
+
+
+def reorder_soon(conn: sqlite3.Connection, why: str) -> None:
+    """Have the next poll send the sweeper a reorder (`reorder_once`), saying `why`."""
+    db.kv_set(conn, "reorder_due", {"at": db.now_iso(), "why": why, "sent": 0})
+
+
+def reorder_text(why: str, away: bool) -> str:
+    name = user_name()
+    still_away = f" {name} is still away, so sweeps stay stopped after it." if away else ""
+    return (
+        f"Cockpit reorder: {why}.{still_away} Read {config.cockpit_skill_folder()}/references/sweep.md with a file tool,"
+        f' since it changes between sweeps, and follow the section "Reorder": a short sweep that rescores {name}\'s queue'
+        f" and ready next so the order is right now, and does nothing else. It starts with"
+        f" `cockpit sweep start --as sweep --reorder`, and its finish summary starts with 'Reorder:'."
+    )
+
+
+def _send_reorder(conn: sqlite3.Connection, author: str, due: dict[str, Any], cwd: Path, exists: SessionExists) -> dict[str, Any]:
+    text = reorder_text(due["why"], paused(conn) is not None)
+    message = launch(conn, author, text, cwd, exists, "reorder", [])
+    db.kv_set(conn, "reorder_due", due | {"sent": due["sent"] + 1})
+    return message
+
+
+def _reorder_left(conn: sqlite3.Connection, now: datetime) -> dict[str, Any] | None:
+    """The reorder still to send, dropping one with nothing left to do. An empty queue has nothing to order, as a
+    ready-next step takes a free place at once. A sweep that started after the reorder fell due and finished well has
+    rescored the steps; a fill looks for work and need not rescore. The times have whole seconds, so a sweep in the same
+    second does not count."""
+    due = db.kv_get(conn, "reorder_due")
+    if due is None:
+        return None
+    sweep = db.kv_get(conn, "last_sweep")
+    covered = (
+        sweep is not None and bool(sweep["finished_at"]) and not sweep["error"]
+        and patterns.sweep_kind(sweep["summary"]) != "fill" and sweep["started_at"] > due["at"]
+    )
+    if covered or not store.queue_top(conn, now, 1):
+        db.kv_set(conn, "reorder_due", None)
+        return None
+    return due
+
+
+def reorder_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> int | None:
+    """Queue the reorder that is due; returns the message to deliver. It stays due until a sweep covers it, so a message
+    that failed or a sweep that stopped halfway is sent again, up to REORDER_TRIES times."""
+    now = datetime.now(UTC)
+    due = _reorder_left(conn, now)
+    if due is None or busy(conn, now) is not None or _launch_failed_within(conn, now, timedelta(minutes=WAKE_GAP_MINUTES)):
+        return None
+    if due["sent"] >= REORDER_TRIES:
+        log.error("dropped a reorder after %d tries: %s", due["sent"], due["why"])
+        db.kv_set(conn, "reorder_due", None)
+        return None
+    try:
+        return _send_reorder(conn, "cockpit", due, cwd, exists)["id"]
+    except store.Conflict:
+        return None  # a sweep or check started meanwhile
 
 
 def user_seen(conn: sqlite3.Connection, now: datetime) -> None:
@@ -589,10 +664,10 @@ def launched_since(conn: sqlite3.Connection, since: datetime) -> bool:
 
 
 def sweep_launched_since(conn: sqlite3.Connection, since: datetime) -> bool:
-    """A sweep started, or Cockpit launched a sweep, after `since`. Checks do not count: a stale step's check that
+    """A sweep started, or Cockpit launched a sweep, after `since`. Reorders do not count, as they look for no work. Checks do not count: a stale step's check that
     times out is retried every few minutes, which would put off a due full sweep for good."""
     sweep = db.kv_get(conn, "last_sweep")
-    if sweep is not None and rank.parse_time(sweep["started_at"]) > since:  # ty: ignore[unsupported-operator]
+    if sweep is not None and not sweep.get("reorder") and rank.parse_time(sweep["started_at"]) > since:  # ty: ignore[unsupported-operator]
         return True
     launched_at = db.kv_get(conn, "sweep_launched_at")
     return launched_at is not None and rank.parse_time(launched_at) > since  # ty: ignore[unsupported-operator]
@@ -690,9 +765,13 @@ def check_once(conn: sqlite3.Connection, cwd: Path, exists: SessionExists) -> in
 
 
 def update(conn: sqlite3.Connection, cwd: Path, exists: SessionExists, sweep_prompt: str) -> dict[str, Any]:
-    """The user pressed Update: check the top of the queue now, or run a full sweep when the queue is empty."""
+    """The user pressed Update: check the top of the queue now, or run a full sweep when the queue is empty. A reorder
+    that is due goes first, and `check_due` then checks what ended up on top."""
     steps = store.queue_top(conn, datetime.now(UTC), CHECK_TOP)
     if not steps:
         return launch(conn, "user", sweep_prompt, cwd, exists, "sweep", [])
+    due = _reorder_left(conn, datetime.now(UTC))
+    if due is not None:
+        return _send_reorder(conn, "user", due, cwd, exists)
     text = check_text(conn, steps, f"{user_name()} pressed Update")
     return launch(conn, "user", text, cwd, exists, "check", [step["id"] for step in steps])

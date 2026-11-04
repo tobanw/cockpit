@@ -1,6 +1,6 @@
 // Stopped sweeps and feedback mode (feedback 364, SPEC SWEEP-11 and FEEDBACK-7): on a copy of the live database
-// with the state saying sweeps stopped, the Cockpit page's rail shows no sweep controls (to-do 417), and /classic
-// shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
+// with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps (step
+// 1093), and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
 // click picks a banner's words, the button, and an element no pickable part holds.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
@@ -64,12 +64,27 @@ async function main() {
     await page.goto(`${info.origin}/`);
     // The first state takes a few seconds on the copy of the live database.
     await page.locator(".sidebar-groups").waitFor({ timeout: 30000 });
-    const rail = await page.evaluate(() => ["resume-sweeps", "update", "sweep-status"].map((id) => {
+    const rail = await page.evaluate(() => ["update", "sweep-status"].map((id) => {
       const el = document.getElementById(id);
       return { id, inRail: Boolean(el.closest(".rail")), shown: Boolean(el.getClientRects().length) };
     }));
-    check("on the Cockpit page the rail shows no Restart sweeps, Update or sweep menu",
-      rail.every((one) => !one.inRail && !one.shown), JSON.stringify(rail));
+    check("on the Cockpit page the rail shows no Update or sweep menu", rail.every((one) => !one.inRail && !one.shown), JSON.stringify(rail));
+    // Step 1093, 4 Nov: "a notification above the current bottom left indicators, that sweeping was paused".
+    const notice = page.locator("#sweeps-paused");
+    await notice.waitFor({ timeout: 30000 });
+    const noticePlace = await notice.evaluate((el) => {
+      const line = document.querySelector(".rail-line").getBoundingClientRect();
+      const own = el.getBoundingClientRect();
+      const list = document.getElementById("sidebar").getBoundingClientRect();
+      return { words: el.innerText.replace(/\s+/g, " ").trim(), above: own.bottom <= line.top, clear: own.top >= list.bottom - 1 };
+    });
+    check("the rail says Sweeps paused with a Restart key, above the readouts and over no row of the list",
+      noticePlace.words === "Sweeps paused Restart" && noticePlace.above && noticePlace.clear, JSON.stringify(noticePlace));
+    await page.locator("#resume-sweeps").click();
+    check("Restart restarts sweeps", await waitFor(() => Promise.resolve(resumed), (value) => value === 1), resumed);
+    check("the notice leaves once sweeps run", await waitFor(() => notice.isVisible(), (value) => value === false), "still shown");
+    paused = true;
+
     check("no banner says sweeps stopped", await page.locator(".warn-card", { hasText: "Sweeps stopped" }).count() === 0, "a banner remains");
 
     await page.goto(`${info.origin}/classic`);
@@ -127,6 +142,7 @@ async function main() {
     await page.evaluate(() => document.querySelector(".loose-section").remove());
 
     await page.waitForFunction(() => !document.body.classList.contains("picking"));
+    resumed = 0;
     await button.click();
     check("pressing it restarts the sweeps", await waitFor(() => resumed, (count) => count === 1), `${resumed} presses reached the server`);
     check("the button goes once sweeps run", await waitFor(() => button.isHidden(), Boolean), "still shown");

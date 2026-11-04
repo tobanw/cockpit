@@ -69,7 +69,7 @@ def test_a_step_put_while_a_sweep_runs_takes_an_early_look_s_place(world: World)
     put_item(world)
     early = put_step(world, need="early:numbers", ask="First numbers are in", score=90, early=True)["step"]
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=60)["step"] for n in range(3)]
-    assert agent_client(world).post("/api/sweeps/start", headers=world.agent()).status_code == 200
+    assert agent_client(world).post("/api/sweeps/start", json={"reorder": False}, headers=world.agent()).status_code == 200
     late = put_step(world, need="late", ask="Late step", score=10)["step"]
     queue, ready = queue_ids(world)
     assert set(queue) == {late["id"], *(step["id"] for step in steps)} and ready == [early["id"]]

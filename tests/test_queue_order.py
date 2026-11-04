@@ -168,7 +168,7 @@ def test_a_sweep_s_scores_swap_places_once_it_finishes(world: World) -> None:
     quick = put_step(world, need="quick", ask="Quick to-do", score=75)["step"]
     others = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70)["step"] for n in range(3)]
     waiting = put_step(world, need="read", ask="Read the result", score=50)["step"]
-    sweep = agent_client(world).post("/api/sweeps/start", headers=world.agent()).json()
+    sweep = agent_client(world).post("/api/sweeps/start", json={"reorder": False}, headers=world.agent()).json()
     put_step(world, need="read", score=86)
     # Another session's put in the middle of the sweep swaps nothing either.
     other = agent_client(world).post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "other",
