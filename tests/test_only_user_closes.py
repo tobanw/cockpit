@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from cockpit import db, delivery, github, rank, store
-from tests.conftest import SESSION_A, World
+from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
 
@@ -596,3 +596,188 @@ def test_when_github_does_not_answer_the_close_needs_a_finish_step(
     put = _put(world, stage="done", note="algo#9 merged")
     assert (put["merged"], put["finish_step"]) == (None, finish)
     assert _item_state(world, item_id)["stage"] == "review"
+
+
+def _handed_on_prod(world: World) -> dict[str, Any]:
+    """An item on prod with nothing waiting, whose one open step the user handed to its session, and the message has
+    reached that session."""
+    _item(world)
+    step = _step(world, "try:prod", [])
+    assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
+    message = hand_off(world, step["id"], text="Those checks pass; move them to Done")
+    _reach(world, message["id"])
+    return step
+
+
+def _sql(world: World, statement: str, *values: Any) -> None:
+    conn = db.connect(world.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute(statement, values)
+    finally:
+        conn.close()
+
+
+def _reach(world: World, message_id: int) -> None:
+    """The user's message on the step has reached its session."""
+    _sql(world, "UPDATE messages SET state = 'sent', take_back_until = NULL WHERE id = ?", message_id)
+
+
+def _finish_body(**fields: Any) -> dict[str, Any]:
+    return {"item_key": ITEM, "need": "complete", "ask": "tickets moved to Done; check it and close", "size": "small"} | fields
+
+
+def _put_finish(world: World, **fields: Any) -> Any:
+    return _agent(world).post("/api/steps", json=_finish_body(**fields), headers=world.agent())
+
+
+def test_a_finish_step_put_closes_the_handed_last_step_it_replaces(world: World) -> None:
+    """Item 524, step 1098: the agent held the last open step of an item on prod. Closing it first was refused for
+    leaving no next move, and the finish step was refused for being a new step while one was handed. One put of the
+    finish step by the session that holds the step now does both, with nothing put in waiting_on."""
+    step = _handed_on_prod(world)
+    refused = _agent(world).post(f"/api/steps/{step['id']}/done", json={"note": "moved"}, headers=world.agent())
+    assert refused.status_code == 400
+    detail = refused.json()["detail"]
+    assert f"session_id {SESSION_A}" in detail and "Then do this again" not in detail
+
+    put = _put_finish(world, session_id=SESSION_A)
+    assert put.status_code == 200, put.text
+    assert put.json()["closed_handed"] == step["id"]
+    closed = _step_state(world, step["id"])
+    assert (closed["status"], closed["handoff_message_id"]) == ("done", None)
+    assert _open_needs(world) == ["complete"]
+    assert put.json()["step"]["id"] in queue_ids(world)[0]
+    assert _item_state(world, closed["item_id"])["waiting_on"] == []
+
+
+def test_a_finish_step_put_by_another_session_leaves_the_handed_step(world: World) -> None:
+    """Only the session holding the step closes it this way. The refusal says how."""
+    step = _handed_on_prod(world)
+    for session in ({}, {"session_id": SESSION_B}):
+        refused = _put_finish(world, **session)
+        assert refused.status_code == 409
+        assert f"session_id {SESSION_A}" in refused.json()["detail"] and "that one put closes" in refused.json()["detail"]
+    assert _open_needs(world) == ["try:prod"] and _step_state(world, step["id"])["handoff_message_id"] is not None
+
+
+def test_a_failed_close_undoes_the_finish_step_put(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The put and the close are one transaction: a close that fails keeps neither."""
+    step = _handed_on_prod(world)
+
+    def refuse(*_: Any) -> None:
+        raise store.Invalid("no")
+
+    monkeypatch.setattr(store, "step_action", refuse)
+    assert _put_finish(world, session_id=SESSION_A).status_code == 400
+    assert _open_needs(world) == ["try:prod"] and _step_state(world, step["id"])["handoff_message_id"] is not None
+
+
+def test_a_finish_step_put_waits_with_the_close_while_the_user_s_timer_runs(world: World) -> None:
+    """A close that waits for the user's timer is not reported as done: the response says it waits (`held`), and the
+    finish step is open meanwhile, so the close that replays later is not refused."""
+    step = _handed_on_prod(world)
+    _sql(world, "INSERT INTO time_spans (step_id, started_at) VALUES (?, ?)", step["id"], db.now_iso())
+    put = _put_finish(world, session_id=SESSION_A)
+    assert put.status_code == 200, put.text
+    assert put.json()["held"] and "closed_handed" not in put.json()
+    assert sorted(_open_needs(world)) == ["complete", "try:prod"]
+
+
+def test_a_hand_off_still_waiting_to_go_keeps_its_step_from_a_finish_step_put(world: World) -> None:
+    """The session has not read the user's message, so its finish step answers nothing, and Take back still works."""
+    _item(world)
+    step = _step(world, "try:prod", [])
+    assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
+    message = hand_off(world, step["id"], text="One more thing to check first")
+    # Both refusals say to wait for the message, or to return the step if it failed, not to try each other again.
+    refused = _put_finish(world, session_id=SESSION_A)
+    assert refused.status_code == 409 and "has not confirmed" in refused.json()["detail"]
+    assert "that one put closes" not in refused.json()["detail"]
+    closing = _agent(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
+    assert closing.status_code == 400 and "has not confirmed" in closing.json()["detail"]
+    assert "session_id" not in closing.json()["detail"]
+    assert _open_needs(world) == ["try:prod"]
+    # A message being sent can still go back to waiting, so it has not reached the session either.
+    _sql(world, "UPDATE messages SET state = 'sending', take_back_until = NULL WHERE id = ?", message["id"])
+    assert _put_finish(world, session_id=SESSION_A).status_code == 409
+    assert _open_needs(world) == ["try:prod"]
+    # A message that failed to send has the way out the refusal names.
+    _sql(world, "UPDATE messages SET state = 'failed', take_back_until = NULL WHERE id = ?", message["id"])
+    given_back = _agent(world).post(f"/api/steps/{step['id']}/return", json={"note": "Nothing arrived."}, headers=world.agent())
+    assert given_back.status_code == 200, given_back.text
+    assert _step_state(world, step["id"])["handoff_message_id"] is None
+
+
+def test_a_finish_step_put_closes_the_handed_step_once_its_message_arrived(world: World) -> None:
+    _item(world)
+    step = _step(world, "try:prod", [])
+    assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
+    message = hand_off(world, step["id"], text="Those checks pass")
+    assert _put_finish(world, session_id=SESSION_A).status_code == 409
+    _reach(world, message["id"])
+    assert _put_finish(world, session_id=SESSION_A).json()["closed_handed"] == step["id"]
+
+
+def test_a_hand_off_to_a_session_with_no_id_yet_does_not_trap_its_session(world: World) -> None:
+    """Delivery leaves `session_id` empty when it could not name the session it started. The refusals then name no
+    session, and the put's session counts as the holder, so that session is not left between the two refusals."""
+    step = _handed_on_prod(world)
+    _sql(world, "UPDATE messages SET session_id = NULL WHERE id = ?", _step_state(world, step["id"])["handoff_message_id"])
+    refused = _agent(world).post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent())
+    assert refused.status_code == 400 and "session_id <your session id>" in refused.json()["detail"]
+    assert "session_id None" not in _put_finish(world).json()["detail"]
+    assert _put_finish(world, session_id=SESSION_B).json()["closed_handed"] == step["id"]
+
+
+def test_a_new_step_other_than_a_finish_step_still_waits_for_the_handed_last_step(world: World) -> None:
+    _handed_on_prod(world)
+    body = {"item_key": ITEM, "need": "decide:next", "ask": "Ship the next part?", "session_id": SESSION_A}
+    assert _agent(world).post("/api/steps", json=body, headers=world.agent()).status_code == 409
+    assert _open_needs(world) == ["try:prod"]
+
+
+@pytest.mark.parametrize("where", ["off prod", "work waiting", "another step open"])
+def test_where_the_close_alone_goes_through_the_finish_step_still_waits_for_it(world: World, where: str) -> None:
+    """SPEC NEXT-37 stays as it was wherever the session can close the handed step first: a finish step put before
+    that is refused and closes nothing, and closing first then putting works."""
+    _item(world)
+    step = _step(world, "try:it", [])
+    if where == "another step open":
+        _step(world, "decide:other", [])
+    if where != "off prod":
+        waits = [] if where == "another step open" else [{"kind": "agent", "who": SESSION_A}]
+        assert _put(world, stage="prod", waiting_on=waits)["finish_step"] is None
+    _reach(world, hand_off(world, step["id"], text="Looks right")["id"])
+    refused = _put_finish(world, session_id=SESSION_A)
+    assert refused.status_code == 409 and "or close it when nothing is left" in refused.json()["detail"]
+    assert _step_state(world, step["id"])["status"] == "open"
+    assert _agent(world).post(f"/api/steps/{step['id']}/done", json={"note": "fine"}, headers=world.agent()).status_code == 200
+    assert _put_finish(world, session_id=SESSION_A).status_code == 200
+
+
+def test_a_handed_finish_step_on_prod_goes_back_on_its_own_return(world: World) -> None:
+    """Item 545, step 1107: a handed finish step that is the last open step is no deadlock. The session returns it,
+    and the refusal of a further finish step says so with the note a return needs."""
+    _item(world)
+    finish = _write_finish(world)
+    assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
+    _reach(world, hand_off(world, finish, text="Check the bars first")["id"])
+    refused = _put_finish(world, need="complete:2", session_id=SESSION_A)
+    assert refused.status_code == 409 and f'cockpit step return {finish} --note' in refused.json()["detail"]
+    done = _agent(world).post(f"/api/steps/{finish}/done", json={"note": "Bars checked."}, headers=world.agent())
+    assert done.status_code == 200 and done.json()["returned"]
+    assert _step_state(world, finish)["handoff_message_id"] is None and _open_needs(world) == ["complete"]
+
+
+def test_a_finish_step_put_again_after_a_withdrawal_closes_the_handed_last_step(world: World) -> None:
+    _item(world)
+    finish = _write_finish(world)
+    step = _step(world, "try:prod", [])
+    assert _agent(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent()).status_code == 200
+    assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
+    _reach(world, hand_off(world, step["id"], text="Those checks pass")["id"])
+    put = _put_finish(world, session_id=SESSION_A)
+    assert put.status_code == 200, put.text
+    assert put.json()["closed_handed"] == step["id"] and put.json()["step"]["id"] == finish
+    assert _open_needs(world) == ["complete"]

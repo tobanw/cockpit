@@ -468,7 +468,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         item = get_item(conn, item_id)  # ty: ignore[invalid-argument-type]
         if finishes is None and actor.startswith("agent:") and not untended and _shipped_untended(conn, item, None):
             what = f"This put leaves new item {item['key']}" if existing is None else f"This put leaves item {item_id}"
-            _refuse_untended(conn, item, what, existing is None)
+            _refuse_untended(conn, item, what, existing is None, None)
         unwoken = _unwoken(item) if actor.startswith("agent:") and finishes is None else None
         if unwoken is not None and ("waiting_on" in fields or not unwoken_before):
             raise Invalid(UNWOKEN.format(what=unwoken))
@@ -692,9 +692,9 @@ UNWOKEN = (
 # Why an agent's put or close that leaves shipped work with no next move is refused (SPEC STATE-5).
 UNTENDED = (
     "{what} on prod with nothing in waiting_on and no open step, so no one would have its next move. {first} its"
-    " finish step on need {need}, written as the cockpit skill's \"The last step of finished work\""
+    " finish step on need {need}{session}, written as the cockpit skill's \"The last step of finished work\""
     " says: an ask that names the change in plain words, where {user} sees it, how you checked it, and a closing"
-    " answer. Then do this again. When work is left, put a step or waiting_on that holds it instead."
+    " answer. {then} When work is left, put a step or waiting_on that holds it instead."
 )
 # The why of a returned finish step whose reply is one sentence.
 REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
@@ -703,18 +703,25 @@ REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\s*\n\s*")
 
 
-def _refuse_untended(conn: sqlite3.Connection, item: dict[str, Any], what: str, new: bool) -> None:
+def _refuse_untended(
+    conn: sqlite3.Connection, item: dict[str, Any], what: str, new: bool, holder: str | None
+) -> None:
     """An agent's put or close that would leave shipped work with no next move is refused until the agent puts the
     item's finish step (SPEC STATE-5): the session that shipped the work knows what changed, and Cockpit only has its
-    status to quote. Raised inside the caller's transaction, so nothing of the put or close is kept. The user,
-    2026-11-03 (to-do 490), on the finish step Cockpit wrote from the session's status instead: "maybe this is the
-    issue, cockit shoud write something better? either way it seems to require a fix"."""
+    status to quote. Raised inside the caller's transaction, so nothing of the put or close is kept. `holder` is the
+    session a step being closed is handed to: its finish step closes that step too (`last_handed_step`), so nothing
+    is left to do again. The user, 2026-11-03 (to-do 490), on the finish step Cockpit wrote from the session's status
+    instead: "maybe this is the issue, cockit shoud write something better? either way it seems to require a fix"."""
     finishing = [
         step for step in db.rows(conn.execute("SELECT need, status FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
         if rank.finishing(step)
     ]
     first = "Put the item first at the stage before prod, then put" if new else "First put"
-    raise Invalid(UNTENDED.format(what=what, first=first, need=_finish_need(finishing), user=user_name()))
+    raise Invalid(UNTENDED.format(
+        what=what, first=first, need=_finish_need(finishing), user=user_name(),
+        session=f" with session_id {holder}" if holder else "",
+        then="That one put closes this handed step too." if holder else "Then do this again.",
+    ))
 
 
 def _clip(text: str, limit: int) -> str:
@@ -1548,29 +1555,86 @@ def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
     )
 
 
+# What a refusal names as the session to put a finish step with, when a hand-off's new session has no id yet.
+UNKNOWN_HOLDER = "<your session id>"
+# Why a handed step whose message is not yet `sent` stays open on shipped work (SPEC STATE-5). A message being sent can
+# still go back to waiting, so only `sent` counts as having reached the session. Delivery may have got through all the
+# same, so the text says it is unconfirmed, and return is the way out when the state does not move.
+UNREACHED = (
+    "Cockpit has not confirmed that {user}'s message on step {step} reached its session, so a close or a finish step"
+    " waits for now. Read the message when it arrives and do this again; if it failed to send or this refusal keeps"
+    ' coming, give the step back with `cockpit step return {step} --note "<your reply>"`.'
+)
+
+
+def _handed_steps(conn: sqlite3.Connection, item_id: int) -> list[dict[str, Any]]:
+    """The item's open steps that are with an agent, each with the session it is handed to."""
+    return db.rows(conn.execute(
+        f"SELECT s.id, s.item_id, s.need, m.session_id, m.state FROM steps s JOIN messages m ON m.id = s.handoff_message_id"
+        f" WHERE s.item_id = ? AND {OPEN} ORDER BY s.id",
+        (item_id,),
+    ).fetchall())
+
+
+def _asks_anew(conn: sqlite3.Connection, fields: dict[str, Any]) -> bool:
+    """Whether the put makes a new ask: its need is free on the item, or its step was withdrawn."""
+    existing = conn.execute(
+        "SELECT withdrawn_at FROM steps WHERE item_id = ? AND need = ?", (fields["item_id"], fields["need"])
+    ).fetchone()
+    return existing is None or existing["withdrawn_at"] is not None
+
+
+def _close_hint(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
+    """How the session holding a handed step that is not a finish step closes it, as the refused put's hint says."""
+    if _shipped_untended(conn, get_item(conn, step["item_id"]), step["id"]):
+        if step["state"] != "sent":
+            return ". " + UNREACHED.format(user=user_name(), step=step["id"])
+        return (
+            f", or when nothing is left for {user_name()} on it, put the item's finish step with session_id"
+            f" {step['session_id'] or UNKNOWN_HOLDER}: that one put closes step {step['id']} too"
+        )
+    return f", or close it when nothing is left for {user_name()} on it"
+
+
+def last_handed_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> int | None:
+    """The step that an agent's put of a new finish step closes with it, or None. It is the step the put's session
+    holds when closing it alone would be refused for leaving shipped work with no next move (SPEC STATE-5), the one
+    case where the session cannot close first and put after. Report of 2026-11-04, item 524 step 1098: the put got
+    409 for being a new step on an item with a handed step, the close got 400 for leaving no step, and the session
+    got past both by listing itself in `waiting_on` for a moment. A finish step the user handed over stays answered
+    on itself, and another session's step stays with that session. A hand-off still waiting to go stays open too, so
+    Take back still works and the user's message is not overtaken; one that started a new session Cockpit could not
+    name yet has no holder to compare, so the put's session counts as it."""
+    if not actor.startswith("agent:") or not fields.get("session_id") or not rank.finishing(fields):
+        return None
+    if not _asks_anew(conn, fields):
+        return None
+    for step in _handed_steps(conn, fields["item_id"]):
+        if (
+            step["session_id"] in (fields["session_id"], None)
+            and step["state"] == "sent"
+            and not rank.finishing(step)
+            and _shipped_untended(conn, get_item(conn, fields["item_id"]), step["id"])
+        ):
+            return step["id"]
+    return None
+
+
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
     """An agent's put of a new step on an item while one of its steps is with an agent is refused: the user asked
     on that step, so the answer and any decision that follows go on it (SPEC NEXT-37, feedback 292: the answer to
     a question on step 527 went to a new step 528, and 527 showed none). The hint names the step handed to the
-    put's session when there is one, else every handed step of the item."""
-    if actor == "user":
+    put's session when there is one, else every handed step of the item. A finish step that closes the handed step
+    with it (`last_handed_step`) goes through."""
+    if actor == "user" or not _asks_anew(conn, fields) or last_handed_step(conn, fields, actor) is not None:
         return
-    existing = conn.execute(
-        "SELECT withdrawn_at FROM steps WHERE item_id = ? AND need = ?", (fields["item_id"], fields["need"])
-    ).fetchone()
-    if existing is not None and existing["withdrawn_at"] is None:
-        return
-    handed = db.rows(conn.execute(
-        f"SELECT s.id, s.need, m.session_id FROM steps s JOIN messages m ON m.id = s.handoff_message_id"
-        f" WHERE s.item_id = ? AND {OPEN} ORDER BY s.id",
-        (fields["item_id"],),
-    ).fetchall())
+    handed = _handed_steps(conn, fields["item_id"])
     if not handed:
         return
     own = [step for step in handed if fields.get("session_id") and step["session_id"] == fields["session_id"]]
     named = "; ".join(
-        f"step {step['id']}: a put on need {step['need']}, then `cockpit step return {step['id']}`"
-        + ("" if rank.finishing(step) else f", or close it when nothing is left for {user_name()} on it")
+        f"step {step['id']}: a put on need {step['need']}, then `cockpit step return {step['id']}"
+        + (' --note "<your reply>"`' if rank.finishing(step) else f"`{_close_hint(conn, step)}")
         for step in own or handed
     )
     raise Conflict(
@@ -2511,7 +2575,13 @@ def step_action(
         if actor.startswith("agent:") and action in ("done", "dismiss") and step["status"] == "open" and not step["withdrawn_at"]:
             item = get_item(conn, step["item_id"])
             if _shipped_untended(conn, item, step_id):
-                _refuse_untended(conn, item, f"Closing step {step_id} leaves item {item['id']}", False)
+                holder = None
+                if step["handoff_message_id"] is not None:
+                    asked = get_message(conn, step["handoff_message_id"])
+                    if asked["state"] != "sent":
+                        raise Invalid(UNREACHED.format(user=user_name(), step=step_id))
+                    holder = asked["session_id"] or UNKNOWN_HOLDER
+                _refuse_untended(conn, item, f"Closing step {step_id} leaves item {item['id']}", False, holder)
         if actor != "user" and action in HELD_ACTIONS and _waits(conn, step_id):
             return step | {"held": _hold(conn, step_id, "step_action", actor, {"action": action, "body": body})}
         # An agent closes a withdrawn step whose need is gone for good, without bringing it back to the user's

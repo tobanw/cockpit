@@ -1689,8 +1689,17 @@ def create_app(
             wanted["rule"] = permissions.check_rule(wanted["list"], wanted["rule"])
         # One transaction, so a hand-off cannot land between the check and the put.
         with db.transaction(conn):
-            store.refuse_answer_elsewhere(conn, fields, request.state.actor)
-            return store.upsert_step(conn, fields, request.state.actor)
+            actor = request.state.actor
+            store.refuse_answer_elsewhere(conn, fields, actor)
+            closes = store.last_handed_step(conn, fields, actor)
+            put = store.upsert_step(conn, fields, actor)
+            if closes is None:
+                return put
+            # The finish step is open by now, so the close that STATE-5 refused on its own goes through.
+            closed = store.step_action(conn, closes, "done", {"note": f"finish step on need {fields['need']} took over"}, actor)
+            if closed.get("held"):
+                return put | {"held": closed["held"]}
+            return put | {"closed_handed": closes, "step": store.get_step(conn, put["step"]["id"])}
 
     # Before the generic action route, which would otherwise take "hand-off", "run" and "allow" as actions.
     # The message waits for Take back (SPEC MSG-8): it goes on the page's release, or on the wake loop's.
