@@ -1557,12 +1557,11 @@ def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
 
 # What a refusal names as the session to put a finish step with, when a hand-off's new session has no id yet.
 UNKNOWN_HOLDER = "<your session id>"
-# The states of a hand-off's message once it has gone to its session.
-REACHED = ("sending", "sent")
-# Why a handed step whose message has not reached its session stays open, for now, on shipped work (SPEC STATE-5).
+# Why a handed step whose message is not yet `sent` stays open on shipped work (SPEC STATE-5). A message being sent can
+# still go back to waiting, so only `sent` counts as having reached the session.
 UNREACHED = (
     "{user}'s message on step {step} has not reached its session yet, so a close or a finish step would answer"
-    " nothing. Read the message when it arrives; if it failed to send, give the step back with"
+    " nothing. Read the message when it arrives and do this again; if it failed to send, give the step back with"
     ' `cockpit step return {step} --note "<your reply>"`.'
 )
 
@@ -1587,7 +1586,7 @@ def _asks_anew(conn: sqlite3.Connection, fields: dict[str, Any]) -> bool:
 def _close_hint(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
     """How the session holding a handed step that is not a finish step closes it, as the refused put's hint says."""
     if _shipped_untended(conn, get_item(conn, step["item_id"]), step["id"]):
-        if step["state"] not in REACHED:
+        if step["state"] != "sent":
             return ". " + UNREACHED.format(user=user_name(), step=step["id"])
         return (
             f", or when nothing is left for {user_name()} on it, put the item's finish step with session_id"
@@ -1612,7 +1611,7 @@ def last_handed_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: st
     for step in _handed_steps(conn, fields["item_id"]):
         if (
             step["session_id"] in (fields["session_id"], None)
-            and step["state"] in REACHED
+            and step["state"] == "sent"
             and not rank.finishing(step)
             and _shipped_untended(conn, get_item(conn, fields["item_id"]), step["id"])
         ):
@@ -2578,7 +2577,7 @@ def step_action(
                 holder = None
                 if step["handoff_message_id"] is not None:
                     asked = get_message(conn, step["handoff_message_id"])
-                    if asked["state"] not in REACHED:
+                    if asked["state"] != "sent":
                         raise Invalid(UNREACHED.format(user=user_name(), step=step_id))
                     holder = asked["session_id"] or UNKNOWN_HOLDER
                 _refuse_untended(conn, item, f"Closing step {step_id} leaves item {item['id']}", False, holder)

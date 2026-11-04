@@ -698,6 +698,10 @@ def test_a_hand_off_still_waiting_to_go_keeps_its_step_from_a_finish_step_put(wo
     assert closing.status_code == 400 and "has not reached its session yet" in closing.json()["detail"]
     assert "session_id" not in closing.json()["detail"]
     assert _open_needs(world) == ["try:prod"]
+    # A message being sent can still go back to waiting, so it has not reached the session either.
+    _sql(world, "UPDATE messages SET state = 'sending', take_back_until = NULL WHERE id = ?", message["id"])
+    assert _put_finish(world, session_id=SESSION_A).status_code == 409
+    assert _open_needs(world) == ["try:prod"]
     # A message that failed to send has the way out the refusal names.
     _sql(world, "UPDATE messages SET state = 'failed', take_back_until = NULL WHERE id = ?", message["id"])
     given_back = _agent(world).post(f"/api/steps/{step['id']}/return", json={"note": "Nothing arrived."}, headers=world.agent())
