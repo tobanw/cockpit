@@ -357,3 +357,67 @@ def test_a_briefing_opened_before_its_step_was_put_gets_none(world: World) -> No
     finally:
         conn.close()
     assert _read_step(world, "2026-10-08") is None
+
+
+@pytest.mark.usefixtures("team")
+def test_a_briefing_arriving_while_sweeps_are_paused_has_a_logo_and_a_place(world: World) -> None:
+    """To-do 539, on a briefing that came in during the night's pause: "it has no log, and not sure why it has lowers
+    priority". No sweep ranks the step or tidies the item at that hour, so the first put does both."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    project = agent.put("/api/projects", json={"name": briefing.PROJECT, "about": "The team."}, headers=world.agent("projects"))
+    assert project.status_code == 200, project.text
+    sweep = world.agent("sweep")
+    for number in range(4):
+        key = f"note:work-{number}"
+        put = agent.put("/api/items", json={"key": key, "title": f"Work {number}", "project": briefing.PROJECT}, headers=sweep)
+        assert put.status_code == 200, put.text
+        step = {"item_key": key, "need": "decide:this", "ask": "decide this", "score": 80 - number}
+        assert agent.post("/api/steps", json=step, headers=sweep).status_code == 200
+
+    launch(world, SEVEN)
+    conn = db.connect(world.db_path)
+    try:
+        db.kv_set(conn, "sweeps_paused", {"at": "2026-10-07T18:00:00Z", "away_since": "2026-10-07T16:00:00Z"})
+    finally:
+        conn.close()
+    put = lambda body: agent.post("/api/briefings", json={"day": "2026-10-08", "body": body}, headers=world.agent("briefing"))
+    assert put(BRIEFING).status_code == 200
+    step = _read_step(world, "2026-10-08")
+    assert step["item"]["project"] == briefing.PROJECT
+    assert (step["score"], step["reasons"]) == (briefing.READ_SCORE, briefing.READ_REASONS)
+    # 90 passes the lowest queued step, at 77, by more than the margin, so it takes that step's place.
+    assert step["queued_at"] is not None
+
+    # A rewrite the same day keeps what the sweeper and the tidy session decided since.
+    moved = {"key": step["item"]["key"], "project": ""}
+    assert agent.put("/api/items", json=moved, headers=sweep).status_code == 200
+    rescored = {"item_key": step["item"]["key"], "need": briefing.READ_NEED, "score": 60, "reasons": ["judged again"]}
+    assert agent.post("/api/steps", json=rescored, headers=sweep).status_code == 200
+    assert put("## Executive summary\n\nQuiet day.").status_code == 200
+    step = _read_step(world, "2026-10-08")
+    assert (step["score"], step["reasons"], step["item"]["project"]) == (60, ["judged again"], "")
+    assert step["body"].startswith("Quiet day.")
+
+
+@pytest.mark.usefixtures("team")
+def test_an_item_made_before_its_briefing_still_gets_the_starting_score(world: World) -> None:
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    project = agent.put("/api/projects", json={"name": briefing.PROJECT, "about": "The team."}, headers=world.agent("projects"))
+    assert project.status_code == 200, project.text
+    item = {"key": f"{briefing.ITEM_PREFIX}2026-10-08", "title": "Briefing today"}
+    assert agent.put("/api/items", json=item, headers=world.agent("sweep")).status_code == 200
+    launch(world, SEVEN)
+    put = agent.post("/api/briefings", json={"day": "2026-10-08", "body": BRIEFING}, headers=world.agent("briefing"))
+    assert put.status_code == 200, put.text
+    step = _read_step(world, "2026-10-08")
+    assert (step["score"], step["item"]["project"]) == (briefing.READ_SCORE, briefing.PROJECT)
+
+
+@pytest.mark.usefixtures("team")
+def test_a_cockpit_without_the_team_project_still_gets_its_briefing(world: World) -> None:
+    """A briefing is no reason to refuse a put; the tidy session sorts the item later."""
+    agent = TestClient(world.client.app, base_url=ORIGIN)
+    launch(world, SEVEN)
+    put = agent.post("/api/briefings", json={"day": "2026-10-08", "body": BRIEFING}, headers=world.agent("briefing"))
+    assert put.status_code == 200, put.text
+    assert _read_step(world, "2026-10-08")["item"]["project"] == ""
