@@ -1043,14 +1043,17 @@ function flyToRow(from, id, title) {
 }
 
 // Whether the user left words unsent on an item (to-do 389): in its own message box, in Add more, in a reply,
-// feedback or close reason on one of its open steps, or in the conversation view of its primary session (a session
-// that also works on other items marks only the items it leads). Its row then shows a pencil in the user's amber.
+// feedback or close reason on one of its open steps, or in a session's conversation view opened for it. A view's
+// words kept under the key from before CODEX-233, one per session (`msg:view:<session>`), mark the item the session
+// leads, as they did then, until the view opened for that item takes them over (`openSessionView`). Its row then
+// shows a pencil in the user's amber.
 function itemHasDraft(itemId) {
   const typed = (key) => Boolean((ui.drafts.get(key) || "").trim());
   const steps = [ui.state.queue, ui.state.ready_next, ui.state.with_agents, ui.state.snoozed].flat();
   const item = ui.state.items.find((each) => each.id === itemId);
   return typed(`msg:item:${itemId}`) || typed(addMoreKey(itemId))
     || steps.some((step) => step.item_id === itemId && (hasDraft(step.id) || typed(`close:${step.id}`)))
+    || [...ui.drafts.keys()].some((key) => key.startsWith("msg:view:") && key.endsWith(`:${itemId}`) && typed(key))
     || Boolean(item) && Boolean(item.sessions?.[0]) && typed(`msg:view:${item.sessions[0]}`);
 }
 
@@ -1141,6 +1144,7 @@ function openSessionView(sessionId, itemId) {
     // The step the card showed for this item and session, which the conversation's Send then answers (viewedStep).
     const from = ui.next && ui.next.item_id === itemId && ui.next.target && ui.next.target.session_id === sessionId ? ui.next.id : null;
     Object.assign(sessionView, { id: sessionId, item: itemId, from, turn: sessionView.turn + 1, log: null, error: "", printed: "", open: new Set() });
+    adoptOldViewDraft(sessionId, itemId);
     document.body.classList.add("viewing-session");
     if (itemId !== null && ui.shownItem !== itemId) keepSelected(itemId);
     drawSessionView();
@@ -1148,6 +1152,21 @@ function openSessionView(sessionId, itemId) {
     window.scrollTo({ top: 0 });
     loadSessionLog();
   });
+}
+
+// Words left in a conversation view before its box was per item (CODEX-233) sit under the session's key alone. The
+// view opened for the item the session leads, the one those words marked, takes them over while its own box is
+// empty; otherwise they stay where they are, and still mark that item.
+function adoptOldViewDraft(sessionId, itemId) {
+  const old = `msg:view:${sessionId}`;
+  const words = ui.drafts.get(old);
+  const item = itemId === null ? null : ui.state.items.find((each) => each.id === itemId);
+  if (!words || !item || item.sessions[0] !== sessionId) return;
+  const key = `msg:view:${sessionId}:${itemId}`;
+  if ((ui.drafts.get(key) || "").trim()) return;
+  ui.drafts.set(key, words);
+  ui.drafts.delete(old);
+  saveDrafts();
 }
 
 // Back gives the focus to the key the user opened the view from: the session's key on the card, or the session's
@@ -1203,7 +1222,9 @@ function viewedStep() {
   return steps.find((step) => step.id === sessionView.from) || steps[0] || null;
 }
 
-const sessionKey = () => `msg:view:${sessionView.id}`;
+// One box per session and item the view was opened for: a session that works on two items keeps each item's words
+// with that item, so Take back and Send stay with the step the view shows (CODEX-233).
+const sessionKey = () => (sessionView.item === null ? `msg:view:${sessionView.id}` : `msg:view:${sessionView.id}:${sessionView.item}`);
 
 // What the box shows besides its words: the step it answers and the page comments and choices that go with it.
 function sessionComposerShape(step) {

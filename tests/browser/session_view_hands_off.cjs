@@ -62,7 +62,8 @@ async function main() {
       page.on("request", (request) => { if (request.method() === "POST") posts.push(new URL(request.url()).pathname); });
 
       await page.goto(`${info.origin}/`);
-      await page.locator(`#sidebar li[data-item="${item.id}"]`).first().waitFor({ state: "attached" });
+      // The page holds the item: the list may draw it under a folded group, and the view opens by call below.
+      await page.waitForFunction((id) => typeof ui !== "undefined" && ui.state && ui.state.items.some((one) => one.id === id), item.id);
       await page.evaluate(([id, itemId]) => window.openSessionView(id, itemId), [SESSION_B, item.id]);
       const area = page.locator("#session-composer textarea");
       await area.waitFor();

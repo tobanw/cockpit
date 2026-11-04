@@ -660,3 +660,32 @@ def test_a_copy_on_a_signed_out_account_is_refused_before_claude_runs(monkeypatc
     monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(sidechat.SideChatError, match="The session runs on the work Claude account, which is signed out"):
         sidechat.ask_copy(session, "How far?")
+
+
+def test_a_copy_that_answers_after_its_question_expired_passes_nothing_on(
+    world: World, tmp_path: Path, monkeypatch
+) -> None:
+    # The question failed for taking too long, and the user's messages it held went without it; the late answer
+    # stays out of the session and the failure stands.
+    stops_and_resumes(world, live("done", "idle", str(tmp_path)), monkeypatch)
+    item = put_item(world, sessions=[SESSION_A])
+    conn = db.connect(world.db_path)
+    try:
+        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is freezing enough?")
+        conn.execute("UPDATE side_chats SET asked_at = '2026-10-30T09:00:00Z' WHERE id = ?", (chat["id"],))
+        assert sidechat.expire(conn, datetime(2026, 10, 30, 9, 13, tzinfo=UTC)) == 1
+    finally:
+        conn.close()
+    delivered: list[int] = []
+    sidechat.answer(
+        world.db_path, chat["id"], world.cache.sessions[0], lambda session, text: ("Freezing is enough", {}),
+        world.db_path.parent, delivered.append,
+    )
+    assert delivered == []
+    conn = db.connect(world.db_path)
+    try:
+        late = sidechat.get(conn, chat["id"])
+        assert (late["state"], late["sent_message_id"]) == ("failed", None)
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    finally:
+        conn.close()

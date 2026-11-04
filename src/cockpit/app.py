@@ -430,11 +430,14 @@ class StepChecked(Body):
 
 
 class StepActionBody(Body):
-    nullable = frozenset({"until"})
+    nullable = frozenset({"until", "session_id"})
 
     until: str | None = None  # snooze: required; null wakes the step
     direction: Literal["up", "down"] | None = None  # move: required
     note: Line | None = None  # done or dismiss: why, shown with the step in Finished this week (SPEC VIEW-4, VIEW-20)
+    # The user's Done: the step's session as their page showed it, null when it showed none. The page sends it, so
+    # Done archives the session the card named (SPEC SESSION-4); an agent's done archives nothing and sends none.
+    session_id: SessionId | None = None
 
     _until = field_validator("until")(_utc_time)
 
@@ -1827,10 +1830,22 @@ def create_app(
     def act_on_step(
         step_id: int, action: str, body: StepActionBody, request: Request, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
-        step = store.step_action(conn, step_id, action, body.model_dump(exclude_unset=True), request.state.actor)
+        fields = body.model_dump(exclude_unset=True)
+        seen = fields.pop("session_id", None)
+        user_done = action == "done" and request.state.actor == "user"
+        session_id = None
+        # One transaction: Done resolves the step's session, refuses when it is no longer the one the page showed,
+        # and closes the step, so a put that moves the step to another session goes before or after all three.
+        with db.transaction(conn):
+            if user_done:
+                current = store.get_step(conn, step_id)
+                session_id = store.target_session(conn, current["item_id"], step_id)
+                if "session_id" in body.model_fields_set and not store.is_read(current):
+                    store.check_seen_target(step_id, session_id, seen)
+            step = store.step_action(conn, step_id, action, fields, request.state.actor)
         # Done on a result to read (need `read:…`, VIEW-16) closes only that step: the item's work goes on.
-        if action == "done" and request.state.actor == "user" and not store.is_read(step):
-            step["session_end"] = archive_after_done(conn, step, background)
+        if user_done and not store.is_read(step):
+            step["session_end"] = archive_after_done(conn, step, session_id, background)
         if action == "reopen":
             message = store.cancel_archive(conn, step_id, settings.checkouts_dir)
             if message is not None:
@@ -1847,9 +1862,8 @@ def create_app(
     # and stops it once that turn is over (delivery.archives_due), and the sweep checks the archive. The
     # sweep's own session is never archived this way.
     def archive_after_done(
-        conn: sqlite3.Connection, step: dict[str, Any], background: BackgroundTasks
+        conn: sqlite3.Connection, step: dict[str, Any], session_id: str | None, background: BackgroundTasks
     ) -> dict[str, Any] | None:
-        session_id = store.target_session(conn, step["item_id"], step["id"])
         session = deliverer.lookup(session_id) if session_id else None
         if session is None or session.name in store.SWEEP_SESSION_NAMES:
             return None

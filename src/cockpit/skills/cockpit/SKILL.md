@@ -19,6 +19,13 @@ to this conversation. Keep the board current when you finish or need input. A st
 state the decision or action, the evidence, your recommendation and useful answer choices.
 Prepare and verify what you can before asking the user. Respect user edits, snoozes and timers.
 
+Every item that waits has something that wakes it again. A bot, person or release in an item's
+`waiting_on` carries `until`, the time Cockpit wakes the item's session to look again, and,
+where Cockpit can check the wait itself, a `check` that wakes it sooner, such as a release
+that holds once the change's PRs reached prod (`cockpit item put --help` has the form). On
+that wake-up, look at where the work stands and give the item its next move in the same turn:
+a step for the user, or a new wait with a new `until`.
+
 As sweeper, read `references/sweep.md` beside this file. The user's feedback on Cockpit
 itself is handled there (section "Feedback"): change, test, have Codex on sol 6.1 review it, commit to `deploy_branch`,
 then `cockpit deploy`. Use only services and connectors

@@ -481,7 +481,13 @@ class CodexAgent:
                 self._save(session_id, state="working")
             elif method in {"item/started", "item/completed"}:
                 item = params.get("item", {})
-                self._items.setdefault(session_id, {})[item.get("id")] = item
+                items = self._items.setdefault(session_id, {})
+                if method == "item/started" or item.get("type") == "agentMessage":
+                    # A request names the item under way; the turn's reply is its agent messages.
+                    items[item.get("id")] = item
+                else:
+                    # A finished tool call, with its whole output, is needed no more: a long turn would hold them all.
+                    items.pop(item.get("id"), None)
                 if method == "item/completed" and item.get("type") == "agentMessage":
                     self._save(session_id, detail=item.get("text", "")[-12000:])
             elif method == "turn/completed":
