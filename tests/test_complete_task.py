@@ -12,9 +12,9 @@ from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 from tests.test_session_archive import _archives, _due, _turn_over
 
-LOOK_AGAIN = "2026-11-05T00:00:00Z"
+LOOK_AGAIN = "2026-02-05T00:00:00Z"
 
-ITEM = "gh:example-org/app#9"
+ITEM = "gh:example-org/app#20"
 CLOSING = {"text": "I've sent it myself; close", "closes": True}
 
 
@@ -24,7 +24,7 @@ def _agent(world: World) -> TestClient:
 
 def _item(world: World) -> int:
     body = {
-        "key": ITEM, "title": "PR 9", "stage": "review", "sessions": [SESSION_A],
+        "key": ITEM, "title": "PR 20", "stage": "review", "sessions": [SESSION_A],
         "waiting_on": [{"kind": "person", "until": LOOK_AGAIN, "who": "Ana"}],
     }
     response = _agent(world).put("/api/items", json=body, headers=world.agent())
@@ -65,7 +65,7 @@ def test_an_item_keeps_when_it_last_moved_to_stage_done(world: World) -> None:
     # Put while the task is open: a finished task takes no new step from an agent (SPEC CONTROL-27).
     step = _step(world, "reply:1", [CLOSING])
     assert _item_state(world, item_id)["done_at"] is None
-    old = "2026-10-01T09:00:00Z"
+    old = "2026-01-01T09:00:00Z"
     set_done_at = lambda: run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (old, item_id))
     put = lambda client, headers, stage: client.put("/api/items", json={"key": ITEM, "stage": stage}, headers=headers)
     # The user moves it to done; an agent's later put of done leaves the time alone.

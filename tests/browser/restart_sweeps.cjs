@@ -1,6 +1,5 @@
 // Stopped sweeps and feedback mode: on a synthetic database
-// with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps (step
-// 1093), and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
+// with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps, and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
 // click picks a banner's words, the button, and an element no pickable part holds.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
@@ -45,7 +44,7 @@ async function main() {
     await context.route("**/api/state**", async (route) => {
       const response = await route.fetch();
       const state = await response.json();
-      state.sweeps_paused = paused ? { at: "2026-10-30T03:10:00Z", away_since: "2026-10-30T01:10:00Z" } : null;
+      state.sweeps_paused = paused ? { at: "2026-01-15T10:00:00Z", away_since: "2026-01-15T08:00:00Z" } : null;
       state.warnings = ["A warning the server sends"];
       await route.fulfill({ response, json: state });
     });

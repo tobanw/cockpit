@@ -22,7 +22,7 @@ def finish(world: World, summary: str, error: str = "") -> dict:
 
 def test_a_wake_up_asks_for_a_full_sweep_until_one_finishes_and_a_light_finish_warns(world: World, monkeypatch, capsys) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.post("/api/sweeps/request", json={"reason": "PR 6 is green"}, headers=world.agent("app-1"))
+    agent.post("/api/sweeps/request", json={"reason": "PR 30 is green"}, headers=world.agent("app-1"))
     age_everything(world, 2)
     first = wake(world, lambda session_id: False)
     assert 'run a full sweep (none finished in the last 3 hours) (section "Sweep")' in first["text"]
@@ -37,7 +37,7 @@ def test_a_wake_up_asks_for_a_full_sweep_until_one_finishes_and_a_light_finish_w
     assert finish(world, "Full: 3 steps for Sam")["warning"] == ""
     assert finish(world, "Light: nothing new")["warning"] == ""  # a full sweep finished just now
 
-    agent.post("/api/sweeps/request", json={"reason": "PR 7 is green"}, headers=world.agent("app-1"))
+    agent.post("/api/sweeps/request", json={"reason": "PR 40 is green"}, headers=world.agent("app-1"))
     age_everything(world, 10)
     light_wake = wake(world, lambda session_id: True)
     assert 'run a light sweep (section "Sweep")' in light_wake["text"]

@@ -51,7 +51,7 @@ async function main() {
       });
       return answer.step;
     };
-    const first = await put("pencil-first", "Pick the pilot", 100, [SESSION_B]);
+    const first = await put("pencil-first", "Pick the reminder time", 100, [SESSION_B]);
     const second = await put("pencil-second", "Merge the fix", 90, []);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -76,7 +76,7 @@ async function main() {
     check("no pencil while nothing is typed", JSON.stringify(await pencils()) === "[false,false]", JSON.stringify(await pencils()));
 
     await box.click();
-    await page.keyboard.type("Pilot B");
+    await page.keyboard.type("Friday at ten");
     const typed = await settle([true, false]);
     check("typing shows the pencil on its item's row only", JSON.stringify(typed) === "[true,false]", JSON.stringify(typed));
     const colour = await page.evaluate((id) => {
@@ -111,9 +111,9 @@ async function main() {
     const sent = await settle([false, false]);
     refuse();
     const back = await settle([true, false]);
-    const words = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${first.id}`), (text) => text === "Pilot B", 30e3);
+    const words = await waitFor(() => page.evaluate((key) => ui.drafts.get(key) || "", `msg:step:${first.id}`), (text) => text === "Friday at ten", 30e3);
     check("Send takes the pencil away; refused, it comes back with the words",
-      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]" && words === "Pilot B", JSON.stringify({ sent, back, words }));
+      JSON.stringify(sent) === "[false,false]" && JSON.stringify(back) === "[true,false]" && words === "Friday at ten", JSON.stringify({ sent, back, words }));
     await page.unroute("**/hand-off");
 
     await page.reload();

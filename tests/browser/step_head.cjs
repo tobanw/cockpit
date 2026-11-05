@@ -17,11 +17,11 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "step-head-test", "content-type": "application/json" };
 const TITLE = "Step head test";
-const ASK = "page rebuilt; check it and close";
-const HINT = "Tell what to change on the page";
-const SUMMARY = "The user asked for a calmer step card, and the session rebuilt its head.";
+const ASK = "weekly reminders added; check the sample list";
+const HINT = "Say which reminder time to use";
+const SUMMARY = "The user asked for weekly reminders in Tasks, and the session added a reminder selector.";
 // Longer than the 24 words the card shows of it.
-const MESSAGE = "Please make the head of each step much shorter and keep my last message in view, so that I still remember what I asked for when I come back to it later in the day after meetings.";
+const MESSAGE = "Please let me set a weekly reminder on the grocery list and show the next reminder date beside its title, so I can check it before sharing the list with Ana.";
 // Runs one SQL statement on the fixture database; `:now` is now, to the second.
 const RUN_SQL = `
 import sqlite3, sys
@@ -66,8 +66,8 @@ async function main() {
     // Two exchanges, so the story has something before the last to tell: each time the user hands the step off,
     // and the session rewrites it in its own words and gives it back.
     for (const [text, rewrite] of [
-      ["What would the new head look like?", { ask: "showed three looks; pick one", body: "Three looks for the head." }],
-      [MESSAGE, { ask: ASK, reply_hint: HINT, body: "The step card now opens with the task's name." }],
+      ["How would I choose a weekly reminder?", { ask: "showed three reminder times; pick one", body: "Choose a morning, afternoon or evening reminder." }],
+      [MESSAGE, { ask: ASK, reply_hint: HINT, body: "The grocery list now shows its next reminder date." }],
     ]) {
       const handed = await user("POST", `/api/steps/${id}/hand-off`, { text });
       // The history counts the message once it went to the session; the harness's fake sessions never confirm one.
@@ -77,7 +77,7 @@ async function main() {
       await agent("POST", `/api/steps/${id}/return`, {});
     }
     // A story the summary model would write, newer than any other on the item.
-    const story = `Summary: ${SUMMARY}\n2026-11-02 13:24: The user asked for a calmer step card.`;
+    const story = `Summary: ${SUMMARY}\n2026-01-15 10:00: The user asked for weekly reminders in Tasks.`;
     const stored = sql(work, "INSERT INTO summaries (ref, at, text, summary, asked_at, made_at) VALUES (:a, '2099-01-01T00:00:00Z', '', :b, :now, :now)", `story:${item.id}:test`, story);
     check("the story went into the fixture database", stored.status === 0, stored.stderr);
     await user("POST", `/api/steps/${id}/timer/start`);

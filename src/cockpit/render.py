@@ -5,12 +5,12 @@ and mailto targets. A bare http or https address in the text is a link too, less
 the punctuation that ends its sentence (SPEC UI-38). Every other field on the page
 is set as text.
 
-A step's body and details may show figures (SPEC NEXT-17): `![what it shows](page:12)`
-draws the item's shared page 12 in a sandboxed frame, and `![what it shows](image:7)`
-draws item image 7. Any other image shows as its words, a link to the image when it
+A step's body and details may show figures (SPEC NEXT-17): `![what it shows](page:10)`
+draws the item's shared page 10 in a sandboxed frame, and `![what it shows](image:20)`
+draws item image 20. Any other image shows as its words, a link to the image when it
 has a web address.
 
-A mention of another item, such as "item 253", "to-do 501", "items 404, 405 and 501" or "step 1028", is a link
+A mention of another item, such as "item 10", "to-do 20", "items 10, 20 and 30" or "step 40", is a link
 to that item on Cockpit's page (SPEC UI-74): it carries the item's title, which shows on hover, and its project,
 whose logo the page draws before it (icons.js). A step's mention links to the item the step is on. Only numbers
 the `Refs` passed in know become links, and a one-digit number stays text: "step 1" is more often an ordinal.
@@ -46,7 +46,7 @@ FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/item-images/{}"}
 LINK_PATHS = {"page": "/pages/{}", "image": "/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
-# A mention of other items: the word, then one number ("item 253", "
+# A mention of other items: the word, then one number ("item 10", "
 _ONE_NUMBER = r"#?\d{1,9}(?!\d|[.,]\d)"
 _LIST_GAP = r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+|\s*[–-]\s*)"
 MENTION = re.compile(
@@ -134,8 +134,8 @@ def _mentions(state: StateCore) -> None:
 
 
 def _mention_tokens(text: str, refs: Refs) -> list[Token]:
-    """The text as tokens, each mention that names a known item a link: "items 404" links with its word, and a
-    list's later numbers ("405" in "items 404, 405") each link on their own."""
+    """The text as tokens, each mention that names a known item a link: "items 10" links with its word, and a
+    list's later numbers ("20" in "items 10, 20") each link on their own."""
     tokens: list[Token] = []
     done = 0
     for mention in MENTION.finditer(text):

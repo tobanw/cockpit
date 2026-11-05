@@ -90,7 +90,7 @@ def test_undo_leaves_no_early_look_in_a_place_another_step_waits_for(world: Worl
     put_item(world)
     early = put_step(world, need="early:numbers", ask="First numbers are in", score=90, early=True)["step"]
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=60 - n)["step"] for n in range(3)]
-    run_sql(world, "UPDATE steps SET queued_at = '2026-10-05T08:00:00Z'")  # placed before this morning's work
+    run_sql(world, "UPDATE steps SET queued_at = '2026-01-05T08:00:00Z'")  # placed before this morning's work
     world.client.post(f"/api/steps/{steps[0]['id']}/done", json={}, headers=world.user())
     newer = put_step(world, need="newer", ask="Newer step", score=20)["step"]
     world.client.post(f"/api/steps/{steps[0]['id']}/reopen", json={}, headers=world.user())

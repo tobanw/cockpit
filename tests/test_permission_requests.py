@@ -212,10 +212,10 @@ def test_an_answer_in_the_dialogs_own_second_keeps_its_restart_card_away(world: 
     try:
         conn.execute(
             "UPDATE permission_requests SET state = 'allowed', created_at = ?, resolved_at = ? WHERE id = ?",
-            ("2026-10-30T12:00:00Z", "2026-10-30T12:00:00Z", request["id"]),
+            ("2026-01-30T12:00:00Z", "2026-01-30T12:00:00Z", request["id"]),
         )
-        opened = datetime(2026, 10, 30, 12, 0, 0, 37000, tzinfo=UTC)
-        now = datetime(2026, 10, 30, 12, 0, 5, tzinfo=UTC)
+        opened = datetime(2026, 1, 30, 12, 0, 0, 500000, tzinfo=UTC)
+        now = datetime(2026, 1, 30, 12, 0, 5, tzinfo=UTC)
         assert permissions.just_answered(conn, now, {SESSION_A: opened}) == {SESSION_A}
         assert permissions.just_answered(conn, now, {SESSION_A: opened + timedelta(seconds=1)}) == set()
     finally:
@@ -266,7 +266,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "ls | head"}, ["Bash(ls)"]),
         ("Bash", {"command": "git status --short | head"}, ["Bash(git status --short)", "Bash(git status *)"]),
         ("Bash", {"command": "cd /tmp"}, []),
-        ("Bash", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix.py"}, ["Bash(python3 /home/sam/.claude/jobs/ab/tmp/fix.py)"]),
+        ("Bash", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/export_text.py"}, ["Bash(python3 /home/sam/.claude/jobs/ab/tmp/export_text.py)"]),
         (
             "Bash",
             {"command": "uv run python scripts/run.py --limit 5 2>&1 | tail -3"},
@@ -287,12 +287,6 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
         ("Write", {"file_path": "/home/sam/dev/app/a.py", "content": "x"}, ["Edit(~/dev/app/a.py)", "Edit(~/dev/app/**)"]),
         ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
-        # A secrets read keeps only its exact command, when that names its project: any wildcard, even one after the
-        # project (`... --project=x *` takes a second --project), would let production's secrets run unchecked too.
-        # Production's own read, and one that names no project, get none.
-        # A call the shell parse cannot split into commands gets no rule.
-        # A resource-shaped output path names only a file, and a flags file may name another project: the rule
-        # requires a project in the command itself (`_pinned`).
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -301,47 +295,46 @@ def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict
 
 
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
-    command = "python3 ~/.claude/jobs/ab/tmp/fix.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count.py 2>/dev/null | tail -1"
+    command = "python3 ~/.claude/jobs/ab/tmp/export_text.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count_tasks.py 2>/dev/null | tail -1"
     suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/sam/dev/app", HOME)
     assert suggested["rules"] == [{
-        "rule": "Bash(python3 ~/.claude/jobs/ab/tmp/fix.py)",
+        "rule": "Bash(python3 ~/.claude/jobs/ab/tmp/export_text.py)",
         "covers": "only this exact command, with whatever the script holds when it runs",
     }]
-    assert suggested["others"] == ["python3 ~/.claude/jobs/ab/tmp/count.py"]
+    assert suggested["others"] == ["python3 ~/.claude/jobs/ab/tmp/count_tasks.py"]
 
 
 READS = permissions.read_work(HOME)
-CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/desk and its worktrees, on their own branches."
+CODE_IN_APP = "Sessions may change, build, test, commit and push code in ~/dev/app and its worktrees, on their own branches."
 
 
-# Each case is a call that was blocked in practice (SPEC PERM-4): one sentence per kind of work it does, stated where
-# that kind of work happens. Production counts only when the command itself touches it.
+# Invented Tasks calls cover each work kind (SPEC PERM-4), with a sentence naming its scope.
 @pytest.mark.parametrize(
     ("tool_name", "tool_input", "cwd", "sentences"),
     [
         (
             "Bash",
-            {"command": "cd /home/sam/dev/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
-            "/home/sam/dev/desk/.claude/worktrees/x",
-            [CODE_IN_DESK],
+            {"command": "cd /home/sam/dev/app && FOO=1 uv run pytest -q", "description": "Run the tests"},
+            "/home/sam/dev/app/.claude/worktrees/x",
+            [CODE_IN_APP],
         ),
         (
             "Edit",
-            {"file_path": "/home/sam/dev/desk/.claude/worktrees/x/src/app.py"},
+            {"file_path": "/home/sam/dev/app/.claude/worktrees/x/src/app.py"},
             "/home/sam/dev",
-            [CODE_IN_DESK],
+            [CODE_IN_APP],
         ),
         (
             "Bash",
-            {"command": "bash -c 'python /home/sam/.claude/jobs/ab/tmp/fetch.py'", "description": "review-bot check."},
+            {"command": "bash -c 'python /home/sam/.claude/jobs/ab/tmp/read_lists.py'", "description": "Check export output."},
             "/home/sam/dev",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
             {
-                "command": "gh api repos/example-org/app/issues/1672/comments --jq '.[] | .body'",
-                "description": "Read review-bot's comment on the PR",
+                "command": "gh api repos/example-org/app/issues/20/comments --jq '.[] | .body'",
+                "description": "Read the export discussion",
             },
             "/home/sam/dev/app",
             [permissions.GITHUB_WORK, READS],
@@ -355,8 +348,8 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         (
             "Bash",
             {
-                "command": "cat > /home/sam/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"staging, github\"}\nEOF",
-                "description": "Update Cockpit item 50",
+                "command": "cat > /home/sam/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"export ready\"}\nEOF",
+                "description": "Prepare a Cockpit export status note",
             },
             "/home/sam/dev/app",
             [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
@@ -364,24 +357,24 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         (
             # A job folder's script run
             "Bash",
-            {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix_prompt.py; git diff --stat", "description": "Apply the prompt fix"},
-            "/home/sam/dev/desk/.claude/worktrees/x",
-            [CODE_IN_DESK],
+            {"command": "python3 /home/sam/.claude/jobs/ab/tmp/export_text.py; git diff --stat", "description": "Add text export"},
+            "/home/sam/dev/app/.claude/worktrees/x",
+            [CODE_IN_APP],
         ),
         (
             "Bash",
-            {"command": "kill 3696834; sleep 2; pgrep -fa 'codex exec' | cut -c1-80", "description": "Stop hung runs"},
+            {"command": "kill 1000; sleep 1; pgrep -fa 'export-worker' | head -1", "description": "Stop the export worker"},
             "/home/sam/dev",
             [permissions.PROCESS_WORK],
         ),
         (
             "Bash",
             {
-                "command": "cat /tmp/claude-1/-home-sam-dev-x/s/tasks/b.output; git branch --list 'review/*';"
+                "command": "cat /tmp/tasks-export.log; git branch --list 'export/*';"
                 " git worktree list",
-                "description": "Read the watcher output",
+                "description": "Read the export log",
             },
-            "/home/sam/dev/desk",
+            "/home/sam/dev/app",
             [READS],
         ),
         (
@@ -393,19 +386,19 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Sessions may use Read in /etc/hosts."]),
         (
             "Bash",
-            {"command": "gh pr comment 12 --body 'Fixed the prod outage'", "description": "Comment on the production fix"},
+            {"command": "gh pr comment 20 --body 'Added text export for completed tasks'", "description": "Comment on the export change"},
             "/home/sam/dev/app",
             [permissions.GITHUB_WORK],
         ),
         (
             "Bash",
-            {"command": "cat > /home/sam/.claude/jobs/ab/tmp/note.md <<'EOF'\nprod is fine\nEOF"},
+            {"command": "cat > /home/sam/.claude/jobs/ab/tmp/note.md <<'EOF'\nThe export file opens\nEOF"},
             "/home/sam/dev",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
             "mcp__claude_ai_Linear__save_comment",
-            {"issueId": "ENG-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
+            {"issueId": "ENG-123", "body": "The export now includes completed tasks.", "description": "export ready"},
             "/home/sam/dev",
             ["Sessions may add and change information in Linear.", "Sessions may use every tool of the Linear connector."],
         ),
@@ -418,31 +411,31 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         (
             "Agent",
             {
-                "description": "Add Notion rows batch 3",
-                "prompt": "1. Read /home/sam/.claude/jobs/ab/tmp/batch3.json.\n2. Load the tool with ToolSearch query"
+                "description": "Write list export notes",
+                "prompt": "1. Read /home/sam/.claude/jobs/ab/tmp/lists.json.\n2. Load the tool with ToolSearch query"
                 " \"select:mcp__claude_ai_Notion__notion-create-pages\".\n3. Call mcp__claude_ai_Notion__notion-create-pages once.",
                 "subagent_type": "general-purpose",
             },
             "/home/sam/dev",
             ["Sessions may add information to Notion.", "Sessions may use every tool of the Notion connector.", permissions.HELPER_AGENTS],
         ),
-        ("Agent", {"description": "Find the parser", "prompt": "Find where the parser reads inputs."}, "/home/sam/dev", [permissions.HELPER_AGENTS]),
+        ("Agent", {"description": "Find the export formatter", "prompt": "Find where text exports add list titles."}, "/home/sam/dev", [permissions.HELPER_AGENTS]),
         (
-            "mcp__claude_ai_Datadog__aap_onboarding",
+            "mcp__claude_ai_Datadog__custom_action",
             {},
             "/home/sam/dev",
             ["Sessions may use every tool of the Datadog connector."],
         ),
         (
             "Bash",
-            {"command": 'B=$(readlink -f "$(which claude)"); echo "$B"; ls -la "$B" | head -2; env | grep -i linear'},
-            "/home/sam/dev/desk",
+            {"command": 'ls docs; cat README.md'},
+            "/home/sam/dev/app",
             [READS],
         ),
         (
             "Bash",
             {
-                "command": "cd $CLAUDE_JOB_DIR/tmp/app-fix && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
+                "command": "cd $CLAUDE_JOB_DIR/tmp/export-check && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
                 " -p no:cacheprovider 2>&1 | tail -30"
             },
             "/home/sam/dev/app",
@@ -460,9 +453,9 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         ),
         (
             "Bash",
-            {"command": 'B=/srv/w; for w in a b; do rm -rf "$B/$w/cache"; done; df -h /'},
-            "/home/sam/dev/dashboard",
-            ["Sessions may run `rm` commands in ~/dev/dashboard and its worktrees."],
+            {"command": 'for folder in text csv; do rm -rf "build/$folder"; done; df -h /'},
+            "/home/sam/dev/app",
+            ["Sessions may run `rm` commands in ~/dev/app and its worktrees."],
         ),
     ],
 )
@@ -494,24 +487,24 @@ def test_a_settings_file_that_does_not_read_leaves_the_cards_up(world: World) ->
 
 def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None:
     home = tmp_path
-    script = home / ".claude/jobs/ab/tmp/fix_prompt.py"
+    script = home / ".claude/jobs/ab/tmp/export_text.py"
     script.parent.mkdir(parents=True)
-    script.write_text('#!/usr/bin/env python3\n"""Restore the dropped prompt sentences.\n\nEdits only the judge prompt."""\n\nimport re\n')
+    script.write_text('#!/usr/bin/env python3\n"""Write each task on its own line.\n\nIncludes completed tasks in text exports."""\n\nimport re\n')
     plain = home / "dev/run.sh"
     plain.parent.mkdir(parents=True)
     plain.write_text("set -e\nmake test\n")
     secret = home / ".config/gh/load.sh"
     secret.parent.mkdir(parents=True)
     secret.write_text("# loads the passwords\n")
-    made_at = "2030-01-01T00:00:00Z"  # after the files were written
+    made_at = "2099-01-01T00:00:00Z"  # after the files were written
 
     changes = permissions.call_changes(
         "Bash", {"command": f"python3 {script} && bash {plain}; bash {secret}"}, str(home), home, made_at
     )
     assert changes == [
         {
-            "title": "Runs ~/.claude/jobs/ab/tmp/fix_prompt.py, which says:",
-            "text": "Restore the dropped prompt sentences.\n\nEdits only the judge prompt.",
+            "title": "Runs ~/.claude/jobs/ab/tmp/export_text.py, which says:",
+            "text": "Write each task on its own line.\n\nIncludes completed tasks in text exports.",
             "note": None,
         },
         {"title": "Runs ~/dev/run.sh, which starts:", "text": "set -e\nmake test", "note": None},
@@ -529,7 +522,7 @@ def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None
 
 
 def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block_in_its_cause(world: World) -> None:
-    earlier = report(world, "denied", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix.py"}, reason="[Modify Shared Resources]")
+    earlier = report(world, "denied", {"command": "python3 /home/sam/.claude/jobs/ab/tmp/export_text.py"}, reason="[Modify Shared Resources]")
     status = {"command": "git status --short | head", "description": "Check the worktree"}
     read = report(world, "denied", status, reason="[Modify Shared Resources]")
     conn = db.connect(world.db_path)
@@ -540,7 +533,7 @@ def test_a_call_a_sentence_already_allows_names_it_and_the_earlier_block_in_its_
         allowed = [reads.split(":")[0] + ": cat, ls and git status."]
         shown = {entry["id"]: entry for entry in permissions.open_requests(conn, now, HOME, allowed, {})}
         assert shown[read["id"]]["covered_by"] == allowed
-        assert f"(request {earlier['id']}): `python3 /home/sam/.claude/jobs/ab/tmp/fix.py`." in shown[read["id"]]["cause"]["text"]
+        assert f"(request {earlier['id']}): `python3 /home/sam/.claude/jobs/ab/tmp/export_text.py`." in shown[read["id"]]["cause"]["text"]
         assert shown[read["id"]]["cause"]["help"].startswith(f"Request {earlier['id']} is still open")
         assert [rule["rule"] for rule in shown[read["id"]]["suggested_rules"]] == ["Bash(git status --short)", "Bash(git status *)"]
         # The script's own call is not one a sentence allows.
@@ -683,12 +676,12 @@ def test_report_sends_the_whole_input_and_records_the_denial(world: World, monke
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
         "tool_name": "Bash", "tool_input": {"command": command, "description": "Echo"},
-        "tool_use_id": "toolu_9", "reason": "reads production credentials",
+        "tool_use_id": "toolu_9", "reason": "reads a private key",
     }
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
     request = state(world)["permission_requests"][0]
-    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads production credentials")
+    assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads a private key")
     assert request["tool_input"]["command"] == command
     # A long reason is clipped to what the API takes, its length included.
     payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}

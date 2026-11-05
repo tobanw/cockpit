@@ -51,8 +51,8 @@ async function main() {
     const pasted = await addImage(cookie, 160);
     const answer = await agent("POST", "/api/steps", {
       item_key: key, need: `images-${run}`, ask: "Ship the new form?", score: 100, session_id: SESSION_B,
-      body: `The form now asks for the city first.\n\n![The new form](image:${placed.id})\n\nSay yes and I merge it.`,
-      details: [{ title: "The situation from scratch", body: "The form is the sign-up form." }],
+      body: `The export form now asks which lists to include.\n\n![The new form](image:${placed.id})\n\nSay yes and I merge it.`,
+      details: [{ title: "The situation from scratch", body: "The form chooses which Tasks lists to export." }],
     });
     const stepId = answer.step.id;
 

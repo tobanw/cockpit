@@ -132,7 +132,7 @@ def test_spec_page_shows_blocks_with_their_comments(world: World) -> None:
     assert page["version"] == spec.version(SPEC_TEXT)
     row = next(entry for entry in page["blocks"] if entry["key"] == "spec:ONE-1")
     assert [comment["text"] for comment in row["comments"]] == ["Should be Must"]
-    assert row["cells_html"][5] == "2026-10-04 09:00:00 &quot;one thing&quot;"
+    assert row["cells_html"][5] == "2026-01-04 09:00:00 &quot;one thing&quot;"
     assert [comment["text"] for comment in page["unplaced_comments"]] == ["gone"]
     assert world.client.get("/spec").status_code == 200
 

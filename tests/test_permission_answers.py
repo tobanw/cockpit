@@ -201,7 +201,7 @@ def test_the_server_loop_closes_held_withdrawals(world: World, monkeypatch) -> N
     by_session(world, request["id"], "withdraw", {"session_id": SESSION_A})
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE permission_requests SET user_active_at = '2026-10-05T08:00:00Z'")
+        conn.execute("UPDATE permission_requests SET user_active_at = '2026-01-05T08:00:00Z'")
     finally:
         conn.close()
     monkeypatch.setattr(server.config, "DB_PATH", world.db_path)
@@ -275,8 +275,7 @@ def test_an_obsolete_once_answer_is_refused_without_changing_settings(world: Wor
 
 
 def test_an_allow_carries_the_users_note_to_the_session(world: World) -> None:
-    #: "maybe approval can sometimes add a comment to the agent instead" (SPEC PERM-7). With a note the
-    # retry goes as the user's own message, so auto mode counts the note as the user's words.
+    # SPEC PERM-7: the retry carries the user's note as their own message, so auto mode sees its authority.
     request = report(world, "denied", PUSH)
     allowed = answer(world, request["id"], "allow", {"rule": RULE, "list": "allow", "note": "  push only this branch  "}).json()
     rule = report(world, "denied", {"command": "git push origin user/y"}, SESSION_B)
@@ -333,8 +332,7 @@ def test_a_retry_marks_a_line_of_the_call_that_reads_like_a_sender_header(world:
 
 
 def test_an_allow_changes_the_rule_the_card_names_in_place(world: World) -> None:
-    #: "guess there should be an option to edit the rule" (SPEC PERM-11): a rule that is almost right is
-    # changed where it stands, rather than joined by another.
+    # SPEC PERM-11: editing a rule replaces it in place.
     for list_name, rule in (
         ("auto", "Pushing a branch to its PR is fine"), ("auto", "Reading logs is fine"), ("allow", "Bash(git push origin main)"),
     ):

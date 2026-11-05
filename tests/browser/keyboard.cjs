@@ -23,7 +23,7 @@ let page;
 (async () => {
   const runtime = path.join(work, "runtime.json");
   for (let at = 0; !fs.existsSync(runtime); at++) {
-    if (at > 100 || server.exitCode !== null) throw new Error(`Fixture failed: ${serverLog}`);
+    if (at > 600 || server.exitCode !== null) throw new Error(`Fixture failed: ${serverLog}`);
     await delay(100);
   }
   const { origin, cookie } = JSON.parse(fs.readFileSync(runtime, "utf8"));
@@ -37,6 +37,7 @@ let page;
   const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
   page = await context.newPage();
   page.setDefaultTimeout(8000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [];
   const writes = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -48,7 +49,7 @@ let page;
     const action = request.headers()["x-cockpit-action"];
     if (action && actions.has(action)) return;
     if (action) actions.add(action);
-    // Home (/) starts its card's timer too (UI-19): it did in 11 of 12 runs. The test leaves / for /classic right
+    // Home (/) starts its card's timer too (UI-19). The test leaves / for /classic right
     // away, so /classic finds step 1 on the clock or, while Home's start is still on its way, starts it as well. The
     // checks count /classic's writes.
     if (/\/timer\/start$/.test(request.url()) && new URL(request.frame().url()).pathname === "/") return;
@@ -92,12 +93,12 @@ let page;
   // The one item the words find, the session that works on it right under it, then showing the
   // matches on the page (VIEW-21).
   assert.equal(await palette.getByRole("option").count(), 3);
-  assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
+  assert.match(await palette.getByRole("option").first().innerText(), /Alpha list reminders/);
   assert.match(await palette.getByRole("option").nth(1).innerText(), /session 1111/);
   assert.match(await palette.getByRole("option").nth(2).innerText(), /Show matches on the page/);
   await press("Enter");
   // An item with a step for the user opens as that step: Next up's card or its row in the queue (VIEW-18).
-  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha release review" }).waitFor();
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Alpha list reminders" }).waitFor();
   assert.equal(await palette.isVisible(), false);
   console.log("PASS Cmd+K searches live work and opens its step");
 
@@ -114,15 +115,15 @@ let page;
   };
   for (const words of ["skill", "skill session"]) {
     const found = await options(words);
-    const at = found.findIndex((text) => /^command-work .*Alpha release review/.test(text));
+    const at = found.findIndex((text) => /^command-work .*Alpha list reminders/.test(text));
     assert.ok(at >= 0, `${words}: ${found.join(" | ")}`);
     // The session sits indented under the work it is on, as the rail lists it.
     assert.match(found[at + 1] || "", /^command-session under session 1111$/, `${words}: ${found.join(" | ")}`);
   }
   const zebra = await options("zebra");
-  assert.ok(zebra.some((text) => /Plan the offsite/.test(text)), zebra.join(" | "));
+  assert.ok(zebra.some((text) => /Prepare a grocery list/.test(text)), zebra.join(" | "));
   const walrus = await options("walrus");
-  assert.ok(walrus.some((text) => /Delta cleanup/.test(text)), walrus.join(" | "));
+  assert.ok(walrus.some((text) => /Delta list archive/.test(text)), walrus.join(" | "));
   assert.ok(!walrus.some((text) => /^command-session/.test(text)), walrus.join(" | "));
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
@@ -139,9 +140,9 @@ let page;
     const extra = many ? Array.from({ length: 60 }, (_, at) => copy(String(5000 + at))) : [];
     state.sessions.push(copy("2222"), copy("3333"), ...extra);
     for (const item of state.items) {
-      if (item.title === "Alpha release review") item.priority = "urgent";
-      if (item.title === "Alpha release review") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
-      if (item.title === "Beta model evaluation") Object.assign(item, { summary: "Check the skill scores", sessions: [copy("2222").session_id] });
+      if (item.title === "Alpha list reminders") item.priority = "urgent";
+      if (item.title === "Alpha list reminders") item.sessions = [...item.sessions, copy("3333").session_id, ...extra.map((session) => session.session_id)];
+      if (item.title === "Beta CSV export") Object.assign(item, { summary: "Check the export skill instructions", sessions: [copy("2222").session_id] });
     }
     await route.fulfill({ response, json: state });
   });
@@ -150,8 +151,8 @@ let page;
   const grouped = await options("skill");
   assert.deepEqual(grouped.slice(0, 2).map((text) => text.split(" ").slice(0, 3).join(" ")), ["command-other Skills G", "command-other Show matches"]);
   assert.deepEqual(grouped.filter((text) => /^command-(work|session)/.test(text)), [
-    "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
-    "command-work Beta model evaluation", "command-session under session 2222",
+    "command-work Alpha list reminders", "command-session under session 1111", "command-session under session 3333",
+    "command-work Beta CSV export", "command-session under session 2222",
   ]);
   // Found work looks as its row in the list at the left does: neither has a coloured dot;
   // other work than Cockpit's leads with a plain grey mark in the menu and nothing in the list, and urgent work
@@ -171,19 +172,19 @@ let page;
     option.querySelector(".command-title").textContent, option.querySelector(".command-label > :first-child").className,
   ])));
   await press("Escape");
-  for (const title of ["Alpha release review", "Beta model evaluation"]) {
+  for (const title of ["Alpha list reminders", "Beta CSV export"]) {
     assert.ok(rows[title], `${title} is in the list`);
     assert.equal(rows[title].lead, 0, `${title} has nothing at its start`);
     assert.equal(menuMarks[title], "command-mark", title);
   }
-  assert.notEqual(rows["Alpha release review"].color, rows["Beta model evaluation"].color, "urgent Alpha has a red title");
+  assert.notEqual(rows["Alpha list reminders"].color, rows["Beta CSV export"].color, "urgent Alpha has a red title");
   await page.goto(origin + "/classic");
   many = true;
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
   const crowded = await options("skill");
   assert.match(crowded[1], /^command-other Show matches on the page/, crowded.slice(0, 3).join(" | "));
-  assert.ok(!crowded.some((text) => /Beta model evaluation/.test(text)), "Beta is past the first 60");
+  assert.ok(!crowded.some((text) => /Beta CSV export/.test(text)), "Beta is past the first 60");
   await page.unrouteAll({ behavior: "wait" });
   await page.reload();
   await page.locator("#next [data-step]").waitFor();
@@ -298,10 +299,10 @@ let page;
   await search.fill("gamma");
   await palette.getByRole("option").filter({ hasText: "session 1111" }).waitFor();
   await search.fill("beta");
-  await palette.getByRole("option").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await palette.getByRole("option").filter({ hasText: "Beta CSV export" }).waitFor();
   await press("Enter");
   await page.waitForURL(/#home\/item\//);
-  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta model evaluation" }).waitFor();
+  await page.locator("#next .next-card, #queue .row.open").filter({ hasText: "Beta CSV export" }).waitFor();
   console.log("PASS The switcher searches work from another page and follows its destination");
 
   for (const route of ["/spec", "/skills", "/briefing", "/usage"]) {

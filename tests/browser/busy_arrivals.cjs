@@ -72,7 +72,7 @@ async function main() {
     check("at open only items made in the last minute are lit", litAtOpen.every((id) => Date.now() - made.get(id) < 70e3),
       litAtOpen.join(", "));
 
-    await put([{ kind: "person", who: "Alex", what: "review", until: "2026-11-05T00:00:00Z" }]);
+    await put([{ kind: "person", who: "Alex", what: "review", until: "2026-01-15T10:00:00Z" }]);
     await waitFor(() => row.count(), (count) => count === 0, 20e3);
     check("moved to Waiting, it leaves Busy", (await row.count()) === 0, "still in Busy");
     await put(target.waiting_on);

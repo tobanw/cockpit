@@ -310,17 +310,17 @@ let browser;
     let listings = 0;
     let oldBody = false;
     const read = [];
-    const entry = (id) => ({ id, day: id === 91 ? "2026-11-02" : "2026-11-03" });
+    const entry = (id) => ({ id, day: id === 10 ? "2026-01-14" : "2026-01-15" });
     await page.route("**/api/briefings", (route) => {
-      const id = ++listings === 1 ? 91 : 92;
-      return route.fulfill({ json: { briefings: id === 91 ? [entry(91)] : [entry(92), entry(91)],
-        read_id: 0, team: "Review team", hour: 7, launch: null } });
+      const id = ++listings === 1 ? 10 : 20;
+      return route.fulfill({ json: { briefings: id === 10 ? [entry(10)] : [entry(20), entry(10)],
+        read_id: 0, team: "Sam, Alex and Ana work on Tasks", hour: 10, launch: null } });
     });
-    await page.route(/\/api\/briefings\/9[12]$/, async (route) => {
+    await page.route(/\/api\/briefings\/(?:10|20)$/, async (route) => {
       const id = Number(route.request().url().split("/").pop());
-      if (id === 91) { oldBody = true; await held.promise; }
-      await route.fulfill({ json: { ...entry(id), since: "2026-11-02T07:00:00Z", until: "2026-11-03T07:00:00Z",
-        created_at: "2026-11-03T07:00:00Z", updated_at: "2026-11-03T07:00:00Z", body_html: `<p>Briefing ${id}</p>` } });
+      if (id === 10) { oldBody = true; await held.promise; }
+      await route.fulfill({ json: { ...entry(id), since: "2026-01-14T10:00:00Z", until: "2026-01-15T10:00:00Z",
+        created_at: "2026-01-15T10:00:00Z", updated_at: "2026-01-15T10:00:00Z", body_html: `<p>Briefing ${id}</p>` } });
     });
     await page.route("**/api/briefings/*/read", (route) => {
       read.push(Number(route.request().url().split("/").at(-2)));
@@ -330,14 +330,14 @@ let browser;
     await until(() => oldBody);
     await page.evaluate(() => { window.newLoad = load(); });
     await page.evaluate(() => window.newLoad);
-    assert.match(await page.locator(".briefing-body").textContent(), /92/);
-    const response = page.waitForResponse((r) => r.url().endsWith("/api/briefings/91"));
+    assert.match(await page.locator(".briefing-body").textContent(), /20/);
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/briefings/10"));
     held.release();
     await response;
     await delay(150);
-    assert.match(await page.locator(".briefing-body").textContent(), /92/, "older article replaced the newer one");
-    assert.equal(await page.locator('#days a[aria-current="page"]').getAttribute("href"), "/briefing?id=92");
-    assert.deepEqual(read, [92], "superseded load marked its briefing read");
+    assert.match(await page.locator(".briefing-body").textContent(), /20/, "older article replaced the newer one");
+    assert.equal(await page.locator('#days a[aria-current="page"]').getAttribute("href"), "/briefing?id=20");
+    assert.deepEqual(read, [20], "superseded load marked its briefing read");
   });
 
   assert.deepEqual(failures, []);

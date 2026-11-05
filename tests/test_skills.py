@@ -41,7 +41,7 @@ def git(repo: Path, *command: str) -> str:
 
 
 def clone(remote: Path, target: Path) -> Path:
-    subprocess.run(["git", "clone", "-q", "-b", "sam/skills-sync", str(remote), str(target)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", "-b", "skills", str(remote), str(target)], check=True, capture_output=True)
     git(target, "config", "user.name", "Test")
     git(target, "config", "user.email", "test@example.test")
     return target
@@ -49,19 +49,19 @@ def clone(remote: Path, target: Path) -> Path:
 
 @pytest.fixture
 def remote(world: World, tmp_path: Path) -> Path:
-    """The user's skills on sam/skills-sync in a bare remote, cloned where the app reads them."""
+    """A bare remote with skills/ on branch skills, cloned where the app reads them."""
     remote = tmp_path / "skills-remote.git"
     seed = tmp_path / "skills-seed"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "sam/skills-sync", str(remote)], check=True)
-    subprocess.run(["git", "init", "-q", "-b", "sam/skills-sync", str(seed)], check=True)
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "skills", str(remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "skills", str(seed)], check=True)
     git(seed, "config", "user.name", "Test")
     git(seed, "config", "user.email", "test@example.test")
     for name, text in (("cockpit", COCKPIT_SKILL), ("review-pr", REVIEW_SKILL)):
-        (seed / "user-skills" / "sam" / name).mkdir(parents=True)
-        (seed / "user-skills" / "sam" / name / "SKILL.md").write_text(text)
+        (seed / "skills" / name).mkdir(parents=True)
+        (seed / "skills" / name / "SKILL.md").write_text(text)
     git(seed, "add", ".")
     git(seed, "commit", "-q", "-m", "skills")
-    git(seed, "push", "-q", str(remote), "sam/skills-sync")
+    git(seed, "push", "-q", str(remote), "skills")
     clone(remote, tmp_path / "skills-repo")
     return remote
 
@@ -101,9 +101,9 @@ def test_a_skill_shows_frontmatter_and_code_whole_with_comments_on_blocks(world:
 
 def test_user_edit_of_a_skill_is_committed_and_pushed_on_top_of_newer_work(world: World, remote: Path, tmp_path: Path) -> None:
     other = clone(remote, tmp_path / "elsewhere")
-    (other / "user-skills" / "sam" / "review-pr" / "SKILL.md").write_text(REVIEW_SKILL + "\nThen the tests.\n")
+    (other / "skills" / "review-pr" / "SKILL.md").write_text(REVIEW_SKILL + "\nThen the tests.\n")
     git(other, "commit", "-q", "-am", "review-pr: tests")
-    git(other, "push", "-q", "origin", "sam/skills-sync")
+    git(other, "push", "-q", "origin", "skills")
 
     response = world.client.post(
         "/api/skills/cockpit/part",
@@ -112,10 +112,10 @@ def test_user_edit_of_a_skill_is_committed_and_pushed_on_top_of_newer_work(world
     )
     assert response.status_code == 200 and response.json()["committed"] is True, response.json()
     pushed = subprocess.run(
-        ["git", "--git-dir", str(remote), "log", "--format=%s", "sam/skills-sync"], check=True, capture_output=True, text=True
+        ["git", "--git-dir", str(remote), "log", "--format=%s", "skills"], check=True, capture_output=True, text=True
     ).stdout.split("\n")
     assert pushed[:2] == ["cockpit: Sam edited a paragraph under Cockpit on Cockpit", "review-pr: tests"]
-    text = (tmp_path / "skills-repo" / "user-skills" / "sam" / "cockpit" / "SKILL.md").read_text()
+    text = (tmp_path / "skills-repo" / "skills" / "cockpit" / "SKILL.md").read_text()
     assert "Sessions post short steps." in text
 
 
@@ -132,17 +132,17 @@ def test_a_skill_edit_waits_for_the_checkout_to_be_on_the_skills_branch(world: W
     response = world.client.post(
         "/api/skills/cockpit/part", json={"old": "Sessions post steps.", "new": "x"}, headers=world.user()
     )
-    assert response.status_code == 409 and "is on elsewhere, not sam/skills-sync" in response.json()["detail"]
+    assert response.status_code == 409 and "is on elsewhere, not skills" in response.json()["detail"]
 
 
 def test_uncommitted_work_that_clashes_with_the_pull_stops_a_skill_edit_without_conflict_markers(world: World, remote: Path, tmp_path: Path) -> None:
     """The pull succeeds while putting back clashing work with conflict markers. The skills
     checkout still sets uncommitted work aside; the deploy checkout refuses it (CODE-8)."""
-    skill = Path("user-skills") / "sam" / "cockpit" / "SKILL.md"
+    skill = Path("skills") / "cockpit" / "SKILL.md"
     other = clone(remote, tmp_path / "elsewhere")
     (other / skill).write_text(COCKPIT_SKILL.replace("One step at a time.", "Two steps at a time."))
     git(other, "commit", "-q", "-am", "cockpit upstream")
-    git(other, "push", "-q", "origin", "sam/skills-sync")
+    git(other, "push", "-q", "origin", "skills")
     checkout = tmp_path / "skills-repo"
     (checkout / skill).write_text(COCKPIT_SKILL.replace("One step at a time.", "Three steps at a time."))
 
@@ -154,7 +154,7 @@ def test_uncommitted_work_that_clashes_with_the_pull_stops_a_skill_edit_without_
     assert "Three steps" in git(checkout, "stash", "show", "-p")
     assert git(checkout, "diff", "--name-only", "--diff-filter=U") == ""
     pushed = subprocess.run(
-        ["git", "--git-dir", str(remote), "log", "--format=%s", "sam/skills-sync"], check=True, capture_output=True, text=True
+        ["git", "--git-dir", str(remote), "log", "--format=%s", "skills"], check=True, capture_output=True, text=True
     ).stdout.split("\n")
     assert pushed[0] == "cockpit upstream"
 
@@ -168,12 +168,12 @@ def test_a_clash_on_an_oddly_named_file_or_one_deleted_upstream_leaves_the_skill
         (checkout / name).write_text("one\n")
     git(checkout, "add", "--", note, " a 1.md", "old.md")
     git(checkout, "commit", "-q", "-m", "Two files")
-    git(checkout, "push", "-q", "origin", "sam/skills-sync")
+    git(checkout, "push", "-q", "origin", "skills")
     other = clone(remote, tmp_path / "elsewhere")
     (other / note).write_text("two\n")
     git(other, "rm", "-q", "old.md")
     git(other, "commit", "-q", "-am", "Upstream")
-    git(other, "push", "-q", "origin", "sam/skills-sync")
+    git(other, "push", "-q", "origin", "skills")
     (checkout / note).write_text("three\n")
     (checkout / " a 1.md").write_text("mine\n")
     (checkout / "old.md").write_text("three\n")

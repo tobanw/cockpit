@@ -2,12 +2,12 @@
 a few plain sentences on what the session wants and why, why auto mode stopped it, and what is at stake.
 
 A call that auto mode blocked, or that waits at a permission dialog, shows the command and the session's one line
-about it. That line can say "Show the refusal of a live run" while the command runs a cleanup script against a
-database: the user cannot tell from the card whether it changes anything. So Cockpit asks Claude, once per call,
+about it. That line can say "Preview an export" while the command also replaces an existing file:
+the user needs the actual effect to decide whether to allow it. So Cockpit asks Claude, once per call,
 in the background (server.explain_forever): one `claude -p` run with no tools, given the call, the files it runs,
 Cockpit's own reading of why auto mode stopped it (permissions.block_cause, SPEC PERM-13), the session's work on
-Cockpit, its transcript up to the call, and the user's global instructions (~/AGENTS.md), which say which environment
-each database port and account reaches. The answer is stored on the request, and the card shows it in place of
+Cockpit, its transcript up to the call, and the user's global instructions (~/AGENTS.md), when present. The answer
+is stored on the request, and the card shows it in place of
 Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below. For a
 blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
 first (permissions.shown, SPEC PERM-13).
@@ -149,9 +149,9 @@ its turn, asks {name}, tries the same call again, or does other work while the c
 transcript after the call is missing, and for a dialog. When unsure, write an empty string: {name} then sees the
 card.
 
-For example, with the heading "Check the log cleanup refuses a live run": "The session is building the cleanup
-of old log rows on dev and checks that its script refuses to run without its safety flag. Auto mode stopped it as
-a write to the dev database. Nothing can change: the script stops before it reaches the database."
+For example, with the heading "Replace a saved task export": "The session is checking CSV exports in Tasks.
+It wants to replace a local sample export with a fresh one. Auto mode stopped the file write. The previous
+export would be overwritten; the task lists stay unchanged."
 
 Name each thing by what it is ("a script that counts likely passwords"), and keep a file, script, table or flag name,
 a path or a number only when {name} needs it to decide. State facts: what the call, the files, Cockpit's findings
@@ -220,8 +220,8 @@ def _files(request: dict[str, Any], home: Path) -> str:
 
 def _removals(request: dict[str, Any], home: Path) -> str:
     """What each path the call deletes is, as Cockpit finds it when it reads the call: a link and where to, a folder
-    and how many entries, a file and its size, or gone. Without it Claude guessed: "It first deletes .venv in its
-    worktree (likely a link, ...)" ."""
+    and how many entries, a file and its size, or gone. These observations let the explanation name what will
+    be removed from the filesystem."""
     if request["tool_name"] != "Bash":
         return ""
     lines = []

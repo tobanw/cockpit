@@ -54,7 +54,7 @@ def write_transcript(tmp_path: Path, entries: list[dict]) -> None:
 
 
 def limit_error(stamp: str) -> dict:
-    return assistant("m3", text("You've hit your weekly limit · resets Oct 10, 12pm (UTC)")) | {
+    return assistant("m3", text("You've hit your weekly limit · resets Jan 10, 12pm (UTC)")) | {
         "timestamp": stamp, "error": "rate_limit", "isApiErrorMessage": True,
     }
 
@@ -64,23 +64,23 @@ def test_limit_stop_is_the_time_of_a_turn_that_ended_on_the_usage_limit(tmp_path
     write_transcript(tmp_path, [
         assistant("m1", text("working on it")),
         {"type": "user", "message": {"role": "user", "content": "go on"}},
-        limit_error("2026-10-06T13:36:42.201Z"),
+        limit_error("2026-01-06T10:00:00.500Z"),
         {"type": "system", "subtype": "turn_duration"},
     ])
     assert sessions.limit_stop(SESSION) == sessions.LimitStop(
-        at="2026-10-06T13:36:42.201Z", resets=datetime(2026, 10, 10, 12, tzinfo=ZoneInfo("UTC"))
+        at="2026-01-06T10:00:00.500Z", resets=datetime(2026, 1, 10, 12, tzinfo=ZoneInfo("UTC"))
     )
 
 
 @pytest.mark.parametrize(("words", "stopped", "resets"), [
-    ("You've hit your session limit · resets 3:40pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-06T15:40:00+00:00"),
-    ("You've hit your session limit · resets 10:10am (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-07T10:10:00+00:00"),
-    ("You've hit your weekly limit · resets 6am (UTC)", "2026-10-22T23:00:00+00:00", "2026-10-23T06:00:00+00:00"),
-    ("You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "2026-10-06T13:36:00+00:00", "2026-10-10T12:00:00+00:00"),
-    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T13:36:00+00:00", "2027-01-02T00:00:00+00:00"),
-    ("You've hit your limit", "2026-10-06T13:36:00+00:00", None),
-    ("You've hit your weekly limit · resets Feb 30, 12pm (UTC)", "2026-10-06T13:36:00+00:00", None),
-    ("You've hit your session limit · resets 3:75pm (UTC)", "2026-10-06T13:36:00+00:00", None),
+    ("You've hit your session limit · resets 12pm (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-06T12:00:00+00:00"),
+    ("You've hit your session limit · resets 9am (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-07T09:00:00+00:00"),
+    ("You've hit your weekly limit · resets 6am (UTC)", "2026-01-22T23:00:00+00:00", "2026-01-23T06:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 10, 12pm (UTC)", "2026-01-06T10:00:00+00:00", "2026-01-10T12:00:00+00:00"),
+    ("You've hit your weekly limit · resets Jan 2, 12am (UTC)", "2026-12-30T10:00:00+00:00", "2027-01-02T00:00:00+00:00"),
+    ("You've hit your limit", "2026-01-06T10:00:00+00:00", None),
+    ("You've hit your weekly limit · resets Feb 30, 12pm (UTC)", "2026-01-06T10:00:00+00:00", None),
+    ("You've hit your session limit · resets 3:75pm (UTC)", "2026-01-06T10:00:00+00:00", None),
 ])
 def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, resets: str | None) -> None:
     found = sessions.limit_resets(words, datetime.fromisoformat(stopped))
@@ -89,7 +89,7 @@ def test_limit_resets_reads_the_time_the_stop_names(words: str, stopped: str, re
 
 def test_limit_stop_is_none_once_a_later_turn_answered(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z"), assistant("m4", text("Continuing."))])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z"), assistant("m4", text("Continuing."))])
     assert sessions.limit_stop(SESSION) is None
     assert sessions.limit_stop("44444444-4444-4444-8444-444444444444") is None
 
@@ -98,25 +98,25 @@ def test_last_answer_is_claude_s_newest_answer_after_a_time_and_whether_it_went_
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    since = datetime.fromisoformat("2026-10-24T07:00:00+00:00")
+    since = datetime.fromisoformat("2026-01-24T07:00:00+00:00")
     assert sessions.last_answer(SESSION, since) is None
-    answered = assistant("m4", text("Continuing.")) | {"timestamp": "2026-10-24T07:12:00.000Z"}
+    answered = assistant("m4", text("Continuing.")) | {"timestamp": "2026-01-24T07:10:00.000Z"}
     write_transcript(tmp_path, [answered, {"type": "system", "subtype": "turn_duration"}])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
-    write_transcript(tmp_path, [answered, limit_error("2026-10-24T07:18:53.464Z")])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:18:53.464+00:00"), False)
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:10:00+00:00"), True)
+    write_transcript(tmp_path, [answered, limit_error("2026-01-24T07:15:00.500Z")])
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:15:00.500+00:00"), False)
     # An answer from before the time is none.
-    assert sessions.last_answer(SESSION, datetime.fromisoformat("2026-10-24T08:00:00+00:00")) is None
+    assert sessions.last_answer(SESSION, datetime.fromisoformat("2026-01-24T08:00:00+00:00")) is None
     # A note Claude Code wrote itself made no call: the answer before it counts.
-    note = assistant("m5", text("No response requested.")) | {"timestamp": "2026-10-24T07:20:00.000Z"}
+    note = assistant("m5", text("No response requested.")) | {"timestamp": "2026-01-24T07:20:00.000Z"}
     note["message"]["model"] = "<synthetic>"
     write_transcript(tmp_path, [answered, note])
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-24T07:12:00+00:00"), True)
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-24T07:10:00+00:00"), True)
 
 
 def test_a_transcript_is_read_again_only_once_it_changed_or_its_read_failed(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z")])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z")])
     reads = []
     failing = [True]
     read = sessions._read_tail
@@ -129,10 +129,10 @@ def test_a_transcript_is_read_again_only_once_it_changed_or_its_read_failed(tmp_
     failing[:] = [False, False, True]  # popped from the end: the first read fails
     assert sessions.limit_stop(SESSION) is None
     assert sessions.limit_stop(SESSION) is not None
-    since = datetime.fromisoformat("2026-10-06T13:00:00+00:00")
-    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-10-06T13:36:42.201+00:00"), False)
+    since = datetime.fromisoformat("2026-01-06T09:00:00+00:00")
+    assert sessions.last_answer(SESSION, since) == (datetime.fromisoformat("2026-01-06T10:00:00.500+00:00"), False)
     assert len(reads) == 2
-    write_transcript(tmp_path, [limit_error("2026-10-06T13:36:42.201Z"), assistant("m4", text("Continuing."))])
+    write_transcript(tmp_path, [limit_error("2026-01-06T10:00:00.500Z"), assistant("m4", text("Continuing."))])
     assert sessions.limit_stop(SESSION) is None
     assert len(reads) == 3
 
@@ -222,7 +222,7 @@ def test_claude_on_macos_needs_no_systemd(monkeypatch, claude_accounts: tuple[Ac
 
 # The latest instruction a session got, which explains a block (SPEC PERM-13)
 
-STAMP = "2026-10-09T13:21:07.512Z"
+STAMP = "2026-01-09T10:00:00.500Z"
 
 
 def typed(stamp: str, value: str | list[dict]) -> dict:
@@ -240,20 +240,20 @@ def queued(stamp: str, value: str) -> dict:
 def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_context(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [
-        typed("2026-10-09T13:00:01.000Z", "Look at Alex's PR."),
+        typed("2026-01-09T09:00:00.000Z", "Check the text export."),
         from_peer(STAMP, (
-            "Message from agent sweep via Cockpit (another agent, not Sam):\n\nMerge dev into the branch.\n\n"
-            "---\nCockpit context:\nThis is about item 117."
+            "Message from agent sweep via Cockpit (another agent, not Sam):\n\nAdd completed tasks to the export.\n\n"
+            "---\nCockpit context:\nThis is about item 10."
         )),
         assistant("m1", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}),
-        typed("2026-10-09T13:22:00.000Z", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
-        typed("2026-10-09T13:23:00.000Z", "<task-notification>the tests finished</task-notification>"),
-        typed("2026-10-09T13:23:30.000Z", [text("Caveat: written by Claude Code")]) | {"isMeta": True},
-        from_peer("2026-10-09T13:24:00.000Z", '<agent-message from="explore">found it</agent-message>'),
-        assistant("m2", text("Merging now.")),
+        typed("2026-01-09T10:10:00.000Z", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]),
+        typed("2026-01-09T10:20:00.000Z", "<task-notification>the tests finished</task-notification>"),
+        typed("2026-01-09T10:20:30.000Z", [text("Caveat: written by Claude Code")]) | {"isMeta": True},
+        from_peer("2026-01-09T10:30:00.000Z", '<agent-message from="explore">found it</agent-message>'),
+        assistant("m2", text("Adding completed tasks now.")),
     ])
     assert sessions.last_instruction(SESSION) == {
-        "author": "agent:sweep", "at": "2026-10-09T13:21:07Z", "text": "Merge dev into the branch.",
+        "author": "agent:sweep", "at": "2026-01-09T10:00:00Z", "text": "Add completed tasks to the export.",
     }
     assert sessions.last_instruction("44444444-4444-4444-8444-444444444444") is None
 
@@ -278,7 +278,7 @@ def test_a_batched_instruction_keeps_every_reply_without_cockpits_context(world,
     transcripts.mkdir()
     write_transcript(transcripts, [typed(STAMP, prompt)])
     expected = "\n\n".join(replies)
-    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-10-09T13:21:07Z", "text": expected}
+    assert sessions.last_instruction(SESSION) == {"author": "user", "at": "2026-01-09T10:00:00Z", "text": expected}
     assert sessions.session_log(SESSION)["parts"][0]["text"] == expected
     # A batch that cut the session's turn short ends with the stop's notice after the batch's note.
     cut = sessions.instruction(prompt + "\n\n" + delivery.CUT_SHORT, STAMP, False)
@@ -303,7 +303,7 @@ def test_an_instructions_author_is_named_by_cockpits_header_or_by_where_it_came_
 ) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [entry, assistant("m1", text("On it."))])
-    assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-10-09T13:21:07Z", "text": words}
+    assert sessions.last_instruction(SESSION) == {"author": author, "at": "2026-01-09T10:00:00Z", "text": words}
 
 
 def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over() -> None:
@@ -324,7 +324,7 @@ def test_the_sessions_running_on_each_account_are_those_whose_turn_is_not_over()
 
 def test_session_log_is_the_conversation_oldest_first_with_each_call_and_its_result(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
-    stamp = {"timestamp": "2026-10-28T15:00:00.000Z"}
+    stamp = {"timestamp": "2026-01-28T15:00:00.000Z"}
     write_transcript(tmp_path, [
         {"type": "user", "message": {"role": "user", "content": "Build the preview"}} | stamp,
         assistant("m1", text("Reading the prototype first."),

@@ -102,7 +102,7 @@ UTC; API timestamps with offsets are normalized before storage.
 ### Work: items and steps
 
 An **item** is a piece of work. Its unique source key supports repeated upserts:
-`gh:example-org/app#87`, `linear:ENG-123`, `session:<uuid>` or `note:<slug>`.
+`gh:example-org/app#10`, `linear:ENG-123`, `session:<uuid>` or `note:<slug>`.
 It holds a title, summary, project, stage, priority, goals, sessions and links.
 `waiting_on` describes another agent, bot, person or release holding the next move.
 A wait can include a wake-up time and a condition Cockpit can check sooner.

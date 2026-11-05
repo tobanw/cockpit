@@ -13,8 +13,8 @@ from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
 from tests.test_delivery import send
 
-ITEM = "gh:example-org/app#9"
-FLAGS = ["--effort", "high", "--name", "Review PR 9", "--model", "opus"]
+ITEM = "gh:example-org/app#10"
+FLAGS = ["--effort", "high", "--name", "Review PR 10", "--model", "opus"]
 
 
 def _finished(world: World, tmp_path: Path) -> Session:
@@ -22,7 +22,7 @@ def _finished(world: World, tmp_path: Path) -> Session:
     session = replace(make_session(SESSION_A, pid=None, state="done", cwd=str(tmp_path)), job_state="done")
     world.cache.sessions = [session]
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": ITEM, "title": "PR 9"}, headers=world.agent())
+    agent.put("/api/items", json={"key": ITEM, "title": "PR 10"}, headers=world.agent())
     run_sql(world, "UPDATE items SET sessions = ?, stage = 'done' WHERE key = ?", (json.dumps([SESSION_A]), ITEM))
     job = config.ACCOUNTS[0].jobs / session.id
     job.mkdir(parents=True)
@@ -93,7 +93,7 @@ def test_a_waiting_message_keeps_the_session(world: World, tmp_path: Path) -> No
     run_sql(
         world,
         "INSERT INTO messages (author, text, session_id, state, created_at) VALUES ('user', 'hi', ?, 'queued', ?)",
-        (SESSION_A, "2026-10-27T00:00:00Z"),
+        (SESSION_A, "2026-01-27T00:00:00Z"),
     )
     assert _due(world) == []
 

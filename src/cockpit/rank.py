@@ -1,7 +1,7 @@
 """Order of the user's queue.
 
 The steps the user took to the top lead, newest take first (SPEC NEXT-36); every other open, unsnoozed step
-follows by the sweeper's score, its judgement from the guidebook (references/sweep.md "Score and reasons").
+follows by the sweeper's score, its judgement using the configured inbox factors.
 Ties go to the oldest step. The code adds no ranking rules of its own (SPEC RANK-18).
 """
 

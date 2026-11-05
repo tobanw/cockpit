@@ -201,7 +201,8 @@ def test_close_ends_every_process_of_a_running_answer_and_forgets_the_session(
 
 def _systemd_user() -> bool:
     try:
-        return subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, check=False).returncode in (0, 1)
+        status = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True, check=False)
+        return status.returncode in (0, 1) and status.stdout.strip() in ("running", "degraded")
     except FileNotFoundError:
         return False
 
@@ -370,7 +371,7 @@ def test_the_session_resumes_from_a_transcript_only_the_work_account_holds(world
     assert f"--resume {session_id}" in Path(f"{fake_claude}.args").read_text()
 
 
-TURN = {"at": "2026-10-29T00:00:00Z", "account": "work", "text": "hi", "pid": None, "started": None, "output": "/x"}
+TURN = {"at": "2026-01-29T00:00:00Z", "account": "work", "text": "hi", "pid": None, "started": None, "output": "/x"}
 
 
 @pytest.mark.parametrize("damaged", [
@@ -603,7 +604,7 @@ def test_a_session_from_before_agents_and_models_reads_as_claude(world: World, f
     output.parent.mkdir(parents=True)
     output.write_text('{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n')
     emergency.STATE_PATH.write_text(json.dumps({"session_id": "old", "cwd": "/", "turns": [
-        {"at": "2026-10-28T10:00:00Z", "account": "work", "text": "hi", "unit": None, "pid": None, "started": None,
+        {"at": "2026-01-28T10:00:00Z", "account": "work", "text": "hi", "unit": None, "pid": None, "started": None,
          "output": str(output)}]}))
     view = world.client.get("/api/emergency", headers=world.user()).json()
     assert view["provider"] == "claude"

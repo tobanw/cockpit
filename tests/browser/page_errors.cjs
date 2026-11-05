@@ -64,7 +64,7 @@ async function main() {
       await page.waitForLoadState("networkidle");
       await sleep(1500);
     }
-    // The fixture database holds the live errors; only the ones this run adds count.
+    // Only errors produced after this check starts count toward its assertions.
     const added = (await logged()).errors.filter((error) => (before.get(error.id) ?? 0) < error.count);
     check("the pages load without an error", added.length === 0 && reports.length === 0,
       JSON.stringify(added.map((error) => [error.page, error.place, error.message])));

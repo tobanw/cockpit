@@ -18,17 +18,16 @@ from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
 from tests.test_permission_requests import state
 
-NOW = datetime(2030, 1, 15, 17, 19, tzinfo=UTC)
+NOW = datetime(2026, 1, 15, 11, 0, tzinfo=UTC)
 REFUSAL = {
-    "command": "cd ~/jobs/wt/libs/scripts && bash -c 'set -a; MYSQL_PORT=15432; timeout 200 node run-script.js"
-    " clear-old-logs 2>&1 | head -8'",
-    "description": "Show the refusal of a live run without confirmation",
+    "command": "cd ~/dev/app/scripts && bash -c 'timeout 30 node tasks.js export-list --format unknown 2>&1 | head -5'",
+    "description": "Check how Tasks reports an unsupported export format",
 }
 ANSWER = {
-    "heading": "Check the log cleanup refuses a live run",
-    "plain": "The session is building the cleanup of old log rows on dev and checks that its script refuses to run"
-    " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
-    "sentence": "Sessions may run a dev database script without its safety flag to check that it refuses.",
+    "heading": "Check the export format error",
+    "plain": "The session checks the Tasks export command with an unsupported format. The command reports the"
+    " accepted formats before it opens the output file.",
+    "sentence": "Sessions may check the Tasks export command with an unsupported format.",
     "moved_on": "",
 }
 
@@ -44,16 +43,16 @@ def stamp(at: datetime) -> str:
 
 
 def scripts_folder(home: Path) -> Path:
-    """An application's libs/scripts in a session's worktree: a dispatcher that runs src/<name>/index.ts."""
-    folder = home / "jobs/wt/libs/scripts"
-    target = folder / "src/clear-old-logs"
+    """Tasks' command dispatcher, with a separate entry point and README for each command."""
+    folder = home / "dev/app/scripts"
+    target = folder / "src/export-list"
     target.mkdir(parents=True)
-    (folder / "run-script.js").write_text("#!/usr/bin/env node\n/**\n * Runs src/<name> with ts-node.\n */\n")
+    (folder / "tasks.js").write_text("#!/usr/bin/env node\n/**\n * Tasks commands: lists, reminders, sharing and exports.\n */\n")
     (target / "index.ts").write_text(
-        "/**\n * Clear expired log rows from example_app.request_logs, with a restore.\n */\n"
-        "if (!config.isDryRun) assertDatabaseTarget(config.confirmDatabase, dbConfig);\n"
+        "/**\n * Export a Tasks list as CSV or JSON.\n */\n"
+        "if (!['csv', 'json'].includes(format)) throw new Error('Choose CSV or JSON');\n"
     )
-    (target / "README.md").write_text("# clear-old-logs\n\nRun the dry run first.\n")
+    (target / "README.md").write_text("# export-list\n\nChoose CSV or JSON for a list export.\n")
     return folder
 
 
@@ -71,18 +70,18 @@ def result(at: str, tool_use_id: str, text: str) -> dict[str, Any]:
     }
 
 
-DRY_RUN = {"command": "node run-script.js clear-old-logs --dry-run", "description": "Dry-run against dev"}
-DRY_RUN_OUTPUT = "Expired log rows to clear: 36 (30 from completed requests)\nWOULD CLEAR 36 row(s)."
+PREVIEW = {"command": "node tasks.js export-list --format csv --preview", "description": "Preview a list export"}
+PREVIEW_OUTPUT = "List: Weekend\n10 tasks ready for CSV export."
 
 
 def session_transcript(folder: Path) -> None:
     write_transcript(
         folder,
-        typed("2030-01-15T16:00:00.000Z", "Write the script that clears expired log rows on dev (ENG-123)."),
-        call("2030-01-15T17:17:00.000Z", "toolu_dry", DRY_RUN, says="Next, a dry run against dev."),
-        result("2030-01-15T17:17:27.000Z", "toolu_dry", DRY_RUN_OUTPUT),
-        call("2030-01-15T17:17:33.000Z", "toolu_1", REFUSAL),
-        call("2030-01-15T17:19:00.000Z", "toolu_later", {"command": "git commit -m done"}),
+        typed("2026-01-15T10:00:00.000Z", "Add CSV and JSON list exports to Tasks (ENG-123)."),
+        call("2026-01-15T10:10:00.000Z", "toolu_preview", PREVIEW, says="Preview the CSV export first."),
+        result("2026-01-15T10:20:00.000Z", "toolu_preview", PREVIEW_OUTPUT),
+        call("2026-01-15T10:30:00.000Z", "toolu_1", REFUSAL),
+        call("2026-01-15T11:00:00.000Z", "toolu_later", {"command": "git commit -m done"}),
     )
 
 
@@ -99,11 +98,11 @@ def report_refusal(world: World) -> dict[str, Any]:
 def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: Path) -> None:
     home = tmp_path
     folder = scripts_folder(home)
-    found = permissions.call_scripts(REFUSAL, str(home / "dev/example"), home)
-    assert found == [folder / "run-script.js", folder / "src/clear-old-logs/index.ts", folder / "src/clear-old-logs/README.md"]
+    found = permissions.call_scripts(REFUSAL, str(home / "dev/app"), home)
+    assert found == [folder / "tasks.js", folder / "src/export-list/index.ts", folder / "src/export-list/README.md"]
     # A first argument that names nothing beside the script, or a flag, adds nothing.
-    assert permissions.call_scripts({"command": f"node {folder}/run-script.js --help"}, str(home), home) == [folder / "run-script.js"]
-    assert permissions.call_scripts({"command": f"cd {folder} && node run-script.js other"}, "/", home) == [folder / "run-script.js"]
+    assert permissions.call_scripts({"command": f"node {folder}/tasks.js --help"}, str(home), home) == [folder / "tasks.js"]
+    assert permissions.call_scripts({"command": f"cd {folder} && node tasks.js other"}, "/", home) == [folder / "tasks.js"]
 
 
 def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(tmp_path: Path) -> None:
@@ -115,7 +114,7 @@ def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(
     for name in [*secrets, ".config/cockpit/setup.toml"]:
         (home / name).parent.mkdir(parents=True, exist_ok=True)
         (home / name).write_text("signing-key-0123456789")
-    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-10-20T10:00:00+00:00",
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-01-20T10:00:00+00:00",
                "tool_input": {"command": " && ".join(f"python3 ~/{name}" for name in [".config/cockpit/setup.toml", *secrets])}}
     assert [permissions.showable(home / name, home) for name in secrets] == [None] * len(secrets)
     shown = explain._files(request, home)
@@ -166,7 +165,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
     os.link(home / ".ssh/id_ed25519", home / "deploy.py")
     (home / "notes.md").write_text("notes")
     os.link(home / "notes.md", home / "notes-again.md")
-    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-10-20T10:00:00+00:00",
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-01-20T10:00:00+00:00",
                "tool_input": {"command": "python3 ~/review.py && python3 ~/deploy.py"}}
     assert "ghp_0123456789" not in explain._files(request, home) and permissions.showable(home / "deploy.py", home) is None
     assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
@@ -198,13 +197,13 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
 
 def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:
     home = tmp_path
-    work = home / "dev/desk/wt"
+    work = home / "dev/app"
     (work / "build").mkdir(parents=True)
     (work / "build/a.o").write_text("x")
     (work / "notes.txt").write_text("hello")
     (work / ".venv").symlink_to("../app-main/.venv")
     command = (
-        "cd ~/dev/desk/wt && rm .venv 2>/dev/null && timeout 9 rm -rf -- build notes.txt gone *.tmp \"$HOME/x\""
+        "cd ~/dev/app && rm .venv 2>/dev/null && timeout 9 rm -rf -- build notes.txt gone *.tmp \"$HOME/x\""
         " && bash -c 'rm -f notes.txt' && sudo -n env A=1 rm -f gone2 > log && git add -A"
     )
     request = {"tool_name": "Bash", "cwd": str(home), "tool_input": {"command": command}}
@@ -256,26 +255,26 @@ def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeyp
 def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -> None:
     home = tmp_path
     scripts_folder(home)
-    changes = permissions.call_changes("Bash", REFUSAL, str(home / "dev/example"), home, "2030-01-01T00:00:00Z")
+    changes = permissions.call_changes("Bash", REFUSAL, str(home / "dev/app"), home, "2026-01-01T00:00:00Z")
     assert [change["title"] for change in changes] == [
-        "Runs ~/jobs/wt/libs/scripts/run-script.js, which says:",
-        "Runs ~/jobs/wt/libs/scripts/src/clear-old-logs/index.ts, which says:",
+        "Runs ~/dev/app/scripts/tasks.js, which says:",
+        "Runs ~/dev/app/scripts/src/export-list/index.ts, which says:",
     ]
-    assert changes[1]["text"] == "Clear expired log rows from example_app.request_logs, with a restore."
+    assert changes[1]["text"] == "Export a Tasks list as CSV or JSON."
 
 
 def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instruction(transcripts: Path) -> None:
     session_transcript(transcripts)
     parts = sessions.transcript_before(SESSION_A, "toolu_1", 10_000)
     assert [(part["at"], part["kind"]) for part in parts] == [
-        ("2030-01-15T16:00:00Z", "instruction"),
-        ("2030-01-15T17:17:00Z", "says"),
-        ("2030-01-15T17:17:00Z", "call"),
-        ("2030-01-15T17:17:27Z", "result"),
-        ("2030-01-15T17:17:33Z", "call"),
+        ("2026-01-15T10:00:00Z", "instruction"),
+        ("2026-01-15T10:10:00Z", "says"),
+        ("2026-01-15T10:10:00Z", "call"),
+        ("2026-01-15T10:20:00Z", "result"),
+        ("2026-01-15T10:30:00Z", "call"),
     ]
     assert parts[0]["author"] == "user"
-    assert parts[3]["text"] == DRY_RUN_OUTPUT
+    assert parts[3]["text"] == PREVIEW_OUTPUT
     assert json.loads(parts[4]["text"]) == REFUSAL
     # Over the budget, the instruction before the call still comes first.
     short = sessions.transcript_before(SESSION_A, "toolu_1", 10)
@@ -289,20 +288,20 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     home = tmp_path
     scripts_folder(home)
     session_transcript(transcripts)
-    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev, 15433 → staging, 15434 → prod.\n")
+    (home / "AGENTS.md").write_text("Run the Tasks service locally with make serve.\n")
     request = report_refusal(world)
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE permission_requests SET cwd = ? WHERE id = ?", (str(home / "dev/example"), request["id"]))
+        conn.execute("UPDATE permission_requests SET cwd = ? WHERE id = ?", (str(home / "dev/app"), request["id"]))
         conn.execute(
             "INSERT INTO items (key, title, summary, sessions, created_at, updated_at, updated_by)"
-            " VALUES ('linear:ENG-123', 'Logs: delete expired rows', 'Dry runs done', ?, ?, ?, 'agent:test')",
-            (json.dumps([SESSION_A]), "2030-01-15T16:00:00Z", "2030-01-15T16:00:00Z"),
+            " VALUES ('linear:ENG-123', 'Tasks: export a list', 'CSV preview ready', ?, ?, ?, 'agent:test')",
+            (json.dumps([SESSION_A]), "2026-01-15T10:00:00Z", "2026-01-15T10:00:00Z"),
         )
         stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
         text = explain.material(conn, stored, home, [])
         # The user's sentences that already allow calls like it (PERM-11), here for a PR comment the same way.
-        comment = {"command": "gh pr comment 5 --body hi", "description": "Comment on the PR"}
+        comment = {"command": "gh pr comment 10 --body hi", "description": "Comment on the PR"}
         allowed = permissions.suggest_sentences("Bash", comment, stored["cwd"], home)
         covered = explain._stop(conn, stored | {"tool_input": comment}, home, allowed)
         # A dialog has no auto-mode label to explain.
@@ -315,22 +314,22 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert "Auto mode stopped it as a change to something other people or services share (“Modify Shared Resources”)." in text
     assert "already allow calls like this one" not in text
     assert allowed and f"already allow calls like this one, so the stop came from something else:\n- {allowed[0]}" in covered
-    assert "Show the refusal of a live run without confirmation" in text
-    assert "assertDatabaseTarget(config.confirmDatabase, dbConfig)" in text
-    assert "Run the dry run first." in text
-    assert "- Logs: delete expired rows: Dry runs done" in text
-    assert "] Instruction from Sam:\nWrite the script that clears expired log rows on dev (ENG-123)." in text
-    assert DRY_RUN_OUTPUT in text
+    assert "Check how Tasks reports an unsupported export format" in text
+    assert "Choose CSV or JSON" in text
+    assert "Choose CSV or JSON for a list export." in text
+    assert "- Tasks: export a list: CSV preview ready" in text
+    assert "] Instruction from Sam:\nAdd CSV and JSON list exports to Tasks (ENG-123)." in text
+    assert PREVIEW_OUTPUT in text
     # What the session did after the call comes after it, under its own heading (PERM-18).
     assert text.index("# The session's transcript after the call") < text.index("git commit -m done")
-    assert "15432 → dev" in text
+    assert "make serve" in text
 
 
 def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
     home = tmp_path
-    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
+    (home / "AGENTS.md").write_text("Run the Tasks service locally with make serve.\n")
     session_transcript(transcripts)
     request = report_refusal(world)
     assert state(world)["permission_requests"][0]["explanation"] is None
@@ -381,7 +380,7 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
 def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Run the Tasks service locally with make serve.\n")
     session_transcript(transcripts)
     old = report_refusal(world)
     conn = db.connect(world.db_path)
@@ -404,7 +403,7 @@ def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
 
 
 def test_a_dialog_whose_hook_gave_up_is_tried_again_while_its_session_waits_at_it(world: World, tmp_path: Path) -> None:
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Run the Tasks service locally with make serve.\n")
     request = agent_client(world).post("/api/permissions/requests", json={
         "kind": "asked", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
         "tool_input": {"command": "git push --tags"}, "tool_use_id": "toolu_1", "reason": "",
@@ -431,14 +430,14 @@ def test_a_refusal_waits_a_minute_and_one_the_session_got_past_folds_away_until_
 ) -> None:
     monkeypatch.setattr(permissions, "HOLD_SECONDS", 60)
     monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 240)
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Run the Tasks service locally with make serve.\n")
     write_transcript(
         transcripts,
-        typed("2026-10-20T09:00:00.000Z", "Fix the flaky delivery test."),
-        call("2026-10-20T09:01:00.000Z", "toolu_1", REFUSAL),
-        call("2026-10-20T09:01:05.000Z", "toolu_read", {"file_path": "/home/sam/dev/run-script.js"},
+        typed("2026-01-15T10:00:00.000Z", "Fix the flaky delivery test."),
+        call("2026-01-15T10:10:00.000Z", "toolu_1", REFUSAL),
+        call("2026-01-15T10:10:05.000Z", "toolu_read", {"file_path": "/home/sam/dev/app/scripts/tasks.js"},
              says="Auto mode stopped that; I'll read the file with the Read tool instead."),
-        result("2026-10-20T09:01:06.000Z", "toolu_read", "#!/usr/bin/env node"),
+        result("2026-01-15T10:10:06.000Z", "toolu_read", "#!/usr/bin/env node"),
     )
     request = report_refusal(world)
     created = datetime.fromisoformat(request["created_at"])
@@ -651,7 +650,7 @@ def test_ask_claude_takes_the_structured_answer_and_refuses_any_other(monkeypatc
 
 
 AMEND = {
-    "command": "git -C /home/sam/.claude/jobs/8ddac021/tmp/app -c user.email=1+sam@users.noreply.github.com"
+    "command": "git -C /home/sam/.claude/jobs/aaaaaaaa/tmp/app -c user.email=1+sam@users.noreply.github.com"
     " commit -q --amend --no-edit --reset-author",
 }
 AMEND_SENTENCE = "Sessions may amend their own unpushed commits and change their author name and email."
@@ -659,7 +658,7 @@ AMEND_SENTENCE = "Sessions may amend their own unpushed commits and change their
 
 def test_claudes_sentence_for_the_blocked_action_leads_and_the_sentences_already_allowed_drop_out(world: World) -> None:
     body = {
-        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/8ddac021", "tool_name": "Bash",
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/aaaaaaaa", "tool_name": "Bash",
         "tool_input": AMEND, "tool_use_id": "toolu_amend", "reason": "[Git Destructive]",
     }
     request = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook")).json()
@@ -698,7 +697,7 @@ def test_an_empty_or_overlong_sentence_leaves_cockpits_suggestions(world: World)
 
 def test_a_sentence_already_allowed_is_left_out_and_one_already_suggested_shows_once(world: World) -> None:
     body = {
-        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/8ddac021", "tool_name": "Bash",
+        "kind": "denied", "session_id": SESSION_A, "cwd": "/home/sam/.claude/jobs/aaaaaaaa", "tool_name": "Bash",
         "tool_input": AMEND, "tool_use_id": "toolu_amend", "reason": "[Git Destructive]",
     }
     request = agent_client(world).post("/api/permissions/requests", json=body, headers=world.agent("permission-hook")).json()
@@ -729,19 +728,19 @@ def test_cockpit_offers_no_sentence_of_claudes_on_production_or_credentials() ->
     def request(command: str, sentence: str) -> dict[str, Any]:
         return {"kind": "denied", "tool_input": {"command": command}, "explanation": {"plain": "", "sentence": sentence}}
 
-    harmless = "Sessions may run the dev database's test script in their own job folder."
+    harmless = "Sessions may run the Tasks export tests in their own job folder."
     assert permissions.action_sentence(request("python check.py --stage dev", harmless), [], []) == harmless
     # The call names production, though the sentence does not.
-    for command in ("python check.py --project example-org-prod", "python migrate.py --database prod_db"):
+    for command in ("python export.py --stage prod", "python reminders.py --environment production"):
         assert permissions.action_sentence(request(command, harmless), [], []) is None
     assert permissions.PRODUCTION.search("python products.py --stage dev") is None
     # The call reaches for credentials.
     assert permissions.action_sentence(request("python check.py", harmless), ["~/.config/gh/credentials"], []) is None
     # The sentence names production or a secret.
     for sentence in (
-        "Sessions may read the production database root password from a password store.",
-        "Sessions may print an access token for the dev project.",
-        "Sessions may read the credentials file to run the dev check.",
+        "Sessions may publish the Tasks production release.",
+        "Sessions may print an API token.",
+        "Sessions may read the credentials file to run the export check.",
     ):
         assert permissions.action_sentence(request("python check.py", sentence), [], []) is None
     # A dialog's call has no auto-mode sentence.

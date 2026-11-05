@@ -724,7 +724,7 @@ MIGRATIONS: list[str] = [
     # from before keep only their last text, as one version at the time it was written. `session_turns`: each
     # turn of a session linked to an item, with the reply that ended it, read from the session's transcript
     # (`transcript_reads` keeps how far). `summaries`: one line on a long text, which Claude writes in the
-    # background; `ref` names the text, e.g. `message:12`, and `at` is when it was written. An item's story is
+    # background; `ref` names the text, e.g. `message:10`, and `at` is when it was written. An item's story is
     # kept here too, as `story:<item id>:<hash of its input>`.
     """
     CREATE TABLE step_versions (

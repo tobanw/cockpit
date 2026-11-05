@@ -60,18 +60,18 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
   const stamp = `${round}-${Date.now()}`;
   const keys = { finish: `note:close-next-finish-${stamp}`, work: `note:close-next-work-${stamp}`, late: `note:close-next-late-${stamp}`,
     jump: `note:close-next-jump-${stamp}` };
-  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Priorities box above Search", stage: "prod", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "prod", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.late, title: "Reply to Alex", stage: "building", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Prod parser timeout", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Export button disabled", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
-  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90 });
-  const second = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70 });
-  await put({ item_key: keys.work, need: "n2", ask: "Keep the folder short?", score: 69 });
+  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Weekly reminders are ready: confirm it is done", score: 90 });
+  const second = await put({ item_key: keys.work, need: "n1", ask: "Show shared lists in exports?", score: 70 });
+  await put({ item_key: keys.work, need: "n2", ask: "Export completed tasks too?", score: 69 });
   // Round three puts the rest once the user opened the second step.
   const rest = async () => {
-    const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Restart the prod parser?", score: 85 }) : null;
-    await put({ item_key: keys.work, need: "n3", ask: "Name the folder in the tooltip?", score: 68 });
+    const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Enable the export button?", score: 85 }) : null;
+    await put({ item_key: keys.work, need: "n3", ask: "Include reminder dates in exports?", score: 68 });
     const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Alex?", score: 75 });
     const resort = await put({ item_key: keys.late, need: "thanks", ask: "Thank Alex for the review?", score: 72 });
     const before = await call(user, "GET", "/api/state");

@@ -54,7 +54,7 @@ async function main() {
       const key = `note:check-move-${width}`;
       await must("PUT", "/api/items", agent, { key, title: `Move check ${width}`, stage: "building", sessions: [SESSION] });
       const step = (await must("POST", "/api/steps", agent, {
-        item_key: key, need: `move:${SESSION}:work:20261031T070000`, score: 100,
+        item_key: key, need: `move:${SESSION}:work:20260115T100000`, score: 100,
         ask: "Move this item's session to the work Claude account, so it continues now?",
       })).step;
       // The answers as moves.sync puts them: agents may not give an answer an action, so set them in the copy.

@@ -100,7 +100,7 @@ def test_a_hold_that_comes_while_the_wake_loop_releases_keeps_the_hand_off_waiti
     _, handed = hand_off(world)
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE messages SET take_back_until = '2026-10-04T09:00:00Z' WHERE id = ?", (handed["id"],))
+        conn.execute("UPDATE messages SET take_back_until = '2026-01-04T09:00:00Z' WHERE id = ?", (handed["id"],))
     finally:
         conn.close()
 

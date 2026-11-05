@@ -1,6 +1,6 @@
 """Commands the user runs from a step with one press (SPEC NEXT-18).
 
-A step can carry a command that only the user may run, such as a production write.
+A step can carry a command that only the user may run, such as starting a local preview.
 Run starts it on the host as the user's user, in the step's folder, through a
 login shell, and hands the step to its session with a message that says so.
 When the command ends, its session gets the exit code and the output.

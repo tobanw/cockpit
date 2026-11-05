@@ -274,7 +274,7 @@ async function main() {
   process.exitCode = failedChecks.length ? 1 : 0;
 }
 
-// The step's time spans in the harness's copy of the database, oldest first.
+// The step's time spans in the harness's synthetic database, oldest first.
 function spans(work, stepId) {
   const script = "import json, sqlite3, sys; conn = sqlite3.connect(sys.argv[1]); conn.row_factory = sqlite3.Row; "
     + "print(json.dumps([dict(r) for r in conn.execute('SELECT started_at, ended_at, ended_by FROM time_spans WHERE step_id = ? ORDER BY id', (int(sys.argv[2]),))]))";

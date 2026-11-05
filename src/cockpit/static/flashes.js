@@ -17,7 +17,7 @@
   // On the page with the rail they are red rows in Inbox (BLOCKED_ROWS), and the one opened is the card on Next up.
   const BLOCKED = ":is(#blocked, #next) :is([data-request], .waiting-card[data-session], [data-codex])";
   const BLOCKED_ROWS = "#sidebar li.warn-row:is([data-request], [data-session], [data-codex])";
-  // Cards in view, by key ("step:12"): which card it is, what it said, when it came into view (performance.now()),
+  // Cards in view, by key ("step:10"): which card it is, what it said, when it came into view (performance.now()),
   // and whether the user pressed in it since.
   let shown = new Map();
   let pressedAt = -Infinity;

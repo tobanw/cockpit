@@ -44,12 +44,12 @@ async function main() {
     for (let n = 0; n < LOOKS.length + 3; n++) {
       const key = `note:reopen-fixture-${n}`;
       await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
-        body: JSON.stringify({ key, title: `Blog footer ${n}` }) });
+        body: JSON.stringify({ key, title: `List reminder ${n}` }) });
       await fetch(`${info.origin}/api/items`, { method: "PUT", headers: userHeaders,
         body: JSON.stringify({ key, stage: "done" }) });
     }
     await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
-      body: JSON.stringify({ key: "note:reopen-busy", title: "Blog search", stage: "building", sessions: [WORKING_SESSION] }) });
+      body: JSON.stringify({ key: "note:reopen-busy", title: "Shared list exports", stage: "building", sessions: [WORKING_SESSION] }) });
     const used = new Set();
     for (const look of LOOKS) {
       const state = await readState();

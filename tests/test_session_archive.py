@@ -15,12 +15,12 @@ from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 
-ITEM = "gh:example-org/app#9"
+ITEM = "gh:example-org/app#10"
 
 
 def _step(world: World, need: str, session_id: str | None = SESSION_A) -> int:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": ITEM, "title": "PR 9"}, headers=world.agent())
+    agent.put("/api/items", json={"key": ITEM, "title": "PR 10"}, headers=world.agent())
     body = {"item_key": ITEM, "need": need, "ask": "Review", "session_id": session_id}
     response = agent.post("/api/steps", json=body, headers=world.agent())
     assert response.status_code == 200, response.text
@@ -99,7 +99,7 @@ def test_done_on_the_last_step_when_it_is_a_result_to_read_keeps_the_session(wor
 
 def test_a_step_that_targets_the_session_through_its_item_keeps_it(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    other = {"key": "gh:example-org/app#10", "title": "PR 10", "sessions": [SESSION_A]}
+    other = {"key": "gh:example-org/app#20", "title": "PR 20", "sessions": [SESSION_A]}
     agent.put("/api/items", json=other, headers=world.agent())
     agent.post("/api/steps", json={"item_key": other["key"], "need": "merge", "ask": "Merge", "answers": ["Merge it"]}, headers=world.agent())
     step = _done(world, _step(world, "review"))
@@ -151,7 +151,7 @@ def test_a_session_has_no_keep_after_an_archive(world: World, monkeypatch) -> No
     """SPEC SESSION-4: the sweep's check of each archive is the override; a session cannot keep itself running."""
     _told(world, monkeypatch)
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    kept = agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": "PR 9 waits"}, headers=world.agent("app-9"))
+    kept = agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": "PR 10 waits"}, headers=world.agent("app-10"))
     assert kept.status_code in (404, 405)
 
 

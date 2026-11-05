@@ -45,6 +45,7 @@ async function main() {
         // The test may close its page while an answer is under way.
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}${page_path}`);

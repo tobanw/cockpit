@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from cockpit.render import NO_REFS, Refs, markdown_html, markdown_inline_html, mentions_html, step_figures, step_markdown_html
 
-PLAN = "-> Aggregate: sum(x)\n    -> Filter: (a = b)"
+PLAN = "-> Export: all lists\n    -> Include: completed tasks"
 
 
 def test_a_collapsible_block_renders_as_details_with_markdown_inside() -> None:
-    text = f"Before.\n\n<details><summary>Full **EXPLAIN** output</summary>\n\n```\n{PLAN}\n```\n\n</details>\n\nAfter."
+    text = f"Before.\n\n<details><summary>Full **export** preview</summary>\n\n```\n{PLAN}\n```\n\n</details>\n\nAfter."
     html = markdown_html(text, NO_REFS)
-    assert "<details><summary>Full <strong>EXPLAIN</strong> output</summary>" in html
-    assert "<pre><code>-&gt; Aggregate: sum(x)\n    -&gt; Filter: (a = b)\n</code></pre>" in html
+    assert "<details><summary>Full <strong>export</strong> preview</summary>" in html
+    assert "<pre><code>-&gt; Export: all lists\n    -&gt; Include: completed tasks\n</code></pre>" in html
     assert html.index("<p>Before.</p>") < html.index("<details>") < html.index("</details>") < html.index("<p>After.</p>")
     assert "&lt;details" not in html
 
@@ -45,28 +45,28 @@ def test_a_longer_fence_holds_a_shorter_one_and_its_details_stay_text() -> None:
 
 
 def test_a_quote_ends_at_its_last_quoted_line() -> None:
-    text = "**What changes.** Alex wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
+    text = "**What changes.** Alex wrote:\n> Does the reminder repeat?\n> Anything else?\nIt repeats each morning.\n**Ready.** Draft below."
     html = markdown_html(text, NO_REFS)
-    assert "<blockquote>\n<p>Did the labels help?\nAnything else?</p>\n</blockquote>" in html
-    assert html.index("</blockquote>") < html.index("The draft says yes.") < html.index("<strong>Ready.</strong>")
+    assert "<blockquote>\n<p>Does the reminder repeat?\nAnything else?</p>\n</blockquote>" in html
+    assert html.index("</blockquote>") < html.index("It repeats each morning.") < html.index("<strong>Ready.</strong>")
     fenced = markdown_html("```\n> not a quote\n```", NO_REFS)
     assert fenced == "<pre><code>&gt; not a quote\n</code></pre>\n"
 
 
 def test_table_alignment_is_a_class_since_the_page_blocks_inline_styles() -> None:
-    html = markdown_html("| Region | Share |\n| --- | --: |\n| all | 0.341 |", NO_REFS)
+    html = markdown_html("| Format | Share |\n| --- | --: |\n| all | 0.500 |", NO_REFS)
     assert "style=" not in html
     assert '<th class="align-right">Share</th>' in html
-    assert '<td class="align-right">0.341</td>' in html
+    assert '<td class="align-right">0.500</td>' in html
     assert "<td>all</td>" in html
 
 
 def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image() -> None:
-    text = "![Weekly <b>signups</b>](page:12)\n\n![The \"old\" page](image:7) ![x](https://example.com/x.png) [open](page:12)"
+    text = "![Weekly <b>tasks</b>](page:12)\n\n![The \"old\" page](image:7) ![x](https://example.com/x.png) [open](page:12)"
     html = step_markdown_html(text, {12: 3}, NO_REFS)
     assert ('<span class="figure"><iframe class="figure-frame" src="/pages/12/figure?v=3" sandbox="allow-scripts allow-popups '
-            'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;signups&lt;/b&gt;"></iframe>'
-            '<span class="figure-caption">Weekly &lt;b&gt;signups&lt;/b&gt;</span></span>') in html
+            'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;tasks&lt;/b&gt;"></iframe>'
+            '<span class="figure-caption">Weekly &lt;b&gt;tasks&lt;/b&gt;</span></span>') in html
     assert '<img class="figure-image" src="/item-images/7" alt="The &quot;old&quot; page" loading="lazy">' in html
     # An image from anywhere else is not loaded: its words open it. A link to a page opens it.
     assert '<img' not in html.replace('<img class="figure-image" src="/item-images/7"', "")
@@ -91,19 +91,19 @@ def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
 
 def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None:
     # A bare address links without the full stop that ends its sentence.
-    address = "https://app.example.test/reports?user=123&amp;compare=456"
-    html = step_markdown_html("Dev link: https://app.example.test/reports?user=123&compare=456. (user 123)", {}, NO_REFS)
-    assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 123)' in html
-    html = markdown_html("See (https://x.example/a_b), https://github.com/a/b/pull/7! and https://x.example/q?a=1;", NO_REFS)
+    address = "https://app.example.test/reports?list=10&amp;task=20"
+    html = step_markdown_html("Dev link: https://app.example.test/reports?list=10&task=20. (list 10)", {}, NO_REFS)
+    assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (list 10)' in html
+    html = markdown_html("See (https://x.example/a_b), https://github.com/example-org/app/pull/10! and https://x.example/q?a=1;", NO_REFS)
     assert '(<a href="https://x.example/a_b" target="_blank" rel="noopener noreferrer">https://x.example/a_b</a>),' in html
-    assert ('<a href="https://github.com/a/b/pull/7" target="_blank" rel="noopener noreferrer" class="src-github">'
-            "https://github.com/a/b/pull/7</a>!") in html
+    assert ('<a href="https://github.com/example-org/app/pull/10" target="_blank" rel="noopener noreferrer" class="src-github">'
+            "https://github.com/example-org/app/pull/10</a>!") in html
     assert ">https://x.example/q?a=1</a>;" in html
     assert markdown_inline_html("Ask on https://example.com/x.", NO_REFS) == (
         'Ask on <a href="https://example.com/x" target="_blank" rel="noopener noreferrer">https://example.com/x</a>.')
     # Only addresses with http:// or https://: a file name, an email address or a bare host stays text, and so
     # does an address in code. A Markdown link stays one link.
-    html = markdown_html("render.py, a@b.com, www.example.com, `https://in.code/x`, [PR](https://github.com/a/b/pull/7)", NO_REFS)
+    html = markdown_html("render.py, a@b.com, www.example.com, `https://in.code/x`, [PR](https://github.com/example-org/app/pull/10)", NO_REFS)
     assert html.count("<a ") == 1 and "<code>https://in.code/x</code>" in html
     # mailto: and ftp: addresses stay text unless a Markdown link names them; HTTPS in capitals is a link.
     html = markdown_html("mailto:a@b.com ftp://x.example/y HTTPS://X.EXAMPLE/a [mail](mailto:a@b.com)", NO_REFS)
@@ -121,40 +121,40 @@ def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None
         assert html.count("<a ") == 1 and ">https://image.example/x.png</a>" in html
 
 
-REFS = Refs({253: ("training research", "training"), 404: ("Scatter QA", "dashboard"), 405: ("Your type", ""),
-             501: ("Staging QA <now>", "cockpit")}, {1028: 501, 5: 253})
+REFS = Refs({10: ("Export format", "tasks"), 20: ("Daily reminders", "tasks"), 30: ("Shared lists", ""),
+             40: ("Text export <now>", "cockpit")}, {1000: 40, 5: 10})
 
 
 def test_a_mention_of_another_item_links_to_it_with_its_title_and_project() -> None:
     """SPEC UI-74: "item N", "to-do N", a key and a step's id link to the item; lists link each number."""
-    html = markdown_html("Per step 1028, the coordinator (item 253) and items 404, 405 and 501 wait; todo-501.", REFS)
-    assert '(<a href="/#item/253" class="item-ref" title="training research" data-project="training">item 253</a>)' in html
-    assert 'Per <a href="/#item/501" class="item-ref" title="Staging QA &lt;now&gt;" data-project="cockpit">step 1028</a>' in html
-    assert '>items 404</a>, <a href="/#item/405" class="item-ref" title="Your type">405</a> and <a href="/#item/501"' in html
-    assert '>todo-501</a>.' in html
+    html = markdown_html("Per step 1000, the export plan (item 10) and items 20, 30 and 40 wait; todo-40.", REFS)
+    assert '(<a href="/#item/10" class="item-ref" title="Export format" data-project="tasks">item 10</a>)' in html
+    assert 'Per <a href="/#item/40" class="item-ref" title="Text export &lt;now&gt;" data-project="cockpit">step 1000</a>' in html
+    assert '>items 20</a>, <a href="/#item/30" class="item-ref" title="Shared lists">30</a> and <a href="/#item/40"' in html
+    assert '>todo-40</a>.' in html
     assert 'target="_blank"' not in html
 
 
 def test_unknown_numbers_ordinals_code_and_links_stay_as_they_are() -> None:
-    html = step_markdown_html("Step 5, item 999, `item 253`, [the plan](https://x.example/p) item 253x and steps 1028–404.", {}, REFS)
-    assert "Step 5, item 999, <code>item 253</code>" in html
-    assert "item 253x" in html
-    assert '>steps 1028</a>–404' in html
-    assert markdown_html("[item 253](https://x.example/p)", REFS).count("<a ") == 1
-    assert "item-ref" not in markdown_html("item 253", NO_REFS)
+    html = step_markdown_html("Step 5, item 999, `item 10`, [the plan](https://x.example/p) item 10x and steps 1000–20.", {}, REFS)
+    assert "Step 5, item 999, <code>item 10</code>" in html
+    assert "item 10x" in html
+    assert '>steps 1000</a>–20' in html
+    assert markdown_html("[item 10](https://x.example/p)", REFS).count("<a ") == 1
+    assert "item-ref" not in markdown_html("item 10", NO_REFS)
 
 
 def test_a_summary_and_a_short_line_link_their_mentions() -> None:
-    assert mentions_html("waits on item 253 <b>", REFS) == (
-        'waits on <a href="/#item/253" class="item-ref" title="training research" data-project="training">item 253</a> &lt;b&gt;'
+    assert mentions_html("waits on item 10 <b>", REFS) == (
+        'waits on <a href="/#item/10" class="item-ref" title="Export format" data-project="tasks">item 10</a> &lt;b&gt;'
     )
-    assert 'class="item-ref"' in markdown_inline_html("answered on to-do 404; close", REFS)
+    assert 'class="item-ref"' in markdown_inline_html("answered on to-do 20; close", REFS)
 
 
 def test_a_mention_is_one_whole_number_and_lists_follow_a_plural() -> None:
     """A number with a decimal or thousands mark names no item, and only "items", "to-dos" or "steps" start a list, so
-    "item 253 and 404 errors" links 253 alone; a number too long for an id stays text."""
-    assert "item-ref" not in mentions_html("step 1028.5 and step 1,028", REFS)
-    assert mentions_html("item 253 and 404 errors", REFS).count("item-ref") == 1
-    assert mentions_html("items 253 and 404", REFS).count("item-ref") == 2
+    "item 10 and 20 errors" links 10 alone; a number too long for an id stays text."""
+    assert "item-ref" not in mentions_html("step 1000.5 and step 1,000", REFS)
+    assert mentions_html("item 10 and 20 errors", REFS).count("item-ref") == 1
+    assert mentions_html("items 10 and 20", REFS).count("item-ref") == 2
     assert "item-ref" not in mentions_html("item " + "1" * 5000, REFS)

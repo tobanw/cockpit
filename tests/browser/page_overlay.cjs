@@ -49,13 +49,13 @@ const OPTIONS = `<!doctype html><html><head><style>
 body{font:16px/1.5 system-ui;margin:24px}label{display:block;margin:6px 0}.card{border:1px solid #888;padding:8px;margin:6px 0;cursor:pointer}
 </style></head><body>
 <h1>Pick a launch plan</h1>
-<p>Three ways to ship the signups report.</p>
+<p>Three ways to ship the exports report.</p>
 <fieldset><legend>Plan</legend>
 <label><input type="radio" name="plan" value="a"> Plan A: ship now</label>
 <label><input type="radio" name="plan" value="b"> Plan B: ship in April</label>
 </fieldset>
 <label><input type="checkbox" name="notify" value="yes" checked> Tell the team</label>
-<label>Report title <input type="text" name="title" value="Signups"></label>
+<label>Report title <input type="text" name="title" value="Exports"></label>
 <label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
 <p><a href="#extra">To the extras</a></p>
 <div class="card" id="extra">Add the weekly chart</div>

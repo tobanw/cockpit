@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The harness's agent token (tests/conftest.py TOKEN).
 const AGENT_TOKEN = "t".repeat(40);
-const AGENT = "check-261";
+const AGENT = "finish-answer";
 // The harness's fake session that reports its work done (tests/conftest.py SESSION_A).
 const SESSION = "11111111-1111-4111-8111-111111111111";
 
@@ -44,7 +44,7 @@ async function main() {
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1440, 390]) {
-      const key = `note:check-261-${width}`;
+      const key = `note:finish-answer-${width}`;
       const item = await call("PUT", "/api/items", agent, { key, title: `Check closes ${width}`, stage: "review", sessions: [SESSION] });
       const bare = await call("PUT", "/api/items", agent, { key, stage: "done", note: "merged and released" }).then(() => "taken", (error) => error.message);
       check(`${width} px: an agent's stage done without a finish step is refused`, bare.includes("HTTP 400") && bare.includes("finish step"), bare);

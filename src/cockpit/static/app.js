@@ -7704,7 +7704,7 @@ function keepPulses() {
 // The first time the user opens Cockpit, it asks who they work with most closely: the morning briefing
 // follows them (SPEC VIEW-8). Skip names no one, so no briefing comes; the Briefing page changes it later.
 const TEAM_KEY = "team-ask";
-const TEAM_PLACEHOLDER = "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search";
+const TEAM_PLACEHOLDER = "One person a line, with what they do: Ana works on Tasks reminders";
 
 function teamAsk() {
   // The field reads only while a save is on its way: the banner goes once it is saved, with any words typed since.
@@ -12594,7 +12594,7 @@ window.CockpitKeys?.connect({
 
 // A mention of another item in a step's or a session's words opens that item (SPEC UI-74): its step or its row, as
 // Search opens it; an item the page does not list, closed a while ago, shows through the filter with closed work,
-// found by its id ("#253"). A press with a modifier key opens the page anew in a tab of its own, as any link does.
+// found by its id ("#10"). A press with a modifier key opens the page anew in a tab of its own, as any link does.
 async function openMention(itemId) {
   const listed = ui.state && ui.state.items.find((item) => item.id === itemId);
   const shown = await window.openInWork?.(itemId, listed?.group);

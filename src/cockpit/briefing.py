@@ -113,7 +113,7 @@ a quiet day.
 - Then other team news, if there is any, in one or two bullets.
 - Leave out what the summary already says unless the detail adds something {name} needs.
 - Explain the context of each point the first time it comes up, and name each PR or ticket by what it is, with its \
-link after the name: "the ranking fix ([#1540](<the PR's address>))".
+link after the name: "the reminder fix ([#10](<the PR's address>))".
 - Keep to what {name} would want to know: bot comments, rebases, CI reruns and Cockpit steps that did not change in \
 the window stay out.
 
@@ -259,7 +259,7 @@ def _without_ids(text: str) -> str:
         # An id split by marks, such as abc**1234**, shows whole once the marks are gone.
         cleaned = ADDRESS_OR_ID.sub(lambda match: match.group(1) or "…", cleaned.replace("**", "").replace("`", ""))
     if store.HEX_ID.search(store._visible_text(cleaned)):
-        # An address the check shows as text, such as "](/commit/3f9c2ab71)" without its label: every id goes.
+        # An address the check shows as text, such as "](/commit/aaaa111)" without its label: every id goes.
         cleaned = store.HEX_ID.sub("…", cleaned)
     return cleaned
 

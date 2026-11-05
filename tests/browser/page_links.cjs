@@ -17,7 +17,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "links-test", "content-type": "application/json" };
-const GITHUB = "https://github.com/example-org/app/pull/1540";
+const GITHUB = "https://github.com/example-org/app/pull/10";
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -50,7 +50,7 @@ async function main() {
       const page = await agent("POST", `/api/items/${item.id}/pages`, { title: `Plan page ${name}`, html: "<p>plan</p>" });
       pages[name] = page;
       // the item's links name its page too, and the step's text links both.
-      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "app#1540", url: GITHUB }] });
+      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "app#10", url: GITHUB }] });
       const answer = await agent("POST", "/api/steps", {
         item_key: key, need: `links-${name}-${run}`, ask: `Links test: ${name}`, score: name === "next" ? 100 : 90, session_id: SESSION_B,
         body: `Read [the plan](${page.url}) and [the PR](${GITHUB}).`,

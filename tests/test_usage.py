@@ -11,13 +11,13 @@ import pytest
 from cockpit import accounts, config, machine, resets, usage
 from tests.conftest import World
 
-NOW = datetime(2026, 10, 5, 8, 30, tzinfo=UTC)
+NOW = datetime(2026, 1, 5, 8, 30, tzinfo=UTC)
 FIVE_HOURS = 5 * 3600
 SEVEN_DAYS = 7 * 86400
 
 ACCOUNT = {
     "emailAddress": "sam@example.com",
-    "displayName": "Fe",
+    "displayName": "Sam",
     "organizationName": "sam@example.com's Organization",
     "organizationType": "claude_max",
     "organizationRateLimitTier": "default_claude_max_20x",
@@ -66,7 +66,7 @@ def test_windows_show_used_and_elapsed_share(tmp_path: Path) -> None:
     [account] = usage.read(path, NOW, [], None, {})["accounts"]
     assert account["email"] == "sam@example.com"
     assert account["plan"] == "Max 20x"
-    assert account["captured_at"] == "2026-10-05T08:29:00Z"
+    assert account["captured_at"] == "2026-01-05T08:29:00Z"
     five, seven = account["windows"]
     assert (five["label"], five["used"], five["elapsed"], five["pace"]) == ("5h", 70, 16, "over")
     assert (seven["label"], seven["used"], seven["elapsed"], seven["pace"]) == ("7d", 33, 26, "near")
@@ -159,7 +159,7 @@ def test_the_state_carries_the_usage(world: World, monkeypatch: pytest.MonkeyPat
 def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "claude-work"
     folder.mkdir()
-    oauth = {"emailAddress": "sam@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
+    oauth = {"emailAddress": "sam@example.com", "refreshTokenExpiresAt": int(datetime(2026, 2, 15, 10, tzinfo=UTC).timestamp() * 1000)}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
     work = config.Account(name="work", letter="W", folder=folder, state=tmp_path / "claude-work.json", default=False)
@@ -168,15 +168,15 @@ def test_a_record_carries_its_folder_sign_in_end_and_banked_resets(tmp_path: Pat
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
     [account] = usage.read(path, NOW, [work], None, {})["accounts"]
-    assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("work", "2026-11-18T11:06:40+00:00", banked)
+    assert (account["folder"], account["sign_in_ends"], account["resets"]) == ("work", "2026-02-15T10:00:00+00:00", banked)
 
 
 def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_path: Path) -> None:
     folders = []
-    for name, email, refresh in (("personal", "kim@example.com", ""), ("work", "sam@example.com", "token")):
+    for name, email, refresh in (("personal", "ana@example.com", ""), ("work", "sam@example.com", "token")):
         folder = tmp_path / f"claude-{name}"
         folder.mkdir()
-        oauth = {"emailAddress": email, "refreshToken": refresh, "refreshTokenExpiresAt": 1_795_000_000_000}
+        oauth = {"emailAddress": email, "refreshToken": refresh, "refreshTokenExpiresAt": int(datetime(2026, 2, 15, 10, tzinfo=UTC).timestamp() * 1000)}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (tmp_path / f"claude-{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
         folders.append(config.Account(name=name, letter=name[0].upper(), folder=folder, state=tmp_path / f"claude-{name}.json", default=False))
@@ -184,7 +184,7 @@ def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_pat
     save(path, {})
     first, second = usage.read(path, NOW, folders, None, {})["accounts"]
     assert (first["folder"], second["folder"]) == ("work", "personal")
-    assert second["sign_in_ends"] not in (None, "2026-11-18T11:06:40+00:00")  # ended when Claude emptied it
+    assert second["sign_in_ends"] not in (None, "2026-02-15T10:00:00+00:00")  # ended when Claude emptied it
     # The page names a signed-out account as such, not as one at its limit.
     assert (first["signed_out"], second["signed_out"]) == (False, True)
 
@@ -192,14 +192,14 @@ def test_a_signed_out_folder_is_listed_after_the_ones_new_work_can_go_to(tmp_pat
 def test_a_signed_in_account_with_no_record_yet_gets_a_line_of_unknown_use(tmp_path: Path) -> None:
     folder = tmp_path / "claude-work"
     folder.mkdir()
-    oauth = {"emailAddress": "kim@example.com", "refreshTokenExpiresAt": 1_795_000_000_000}
+    oauth = {"emailAddress": "ana@example.com", "refreshTokenExpiresAt": int(datetime(2026, 2, 15, 10, tzinfo=UTC).timestamp() * 1000)}
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     (tmp_path / "claude-work.json").write_text(json.dumps({"oauthAccount": oauth}))
     work = config.Account(name="work", letter="W", folder=folder, state=tmp_path / "claude-work.json", default=False)
     path = tmp_path / "rate-limits.json"
     save(path, {"sam@example.com": record(ACCOUNT, {}, NOW.timestamp() - 60)})
     first, second = usage.read(path, NOW, [work], None, {})["accounts"]
-    assert (first["email"], first["folder"], first["captured_at"]) == ("kim@example.com", "work", None)
+    assert (first["email"], first["folder"], first["captured_at"]) == ("ana@example.com", "work", None)
     assert [window["used"] for window in first["windows"]] == [None, None]
     assert (second["email"], second["folder"]) == ("sam@example.com", "")
 
@@ -212,7 +212,7 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
     work = config.Account(name="work", letter="W", folder=folder, state=tmp_path / "claude-work.json", default=False)
     body = {"cedar_ember": {"eligible": True, "grants": [GRANT], "cooldown_until": None},
-            "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-10-24T12:00:00.000380+00:00"}}
+            "five_hour": None, "seven_day": {"utilization": 1.0, "resets_at": "2026-01-24T12:00:00.500000+00:00"}}
     monkeypatch.setattr(resets, "_known", {})
     monkeypatch.setattr(resets, "_readings", {})
     monkeypatch.setattr(resets, "fetch", lambda account, now: body)
@@ -226,9 +226,9 @@ def test_banked_resets_and_windows_are_kept_by_address_so_a_folder_signed_in_ane
     banked, reading = resets.known("sam@example.com"), resets.reading("sam@example.com")
     assert banked is not None and [grant["label"] for grant in banked["grants"]] == ["Launch offer"]
     assert reading is not None and reading["rate_limits"] == {
-        "seven_day": {"used_percentage": 1.0, "resets_at": datetime(2026, 10, 24, 12, 0, 0, 380, tzinfo=UTC).timestamp()},
+        "seven_day": {"used_percentage": 1.0, "resets_at": datetime(2026, 1, 24, 12, 0, 0, 500000, tzinfo=UTC).timestamp()},
     }
-    assert (resets.known("kim@example.com"), resets.reading("kim@example.com")) == (None, None)
+    assert (resets.known("ana@example.com"), resets.reading("ana@example.com")) == (None, None)
 
 
 def test_an_unreadable_window_is_logged_and_keeps_the_last_reading(caplog: pytest.LogCaptureFixture) -> None:
@@ -251,7 +251,7 @@ def test_a_newer_endpoint_reading_replaces_an_old_record_s_windows(tmp_path: Pat
     fresh = {"seven_day": window_ending(10, 0.2, SEVEN_DAYS)}
     monkeypatch.setattr(resets, "_readings", {"sam@example.com": {"rate_limits": fresh, "captured_at": NOW.timestamp() - 300}})
     [account] = usage.read(path, NOW, [work], None, {})["accounts"]
-    assert (account["captured_at"], account["windows"][1]["used"], account["plan"]) == ("2026-10-05T08:25:00Z", 10, "Max 20x")
+    assert (account["captured_at"], account["windows"][1]["used"], account["plan"]) == ("2026-01-05T08:25:00Z", 10, "Max 20x")
     assert accounts_readings(work, path)["rate_limits"] == fresh
 
 
@@ -268,41 +268,41 @@ def test_a_record_newer_than_the_endpoint_reading_stays(tmp_path: Path, monkeypa
 
 
 def test_an_account_no_session_ran_on_shows_its_endpoint_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    work = _work_folder(tmp_path, "kim@example.com")
+    work = _work_folder(tmp_path, "ana@example.com")
     fresh = {"five_hour": window_ending(0, 0.1, FIVE_HOURS), "seven_day": window_ending(1, 0.3, SEVEN_DAYS)}
-    monkeypatch.setattr(resets, "_readings", {"kim@example.com": {"rate_limits": fresh, "captured_at": NOW.timestamp() - 60}})
+    monkeypatch.setattr(resets, "_readings", {"ana@example.com": {"rate_limits": fresh, "captured_at": NOW.timestamp() - 60}})
     [account] = usage.read(tmp_path / "rate-limits.json", NOW, [work], None, {})["accounts"]
-    assert (account["email"], account["folder"], account["plan"]) == ("kim@example.com", "work", "")
+    assert (account["email"], account["folder"], account["plan"]) == ("ana@example.com", "work", "")
     assert [window["used"] for window in account["windows"]] == [0, 1]
 
 
 def test_accounts_with_equal_room_keep_the_picker_s_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    work = _work_folder(tmp_path, "kim@example.com")
+    work = _work_folder(tmp_path, "ana@example.com")
     personal = config.Account(name="personal", letter="P", folder=tmp_path, state=tmp_path / "personal.json", default=True)
     (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
     monkeypatch.setattr(resets, "_readings", {
         "sam@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 600},
-        "kim@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 60},
+        "ana@example.com": {"rate_limits": {}, "captured_at": NOW.timestamp() - 60},
     })
     listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {})["accounts"]
     assert [entry["folder"] for entry in listed] == ["personal", "work"]
     # The account the user prefers for now goes first, and says until when.
-    preference = usage.Preference("work", datetime(2026, 10, 5, 9, 0, tzinfo=UTC), 30)
+    preference = usage.Preference("work", datetime(2026, 1, 5, 9, 0, tzinfo=UTC), 30)
     listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], preference, {})["accounts"]
     assert [(entry["folder"], entry["preferred_until"], entry["preferred_minutes"]) for entry in listed] == [
-        ("work", "2026-10-05T09:00:00Z", 30), ("personal", None, None),
+        ("work", "2026-01-05T09:00:00Z", 30), ("personal", None, None),
     ]
 
 
 def test_the_sessions_running_on_an_account_lower_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """SPEC SESSION-17: a week nearly used up comes first while a session fits, and after the other account once the
     sessions running on it are expected to use the rest."""
-    work = _work_folder(tmp_path, "kim@example.com")
+    work = _work_folder(tmp_path, "ana@example.com")
     personal = config.Account(name="personal", letter="P", folder=tmp_path, state=tmp_path / "personal.json", default=True)
     (tmp_path / "personal.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "sam@example.com"}}))
     monkeypatch.setattr(resets, "_readings", {
         "sam@example.com": {"rate_limits": {"seven_day": window_ending(95, 0.95, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
-        "kim@example.com": {"rate_limits": {"seven_day": window_ending(40, 0.2, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
+        "ana@example.com": {"rate_limits": {"seven_day": window_ending(40, 0.2, SEVEN_DAYS)}, "captured_at": NOW.timestamp() - 60},
     })
     listed = usage.read(tmp_path / "rate-limits.json", NOW, [personal, work], None, {})["accounts"]
     assert [(entry["folder"], entry["running"]) for entry in listed] == [("personal", 0), ("work", 0)]
@@ -342,19 +342,19 @@ def test_a_record_no_folder_is_signed_in_with_has_no_sign_in_or_resets(tmp_path:
 
 
 GRANT = {
-    "id": "g1", "label": "Launch offer", "resets_total": 1, "resets_left": 1, "starts_at": "2026-10-15T16:00:00Z",
-    "ends_at": "2026-10-22T16:00:00Z", "clears": ["five_hour"], "paused": False, "usable_now": True,
+    "id": "g1", "label": "Launch offer", "resets_total": 1, "resets_left": 1, "starts_at": "2026-01-15T16:00:00Z",
+    "ends_at": "2026-01-22T16:00:00Z", "clears": ["five_hour"], "paused": False, "usable_now": True,
     "use_requires_limit": False, "unavailable_reason": None,
 }
 
 
 def test_banked_resets_keep_what_the_page_shows() -> None:
-    parsed = resets.parse({"eligible": True, "grants": [GRANT], "cooldown_until": "2026-10-19T12:00:00Z"}, NOW)
+    parsed = resets.parse({"eligible": True, "grants": [GRANT], "cooldown_until": "2026-01-19T12:00:00Z"}, NOW)
     assert parsed == {
         "read_at": NOW.isoformat(),
-        "grants": [{"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00Z",
+        "grants": [{"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-01-22T16:00:00Z",
                     "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour"]}],
-        "cooldown_until": "2026-10-19T12:00:00Z",
+        "cooldown_until": "2026-01-19T12:00:00Z",
     }
 
 
@@ -370,13 +370,13 @@ def test_an_answer_that_did_not_take_cockpit_for_claude_code_is_an_error(caplog:
 
 
 def test_the_request_names_the_installed_claude_code_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    release = tmp_path / "versions" / "2.1.303"
+    release = tmp_path / "versions" / "2.1.10"
     release.parent.mkdir()
     release.write_text("")
     command = tmp_path / "claude"
     command.symlink_to(release)
     monkeypatch.setattr(resets, "CLAUDE_COMMAND", command)
-    assert resets.headers()["User-Agent"] == "claude-cli/2.1.303 (external, cli)"
+    assert resets.headers()["User-Agent"] == "claude-cli/2.1.10 (external, cli)"
 
 
 def test_an_unreadable_answer_is_logged_not_shown(caplog: pytest.LogCaptureFixture) -> None:
@@ -421,7 +421,7 @@ def test_a_week_counts_to_the_accounts_last_use_while_that_comes_before_its_rese
     last_use(monkeypatch, {"sam@example.com": now + 3 * day})
     resets = now + 5 * day
     assert usage.week_counted("sam@example.com", 35, resets, now, 0) == {
-        "elapsed": 40, "pace": "under", "counted_until": "2026-10-08T08:30:00Z", "span": 71.43, "banked": 0, "room_used": 35,
+        "elapsed": 40, "pace": "under", "counted_until": "2026-01-08T08:30:00Z", "span": 71.43, "banked": 0, "room_used": 35,
     }
     # Another account, an end after the reset and an end already gone all count to the reset.
     plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0, "banked": 0, "room_used": 35}
@@ -440,14 +440,14 @@ def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkey
     [account] = usage.read(path, NOW, [], None, {})["accounts"]
     five, seven = account["windows"]
     assert (five["elapsed"], five["counted_until"], five["span"]) == (16, None, 100)
-    assert seven["counted_until"] == "2026-10-06T08:30:00Z"
+    assert seven["counted_until"] == "2026-01-06T08:30:00Z"
     assert seven["elapsed"] > 26
     assert seven["used"] == 33
 
 
 def test_a_banked_reset_that_clears_the_week_adds_a_week_of_room(monkeypatch):
     """A Claude account's banked resets count as Codex's do (SPEC UI-76); one that clears only 5 hours adds none."""
-    now = 1_800_000_000.0
+    now = NOW.timestamp()
     grant = {"label": "Free", "left": 1, "total": 1, "ends_at": None, "usable_now": True, "needs_limit": False, "paused": False, "clears": ["seven_day"]}
     answer = {"read_at": "x", "grants": [grant, grant | {"clears": ["five_hour"]}, grant | {"paused": True}], "cooldown_until": None}
     monkeypatch.setattr(usage.resets, "known", lambda address: answer)

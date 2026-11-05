@@ -192,10 +192,10 @@ async function main() {
         await second.fill("Urgency, edited.");
         await second.press("End");
         await second.press("Enter");
-        await page.keyboard.type("Interview feedback soon.");
+        await page.keyboard.type("Shared list requests soon.");
         const theirs = `${await sources.inputValue()}\n- Jira: tickets assigned to me.`;
         await sources.fill(theirs);
-        const want = [ours[2], "Urgency, edited.", "Interview feedback soon.", ours[1], ...ours.slice(3, -2), ours.at(-1), ours.at(-2)];
+        const want = [ours[2], "Urgency, edited.", "Shared list requests soon.", ours[1], ...ours.slice(3, -2), ours.at(-1), ours.at(-2)];
         const drawn = await points();
         check(`${at}: drag, arrow keys, edit and Enter put the points in the order wanted`,
           JSON.stringify(drawn) === JSON.stringify(want), JSON.stringify(drawn));

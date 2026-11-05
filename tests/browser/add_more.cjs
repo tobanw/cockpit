@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The harness's agent token and its first fake session, which is stopped (tests/conftest.py).
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "add-more-test", "content-type": "application/json" };
-const ENDED_TITLE = "Dashboard review";
+const ENDED_TITLE = "Tasks export review";
 
 async function main() {
   const work = workFolder("cockpit-add-more-");
@@ -42,7 +42,7 @@ async function main() {
     const user = { cookie: `${info.name}=${info.value}`, origin: info.origin, "content-type": "application/json" };
     const endedKey = `note:add-more-ended-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key: endedKey, title: ENDED_TITLE });
-    const { step: last } = await call("POST", "/api/steps", AGENT, { item_key: endedKey, need: "decide:keep", ask: "Keep the dashboard?" });
+    const { step: last } = await call("POST", "/api/steps", AGENT, { item_key: endedKey, need: "decide:keep", ask: "Keep the shared-list preview?" });
     await call("POST", `/api/items/${last.item_id}/finish`, user,
       { step_id: last.id, how: "complete", answer: null, note: "", reason: "", session_id: null });
     await call("PUT", "/api/items", AGENT, { key: endedKey, sessions: [SESSION_A] });
@@ -62,12 +62,12 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
       const dialog = page.locator("#add-box");
-      const title = `Blog search trial ${width}`;
+      const title = `Tasks reminder trial ${width}`;
       const item = () => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.find((one) => one.title === title) || null, title);
 
       // The Add sent too soon.
       await page.locator("#add").click();
-      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith archived posts and`);
+      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith completed tasks and`);
       await page.keyboard.press("Enter");
       const notice = page.locator("#toast");
       const words = await notice.innerText();
@@ -88,11 +88,11 @@ async function main() {
       });
       check(`${width} px: the Add more box fits, no sideways scroll`, fits, "overflows");
       await page.screenshot({ path: path.join(work, `add-more-${width}-${scheme}.png`) });
-      await more.fill("a short title filter");
+      await more.fill("a list selector");
       await more.press("Enter");
       check(`${width} px: Enter adds the words and closes the box`, await dialog.isHidden(), "still open");
-      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na short title filter"));
-      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith archived posts and\n\na short title filter`,
+      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na list selector"));
+      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith completed tasks and\n\na list selector`,
         joined && JSON.stringify(joined.summary));
 
       // Later: the Add box opens bare; the to-do just added is not repeated above the text box.
@@ -130,10 +130,10 @@ async function main() {
         const done = [...ui.state.items, ...ui.state.ended_items].find((one) => one.title === endedTitle);
         const base = { ...ui.state.sessions[0], alive: false, pid: null, is_sweep: false, is_briefing: false, started: null };
         ui.state = { ...ui.state, sessions: [...ui.state.sessions.filter((one) => one.session_id !== sessionId),
-          { ...base, session_id: sessionId, name: "No idea what happened with my review of the new dashboard bu",
-            started: { author: "user", new_name: "No idea", item_id: done.id, created_at: new Date().toISOString() } },
-          { ...base, session_id: "sweep-337", name: "cockpit check sweep", is_sweep: true },
-          { ...base, session_id: "briefing-337", name: "friday morning briefing", is_briefing: true }] };
+          { ...base, session_id: sessionId, name: "Please check whether Tasks exports preserve weekly reminders",
+            started: { author: "user", new_name: "Tasks export reminders", item_id: done.id, created_at: new Date().toISOString() } },
+          { ...base, session_id: "sweep-example", name: "cockpit check sweep", is_sweep: true },
+          { ...base, session_id: "briefing-example", name: "friday morning briefing", is_briefing: true }] };
         render(false);
         const rows = [...document.querySelectorAll("#work .session-row")].filter((row) => row.querySelector(".ended-chip"));
         const titles = new Set(ui.state.items.map((one) => one.title));

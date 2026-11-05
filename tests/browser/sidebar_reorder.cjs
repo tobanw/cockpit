@@ -56,7 +56,7 @@ async function main() {
       return (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "n", ask, session_id: SESSION_B, score })).step;
     };
     const steps = [
-      await putStep("Debug 99% performance", "Change the batch job order?", 60),
+      await putStep("Add recurring reminders", "Change the batch job order?", 60),
       await putStep("Export fix", "Merge the export fix?", 50),
       await putStep("Export result", "Read the export result", 40),
     ];
@@ -88,7 +88,7 @@ async function main() {
       };
       new MutationObserver(() => { look(); requestAnimationFrame(look); setTimeout(look, 30); }).observe(document.getElementById("sidebar"), { childList: true, subtree: true });
     });
-    const urgent = await putStep("Prod login broken", "Restart the login service?", 95);
+    const urgent = await putStep("Reminder dates missing", "Restore the reminder date?", 95);
     const moved = await page.waitForFunction((id) => Number(document.querySelector("#sidebar .sidebar-group.queue li[data-step]")?.dataset.step) === id,
       urgent.id, { timeout: 20e3 }).then(() => true, () => false);
     check("the stronger new step goes to the top of Inbox at once", moved, (await inbox()).join(","));

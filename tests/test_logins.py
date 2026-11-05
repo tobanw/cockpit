@@ -35,7 +35,7 @@ def transcript(folder: Path, session_id: str, *entries: dict[str, Any]) -> None:
 
 def login_expired(at: datetime) -> dict[str, Any]:
     return {
-        "type": "assistant", "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.423Z"), "error": "authentication_failed",
+        "type": "assistant", "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S.500Z"), "error": "authentication_failed",
         "isApiErrorMessage": True,
         "message": {"role": "assistant", "content": [{"type": "text", "text": "Login expired · Please run /login"}]},
     }

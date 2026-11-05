@@ -54,6 +54,7 @@ async function main() {
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/`);

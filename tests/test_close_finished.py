@@ -168,7 +168,7 @@ def test_a_failure_part_way_closes_none(world: World, monkeypatch) -> None:
 def test_a_why_the_finish_step_body_would_refuse_is_refused_on_the_list(world: World) -> None:
     first = _item(world, "note:a")
     _item(world, "note:cleanup")
-    closes = [{"item_id": first, "why": "merged a0919f9c and checked"}]
+    closes = [{"item_id": first, "why": "merged aaaa111 and checked"}]
     body = {"item_key": "note:cleanup", "need": "close:done", "ask": "Close these finished tasks?", "closes": closes}
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
     assert response.status_code == 400

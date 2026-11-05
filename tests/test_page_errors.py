@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from cockpit import cli, page_errors
 from tests.conftest import ORIGIN, World
 
-LOADED = "2026-10-14T10:00:00.000Z"
+LOADED = "2026-01-14T10:00:00.000Z"
 
 
 def report(world: World, message: str, count: int = 1, loaded_at: str = LOADED, place: str = "action step:1") -> Any:
@@ -21,9 +21,9 @@ def listing(world: World, include_taken: bool) -> dict[str, Any]:
 
 
 def test_repeats_of_an_error_add_to_one_row(world: World) -> None:
-    first = report(world, "Cannot read properties of undefined (reading 'ask') in step 12")
+    first = report(world, "Cannot read properties of undefined (reading 'ask') in step 10")
     assert first.status_code == 200
-    report(world, "Cannot read properties of undefined (reading 'ask') in step 13", count=40)
+    report(world, "Cannot read properties of undefined (reading 'ask') in step 20", count=40)
     shown = listing(world, False)
     assert shown["total"] == 1
     assert shown["errors"][0]["count"] == 41
@@ -82,7 +82,7 @@ def test_the_journal_gets_an_error_once_and_then_at_round_counts(world: World, c
 
 
 def test_a_load_time_without_a_utc_offset_is_refused(world: World) -> None:
-    refused = report(world, "boom", loaded_at="2026-10-14T10:00:00")
+    refused = report(world, "boom", loaded_at="2026-01-14T10:00:00")
     assert refused.status_code == 400
     assert "UTC offset" in refused.text
     assert listing(world, True)["total"] == 0

@@ -35,7 +35,7 @@ const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "figures-test", "content-type": "application/json" };
 // A chart 420 px high and one far taller than a figure may be.
 const CHART = `<!doctype html><style>body{margin:8px;font:14px sans-serif}.bar{height:40px;margin:10px 0;background:#5b7cfa}</style>
-<h3>Signups by week</h3>${[60, 75, 90, 120, 160].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
+<h3>Exports by week</h3>${[20, 40, 60, 80, 100].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
 <div style="height:100px"></div>`;
 const TALL = '<!doctype html><div style="height:3000px">tall</div>';
 const FULL = "<!doctype html><style>body{min-height:100vh}</style><p>One short line</p>";
@@ -68,14 +68,14 @@ async function main() {
     const run = Date.now();
     const key = `note:figures-${run}`;
     const item = await agent("PUT", "/api/items", { key, title: "Figures test", priority: "urgent" });
-    const chart = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups by week", html: CHART });
+    const chart = await agent("POST", `/api/items/${item.id}/pages`, { title: "Exports by week", html: CHART });
     const tall = await agent("POST", `/api/items/${item.id}/pages`, { title: "Tall", html: TALL });
     const full = await agent("POST", `/api/items/${item.id}/pages`, { title: "Full height", html: FULL });
     const grow = await agent("POST", `/api/items/${item.id}/pages`, { title: "Growing", html: GROW });
     const image = await call(info.origin, { ...cookie, "content-type": "image/png" }, "POST", `/api/items/${item.id}/images`, png(240, 90));
     const answer = await agent("POST", "/api/steps", {
-      item_key: key, need: `figures-${run}`, ask: "Ship the signup change?", score: 100, session_id: SESSION_B,
-      body: `Signups rose each week since the change.\n\n![Signups by week, last five weeks](page:${chart.id})\n\n`
+      item_key: key, need: `figures-${run}`, ask: "Ship the export change?", score: 100, session_id: SESSION_B,
+      body: `Exports rose each week since the change.\n\n![Exports by week, last five weeks](page:${chart.id})\n\n`
         + `![The new form](image:${image.id})`,
       details: [{ title: "A tall page", body: `![Tall](page:${tall.id})\n\n![Full height](page:${full.id})\n\n![Growing](page:${grow.id})` }],
     });
@@ -100,7 +100,7 @@ async function main() {
       const fitted = await waitFor(() => frame.evaluate((el) => el.getBoundingClientRect().height), (value) => Math.abs(value - 420) <= 30);
       check(`${width} px: the frame takes its page's height`, Math.abs(fitted - 420) <= 30, `${fitted} px`);
       check(`${width} px: the words under the frame say what it shows`,
-        (await card.locator(".figure-caption").first().textContent()) === "Signups by week, last five weeks", await card.locator(".figure-caption").first().textContent());
+        (await card.locator(".figure-caption").first().textContent()) === "Exports by week, last five weeks", await card.locator(".figure-caption").first().textContent());
 
       const inChart = async () => (await frame.elementHandle()).contentFrame();
       const inside = await inChart();
@@ -166,8 +166,8 @@ async function main() {
 
       // The second of two updates to the page within a second shows in the frame once the poll brings it.
       const words = `Updated at ${width} px`;
-      await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Signups by week", html: CHART.replace("Signups by week", "First update") });
-      await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Signups by week", html: CHART.replace("Signups by week", words) });
+      await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Exports by week", html: CHART.replace("Exports by week", "First update") });
+      await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Exports by week", html: CHART.replace("Exports by week", words) });
       const updated = await waitFor(async () => {
         const now = await inChart();
         return now ? now.evaluate(() => document.body.textContent).catch(() => "") : "";

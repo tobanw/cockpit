@@ -25,7 +25,7 @@ def _complete(world: World) -> int:
 
 
 def _put_step(world: World, need: str) -> tuple[int, str]:
-    body = {"item_key": ITEM, "need": need, "ask": "read the model comparison", "size": "small"}
+    body = {"item_key": ITEM, "need": need, "ask": "read the export guide", "size": "small"}
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
     return response.status_code, response.json().get("detail", "")
 
@@ -37,7 +37,7 @@ def _open_steps(world: World) -> list[str]:
 
 def test_an_agent_s_step_on_a_completed_item_is_refused(world: World) -> None:
     item_id = _complete(world)
-    status, detail = _put_step(world, "read:bench-comparison")
+    status, detail = _put_step(world, "read:export-guide")
     assert status == 409
     assert f"Item {item_id}" in detail and "is closed" in detail and "completed it" in detail
     assert "new item" in detail and "asked on" in detail
@@ -94,7 +94,7 @@ def test_the_user_s_own_writes_on_a_completed_item_go_through(world: World) -> N
     response = world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     assert response.status_code == 200, response.text
     # Reopened by the user, the task takes the agent's step again.
-    assert _put_step(world, "read:bench-comparison")[0] == 200
+    assert _put_step(world, "read:export-guide")[0] == 200
     assert _item_state(world, item_id)["stage"] == "building"
 
 
@@ -157,7 +157,7 @@ def test_it_shows_in_busy_from_send_on_though_its_session_stopped_long_ago(world
     _message_is(world, item_id, "sent", db.now_iso())
     assert _shown(world, item_id)["group"] == "busy"
     # Sent a while ago, or not sent, with the session still stopped: the task shows as idle, as any other would.
-    _message_is(world, item_id, "sent", "2026-10-04T09:00:00Z")
+    _message_is(world, item_id, "sent", "2026-01-04T09:00:00Z")
     assert _shown(world, item_id)["group"] == "waiting"
     _message_is(world, item_id, "failed", None)
     assert _shown(world, item_id)["group"] == "waiting"
@@ -248,7 +248,7 @@ def test_retrying_an_ask_s_answer_handed_on_leaves_the_task_finished(world: Worl
     run_sql(
         world,
         "INSERT INTO side_chats (item_id, session_id, question, state, asked_at, sent_message_id)"
-        " VALUES (?, ?, 'q', 'answered', '2026-11-04T00:00:00Z', ?)",
+        " VALUES (?, ?, 'q', 'answered', '2026-02-04T00:00:00Z', ?)",
         (item_id, SESSION_A, message_id),
     )
     retried = world.client.post(f"/api/messages/{message_id}/retry", headers=world.user())
@@ -297,7 +297,7 @@ def test_a_finish_s_own_last_message_is_no_reopening(world: World) -> None:
 
 
 def test_adding_more_to_a_finished_to_do_takes_it_back_to_busy(world: World) -> None:
-    item = add_item(world, "Test the blog search")
+    item = add_item(world, "Test list sharing")
     run_sql(world, "UPDATE items SET sessions = ?, stage = 'done' WHERE id = ?", (f'["{SESSION_A}"]', item["id"]))
     added = add_more(world, item["id"], "and on a small sample")
     assert added.status_code == 200, added.text
@@ -365,9 +365,9 @@ def test_a_message_stuck_on_its_way_for_long_shows_its_session_s_stall_again(wor
     assert state_item(world, item_id)["stalled_since"] is not None
     message_id = _on_a_finished_task(world, item_id, "queued")
     assert state_item(world, item_id)["stalled_since"] is None
-    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
+    run_sql(world, "UPDATE messages SET created_at = '2026-01-04T09:00:00Z' WHERE id = ?", (message_id,))
     assert state_item(world, item_id)["stalled_since"] is None, "its item changed just now"
-    run_sql(world, "UPDATE items SET updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
+    run_sql(world, "UPDATE items SET updated_at = '2026-01-04T09:00:00Z' WHERE id = ?", (item_id,))
     assert state_item(world, item_id)["stalled_since"] is not None
 
 
@@ -375,8 +375,8 @@ def test_a_retried_old_message_keeps_the_reopened_task_in_busy_until_it_goes(wor
     item_id = put_item(world, stage="building", sessions=[SESSION_A])["id"]
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped")]
     message_id = _on_a_finished_task(world, item_id, "failed")
-    run_sql(world, "UPDATE messages SET created_at = '2026-10-04T09:00:00Z' WHERE id = ?", (message_id,))
-    run_sql(world, "UPDATE items SET stage = 'done', updated_at = '2026-10-04T09:00:00Z' WHERE id = ?", (item_id,))
+    run_sql(world, "UPDATE messages SET created_at = '2026-01-04T09:00:00Z' WHERE id = ?", (message_id,))
+    run_sql(world, "UPDATE items SET stage = 'done', updated_at = '2026-01-04T09:00:00Z' WHERE id = ?", (item_id,))
     assert world.client.post(f"/api/messages/{message_id}/retry", headers=world.user()).status_code == 200
     run_sql(world, "UPDATE messages SET state = 'queued' WHERE id = ?", (message_id,))
     shown = state_item(world, item_id)

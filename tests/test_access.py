@@ -64,7 +64,7 @@ def test_admitted_only_for_the_setup_account() -> None:
     assert auth.admitted(GOOD_CLAIMS, "client-id", now, EMAIL)
     assert auth.admitted(GOOD_CLAIMS | {"email": "Sam@Example.com"}, "client-id", now, EMAIL)
     for change in (
-        {"email": "ben@example.com"},
+        {"email": "alex@example.com"},
         {"email_verified": False},
         {"aud": "someone-else"},
         {"exp": now - 1},

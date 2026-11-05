@@ -49,7 +49,7 @@ async function main() {
       });
       return answer.step.id;
     };
-    const first = await put("draft-first", "Pick the pilot", 100);
+    const first = await put("draft-first", "Pick the reminder time", 100);
     const second = await put("draft-second", "Merge the fix", 90);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -73,7 +73,7 @@ async function main() {
         (await mark.count()) === 1 && await mark.isHidden() && await cornerLook(page, card) === null, `${await mark.count()} marks`);
       const empty = await boxLook(box);
       await box.click();
-      await page.keyboard.type("A call per pair would be 2 M calls");
+      await page.keyboard.type("Keep completed tasks out of the shared list export");
       const shape = await mark.evaluate((el) => ({
         seen: el.checkVisibility(),
         endsTitle: el.previousElementSibling?.matches(".task-heading-text, .chip.cockpit") === true,

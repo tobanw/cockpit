@@ -1,8 +1,7 @@
 // A session linked to an item only through its open step lights the item's lamp. Gives one agents' item no sessions
 // of its own and a working session through its step (`step_sessions`) in the page's state responses, then checks, at
 // desktop and phone width, that the item's lamp on its stage's plate at the top of the classic page is lit and that
-// its entry says it uses Claude now.  Starts serve_preview.py (this checkout's Cockpit on a copy of the live
-// database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
+// its entry says it uses Claude now.  Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
 // one failed.  Usage, from the checkout: node tests/browser/step_lamp.cjs
 
 "use strict";

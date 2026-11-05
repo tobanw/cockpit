@@ -30,12 +30,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const LAST = new Date(Date.now() - 20 * 60e3).toISOString();
 const ROWS = [
   {
-    session_id: "33333333-3333-4333-8333-333333333333", name: "Parser fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
+    session_id: "33333333-3333-4333-8333-333333333333", name: "Reminder fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
     first: new Date(Date.now() - 40 * 60e3).toISOString(), last: LAST, calls: 12, back: false,
   },
   {
     session_id: "44444444-4444-4444-8444-444444444444",
-    name: "Plan the blog CSV export with archived posts, filters, retries and offline downloads",
+    name: "Plan Tasks exports for completed lists, recurring reminders, shared lists and CSV files",
     model: "claude-haiku-5-5", intended: "claude-opus-5-5", first: LAST, last: LAST, calls: 1, back: true,
   },
 ];
@@ -79,7 +79,7 @@ async function main() {
       const words = await page.locator("#banner .warn-card.fail .warn-text").allTextContents();
       const mine = words.filter((text) => text.includes("instead of claude-opus-5-5"));
       check(mine.length === 2, `${at}: a banner per session and model`);
-      check(mine[0].startsWith("Session “Parser fix” ran on claude-sonnet-5-5 instead of claude-opus-5-5: 12 calls, the last at"),
+      check(mine[0].startsWith("Session “Reminder fix” ran on claude-sonnet-5-5 instead of claude-opus-5-5: 12 calls, the last at"),
         `${at}: the first names the session, both models and the calls`);
       check(mine[0].includes("/model claude-opus-5-5 in that session moves it back."), `${at}: one still off says how to move it back`);
       check(mine[1].includes("1 call,") && mine[1].includes("It is back on claude-opus-5-5."), `${at}: one back says so`);

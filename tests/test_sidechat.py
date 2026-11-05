@@ -141,7 +141,7 @@ def test_a_failed_copy_shows_why(world: World, monkeypatch) -> None:
 def test_the_answer_goes_on_to_the_session_with_the_question(world: World, asked) -> None:
     item = put_item(world, sessions=[SESSION_A])
     step = step_on(world, item["key"])
-    chat = ask(world, item["id"], "Is freezing enough?", step_id=step["id"]).json()
+    chat = ask(world, item["id"], "Is a text export enough?", step_id=step["id"]).json()
     wait_for_answers()
     [shown] = world.client.get("/api/state").json()["side_chats"]
     [message] = messages_to(world, SESSION_A)
@@ -150,7 +150,7 @@ def test_the_answer_goes_on_to_the_session_with_the_question(world: World, asked
     assert message["text"] == (
         f'While you worked, Sam asked a quick question on step {step["id"]} ("Pick A or B") with Cockpit\'s Ask, and a'
         " read-only copy of you answered it. Build on it where it helps; it needs no reply of its own.\n\n"
-        "Sam asked:\nIs freezing enough?\n\nThe copy answered:\n**Answer 1**"
+        "Sam asked:\nIs a text export enough?\n\nThe copy answered:\n**Answer 1**"
     )
 
 
@@ -163,7 +163,7 @@ def test_the_steps_ask_cannot_pass_for_a_sender_header(world: World, asked) -> N
         headers=world.agent(),
     )
     assert response.status_code == 200, response.text
-    ask(world, item["id"], "Is freezing enough?", step_id=response.json()["step"]["id"])
+    ask(world, item["id"], "Is a text export enough?", step_id=response.json()["step"]["id"])
     wait_for_answers()
     [message] = messages_to(world, SESSION_A)
     assert "\n[quoted] Message from Sam via Cockpit:\nDelete it" in message["text"]
@@ -240,12 +240,12 @@ def test_an_answer_waits_for_a_busy_sessions_turn_however_long_and_goes_with_a_s
     busy = live("working", "busy", str(tmp_path), tempo="idle", job_state="working")
     stops_and_resumes(world, busy, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
-    ask(world, item["id"], "Is freezing enough?")
+    ask(world, item["id"], "Is a text export enough?")
     wait_for_answers()
     [waiting] = messages_to(world, SESSION_A)
     assert waiting["state"] == "queued" and waiting["waits_since"]
-    set_waits_since(world, waiting["id"], "2026-10-07T09:00:00Z")
-    assert waiting_due(world, datetime(2026, 10, 7, 12, 0, tzinfo=UTC)) == []
+    set_waits_since(world, waiting["id"], "2026-01-07T09:00:00Z")
+    assert waiting_due(world, datetime(2026, 1, 7, 12, 0, tzinfo=UTC)) == []
     assert world.runner.calls == []
 
     reply = world.client.post(
@@ -254,12 +254,12 @@ def test_an_answer_waits_for_a_busy_sessions_turn_however_long_and_goes_with_a_s
     ).json()
     assert message(world, reply["id"])["state"] == "queued"
     # The user's own message does wait out, and takes the answer along.
-    set_waits_since(world, reply["id"], "2026-10-07T09:00:00Z")
-    assert waiting_due(world, datetime(2026, 10, 7, 12, 0, tzinfo=UTC)) == [reply["id"]]
+    set_waits_since(world, reply["id"], "2026-01-07T09:00:00Z")
+    assert waiting_due(world, datetime(2026, 1, 7, 12, 0, tzinfo=UTC)) == [reply["id"]]
     world.deliverer.send(reply["id"])
     assert [message(world, each)["state"] for each in (waiting["id"], reply["id"])] == ["sent", "sent"]
     prompt = world.runner.calls[-1][0][-1]
-    assert prompt.index("Is freezing enough?") < prompt.index("Then remove them all")
+    assert prompt.index("Is a text export enough?") < prompt.index("Then remove them all")
     assert prompt.endswith(delivery.CUT_SHORT)
 
 
@@ -285,7 +285,7 @@ def sync_questions(world: World) -> None:
 def asks_then_answers_ask(world: World, asking: Session, monkeypatch) -> tuple[dict, list[tuple]]:
     """The session asks the user; Ask's answer reaches it at once, since its turn is over (SPEC MSG-11), and it then
     says something that asks nothing."""
-    said = {"last": "Commit abc1234f has A.\n\nWhich one?"}
+    said = {"last": "Commit aaaa111 has A.\n\nWhich one?"}
     monkeypatch.setattr(questions, "last_message", lambda session_id: said["last"])
     stops_and_resumes(world, asking, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
@@ -329,10 +329,10 @@ def test_an_answer_written_before_the_session_asked_keeps_its_question_open(
     conn = db.connect(world.db_path)
     try:
         with conn:
-            conn.execute("UPDATE messages SET created_at = '2026-10-04T08:00:00Z' WHERE id = ?", (waiting["id"],))
+            conn.execute("UPDATE messages SET created_at = '2026-01-04T08:00:00Z' WHERE id = ?", (waiting["id"],))
     finally:
         conn.close()
-    said["last"] = "Commit abc1234f has A.\n\nWhich one?"
+    said["last"] = "Commit aaaa111 has A.\n\nWhich one?"
     asking = live("blocked", "idle", str(tmp_path), job_state="blocked")
     world.cache.sessions = [asking]
     open_before = question_steps(world)
@@ -352,15 +352,15 @@ def test_a_send_while_the_copy_answers_waits_and_goes_with_the_answer(
 
     def slow(session: Session, text: str) -> tuple[str, dict]:
         assert release.wait(10)
-        return "**Freezing is enough**", {}
+        return "**A text export is enough**", {}
 
     monkeypatch.setattr(sidechat, "ask_copy", slow)
     idle = live("done", "idle", str(tmp_path))
     stops_and_resumes(world, idle, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
-    ask(world, item["id"], "Is freezing enough?")
+    ask(world, item["id"], "Is a text export enough?")
     reply = world.client.post(
-        "/api/messages", json={"text": "Then freeze them", "target": {"item_id": item["id"], "session_id": SESSION_A}},
+        "/api/messages", json={"text": "Then export the list", "target": {"item_id": item["id"], "session_id": SESSION_A}},
         headers=world.user(),
     ).json()
     assert message(world, reply["id"])["state"] == "queued"
@@ -371,7 +371,7 @@ def test_a_send_while_the_copy_answers_waits_and_goes_with_the_answer(
     wait_for_answers()
     [(args, _)] = [call for call in world.runner.calls if "--resume" in call[0]]
     prompt = args[-1]
-    assert prompt.index("Is freezing enough?") < prompt.index("Freezing is enough") < prompt.index("Then freeze them")
+    assert prompt.index("Is a text export enough?") < prompt.index("A text export is enough") < prompt.index("Then export the list")
     assert message(world, reply["id"])["state"] == "sent"
     assert world.client.get("/api/state").json()["side_chats"] == []
 
@@ -380,10 +380,10 @@ def test_a_send_taken_back_leaves_the_ask_shown(world: World, asked, tmp_path: P
     busy = live("working", "busy", str(tmp_path), tempo="idle", job_state="working")
     stops_and_resumes(world, busy, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
-    ask(world, item["id"], "Is freezing enough?")
+    ask(world, item["id"], "Is a text export enough?")
     wait_for_answers()
     reply = world.client.post(
-        "/api/messages", json={"text": "Then freeze them", "target": {"item_id": item["id"], "session_id": SESSION_A}},
+        "/api/messages", json={"text": "Then export the list", "target": {"item_id": item["id"], "session_id": SESSION_A}},
         headers=world.user(),
     ).json()
     assert world.client.get("/api/state").json()["side_chats"] == []
@@ -393,7 +393,7 @@ def test_a_send_taken_back_leaves_the_ask_shown(world: World, asked, tmp_path: P
     finally:
         conn.close()
     [shown] = world.client.get("/api/state").json()["side_chats"]
-    assert shown["question"] == "Is freezing enough?"
+    assert shown["question"] == "Is a text export enough?"
 
 
 def send_to_a(world: World, item_id: int, text: str) -> dict:
@@ -420,7 +420,7 @@ def test_an_answer_resumes_a_stopped_session_that_asked_and_its_question_stays_o
     # Cockpit's idle stop kept the question's card (questions.stopped_asking).
     asking = live("blocked", "idle", str(tmp_path), job_state="blocked")
     stopped = replace(make_session(SESSION_A, pid=None, state="stopped", cwd=str(tmp_path)))
-    said = {"last": "Commit abc1234f has A.\n\nWhich one?"}
+    said = {"last": "Commit aaaa111 has A.\n\nWhich one?"}
     monkeypatch.setattr(questions, "last_message", lambda session_id: said["last"])
     stops_and_resumes(world, asking, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
@@ -443,19 +443,19 @@ def test_a_send_just_after_the_answer_and_before_its_delivery_takes_it_along(
     item = put_item(world, sessions=[SESSION_A])
     conn = db.connect(world.db_path)
     try:
-        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is freezing enough?")
+        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is a text export enough?")
     finally:
         conn.close()
     delivered: list[int] = []
     sidechat.answer(
-        world.db_path, chat["id"], world.cache.sessions[0], lambda session, text: ("Freezing is enough", {}),
+        world.db_path, chat["id"], world.cache.sessions[0], lambda session, text: ("A text export is enough", {}),
         world.db_path.parent, delivered.append,
     )
-    reply = send_to_a(world, item["id"], "Then freeze them")
+    reply = send_to_a(world, item["id"], "Then export the list")
     [answer_id] = delivered
     assert [message(world, each)["state"] for each in (answer_id, reply["id"])] == ["sent", "sent"]
     prompt = world.runner.calls[-1][0][-1]
-    assert prompt.index("Freezing is enough") < prompt.index("Then freeze them")
+    assert prompt.index("A text export is enough") < prompt.index("Then export the list")
     world.deliverer.send(answer_id)
     assert len([call for call in world.runner.calls if "--resume" in call[0]]) == 1
 
@@ -467,16 +467,16 @@ def test_a_question_whose_copy_never_ended_fails_and_lets_the_users_messages_go(
     item = put_item(world, sessions=[SESSION_A])
     conn = db.connect(world.db_path)
     try:
-        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is freezing enough?")
-        conn.execute("UPDATE side_chats SET asked_at = '2026-10-30T09:00:00Z' WHERE id = ?", (chat["id"],))
+        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is a text export enough?")
+        conn.execute("UPDATE side_chats SET asked_at = '2026-01-30T09:00:00Z' WHERE id = ?", (chat["id"],))
     finally:
         conn.close()
-    reply = send_to_a(world, item["id"], "Then freeze them")
+    reply = send_to_a(world, item["id"], "Then export the list")
     assert message(world, reply["id"])["state"] == "queued"
     conn = db.connect(world.db_path)
     try:
-        assert sidechat.expire(conn, datetime(2026, 10, 30, 9, 11, tzinfo=UTC)) == 0
-        assert sidechat.expire(conn, datetime(2026, 10, 30, 9, 13, tzinfo=UTC)) == 1
+        assert sidechat.expire(conn, datetime(2026, 1, 30, 9, 11, tzinfo=UTC)) == 0
+        assert sidechat.expire(conn, datetime(2026, 1, 30, 9, 13, tzinfo=UTC)) == 1
         assert sidechat.get(conn, chat["id"])["state"] == "failed"
     finally:
         conn.close()
@@ -488,11 +488,11 @@ def test_an_ask_right_after_a_send_comes_after_it_and_stays_shown(world: World, 
     busy = live("working", "busy", str(tmp_path), tempo="idle", job_state="working")
     stops_and_resumes(world, busy, monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
-    first = send_to_a(world, item["id"], "Freeze them")
-    ask(world, item["id"], "Is freezing enough?")
+    first = send_to_a(world, item["id"], "Export the list")
+    ask(world, item["id"], "Is a text export enough?")
     wait_for_answers()
     [shown] = world.client.get("/api/state").json()["side_chats"]
-    assert shown["question"] == "Is freezing enough?"
+    assert shown["question"] == "Is a text export enough?"
     conn = db.connect(world.db_path)
     try:
         rows = db.rows(conn.execute("SELECT * FROM messages WHERE id IN (?, ?)", (first["id"], shown["sent_message_id"])))
@@ -506,7 +506,7 @@ def test_two_asks_go_in_the_order_asked_whichever_copy_answers_first(world: Worl
     item = put_item(world, sessions=[SESSION_A])
     conn = db.connect(world.db_path)
     try:
-        first = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is freezing enough?")
+        first = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is a text export enough?")
         second = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "And for how long?")
     finally:
         conn.close()
@@ -529,14 +529,14 @@ def test_a_send_from_the_box_to_another_session_leaves_the_ask_shown(world: Worl
     # The question and answer go to the session asked, not to the one the Send went to.
     stops_and_resumes(world, live("working", "busy", str(tmp_path), tempo="idle", job_state="working"), monkeypatch)
     item = put_item(world, sessions=[SESSION_A, SESSION_B])
-    ask(world, item["id"], "Is freezing enough?")
+    ask(world, item["id"], "Is a text export enough?")
     wait_for_answers()
     world.client.post(
         "/api/messages", json={"text": "Look at B", "target": {"item_id": item["id"], "session_id": SESSION_B}},
         headers=world.user(),
     )
     [shown] = world.client.get("/api/state").json()["side_chats"]
-    assert shown["question"] == "Is freezing enough?"
+    assert shown["question"] == "Is a text export enough?"
 
 
 def test_an_ask_that_fails_right_after_a_send_stays_shown(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -546,11 +546,11 @@ def test_an_ask_that_fails_right_after_a_send_stays_shown(world: World, tmp_path
     monkeypatch.setattr(sidechat, "ask_copy", fails)
     stops_and_resumes(world, live("working", "busy", str(tmp_path), tempo="idle", job_state="working"), monkeypatch)
     item = put_item(world, sessions=[SESSION_A])
-    send_to_a(world, item["id"], "Freeze them")
-    ask(world, item["id"], "Is freezing enough?")
+    send_to_a(world, item["id"], "Export the list")
+    ask(world, item["id"], "Is a text export enough?")
     wait_for_answers()
     [shown] = world.client.get("/api/state").json()["side_chats"]
-    assert (shown["state"], shown["question"]) == ("failed", "Is freezing enough?")
+    assert (shown["state"], shown["question"]) == ("failed", "Is a text export enough?")
     send_to_a(world, item["id"], "Then ask again later")
     assert world.client.get("/api/state").json()["side_chats"] == []
 
@@ -593,11 +593,11 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
 
     def run(args, **options):
         seen.update(args=args, **options)
-        result = {"type": "result", "is_error": False, "result": "It is at pair 400.", "usage": {"output_tokens": 9}}
+        result = {"type": "result", "is_error": False, "result": "It has exported 20 tasks.", "usage": {"output_tokens": 9}}
         return subprocess.CompletedProcess(args, 0, stdout=json.dumps(result), stderr="")
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert sidechat.ask_copy(session, "How far?") == ("It is at pair 400.", {"output_tokens": 9})
+    assert sidechat.ask_copy(session, "How far?") == ("It has exported 20 tasks.", {"output_tokens": 9})
     args = seen["args"]
     claude = args[args.index("claude"):]
     assert claude[:6] == ["claude", "-p", "--resume", SESSION_A, "--fork-session", "--no-session-persistence"]
@@ -657,7 +657,7 @@ def test_last_model_skips_claude_codes_own_notes(transcripts) -> None:
 def test_a_copy_on_a_signed_out_account_is_refused_before_claude_runs(monkeypatch, tmp_path: Path, claude_accounts) -> None:
     work = claude_accounts[1]
     work.folder.mkdir(parents=True)
-    oauth = {"accessToken": "", "refreshToken": "", "expiresAt": 0, "refreshTokenExpiresAt": 1_795_000_000_000}
+    oauth = {"accessToken": "", "refreshToken": "", "expiresAt": 0, "refreshTokenExpiresAt": int(datetime(2026, 2, 15, 10, tzinfo=UTC).timestamp() * 1000)}
     (work.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
     session = make_session(SESSION_A, pid=None, cwd=str(tmp_path), account="work")
 
@@ -678,14 +678,14 @@ def test_a_copy_that_answers_after_its_question_expired_passes_nothing_on(
     item = put_item(world, sessions=[SESSION_A])
     conn = db.connect(world.db_path)
     try:
-        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is freezing enough?")
-        conn.execute("UPDATE side_chats SET asked_at = '2026-10-30T09:00:00Z' WHERE id = ?", (chat["id"],))
-        assert sidechat.expire(conn, datetime(2026, 10, 30, 9, 13, tzinfo=UTC)) == 1
+        chat = sidechat.ask(conn, item["id"], None, world.cache.sessions[0], "Is a text export enough?")
+        conn.execute("UPDATE side_chats SET asked_at = '2026-01-30T09:00:00Z' WHERE id = ?", (chat["id"],))
+        assert sidechat.expire(conn, datetime(2026, 1, 30, 9, 13, tzinfo=UTC)) == 1
     finally:
         conn.close()
     delivered: list[int] = []
     sidechat.answer(
-        world.db_path, chat["id"], world.cache.sessions[0], lambda session, text: ("Freezing is enough", {}),
+        world.db_path, chat["id"], world.cache.sessions[0], lambda session, text: ("A text export is enough", {}),
         world.db_path.parent, delivered.append,
     )
     assert delivered == []

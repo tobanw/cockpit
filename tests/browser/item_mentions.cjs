@@ -29,21 +29,21 @@ async function main() {
     };
     // Allocate two-digit IDs because one-digit mentions are ordinary prose.
     for (let n = 0; n < 10; n++) await call("PUT", "/api/items", AGENT,
-      { key: `note:mention-padding-${n}`, title: `Blog task ${n}` });
-    await call("PUT", "/api/projects", AGENT, { name: "blog", about: "Example blog",
+      { key: `note:mention-padding-${n}`, title: `Tasks item ${n}` });
+    await call("PUT", "/api/projects", AGENT, { name: "tasks", about: "Tasks",
       logo: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' });
     await call("PUT", "/api/projects", AGENT, { name: "cockpit", about: "The work page" });
     const withLogo = await call("PUT", "/api/items", AGENT,
-      { key: "note:mention-blog", title: "Review blog search", project: "blog" });
+      { key: "note:mention-tasks", title: "Review list reminders", project: "tasks" });
     const ownWork = await call("PUT", "/api/items", AGENT,
       { key: "note:mention-cockpit", title: "Review the work page", project: "cockpit" });
     const steppedItem = await call("PUT", "/api/items", AGENT,
       { key: "note:mention-export", title: "Review the CSV export" });
     for (let n = 0; n < 10; n++) await call("POST", "/api/steps", AGENT,
-      { item_key: `note:mention-padding-${n}`, need: "read", ask: "Read the blog task" });
+      { item_key: `note:mention-padding-${n}`, need: "read", ask: "Read the Tasks item" });
     const { step: stepped } = await call("POST", "/api/steps", AGENT,
       { item_key: steppedItem.key, need: "review", ask: "Check the export" });
-    const closed = await call("PUT", "/api/items", AGENT, { key: "note:mention-closed", title: "Fix blog footer" });
+    const closed = await call("PUT", "/api/items", AGENT, { key: "note:mention-closed", title: "Fix list ordering" });
     await call("PUT", "/api/items", headers, { key: closed.key, stage: "done" });
     // Hide the finished fixture from the current week while retaining it for direct links.
     const { spawnSync } = require("node:child_process");

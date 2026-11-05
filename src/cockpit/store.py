@@ -46,7 +46,7 @@ ADD_PRIORITY_WORDS = tuple(
     for name, words in (("urgent", r"urgent|asap"), ("high", r"high[- ]?prio(?:rity)?"), ("low", r"low[- ]?prio(?:rity)?"))
 )
 ADD_PAGE_TITLE = "Your whole text"
-# An agent's title says in 3 to 4 words what the item is about ("Debug 99% performance"); it heads the item's
+# An agent's title says in 3 to 4 words what the item is about ("Fix recurring reminders"); it heads the item's
 # step, whose ask is the decision's question (SPEC SESSION-3). Cockpit's own items and the user's keep theirs.
 AGENT_TITLE_WORDS = 5
 AGENT_TITLE_CHARS = 40
@@ -297,8 +297,8 @@ def check_agent_title(fields: dict[str, Any], actor: str) -> None:
     if words > AGENT_TITLE_WORDS or len(title) > AGENT_TITLE_CHARS:
         raise Invalid(
             f"Title {title!r} has {words} words and {len(title)} characters. The limit is {AGENT_TITLE_WORDS} words and"
-            f" {AGENT_TITLE_CHARS} characters. Name what the item is about in 3 to 4 words, such as \"Debug 99%"
-            " performance\"."
+            f" {AGENT_TITLE_CHARS} characters. Name what the item is about in 3 to 4 words, such as"
+            " \"Fix recurring reminders\"."
         )
 
 
@@ -315,7 +315,7 @@ def check_agent_waiting(fields: dict[str, Any], actor: str) -> None:
     name = user_name().casefold()
     names = {name, name.split()[0]} | USER_WORDS
     for entry in fields["waiting_on"]:
-        # The person, without a note after it: "Sam: review of app#1" and "Sam (review)" name Sam, "Sam Lee" does not.
+        # The person, without a note after it: "Sam: review of app#10" and "Sam (review)" name Sam, "Sam and Ana" does not.
         who = re.split(r"\s*[:(]|\s+[-–—]\s+", entry["who"].strip(), maxsplit=1)[0].strip().casefold()
         if entry["kind"] == "person" and who in names:
             raise Invalid(
@@ -513,8 +513,7 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
 
 # Why an agent's close of an item with no open finish step is refused (SPEC CONTROL-19).
 NO_FINISH_STEP = (
-    "{first} a step with need {need}, written as the cockpit skill's"
-    " \"The last step of finished work\" says, with what {user} asked and when, what was done and how it was"
+    "{first} a step with need {need}, with what {user} asked and when, what was done and how it was"
     " checked, what is left and who has it, and a closing answer. That step asks {user} to close the task, and the"
     " item keeps the stage its work is in. A close put is needed only for a merged PR, which closes its item with no"
     " finish step when GitHub confirms the merge and no other step is open on the item."
@@ -698,9 +697,8 @@ UNWOKEN = (
 # Why an agent's put or close that leaves shipped work with no next move is refused (SPEC STATE-5).
 UNTENDED = (
     "{what} on prod with nothing in waiting_on and no open step, so no one would have its next move. {first} its"
-    " finish step on need {need}{session}, written as the cockpit skill's \"The last step of finished work\""
-    " says: an ask that names the change in plain words, where {user} sees it, how you checked it, and a closing"
-    " answer. {then} When work is left, put a step or waiting_on that holds it instead."
+    " finish step on need {need}{session}, with an ask that names the change in plain words, where {user} sees it,"
+    " how you checked it, and a closing answer. {then} When work is left, put a step or waiting_on that holds it instead."
 )
 # The why of a returned finish step whose reply is one sentence.
 REPLIED_WHY = "{who} replied to your message here. Your press closes the task."
@@ -779,7 +777,7 @@ def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, 
     """An agent gives back a step the user handed it: its reply to the user's message goes first on that step
     (SPEC NEXT-37), inside the caller's transaction. A finish step is written again from the item and the reply
     (`_returned_finish_text`), whose note `_require_done_note` asks for: an agent's rewrite of it since the hand-off
-    says what was still left (the cockpit skill's "Handed a step"), which the reply now answers. Another step that
+    says what was still left, which the reply now answers. Another step that
     an agent wrote again since the hand-off keeps that text; one left as it was opens with the message and the note,
     and without a note it stays with the agent, since its text answers nothing yet."""
     asked = get_message(conn, step["handoff_message_id"])
@@ -809,8 +807,7 @@ def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, 
 
 def _require_done_note(conn: sqlite3.Connection, step: dict[str, Any], note: str) -> None:
     """An agent gives back a finish step the user handed it with a message only with a note on what came of that
-    message, which the user reads on the step as its check note (SPEC CONTROL-15: the user had asked on finish step
-    634 to get a PR reviewed and on prod, and the step came back while the PR was still open)."""
+    message, which the user reads on the step as its check note (SPEC CONTROL-15)."""
     if not note.strip():
         raise Invalid(_keep_handed_finish(conn, step))
 
@@ -822,7 +819,8 @@ def _keep_handed_finish(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
     return (
         f"Step {step['id']} asks {user_name()} to finish item {step['item_id']}. {user_name()} handed it to you with"
         f" this message: \"{words}\". Give it back once all of that is done, with a note that says what was done,"
-        " such as --note \"example-org/app#87 is merged and deployed. Alex knows.\" While part of it is pending,"
+        " such as --note \"The Tasks CSV export now includes completed tasks. The export check passed.\""
+        " While part of it is pending,"
         " such as a PR to merge and ship or a review, keep the step. Rewrite its ask as what is left and who holds"
         " it, and set the item's waiting_on."
     )
@@ -1701,7 +1699,7 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if MERGE_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
             raise Invalid(
                 f"A {fields['need']!r} step stays with its session after the merge. The session follows the change"
-                ' through dev, staging and prod. Offer "I merged it on GitHub" without closes, so the press hands the'
+                ' through the configured release stages. Offer "I merged it on GitHub" without closes, so the press hands the'
                 " step to the session."
             )
         _check_figures(conn, item_id, [sent.get("body") or "", *(detail["body"] for detail in sent.get("details") or [])])
@@ -3909,7 +3907,7 @@ def dismiss_message(conn: sqlite3.Connection, message_id: int, reason: str | Non
     """
     reason = reason.strip() if reason is not None else None
     if actor != "user" and not reason:
-        raise Invalid("an agent says why it dismisses a message, e.g. 'the item has a working session since 06:10'")
+        raise Invalid("an agent says why it dismisses a message, e.g. 'the item has a working session since 10:00'")
     if reason is not None and "\n" in reason:
         raise Invalid("the reason is one line")
     with db.transaction(conn):
@@ -4298,7 +4296,7 @@ def finish_sweep(conn: sqlite3.Connection, sweep_id: str, summary: str, error: s
     if not error and patterns.sweep_kind(summary) not in ("full", "reorder") and patterns.full_sweep_due(conn, datetime.now(UTC)):
         warning = (
             f"no full sweep finished in the last {patterns.FULL_SWEEP_HOURS} hours. Run one next, and read every"
-            " source in sweep.md step 4."
+            " configured source for new work, and report any source you could not read."
         )
     with db.transaction(conn):
         sweep = db.kv_get(conn, "last_sweep")

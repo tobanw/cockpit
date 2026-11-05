@@ -13,7 +13,7 @@ from tests.conftest import SESSION_A, SESSION_B, World
 from tests.test_api import hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
 
-LOOK_AGAIN = "2026-11-05T00:00:00Z"
+LOOK_AGAIN = "2026-02-05T00:00:00Z"
 
 
 def _put(world: World, **fields: Any) -> dict[str, Any]:
@@ -27,10 +27,10 @@ def _open_needs(world: World) -> list[str]:
     return [step["need"] for step in item["steps"] if step["status"] == "open" and not step["withdrawn_at"]]
 
 
-def _write_finish(world: World, need: str = "complete", ask: str = "PR renamed: the title now matches the change") -> int:
+def _write_finish(world: World, need: str = "complete", ask: str = "List sharing help is ready") -> int:
     """The finish step the session that closes the task writes before its close (SPEC CONTROL-19)."""
     body = {
-        "item_key": ITEM, "need": need, "ask": ask, "body": "The pull request has its new title, and CI is green.",
+        "item_key": ITEM, "need": need, "ask": ask, "body": "The sharing help explains how to invite Alex to a list.",
         "size": "small", "answers": [{"text": "Looks good", "closes": True}],
     }
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
@@ -61,7 +61,7 @@ def test_an_agent_s_close_needs_the_finish_step_it_wrote(world: World) -> None:
     assert (item["stage"], item["archived"], item["summary"]) == ("review", False, "Merged and live on prod")
     # The session's text stays as it wrote it.
     step = _step_state(world, finish)
-    assert (step["ask"], step["body"]) == ("PR renamed: the title now matches the change", "The pull request has its new title, and CI is green.")
+    assert (step["ask"], step["body"]) == ("List sharing help is ready", "The sharing help explains how to invite Alex to a list.")
     # A second close finds the same step; nothing is closed in the Closed group.
     assert _put(world, stage="done", note="still merged")["finish_step"] == finish
     assert _open_needs(world) == ["complete"]
@@ -90,11 +90,11 @@ def test_an_agent_s_archive_needs_the_finish_step_too(world: World) -> None:
 
 def test_a_new_item_put_at_stage_done_is_refused(world: World) -> None:
     """A new item has no step yet: the session puts it at the stage the work is in, then its finish step."""
-    refusal = _refused_close(world, title="PR 9", stage="done", note="merged before Cockpit saw it")
+    refusal = _refused_close(world, title="PR 20", stage="done", note="merged before Cockpit saw it")
     assert refusal.startswith("This item does not exist yet") and "need complete," in refusal
     assert world.client.get("/api/items", params={"key": ITEM}).status_code == 404
     # Followed as the refusal says, the item waits on that step for the user's close.
-    assert _put(world, title="PR 9", stage="review")["stage"] == "review"
+    assert _put(world, title="PR 20", stage="review")["stage"] == "review"
     _write_finish(world)
     assert _open_needs(world) == ["complete"]
 
@@ -148,12 +148,12 @@ def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world
     """SPEC CONTROL-15: return a finish step while its pull request remains open."""
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
-    hand_off(world, finish["id"], text="Please get it reviewed by review-bot and in prod asap")
+    hand_off(world, finish["id"], text="Please ask Alex to check the reminder text")
     for action, body in (("return", {}), ("done", {}), ("dismiss", {}), ("return", {"note": "  "})):
         refused = _agent(world).post(f"/api/steps/{finish['id']}/{action}", json=body, headers=world.agent())
         assert refused.status_code == 400, refused.text
         detail = refused.json()["detail"]
-        assert "Please get it reviewed by review-bot and in prod asap" in detail and "waiting_on" in detail
+        assert "Please ask Alex to check the reminder text" in detail and "waiting_on" in detail
     # Withdrawing it and putting it again would bring it back with no note: the session keeps it instead.
     refused = _agent(world).post(f"/api/steps/{finish['id']}/withdraw", json={}, headers=world.agent())
     assert refused.status_code == 403 and "waiting_on" in refused.json()["detail"]
@@ -165,15 +165,15 @@ def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world
     step = _step_state(world, finish["id"])
     assert step["handoff_message_id"] is not None and finish["id"] not in queue_ids(world)[0]
     # While the PR is pending, the session rewrites the step as what is left; it stays with the session.
-    pending = {"item_key": ITEM, "need": "complete", "ask": "app-tools#87 waits on review-bot's review, then the prod release"}
+    pending = {"item_key": ITEM, "need": "complete", "ask": "The reminder fix waits for the test run"}
     assert _agent(world).post("/api/steps", json=pending, headers=world.agent()).status_code == 200
     assert _step_state(world, finish["id"])["handoff_message_id"] is not None
     returned = _agent(world).post(
-        f"/api/steps/{finish['id']}/return", json={"note": "app-tools#87 merged and on prod"}, headers=world.agent()
+        f"/api/steps/{finish['id']}/return", json={"note": "The reminder fix passed its tests"}, headers=world.agent()
     )
     assert returned.status_code == 200, returned.text
     step = _step_state(world, finish["id"])
-    assert (step["handoff_message_id"], step["check_note"]) == (None, "app-tools#87 merged and on prod")
+    assert (step["handoff_message_id"], step["check_note"]) == (None, "The reminder fix passed its tests")
     assert queue_ids(world)[0][0] == finish["id"]
     assert _item_state(world, item_id)["stage"] == "review"
 
@@ -201,22 +201,22 @@ def test_a_note_on_the_return_of_another_handed_step_is_its_check_note(world: Wo
 def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(world: World) -> None:
     """SPEC NEXT-37: put the session's answer on the returned step so the user sees it before acting."""
     item_id = _item(world)
-    finish = _step_state(world, _write_finish(world, ask="Tickets handed to Alex, Alex and Alex"))
-    _put(world, stage="done", summary="Tickets handed over", note="Tickets handed over.")
-    hand_off(world, finish["id"], text="Don't hand them to Alex, he is not technical")
-    _put(world, summary="Every ticket is with Alex, Alex or Alex")
+    finish = _step_state(world, _write_finish(world, ask="The weekend list is shared with Alex and Ana"))
+    _put(world, stage="done", summary="List sharing is ready", note="The weekend list is shared.")
+    hand_off(world, finish["id"], text="Let only Ana edit the weekend list")
+    _put(world, summary="Alex and Ana can both edit the weekend list")
     returned = _agent(world).post(
         f"/api/steps/{finish['id']}/done",
-        json={"note": "Nothing sits with Alex now. His two tickets went to Alex, with a comment."},
+        json={"note": "Only Ana can edit the list now. Alex can still read the list."},
         headers=world.agent(),
     )
     assert returned.status_code == 200 and "back in" in returned.json()["returned"], returned.text
     shown = _step_state(world, finish["id"])
     handed = rank.parse_time(shown["updated_at"])
-    assert (shown["ask"], shown["why"]) == ("Nothing sits with Alex now", "sweep: His two tickets went to Alex, with a comment.")
+    assert (shown["ask"], shown["why"]) == ("Only Ana can edit the list now", "sweep: Alex can still read the list.")
     assert shown["body"].split("\n\n") == [
-        f"**You wrote on {handed.day} {handed:%b}:** Don't hand them to Alex, he is not technical",
-        "**Where it stands:** Every ticket is with Alex, Alex or Alex",
+        f"**You wrote on {handed.day} {handed:%b}:** Let only Ana edit the weekend list",
+        "**Where it stands:** Alex and Ana can both edit the weekend list",
     ]
     assert (shown["status"], shown["handoff_message_id"]) == ("open", None)
     assert queue_ids(world)[0][0] == finish["id"]
@@ -225,16 +225,16 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
         kept = conn.execute("SELECT ask FROM step_versions WHERE step_id = ? ORDER BY id DESC", (finish["id"],)).fetchone()
     finally:
         conn.close()
-    assert kept[0] == "Nothing sits with Alex now"
+    assert kept[0] == "Only Ana can edit the list now"
     # The same holds when the agent gives it back by closing the item again, and a one-sentence reply has a why
     # of its own.
-    hand_off(world, finish["id"], text="And Alex?")
-    _put(world, stage="done", note="Alex has ENG-123 and knows it")
+    hand_off(world, finish["id"], text="Can Alex still read it?")
+    _put(world, stage="done", note="Alex can read the weekend list")
     shown = _step_state(world, finish["id"])
     assert (shown["ask"], shown["why"]) == (
-        "Alex has ENG-123 and knows it", "sweep replied to your message here. Your press closes the task."
+        "Alex can read the weekend list", "sweep replied to your message here. Your press closes the task."
     )
-    assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** And Alex?\n\n**Where it stands:**")
+    assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** Can Alex still read it?\n\n**Where it stands:**")
     assert _item_state(world, item_id)["stage"] == "review"
 
 
@@ -243,7 +243,7 @@ def test_a_returned_finish_step_shows_a_reply_too_long_for_its_why_whole(world: 
     _item(world)
     finish = _write_finish(world)
     hand_off(world, finish, text="What is left?")
-    note = "Nothing is left. " + "Every ticket moved to its new owner with a comment on what it needs. " * 4
+    note = "Nothing is left. " + "The list has the requested sharing settings, and the help text explains how to change them. " * 4
     returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": note}, headers=world.agent())
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
@@ -256,13 +256,13 @@ def test_a_returned_finish_step_drops_what_was_left_while_it_was_handed(world: W
     writes the step again from the reply, so that ask does not come back to the user."""
     _item(world)
     finish = _write_finish(world)
-    hand_off(world, finish, text="Get it on prod first")
-    assert _write_finish(world, ask="app#9 waits on the prod release") == finish
-    returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": "app#9 is on prod."}, headers=world.agent())
+    hand_off(world, finish, text="Check the export file first")
+    assert _write_finish(world, ask="The export file still needs a check") == finish
+    returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": "The export includes completed tasks."}, headers=world.agent())
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
-    assert (shown["ask"], shown["why"]) == ("app#9 is on prod", "sweep replied to your message here. Your press closes the task.")
-    assert "app#9 is on prod" not in shown["body"] and "waits on" not in shown["body"]
+    assert (shown["ask"], shown["why"]) == ("The export includes completed tasks", "sweep replied to your message here. Your press closes the task.")
+    assert "The export includes completed tasks" not in shown["body"] and "waits on" not in shown["body"]
 
 
 def test_another_handed_step_comes_back_only_with_its_answer_on_it(world: World) -> None:
@@ -355,14 +355,14 @@ def test_shipped_work_with_no_next_move_waits_for_the_agent_s_finish_step(world:
     """SPEC STATE-5, an agent's put that leaves an item on prod with nothing waiting and no open step is
     refused until that agent puts the finish step that names the change; Cockpit writes none itself."""
     item_id = _item(world)
-    detail = _refused_close(world, stage="prod", waiting_on=[], summary="On prod since 20 Oct")
+    detail = _refused_close(world, stage="prod", waiting_on=[], summary="Reminders have shipped")
     assert "on prod with nothing in waiting_on" in detail and "need complete" in detail
     assert "names the change" in detail and "The last step of finished work" in detail
     # Nothing of the refused put is kept.
     assert (_item_state(world, item_id)["stage"], _item_state(world, item_id)["summary"]) == ("review", "")
     assert _open_needs(world) == []
-    finish = _write_finish(world, ask="Busy lights only new rows; check it and close")
-    put = _put(world, stage="prod", waiting_on=[], summary="On prod since 20 Oct")
+    finish = _write_finish(world, ask="Daily reminders work; check them and close")
+    put = _put(world, stage="prod", waiting_on=[], summary="Reminders have shipped")
     assert (put["stage"], put["finish_step"]) == ("prod", None)
     assert _open_needs(world) == ["complete"] and finish in queue_ids(world)[0]
     # A withdrawn finish step's need is the one to put again.
@@ -373,7 +373,7 @@ def test_shipped_work_with_no_next_move_waits_for_the_agent_s_finish_step(world:
 def test_shipped_work_that_something_holds_goes_through(world: World) -> None:
     _item(world)
     # Waiting on a release, or with a step open, someone has the next move.
-    release = [{"kind": "release", "until": LOOK_AGAIN, "who": "dashboard prod release"}]
+    release = [{"kind": "release", "until": LOOK_AGAIN, "who": "Tasks release"}]
     assert _put(world, stage="prod", waiting_on=release)["finish_step"] is None
     try_it = _step(world, "try:prod", [])
     assert _put(world, waiting_on=[])["finish_step"] is None
@@ -393,7 +393,7 @@ def test_shipped_work_that_something_holds_goes_through(world: World) -> None:
     closed = _agent(world).post(f"/api/steps/{old['id']}/dismiss", json={"note": "gone"}, headers=world.agent())
     assert closed.status_code == 200, closed.text
     # The user's own edit is not refused either.
-    other = {"key": "gh:example-org/app#10", "title": "PR 10", "stage": "prod"}
+    other = {"key": "gh:example-org/app#30", "title": "PR 30", "stage": "prod"}
     assert world.client.put("/api/items", json=other, headers=world.user()).json()["finish_step"] is None
 
 
@@ -458,16 +458,16 @@ def test_an_agent_s_close_of_a_merged_pr_closes_the_item_with_a_note(world: Worl
     """SPEC CONTROL-15: a merge needs no finish step; the user's next step names it until they act."""
     item_id = _item(world)
     # A finish step from an earlier close is closed with it.
-    earlier = _write_finish(world, ask="app#9 approved; Alex merges")
-    merged_pulls.add("example-org/app#9")
-    put = _put(world, stage="done", note="app#9 merged")
-    assert (put["stage"], put["finish_step"], put["merged"]) == ("done", None, "example-org/app#9")
+    earlier = _write_finish(world, ask="app#20 approved; Alex merges")
+    merged_pulls.add("example-org/app#20")
+    put = _put(world, stage="done", note="app#20 merged")
+    assert (put["stage"], put["finish_step"], put["merged"]) == ("done", None, "example-org/app#20")
     assert _item_state(world, item_id)["stage"] == "done" and _open_needs(world) == []
     assert _step_state(world, earlier)["status"] == "done"
     state = world.client.get("/api/state").json()
-    assert [(entry["id"], entry["note"]) for entry in state["closed_recently"]["items"]] == [(item_id, "app#9 merged")]
+    assert [(entry["id"], entry["note"]) for entry in state["closed_recently"]["items"]] == [(item_id, "app#20 merged")]
     assert [(entry["item_id"], entry["pull"], entry["title"], entry["closed_by"]) for entry in state["merged_closes"]] == [
-        (item_id, "example-org/app#9", "PR 9", "agent:sweep"),
+        (item_id, "example-org/app#20", "PR 20", "agent:sweep"),
     ]
     # The user's next action on a step clears the line, also in the second the merge closed it.
     other = {"key": "note:other", "title": "Other", "stage": "review"}
@@ -482,18 +482,18 @@ def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World,
     back only with a note on what was done, as any other close of the item."""
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
-    hand_off(world, finish["id"], text="Merge it, get it to prod and warn Alex")
-    merged_pulls.add("example-org/app#9")
+    hand_off(world, finish["id"], text="Merge the export fix and update its help text")
+    merged_pulls.add("example-org/app#20")
     refused = _agent(world).put("/api/items", json={"key": ITEM, "stage": "done"}, headers=world.agent())
-    assert refused.status_code == 400 and "warn Alex" in refused.json()["detail"]
+    assert refused.status_code == 400 and "update its help text" in refused.json()["detail"]
     step = _step_state(world, finish["id"])
     assert (step["status"], step["handoff_message_id"] is not None) == ("open", True)
     assert _item_state(world, item_id)["stage"] == "review"
-    put = _put(world, stage="done", note="app#9 merged and on prod; Alex warned")
+    put = _put(world, stage="done", note="app#20 merged and on prod; help text updated")
     assert (put["merged"], put["finish_step"], put["stage"]) == (None, finish["id"], "review")
     step = _step_state(world, finish["id"])
     assert (step["status"], step["handoff_message_id"], step["check_note"]) == (
-        "open", None, "app#9 merged and on prod; Alex warned"
+        "open", None, "app#20 merged and on prod; help text updated"
     )
 
 
@@ -501,11 +501,11 @@ def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World,
 
 def test_the_merge_line_shows_each_item_once_and_goes_on_a_take(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
-    merged_pulls.add("example-org/app#9")
-    assert _put(world, stage="done", note="app#9 merged")["merged"]
+    merged_pulls.add("example-org/app#20")
+    assert _put(world, stage="done", note="app#20 merged")["merged"]
     # The user takes the item back to work and the agent closes it again: one line, for the latest close.
     assert world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user()).status_code == 200
-    assert _put(world, stage="done", note="app#9 merged, follow-up included")["merged"]
+    assert _put(world, stage="done", note="app#20 merged, follow-up included")["merged"]
     assert [entry["item_id"] for entry in world.client.get("/api/state").json()["merged_closes"]] == [item_id]
     # Taking a ready-next step to the top is an action on a step too.
     for n in range(5):
@@ -522,10 +522,10 @@ def test_a_merge_of_a_pr_the_item_no_longer_names_closes_nothing(
 ) -> None:
     """GitHub is asked before the put's transaction; a put in between that changes the item's PR wins."""
     item_id = _item(world)
-    other_pr = {"label": "app#10", "url": "https://github.com/example-org/app/pull/10"}
-    note_item = {"key": "note:linked", "title": "Linked", "stage": "review", "links": [{"label": "app#9", "url": "https://github.com/example-org/app/pull/9"}]}
+    other_pr = {"label": "app#30", "url": "https://github.com/example-org/app/pull/30"}
+    note_item = {"key": "note:linked", "title": "Linked", "stage": "review", "links": [{"label": "app#20", "url": "https://github.com/example-org/app/pull/20"}]}
     assert _agent(world).put("/api/items", json=note_item, headers=world.agent()).status_code == 200
-    merged_pulls.add("example-org/app#9")
+    merged_pulls.add("example-org/app#20")
 
     def relinked(ref: str) -> bool:
         assert _agent(world).put("/api/items", json={"key": "note:linked", "links": [other_pr]}, headers=world.agent()).status_code == 200
@@ -554,24 +554,24 @@ def test_github_failures_are_github_errors(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(github.subprocess, "run", run)
     for _ in range(3):
         with pytest.raises(github.GitHubError):
-            github._number(github.MERGED_QUERY, "example-org/app#9")
-    assert github._number(github.MERGED_QUERY, "example-org/app#9")["merged"] is True
+            github._number(github.MERGED_QUERY, "example-org/app#20")
+    assert github._number(github.MERGED_QUERY, "example-org/app#20")["merged"] is True
 
     def missing(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError("gh")
 
     monkeypatch.setattr(github.subprocess, "run", missing)
     with pytest.raises(github.GitHubError):
-        github._number(github.MERGED_QUERY, "example-org/app#9")
+        github._number(github.MERGED_QUERY, "example-org/app#20")
 
 
 def test_a_merged_pr_with_a_step_still_open_needs_a_finish_step(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
     _step(world, "reply:1", [])
-    merged_pulls.add("example-org/app#9")
-    assert "no other step is open" in _refused_close(world, stage="done", note="app#9 merged")
-    finish = _write_finish(world, ask="app#9 merged; the reply is still yours")
-    put = _put(world, stage="done", note="app#9 merged")
+    merged_pulls.add("example-org/app#20")
+    assert "no other step is open" in _refused_close(world, stage="done", note="app#20 merged")
+    finish = _write_finish(world, ask="app#20 merged; the reply is still yours")
+    put = _put(world, stage="done", note="app#20 merged")
     assert (put["merged"], put["finish_step"]) == (None, finish)
     assert _item_state(world, item_id)["stage"] == "review"
     assert world.client.get("/api/state").json()["merged_closes"] == []
@@ -586,10 +586,10 @@ def test_when_github_does_not_answer_the_close_needs_a_finish_step(
     monkeypatch.setattr(github, "pull_merged", fails)
     item_id = _item(world)
     with caplog.at_level(logging.ERROR):
-        assert "GitHub confirms the merge" in _refused_close(world, stage="done", note="app#9 merged")
-    assert "could not ask GitHub whether example-org/app#9 merged" in caplog.text
-    finish = _write_finish(world, ask="app#9 merged and on dev")
-    put = _put(world, stage="done", note="app#9 merged")
+        assert "GitHub confirms the merge" in _refused_close(world, stage="done", note="app#20 merged")
+    assert "could not ask GitHub whether example-org/app#20 merged" in caplog.text
+    finish = _write_finish(world, ask="app#20 merged and on dev")
+    put = _put(world, stage="done", note="app#20 merged")
     assert (put["merged"], put["finish_step"]) == (None, finish)
     assert _item_state(world, item_id)["stage"] == "review"
 
@@ -600,7 +600,7 @@ def _handed_on_prod(world: World) -> dict[str, Any]:
     _item(world)
     step = _step(world, "try:prod", [])
     assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
-    message = hand_off(world, step["id"], text="Those checks pass; move them to Done")
+    message = hand_off(world, step["id"], text="The sharing checks pass; finish the task")
     _reach(world, message["id"])
     return step
 
@@ -620,7 +620,7 @@ def _reach(world: World, message_id: int) -> None:
 
 
 def _finish_body(**fields: Any) -> dict[str, Any]:
-    return {"item_key": ITEM, "need": "complete", "ask": "tickets moved to Done; check it and close", "size": "small"} | fields
+    return {"item_key": ITEM, "need": "complete", "ask": "List sharing is ready; check it and close", "size": "small"} | fields
 
 
 def _put_finish(world: World, **fields: Any) -> Any:

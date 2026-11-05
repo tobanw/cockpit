@@ -162,7 +162,7 @@ def _check(text: str | None, what: str) -> str | None:
         return None
     return (
         f"{what} goes out under {user_name()}'s account, so its first line must say Claude Code wrote it "
-        f"(the rule in ~/AGENTS.md). Start the text with: {_example()}"
+        f"on your behalf. Start the text with: {_example()}"
     )
 
 
@@ -519,7 +519,7 @@ def _scan(command: str) -> Shell | None:
             stack.append(('"', -1))
             out.append(char)
             index += 1
-        # An escaped space or operator (`cd PR\\ #123`) is part of its word, so no comment starts after it.
+        # An escaped space or operator (`cd PR\\ #10`) is part of its word, so no comment starts after it.
         elif char == "#" and (previous := "".join(out[-1:]))[-1:] in ("", *WORD_START) and previous[:1] != "\\":
             close = command.find("\n", index)
             index = end if close < 0 else close

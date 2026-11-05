@@ -44,8 +44,8 @@ Intro paragraph.
 
 | ID | Requirement | Origin | Strength | Status | Evidence | Last change | Comments |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ONE-1 | The tool does one thing. | User | Should | Live | 2026-10-04 09:00:00 "one thing" | 2026-10-04 created (Claude) |  |
-| ONE-2 | A pipe \| inside a cell. | User | Could | Not done | "x" | 2026-10-04 created (Claude) |  |
+| ONE-1 | The tool does one thing. | User | Should | Live | 2026-01-04 09:00:00 "one thing" | 2026-01-04 created (Claude) |  |
+| ONE-2 | A pipe \| inside a cell. | User | Could | Not done | "x" | 2026-01-04 created (Claude) |  |
 
 ## Notes
 
@@ -71,7 +71,7 @@ def make_session(
         detail="doing things",
         needs="pick A or B" if state == "blocked" else "",
         intent="",
-        updated_at="2026-10-04T09:00:00Z",
+        updated_at="2026-01-04T09:00:00Z",
         links=[],
         effort="",
         version="2.1.301" if pid else "",
@@ -234,8 +234,8 @@ def world(tmp_path: Path) -> World:
         spec_branch="main",
         # Created by the skills tests that need it (test_skills.py).
         skills_repo=tmp_path / "skills-repo",
-        skills_folder="user-skills/sam",
-        skills_branch="sam/skills-sync",
+        skills_folder="skills",
+        skills_branch="skills",
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         claude_accounts=config.ACCOUNTS,

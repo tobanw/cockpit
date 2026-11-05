@@ -13,7 +13,7 @@ const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 const work = workFolder("cockpit-dialog-card-");
-const COMMAND = 'cd /tmp/job; TOK=$(cat ~/.config/cockpit/token); curl -s "http://127.0.0.1:8790/api/spend?period=day" > spend.json';
+const COMMAND = 'cd /tmp/tasks-preview; mkdir -p exports; printf "title,completed\\nBuy bread,false\\n" > exports/tasks.csv';
 fs.writeFileSync(path.join(work, "dialog.json"), JSON.stringify({ needs: `approve Bash: ${COMMAND}`, updated_at: new Date().toISOString().replace(/\.\d+Z$/, "Z") }));
 const server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_slow.py"), work], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";

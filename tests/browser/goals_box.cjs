@@ -82,16 +82,16 @@ async function main() {
     });
     const fits = await measure();
     check("a list that is short for the row fits it whole", !fits.cut && fits.height <= 32, JSON.stringify(fits));
-    const longText = "get admin portal changes in staging";
+    const longText = "make weekly reminders easier to find";
     await call("PUT", "/api/goals", { texts: [longText] });
     await waitFor(boxText, (text) => text === longText);
     const waiting = await measure();
     check("until its summary is written, a longer priority stays one row, cut off", waiting.cut && waiting.height <= 32, JSON.stringify(waiting));
-    writeSummary(path.join(work, "cockpit.db"), longText, "admin portal in staging");
-    await waitFor(boxText, (text) => text === "admin portal in staging");
+    writeSummary(path.join(work, "cockpit.db"), longText, "weekly reminders");
+    await waitFor(boxText, (text) => text === "weekly reminders");
     const summarised = await measure();
     check("a longer priority shows its summary on the one row, with its own words in the hover",
-      (await boxText()) === "admin portal in staging" && !summarised.cut && summarised.height <= 32 && summarised.title === `1. ${longText}`,
+      (await boxText()) === "weekly reminders" && !summarised.cut && summarised.height <= 32 && summarised.title === `1. ${longText}`,
       JSON.stringify(summarised));
     await page.screenshot({ path: path.join(work, "goals-box-summary-1280.png") });
     await call("PUT", "/api/goals", { texts: ["Service first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others",
@@ -160,7 +160,7 @@ async function main() {
 function writeSummary(database, listed, summary) {
   const script = "import hashlib, sys; import sqlite3; c = sqlite3.connect(sys.argv[1]); "
     + "ref = 'goals:' + hashlib.sha256(sys.argv[2].encode()).hexdigest()[:16]; "
-    + "c.execute('INSERT OR REPLACE INTO summaries (ref, at, text, asked_at, summary, made_at) VALUES (?, ?, ?, ?, ?, ?)', (ref, '2026-11-04T00:00:00Z', sys.argv[2], '2026-11-04T00:00:00Z', sys.argv[3], '2026-11-04T00:00:00Z')); c.commit()";
+    + "c.execute('INSERT OR REPLACE INTO summaries (ref, at, text, asked_at, summary, made_at) VALUES (?, ?, ?, ?, ?, ?)', (ref, '2026-01-15T10:00:00Z', sys.argv[2], '2026-01-15T10:00:00Z', sys.argv[3], '2026-01-15T10:00:00Z')); c.commit()";
   execFileSync(path.join(__dirname, "..", "..", ".venv", "bin", "python"), ["-c", script, database, listed, summary]);
 }
 

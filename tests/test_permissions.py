@@ -58,18 +58,18 @@ def test_adding_and_removing_keeps_the_rest_of_the_file(world: World) -> None:
 def test_a_rule_is_changed_where_it_stands(world: World) -> None:
     # SPEC PERM-11: a rule that is almost right is changed in place, rather than joined by another.
     add(world, "allow", "Bash(cockpit get *)")
-    changed = permissions.replace(world.claude_settings, "allow", "Bash(gh pr view *)", " Bash(gh pr view 12) ")
-    assert changed == ("Bash(gh pr view 12)", True)
+    changed = permissions.replace(world.claude_settings, "allow", "Bash(gh pr view *)", " Bash(gh pr view 10) ")
+    assert changed == ("Bash(gh pr view 10)", True)
     # The same change again, as an answer sent again after it failed: nothing changes.
-    assert permissions.replace(world.claude_settings, "allow", "Bash(gh pr view *)", "Bash(gh pr view 12)") == ("Bash(gh pr view 12)", False)
+    assert permissions.replace(world.claude_settings, "allow", "Bash(gh pr view *)", "Bash(gh pr view 10)") == ("Bash(gh pr view 10)", False)
     settings = settings_of(world)
-    assert settings["permissions"]["allow"] == ["Bash(gh pr view 12)", "Bash(cockpit get *)"]
+    assert settings["permissions"]["allow"] == ["Bash(gh pr view 10)", "Bash(cockpit get *)"]
     assert settings["model"] == "opus"
     assert settings["permissions"]["ask"] == ["Bash(git push *)"]
     for old, new, error in (
         ("Bash(gone *)", "Bash(here *)", store.NotFound),
         ("Bash(cockpit get *)", "Bash(cockpit get *)", store.Invalid),
-        ("Bash(cockpit get *)", "Bash(gh pr view 12)", store.Invalid),
+        ("Bash(cockpit get *)", "Bash(gh pr view 10)", store.Invalid),
         ("Bash(cockpit get *)", "Bash(*)", store.Invalid),
     ):
         with pytest.raises(error):
@@ -81,16 +81,16 @@ def test_a_rule_is_changed_where_it_stands(world: World) -> None:
 
 def test_undo_changes_a_rule_back(world: World) -> None:
     add(world, "allow", "Bash(cockpit get *)")
-    body = {"list": "allow", "old": "Bash(gh pr view *)", "rule": "Bash(gh pr view 12)"}
+    body = {"list": "allow", "old": "Bash(gh pr view *)", "rule": "Bash(gh pr view 10)"}
     assert agent_client(world).post("/api/permissions/rules/edit", json=body, headers=world.agent()).status_code == 403
     response = world.client.post("/api/permissions/rules/edit", json=body, headers=world.user())
     assert response.status_code == 200, response.text
-    assert response.json()["allow"] == ["Bash(gh pr view 12)", "Bash(cockpit get *)"]
-    back = {"list": "allow", "old": "Bash(gh pr view 12)", "rule": "Bash(gh pr view *)"}
+    assert response.json()["allow"] == ["Bash(gh pr view 10)", "Bash(cockpit get *)"]
+    back = {"list": "allow", "old": "Bash(gh pr view 10)", "rule": "Bash(gh pr view *)"}
     assert world.client.post("/api/permissions/rules/edit", json=back, headers=world.user()).json()["allow"] == [
         "Bash(gh pr view *)", "Bash(cockpit get *)",
     ]
-    gone = {"list": "allow", "old": "Bash(gh pr view 12)", "rule": "Bash(gh pr view 13)"}
+    gone = {"list": "allow", "old": "Bash(gh pr view 10)", "rule": "Bash(gh pr view 20)"}
     assert world.client.post("/api/permissions/rules/edit", json=gone, headers=world.user()).status_code == 404
     # The same change sent again finds it made; the same rules reached by a remove and an add are no such change.
     assert world.client.post("/api/permissions/rules/edit", json=back, headers=world.user()).status_code == 200
@@ -102,7 +102,7 @@ def test_undo_changes_a_rule_back(world: World) -> None:
     world.client.post("/api/permissions/rules/edit", json=body, headers=world.user())
     world.client.post("/api/permissions/rules/edit", json=back, headers=world.user())
     world.client.post("/api/permissions/rules/remove", json={"list": "allow", "rule": "Bash(gh pr view *)"}, headers=world.user())
-    add(world, "allow", "Bash(gh pr view 12)")
+    add(world, "allow", "Bash(gh pr view 10)")
     assert world.client.post("/api/permissions/rules/edit", json=body, headers=world.user()).status_code == 404
 
 

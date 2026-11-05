@@ -3,8 +3,7 @@
 // reply box. Then urgent steps scored 95 arrive: Next up and the row keep their places on the page and on the server,
 // and Next up shows Resorted, whose press shows the urgent step first. Then an opened row shows Resorted while urgent
 // steps wait in Ready next, and its press takes one to Next up. Saves screenshots of Next up with Resorted (desktop
-// light and dark, phone) to the work folder.  Starts serve_preview.py (this checkout's Cockpit on a copy of the live
-// database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
+// light and dark, phone) to the work folder.  Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
 // one failed.  Usage, from the checkout: node tests/browser/held_step.cjs
 "use strict";
 
@@ -46,7 +45,7 @@ async function main() {
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const stamp = Date.now();
     const key = `note:held-step-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key, title: "Debug 99% performance", stage: "building", sessions: [SESSION_B] });
+    await call(AGENT, "PUT", "/api/items", { key, title: "Add recurring reminders", stage: "building", sessions: [SESSION_B] });
     const asks = ["Change the batch job order?", "Merge the export fix?", "Read the export result", "Reply to Alex?"];
     const steps = [];
     for (const [n, ask] of asks.entries()) {
@@ -87,12 +86,12 @@ async function main() {
     await sleep(500);
 
     const urgentKey = `note:held-step-urgent-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Prod login broken", stage: "building", sessions: [SESSION_B] });
+    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Reminder dates missing", stage: "building", sessions: [SESSION_B] });
     const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
     await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
     const urgent = [];
     for (let n = 0; n < 4; n++) {
-      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restart the login service? (${n})`, session_id: SESSION_B, score: 95 })).step);
+      urgent.push((await call(AGENT, "POST", "/api/steps", { item_key: urgentKey, need: `u${n}`, ask: `Restore the reminder date? (${n})`, session_id: SESSION_B, score: 95 })).step);
     }
     const queue = await queued();
     check("the pressed and the answered step keep their places on the server", queue.includes(steps[0].id) && queue.includes(steps[1].id), queue.join(","));
@@ -111,7 +110,7 @@ async function main() {
     const words = shown ? await page.locator(resorted).evaluate((el) => `${el.getAttribute("aria-label")}|${el.innerText.trim()}`) : "";
     check("the key is the arrows icon, named Resorted", words.startsWith("Resorted:") && words.endsWith("|"), words);
     const tip = shown ? await page.locator(resorted).evaluate((el) => el.getAttribute("title") || el.dataset.tip || "") : "";
-    check("its tooltip names the stronger step and its score", tip.includes("Prod login broken") && tip.includes("score 95"),
+    check("its tooltip names the stronger step and its score", tip.includes("Reminder dates missing") && tip.includes("score 95"),
       `${tip} | ${await page.evaluate(() => JSON.stringify({ first: ui.state.queue[0].item, ids: ui.state.queue.map((s) => s.id) }))}`);
     const order = await page.evaluate(() => ui.order);
     check("the answered row keeps its place under Next up", order[1] === steps[1].id, order.join(","));

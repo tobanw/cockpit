@@ -120,20 +120,47 @@ def remove_copy(work: Path) -> None:
 
 
 def seed_board(path: Path) -> None:
-    """Give general layout checks a queue and finished work; focused checks seed their own cases."""
+    """Invent Tasks work for the queue, Busy, Waiting, messages and finished-work views."""
     with db.connect(path) as conn:
         db.migrate(conn)
-        projects.put(conn, "agent:fixture", "blog", "The example blog", None)
-        for at, title in enumerate(("Review the blog search", "Approve the CSV export", "Check the deploy")):
+        projects.put(conn, "agent:fixture", "tasks", "Tasks", None)
+        for at, title in enumerate(("Review reminder settings", "Approve the CSV export", "Check list sharing",
+                                    "Choose the weekly reminder", "Check completed task exports")):
             item = store.upsert_item(conn, {
-                "key": f"note:fixture-{at}", "title": title, "project": "blog", "stage": "building",
+                "key": f"note:fixture-{at}", "title": title, "project": "tasks", "stage": "building",
                 "summary": "Synthetic application work for browser checks.", "sessions": [SESSION_B],
             }, "agent:fixture")
             store.upsert_step(conn, {
                 "item_id": item["id"], "need": "review", "ask": title, "score": 80 - at,
                 "session_id": SESSION_B, "body": "Check the change and reply to the session.",
             }, "agent:fixture")
-        store.upsert_item(conn, {"key": "note:fixture-done", "title": "Fix the blog footer", "stage": "done"}, "user")
+        store.upsert_item(conn, {"key": "note:fixture-done", "title": "Fix list ordering", "stage": "done"}, "user")
+        busy = []
+        for at, title in enumerate(("Build reminder selector", "Add shared list export")):
+            busy.append(store.upsert_item(conn, {
+                "key": f"note:fixture-busy-{at}", "title": title, "project": "tasks", "stage": "building",
+                "summary": "Preparing a sample list for the next browser preview.", "sessions": [SESSION_B],
+            }, "agent:fixture"))
+        until = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        store.upsert_item(conn, {
+            "key": "note:fixture-review", "title": "Review shared grocery list", "stage": "review",
+            "waiting_on": [{"kind": "person", "who": "Alex", "what": "review", "until": until}],
+        }, "agent:fixture")
+        for by_user in (False, True):
+            store.upsert_item(conn, {
+                "key": f"note:fixture-reminder-{by_user}", "title": "Check weekly reminder" if by_user else "Check export preview",
+                "stage": "building", "sessions": [SESSION_A],
+                "waiting_on": [{"kind": "agent", "who": SESSION_A, "until": until, "by_user": by_user,
+                                "why": "Check the sample list tomorrow"}],
+            }, "agent:fixture")
+        for at, text in enumerate(("Include the grocery list", "Keep reminder dates", "Use CSV format",
+                                    "Include completed tasks", "The export preview looks ready")):
+            stamp = (datetime.now(UTC) - timedelta(minutes=10 - at)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            conn.execute(
+                "INSERT INTO messages (author, item_id, session_id, text, state, created_at, sent_at)"
+                " VALUES ('user', ?, ?, ?, 'sent', ?, ?)",
+                (busy[0]["id"], SESSION_B, text, stamp, stamp),
+            )
 
 
 def main(work: Path) -> None:
@@ -225,8 +252,8 @@ def serve(work: Path) -> None:
         # Commit only: the repo has no remote.
         spec_branch="",
         skills_repo=work / "skills-repo",
-        skills_folder="user-skills/user",
-        skills_branch="user/skills-sync",
+        skills_folder="skills",
+        skills_branch="skills",
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
         claude_accounts=accounts,

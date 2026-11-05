@@ -58,7 +58,7 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     for words in (
         # A sweep session lives for hours, and the Skill tool can serve the copy it loaded first; it reads
         # both files of the skill from disk instead.
-        "Read /srv/cockpit-test/skills/user-skills/sam/cockpit/SKILL.md and /srv/cockpit-test/skills/user-skills/sam/cockpit/references/sweep.md, since they change between sweeps",
+        "Read /srv/cockpit-test/skills/skills/cockpit/SKILL.md and /srv/cockpit-test/skills/skills/cockpit/references/sweep.md, since they change between sweeps",
         f'agent app-1 put step {step["id"]} ("Merge the fix", on Fix the thing)',
         f"Sam marked step {step['id']} done",
         "Sam gave feedback on spec:ONE-1",
@@ -76,22 +76,22 @@ def test_changes_wake_the_sweeper_once_quiet_and_after_the_gap(world: World) -> 
     age_everything(world, 2)
     assert wake(world, lambda session_id: True) is None  # only the sweeper's own writes since it started
 
-    agent.post("/api/sweeps/request", json={"reason": "PR 7 is green"}, headers=world.agent("app-1"))
+    agent.post("/api/sweeps/request", json={"reason": "PR 10 is green"}, headers=world.agent("app-1"))
     age_everything(world, 2)
     assert wake(world, lambda session_id: True) is None  # the last sweep finished less than the gap ago
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     again = wake(world, lambda session_id: session_id == SESSION_B)
     assert again is not None
     assert again["session_id"] == SESSION_B and again["new_cwd"] is None  # the same sweeper session
-    assert "agent app-1 asked for a sweep: PR 7 is green" in again["text"]
+    assert "agent app-1 asked for a sweep: PR 10 is green" in again["text"]
     assert "Deploy it" not in again["text"]
 
 
 def test_a_failed_launch_waits_the_gap_then_starts_a_new_session(world: World) -> None:
-    world.client.post("/api/goals", json={"text": "Focus on Service"}, headers=world.user())
+    world.client.post("/api/goals", json={"text": "Focus on Tasks"}, headers=world.user())
     age_everything(world, 2)
     first = wake(world, lambda session_id: False)
-    assert first is not None and "Sam added goal 1 at the top of their goals: Focus on Service" in first["text"]
+    assert first is not None and "Sam added goal 1 at the top of their goals: Focus on Tasks" in first["text"]
     world.runner.returncode = 1
     world.deliverer.send(first["id"])
     assert wake(world, lambda session_id: True) is None  # failed just now
@@ -148,7 +148,7 @@ def test_the_top_two_steps_are_checked_while_user_looks_and_their_last_check_is_
     world.client.get("/api/state")
     message = check(world, lambda session_id: False)
     assert message is not None and message["author"] == "cockpit"
-    assert "Read /srv/cockpit-test/skills/user-skills/sam/cockpit/SKILL.md and /srv/cockpit-test/skills/user-skills/sam/cockpit/references/sweep.md, since they change between sweeps" in message["text"]
+    assert "Read /srv/cockpit-test/skills/skills/cockpit/SKILL.md and /srv/cockpit-test/skills/skills/cockpit/references/sweep.md, since they change between sweeps" in message["text"]
     assert f'- step {steps[0]["id"]} (place 1): "Step 0", on Fix the thing' in message["text"]
     assert f'- step {steps[1]["id"]} (place 2)' in message["text"] and "Step 2" not in message["text"]
     world.deliverer.send(message["id"])
@@ -159,9 +159,9 @@ def test_the_top_two_steps_are_checked_while_user_looks_and_their_last_check_is_
     assert world.client.post("/api/sweeps/run", headers=world.user()).status_code == 409
 
     run_sql(world, "UPDATE messages SET created_at = ?", (iso(datetime.now(UTC) - timedelta(minutes=1)),))
-    verdict =agent.post(f"/api/steps/{steps[0]['id']}/checked", json={"note": "PR 1 still open"}, headers=world.agent())
+    verdict =agent.post(f"/api/steps/{steps[0]['id']}/checked", json={"note": "PR 10 still open"}, headers=world.agent())
     assert verdict.status_code == 200
-    assert (verdict.json()["checked_by"], verdict.json()["check_note"]) == ("agent:sweep", "PR 1 still open")
+    assert (verdict.json()["checked_by"], verdict.json()["check_note"]) == ("agent:sweep", "PR 10 still open")
     assert world.client.get("/api/state").json()["checking"]["step_ids"] == [steps[1]["id"]]
     assert agent.post(f"/api/steps/{steps[1]['id']}/withdraw", json={}, headers=world.agent()).status_code == 200
     state = world.client.get("/api/state").json()
@@ -293,7 +293,7 @@ def run_sql(world: World, sql: str, params: tuple = ()) -> None:
 
 
 def test_goals_wake_the_sweeper_with_user_s_words(world: World) -> None:
-    text = "My priority is getting the release tooling in,\nthen most of my benchmark PRs"
+    text = "My priority is finishing list sharing,\nthen adding reminder examples"
     goal_id = world.client.post("/api/goals", json={"text": text}, headers=world.user()).json()["id"]
     world.client.post("/api/goals", json={"text": "Slack replies before reviews"}, headers=world.user())
     world.client.post(f"/api/goals/{goal_id}/drop", headers=world.user())
@@ -304,16 +304,16 @@ def test_goals_wake_the_sweeper_with_user_s_words(world: World) -> None:
         rf"^- \d\d:\d\d Sam added goal {goal_id} at the top of their goals: {re.escape(text)}$", message["text"], re.MULTILINE
     )
     assert "Sam added goal 2 at the top of their goals: Slack replies before reviews" in message["text"]
-    quoted = "My priority is getting the release tooling in, then most of …"
+    quoted = "My priority is finishing list sharing, then adding reminder …"
     assert re.search(rf'^- \d\d:\d\d Sam dropped goal {goal_id} \("{quoted}"\)$', message["text"], re.MULTILINE)
 
 
 def test_goal_order_pause_and_undo_wake_the_sweeper(world: World) -> None:
-    first = world.client.post("/api/goals", json={"text": "Service first"}, headers=world.user()).json()["id"]
+    first = world.client.post("/api/goals", json={"text": "Lists first"}, headers=world.user()).json()["id"]
     second = world.client.post("/api/goals", json={"text": "Reviews"}, headers=world.user()).json()["id"]
     world.client.post(f"/api/goals/{first}/move", json={"position": 1}, headers=world.user())
     world.client.post(f"/api/goals/{second}/pause", headers=world.user())
-    world.client.put(f"/api/goals/{first}", json={"text": "Service first, then bench"}, headers=world.user())
+    world.client.put(f"/api/goals/{first}", json={"text": "Lists first, then reminders"}, headers=world.user())
     world.client.post(f"/api/goals/{second}/resume", headers=world.user())
     world.client.post(f"/api/goals/{first}/drop", headers=world.user())
     world.client.post(f"/api/goals/{first}/restore", headers=world.user())
@@ -322,12 +322,12 @@ def test_goal_order_pause_and_undo_wake_the_sweeper(world: World) -> None:
     assert message is not None
     lines = [line.split(" ", 2)[2] for line in message["text"].splitlines() if re.match(r"- \d\d:\d\d Sam ", line)]
     assert lines[2:] == [
-        f'Sam moved goal {first} ("Service first, then bench") from place 2 to place 1 of their goals',
+        f'Sam moved goal {first} ("Lists first, then reminders") from place 2 to place 1 of their goals',
         f'Sam paused goal {second} ("Reviews"): leave it aside until they resume it',
-        f"Sam reworded goal {first}: Service first, then bench",
+        f"Sam reworded goal {first}: Lists first, then reminders",
         f"Sam resumed goal {second}, which holds again: Reviews",
-        f'Sam dropped goal {first} ("Service first, then bench")',
-        f"Sam took back the drop of goal {first}, which holds again: Service first, then bench",
+        f'Sam dropped goal {first} ("Lists first, then reminders")',
+        f"Sam took back the drop of goal {first}, which holds again: Lists first, then reminders",
     ]
 
 
@@ -357,10 +357,10 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
         finally:
             conn.close()
 
-    assert len(note({"note:a": "2026-10-20T04:00:00Z", "note:b": "2026-10-20T04:00:00Z"})) == 1  # normal work waits
-    assert len(note({"note:a": "2026-10-20T04:00:00Z", "note:b": None})) == 1  # the same stall once
+    assert len(note({"note:a": "2026-01-20T04:00:00Z", "note:b": "2026-01-20T04:00:00Z"})) == 1  # normal work waits
+    assert len(note({"note:a": "2026-01-20T04:00:00Z", "note:b": None})) == 1  # the same stall once
     assert len(note({"note:a": None, "note:b": None})) == 1
-    events = note({"note:a": "2026-10-20T06:30:00Z", "note:b": None})  # it picked up again and stalled again
+    events = note({"note:a": "2026-01-20T06:30:00Z", "note:b": None})  # it picked up again and stalled again
     assert [event["item_id"] for event in events] == [ids["note:a"], ids["note:a"]]
     age_everything(world, 2)
     message = wake(world, lambda session_id: False)
@@ -373,10 +373,10 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
 
 def test_a_tool_behind_for_a_day_wakes_the_sweeper_once_a_day_while_it_lasts(world: World) -> None:
     """SPEC SESSION-15: record a persistent version problem daily so the sweeper can report it."""
-    behind = ("claude", "2.1.314", "Claude Code on this machine is 2.1.314, but its latest channel serves 2.1.315.")
+    behind = ("claude", "2.1.10", "Claude Code on this machine is 2.1.10, but its latest channel serves 2.1.20.")
     failed = ("claude", None, "Cockpit could not check whether Claude Code is up to date for a day (ETIMEDOUT).")
-    codex = ("codex", "0.165.0", "Codex's CLI on this machine is 0.165.0, but 0.166.0 has been out since 2026-10-29.")
-    start = datetime(2026, 10, 31, 4, 0, tzinfo=UTC)
+    codex = ("codex", "0.40.0", "Codex's CLI on this machine is 0.40.0, but 0.50.0 has been out since 2026-01-29.")
+    start = datetime(2026, 1, 31, 4, 0, tzinfo=UTC)
 
     def note(problems: list[tuple[str, str | None, str]], hours: int) -> list[str]:
         conn = db.connect(world.db_path)
@@ -392,8 +392,8 @@ def test_a_tool_behind_for_a_day_wakes_the_sweeper_once_a_day_while_it_lasts(wor
     assert note([behind], 24) == [behind[2]]  # Codex caught up in between, so only Claude Code wakes the sweeper
     assert note([failed], 30) == [behind[2]]  # recorded once a day, whatever the latest check found
     assert note([failed], 48) == [behind[2], failed[2]]
-    # Its updater moved it on to 2.1.315 and the channel to 2.1.316: a new day starts.
-    moved = ("claude", "2.1.315", "Claude Code on this machine is 2.1.315, but its latest channel serves 2.1.316.")
+    # Its updater moved it on to 2.1.20 and the channel to 2.1.30: a new day starts.
+    moved = ("claude", "2.1.20", "Claude Code on this machine is 2.1.20, but its latest channel serves 2.1.30.")
     assert note([moved], 50) == [behind[2], failed[2]]
     assert note([moved], 74) == [behind[2], failed[2], moved[2]]
     assert note([], 75) == [behind[2], failed[2], moved[2]]
@@ -613,7 +613,7 @@ def test_wake_ups_wait_the_slow_gap_once_user_has_been_away_an_hour(world: World
     agent = TestClient(world.client.app, base_url=ORIGIN)
     sweep = agent.post("/api/sweeps/start", json={"reorder": False}, headers=world.agent("sweep")).json()
     agent.post("/api/sweeps/finish", json={"sweep_id": sweep["id"], "summary": "ok", "error": ""}, headers=world.agent("sweep"))
-    agent.post("/api/sweeps/request", json={"reason": "PR 7 is green"}, headers=world.agent("app-1"))
+    agent.post("/api/sweeps/request", json={"reason": "PR 10 is green"}, headers=world.agent("app-1"))
     age_everything(world, sweeper.WAKE_GAP_MINUTES + 1)
     set_user_input(world, sweeper.WAKE_GAP_MINUTES + 1)
     assert wake(world, lambda session_id: False) is not None  # The user is here: the usual gap
@@ -650,7 +650,7 @@ def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_
     world.deliverer.send(message["id"])
     long_ago = iso(datetime.now(UTC) - timedelta(minutes=sweeper.PAUSE_AFTER_MINUTES))
     run_sql(world, "UPDATE messages SET created_at = ?, sent_at = ?", (long_ago, long_ago))
-    agent.post("/api/sweeps/request", json={"reason": "PR 7 is green"}, headers=world.agent("app-1"))
+    agent.post("/api/sweeps/request", json={"reason": "PR 10 is green"}, headers=world.agent("app-1"))
     age_everything(world, 2)
     set_checked(world, sweeper.CHECK_EVERY_MINUTES + 1)
     world.client.get("/api/state")
@@ -660,18 +660,18 @@ def test_sweeps_stop_after_a_last_check_while_user_is_away_and_start_again_when_
     assert world.client.post("/api/presence", headers=world.user()).json()["sweeps_paused"]["away_since"] == away
 
     # The user writes on Cockpit: sweeps run again, and the restart is a change that wakes the sweeper.
-    goal = world.client.post("/api/goals", json={"text": "Service first"}, headers=world.user()).json()
+    goal = world.client.post("/api/goals", json={"text": "Lists first"}, headers=world.user()).json()
     assert world.client.get("/api/state").json()["sweeps_paused"] is None
     age_everything(world, 2)
     woken = wake(world, lambda session_id: True)
     assert woken is not None
     assert "Sam added a goal, which started sweeps again (they stopped at" in woken["text"]
-    assert "agent app-1 asked for a sweep: PR 7 is green" in woken["text"]
-    assert f"Sam added goal {goal['id']} at the top of their goals: Service first" in woken["text"]
+    assert "agent app-1 asked for a sweep: PR 10 is green" in woken["text"]
+    assert f"Sam added goal {goal['id']} at the top of their goals: Lists first" in woken["text"]
 
 
 def test_with_an_empty_queue_sweeps_stop_without_a_check_and_restart_or_update_starts_them(world: World) -> None:
-    world.client.post("/api/goals", json={"text": "Service first"}, headers=world.user())
+    world.client.post("/api/goals", json={"text": "Lists first"}, headers=world.user())
     user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
     assert pause(world, lambda session_id: False) is None  # nothing to check
     assert world.client.get("/api/state").json()["sweeps_paused"] is not None
@@ -690,18 +690,18 @@ def test_writing_the_goal_list_wakes_the_sweeper_with_each_change(world: World) 
     def put(texts: list[str]) -> list[dict]:
         return world.client.put("/api/goals", json={"texts": texts}, headers=world.user()).json()
 
-    ids = {goal["text"]: goal["id"] for goal in put(["Service first", "Reviews", "Old", "Extra"])}
-    put(["Service first, then bench", "Extra", "Reviews", "Slack replies"])
+    ids = {goal["text"]: goal["id"] for goal in put(["Lists first", "Reviews", "Old", "Extra"])}
+    put(["Lists first, then reminders", "Extra", "Reviews", "Slack replies"])
     age_everything(world, 2)
     message = wake(world, lambda session_id: False)
     assert message is not None
     lines = [line.split(" ", 2)[2] for line in message["text"].splitlines() if re.match(r"- \d\d:\d\d Sam ", line)]
     assert lines[:2] == [
-        f"Sam added goal {ids['Service first']} at place 1 of their goals: Service first, then bench",
+        f"Sam added goal {ids['Lists first']} at place 1 of their goals: Lists first, then reminders",
         f"Sam added goal {ids['Reviews']} at place 2 of their goals: Reviews",
     ]
     assert lines[4:] == [
-        f"Sam reworded goal {ids['Service first']}: Service first, then bench",
+        f"Sam reworded goal {ids['Lists first']}: Lists first, then reminders",
         f'Sam dropped goal {ids["Old"]} ("Old")',
         f'Sam moved goal {ids["Extra"]} ("Extra") from place 4 to place 2 of their goals',
         f'Sam moved goal {ids["Reviews"]} ("Reviews") from place 2 to place 3 of their goals',
@@ -735,7 +735,7 @@ def paused_with_a_step(world: World) -> None:
     assert agent.put("/api/items", json={"key": "note:top", "title": "Top"}, headers=world.agent("app-1")).status_code == 200
     step = {"item_key": "note:top", "need": "top", "ask": "Top ask"}
     assert agent.post("/api/steps", json=step, headers=world.agent("app-1")).status_code == 200
-    world.client.post("/api/goals", json={"text": "Service first"}, headers=world.user())
+    world.client.post("/api/goals", json={"text": "Lists first"}, headers=world.user())
     user_away(world, sweeper.PAUSE_AFTER_MINUTES + 1)
     last_check = pause(world, lambda session_id: False)
     assert last_check is not None
@@ -910,14 +910,14 @@ def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World
         agent.put("/api/items", json={"key": key, "title": f"Work {key}", "priority": priority, "sessions": sessions},
                   headers=world.agent("sweep"))
     ids = {item["key"]: item["id"] for item in world.client.get("/api/state").json()["items"]}
-    since = "2026-11-04T17:00:00Z"
+    since = "2026-02-04T17:00:00Z"
     items = [{"id": item_id, "title": f"Work {key}", "priority": "low" if key == "note:low" else "normal", "stalled_since": since,
               "waiting_on": []}
              for key, item_id in ids.items()]
     conn = db.connect(world.db_path)
-    now = datetime(2026, 11, 4, 19, 0, tzinfo=UTC)
+    now = datetime(2026, 2, 4, 19, 0, tzinfo=UTC)
     assert sweeper.stall_wakes(conn, items, Path("/tmp"), now) == []  # sweeps run: the sweeper wakes it
-    db.kv_set(conn, "sweeps_paused", {"at": "2026-11-04T18:40:00Z", "away_since": "2026-11-04T16:40:00Z"})
+    db.kv_set(conn, "sweeps_paused", {"at": "2026-02-04T18:40:00Z", "away_since": "2026-02-04T16:40:00Z"})
 
     sent = sweeper.stall_wakes(conn, items, Path("/tmp"), now)
     assert len(sent) == 1  # not the low one, nor the one without a session
@@ -932,7 +932,7 @@ def test_stalled_work_during_a_sweep_pause_wakes_its_session_itself(world: World
     assert sweeper.stall_wakes(conn, [item | {"stalled_since": None} for item in items], Path("/tmp"), now + timedelta(hours=5)) == []
     # The comparison below holds for what the poll really reads, a waiting_on included.
     agent.put("/api/items", json={"key": "note:a", "title": "Work note:a", "waiting_on": [
-        {"kind": "agent", "who": session, "until": "2026-11-04T20:00:00Z", "why": "a run ends"},
+        {"kind": "agent", "who": session, "until": "2026-02-04T20:00:00Z", "why": "a run ends"},
     ]}, headers=world.agent("sweep"))
     for row in store.page_state(conn, "cockpit", [], [], tmp_path)["items"]:
         assert row["waiting_on"] == store.get_item(conn, row["id"])["waiting_on"]
@@ -950,10 +950,10 @@ def test_a_stall_wake_rereads_what_changed_since_the_board_was_read(world: World
     session = "11111111-2222-3333-4444-555555555555"
     agent.put("/api/items", json={"key": "note:a", "title": "Work note:a", "sessions": [session]}, headers=world.agent("sweep"))
     item_id = world.client.get("/api/state").json()["items"][0]["id"]
-    items = [{"id": item_id, "title": "Work note:a", "priority": "normal", "stalled_since": "2026-11-04T17:00:00Z", "waiting_on": []}]
+    items = [{"id": item_id, "title": "Work note:a", "priority": "normal", "stalled_since": "2026-02-04T17:00:00Z", "waiting_on": []}]
     conn = db.connect(world.db_path)
-    now = datetime(2026, 11, 4, 19, 0, tzinfo=UTC)
-    pause = {"at": "2026-11-04T18:40:00Z", "away_since": "2026-11-04T16:40:00Z"}
+    now = datetime(2026, 2, 4, 19, 0, tzinfo=UTC)
+    pause = {"at": "2026-02-04T18:40:00Z", "away_since": "2026-02-04T16:40:00Z"}
 
     conn.execute("UPDATE items SET stage = 'done' WHERE id = ?", (item_id,))
     db.kv_set(conn, "sweeps_paused", pause)

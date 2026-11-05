@@ -270,9 +270,9 @@ def _utc_time(value: str | None) -> str | None:
     try:
         moment = datetime.fromisoformat(value)
     except ValueError as exc:
-        raise ValueError("expected an ISO time like 2026-10-04T09:30:00Z") from exc
+        raise ValueError("expected an ISO time like 2026-01-15T10:00:00Z") from exc
     if moment.tzinfo is None:
-        raise ValueError("the time needs a UTC offset, e.g. 2026-10-04T09:30:00Z")
+        raise ValueError("the time needs a UTC offset, e.g. 2026-01-15T10:00:00Z")
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -304,7 +304,7 @@ class Waiting(Body):
     # What the work waits for them to do, in a word or two ("review", "answer"); the row's hover line says it
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
-    # With `until` on an agent: why the work rests until then, in a few words ("recount the misread questions"); the
+    # With `until` on an agent: why the work rests until then, in a few words ("check the reminder after lunch"); the
     # row's hover line in Waiting says it.
     why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.WHY_CHARS, pattern=r"^[^\n]*$")] | None = None
     # With `until` on an agent: the user chose the time, such as a reminder they asked for, so the work sits in
@@ -323,7 +323,7 @@ class Waiting(Body):
         if agent and self.until is not None and self.why is None:
             raise ValueError(
                 f"an agent entry with until needs why: in a few words, why the work rests until then, such as"
-                f' "recount the misread questions" or "reminder you asked for". {user_name()} reads it on the row\'s'
+                f' "check the reminder after lunch" or "reminder you asked for". {user_name()} reads it on the row\'s'
                 " hover in Waiting")
         return self
 
@@ -2543,7 +2543,7 @@ def create_app(
         doc = spec.spec_doc(settings.spec_repo, settings.spec_branch)
         return spec.edit_all(doc, body.version, body.text, request.state.actor)
 
-    # The user's skills (SPEC SKILLS-1): agents change them in the skills repo, as the manage-skills skill says.
+    # The user's skills (SPEC SKILLS-1) live in the configured skills repository and branch.
     @app.get("/api/skills")
     def get_skills(conn: Conn) -> dict[str, Any]:
         unread = Counter(

@@ -11,7 +11,7 @@ from cockpit import cli, store
 from tests.conftest import ORIGIN, World
 from tests.test_cli import route_cli_to
 
-LOOK_AGAIN = "2026-11-05T00:00:00Z"
+LOOK_AGAIN = "2026-02-05T00:00:00Z"
 
 
 def put_item(world: World, key: str, **fields) -> int:

@@ -192,11 +192,11 @@ def test_a_restart_that_fails_leaves_the_answer_recorded_and_says_why(world: Wor
 def test_the_call_made_again_from_another_folder_still_asks(world: World, tmp_path: Path) -> None:
     session = dialog_now(tmp_path)
     world.cache.sessions = [session]
-    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/staging")
+    asked = report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")
     hook_gives_up(world, asked)
     restarts_on_answer(world, session)
     response = answer(world, asked["id"], "allow", {"rule": None, "list": None})
     assert response.status_code == 200, response.text
     # The same words in another folder are another call: the user's allow does not cover it.
-    assert report(world, "asked", PUSH, cwd="/home/sam/dev/prod")["state"] == "open"
-    assert report(world, "asked", PUSH, cwd="/home/sam/dev/staging")["state"] == "allowed"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/prod")["state"] == "open"
+    assert report(world, "asked", PUSH, cwd="/home/sam/dev/app/worktrees/staging")["state"] == "allowed"

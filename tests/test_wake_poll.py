@@ -64,7 +64,7 @@ def test_a_waiting_move_counts_as_a_delivery_under_way(world: World, monkeypatch
     monkeypatch.setattr(server, "finish_withdrawals", lambda: None)
     monkeypatch.setattr(server, "launch_briefing_once", lambda deliverer: None)
     monkeypatch.setattr(server, "launch_projects_tidy_once", lambda deliverer: None)
-    waiting = {"session_id": "s-1", "account": "work", "actor": "user", "asked_at": "2026-10-30T16:00:00Z"}
+    waiting = {"session_id": "s-1", "account": "work", "actor": "user", "asked_at": "2026-01-30T16:00:00Z"}
     monkeypatch.setattr(moves, "waits_due", lambda listed, db_path: [waiting])
     moved: list[dict[str, Any]] = []
     monkeypatch.setattr(server, "move_waiting", lambda deliverer, session_cache, due: moved.append(due))

@@ -661,7 +661,7 @@ class LimitStop:
     resets: datetime | None  # when the limit ends, as the stop's text says; None when the text names no time
 
 
-# "You've hit your weekly limit · resets Oct 10, 12pm (UTC)", "You've hit your session limit · resets 3:40pm (UTC)"
+# "You've hit your weekly limit · resets Jan 15, 10am (UTC)", "You've hit your session limit · resets 10:00am (UTC)"
 RESETS = re.compile(
     r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm)"
     r" \((?P<zone>[^)]+)\)"
@@ -713,7 +713,7 @@ def limit_stop(session_id: str) -> LimitStop | None:
     """The session's last turn when it ended on Claude's usage limit, else None.
 
     Claude Code ends the turn with an assistant entry marked `"error": "rate_limit"`, its text the line
-    the terminal shows: "You've hit your weekly limit · resets Oct 10, 12pm (UTC)".
+    the terminal shows: "You've hit your weekly limit · resets Jan 15, 10am (UTC)".
     """
     return transcript_usage(session_id).stop
 

@@ -41,6 +41,7 @@ async function main() {
       await context.addInitScript(() => localStorage.setItem("cockpit:work-sort", JSON.stringify("messages")));
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);

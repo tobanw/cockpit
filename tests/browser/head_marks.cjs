@@ -1,7 +1,7 @@
-// A step's head. A plain to-do carries no tag of its own (SPEC CONTROL-16: "I don't really understand or
-// use the todo tag let's remove it"); one added with Fire and forget keeps its tag (CONTROL-24). Cockpit's own work
-// shows the Cockpit key alone at the end of the title (UI-43), and the priority sits in the step's menu (CONTROL-7:
-// "let's move it to the menu for now"). Checks, on the main page at 1280, 390 and 320 px and on /classic at 1280 and 390 px:
+// A step's head. A plain to-do carries no tag of its own (SPEC CONTROL-16);
+// one added with Fire and forget keeps its tag (CONTROL-24). Cockpit's own work
+// shows the Cockpit key alone at the end of the title (UI-43), and the priority sits in the step's menu (CONTROL-7).
+// Checks, on the main page at 1280, 390 and 320 px and on /classic at 1280 and 390 px:
 // - a plain to-do the user added shows no "To-do" chip on its step, and no "To-do" chip shows anywhere;
 // - a Fire and forget to-do's step shows its "Fire and forget" chip;
 // - a Cockpit step's head has the key right after the title, without the word, and no priority icon;

@@ -1,5 +1,9 @@
 # Browser tests
 
+The fixtures describe Tasks, a made-up to-do app with lists, reminders, sharing and
+exports. The servers build synthetic records in temporary databases and use fake
+agent sessions. `serve_preview.py` uses the same data without write delays.
+
 ## Work folders
 
 Each test makes its work folder with `workFolder(prefix)` from `work.cjs`, under `$TMPDIR` (or `/tmp`). When the

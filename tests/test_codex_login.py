@@ -18,7 +18,7 @@ from cockpit import codex, codex_login, config, db, store
 
 FAKE = Path(__file__).parent / "fake_codex.py"
 CODE = "ABCD-EFGH"
-NOW = datetime(2026, 11, 4, 12, tzinfo=UTC)
+NOW = datetime(2026, 2, 4, 12, tzinfo=UTC)
 
 
 def part(value: dict) -> str:

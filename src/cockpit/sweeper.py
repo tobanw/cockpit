@@ -451,14 +451,14 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         on = f" on item {event['item_id']}" if event["item_id"] is not None else ""
         return (
             f"{at} message {data['message_id']} from {who}{on} failed: {_clipped(data['detail'], ADDED_QUOTE_CHARS).rstrip('.')}."
-            ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
+            ' Fix the delivery problem and retry it, or dismiss it when the work was completed another way.'
         )
     if kind == "permission.requested":
         # Older refusal events may name no request or session; `cockpit get` lists the open ones.
         which = f" (request {data['request_id']}, session {data['session_id']})" if "request_id" in data else ""
         return (
-            f"{at} auto mode refused a {data['tool']} call{which}. Get the session past it, or have it put a step,"
-            ' as sweep step 8 says ("Blocked calls").'
+            f"{at} auto mode refused a {data['tool']} call{which}. Help the session continue within its permissions,"
+            " or have it put a step for the user to decide."
         )
     if kind == "sweep.resumed":
         stopped = rank.parse_time(data["paused_at"]).strftime("%H:%M")  # ty: ignore[unresolved-attribute]
@@ -473,7 +473,7 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
         about = f" ({item['title']}, {item['priority']})" if item else ""
         return (
             f"{at} item {event['item_id']}{about} stalled: none of its sessions has worked since {since}."
-            ' Wake its session as sweep step 7 says under "Stalled work".'
+            ' Ask its session to check the work and prepare a step or record what it waits for.'
         )
     if kind == "tools.behind":
         return (

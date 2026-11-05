@@ -25,7 +25,7 @@ from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import at_dialog
 from tests.test_delivery import effort_claude, send
 
-NOW = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
+NOW = datetime(2026, 1, 19, 9, 0, tzinfo=UTC)
 HOUR = 3600.0
 DAY = 24 * HOUR
 
@@ -262,8 +262,8 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
         "work": record(NOW, (10, 4), (60, 60), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (personal, (
-        "it scores 0.43 for new work: its week resets at 2026-10-20 15:00 UTC, in 30 h, with 20 % of it left, and its"
-        " 5-hour window is on course for 88 %; the work account scores 0.29: its week resets at 2026-10-21 21:00 UTC,"
+        "it scores 0.43 for new work: its week resets at 2026-01-20 15:00 UTC, in 30 h, with 20 % of it left, and its"
+        " 5-hour window is on course for 88 %; the work account scores 0.29: its week resets at 2026-01-21 21:00 UTC,"
         " in 60 h, with 40 % of it left, and its 5-hour window is on course for 26 %"))
     # Even with far less room per hour: 10 % over 30 hours against 90 % over 60.
     found["work"] = record(NOW, (10, 4), (10, 60), NOW.timestamp())
@@ -309,16 +309,16 @@ def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, 
     """Prefer a nearly used account when its weekly allowance resets soon and still has room for new work."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
-        "work": record(NOW, (1, 3.4), (61, 34.4), NOW.timestamp()),
+        "personal": record(NOW, (1, 3), (91, 4), NOW.timestamp()),
+        "work": record(NOW, (1, 3), (60, 36), NOW.timestamp()),
     }
     for used in (91, 96, 97):
-        found["personal"] = record(NOW, (1, 3), (used, 4.4), NOW.timestamp())
+        found["personal"] = record(NOW, (1, 3), (used, 4), NOW.timestamp())
         assert pick(found, claude_accounts)[0] == personal
     # A week a day away from its reset at 96 % still scores far above one six days away.
     assert score(None, (96, 24)) > 5 * score(None, (10, 150))
     # With too little left for a session, new work moves on and the sessions there use the rest.
-    found["personal"] = record(NOW, (1, 3), (99, 4.4), NOW.timestamp())
+    found["personal"] = record(NOW, (1, 3), (99, 4), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == work
 
 
@@ -333,9 +333,9 @@ def test_the_sessions_running_on_an_account_count_against_its_week(claude_accoun
     account, why = accounts.pick([personal, work], found, NOW, None, {"work": 6})
     assert account == personal
     assert why == (
-        "it scores 0.0025 for new work: its week resets at 2026-10-25 09:00 UTC, in 144 h, with 57 % of it left, which at"
+        "it scores 0.0025 for new work: its week resets at 2026-01-25 09:00 UTC, in 144 h, with 57 % of it left, which at"
         " its rate so far runs out 112 h before then, and its 5-hour window is on course for 21 %; the work account"
-        " scores 2.4e-20: its week resets at 2026-10-19 15:00 UTC,"
+        " scores 2.4e-20: its week resets at 2026-01-19 15:00 UTC,"
         " in 6 h, with 2 % of it left, -7.0 % after the 6 sessions running on it use 1.5 % each, and its 5-hour window"
         " is on course for 37 %")
     # Sessions on the other account leave this one's room alone, and one session already fills 2 %, even against a
@@ -353,18 +353,18 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
     """Send new work to the account with room when the other is on course to exhaust its week early."""
     personal, work = claude_accounts
     found = {
-        "personal": record(NOW, (2, 4), (43, 125.15), NOW.timestamp()),
-        "work": record(NOW, (4, 4.5), (6, 155), NOW.timestamp()),
+        "personal": record(NOW, (2, 4), (40, 120), NOW.timestamp()),
+        "work": record(NOW, (4, 4.5), (5, 156), NOW.timestamp()),
     }
     account, why = pick(found, claude_accounts)
     assert account == work
-    assert "which at its rate so far runs out 68 h before then" in why
-    assert score((2, 4), (43, 125.15)) < score((4, 4.5), (6, 155)) / 5
-    # The week that resets first still wins while it lasts to its reset: 25 % used 43 hours into it.
-    found["personal"] = record(NOW, (2, 4), (25, 125.15), NOW.timestamp())
+    assert "which at its rate so far runs out 48 h before then" in why
+    assert score((2, 4), (40, 120)) < score((4, 4.5), (5, 156)) / 5
+    # The week that resets first still wins while it lasts to its reset: 25 % used 48 hours into it.
+    found["personal"] = record(NOW, (2, 4), (25, 120), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
-    # And while it would run out only hours early: 28 % used runs out 15 hours before its reset.
-    found["personal"] = record(NOW, (2, 4), (28, 125.15), NOW.timestamp())
+    # And while it would run out only hours early: 30 % used runs out eight hours before its reset.
+    found["personal"] = record(NOW, (2, 4), (30, 120), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
     # A week running out early still beats one whose running sessions already use what is left, resetting in 6 hours
     # against 156.
@@ -414,7 +414,7 @@ def test_when_both_accounts_are_at_a_limit_the_one_free_soonest_gets_new_work(cl
     }
     account, why = pick(found, claude_accounts)
     assert account == work
-    assert why == "every account is at a limit; this one's ends first, at 2026-10-19 11:00 UTC"
+    assert why == "every account is at a limit; this one's ends first, at 2026-01-19 11:00 UTC"
 
 
 def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tuple[Account, Account]) -> None:
@@ -431,12 +431,11 @@ def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tup
 def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """the work account held a reset that expired in two days while new work went to
-    personal for its weekly room per hour."""
+    """Use an expiring reset while there is room for another session."""
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
-    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-01-22T16:00:00+00:00",
              "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
 
     def bank(**changed: Any) -> None:
@@ -450,8 +449,8 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
         "work": record(NOW, (10, 3), (32, 100), NOW.timestamp()),
     }
     assert pick(found, claude_accounts) == (work, (
-        "it holds a banked usage-limit reset that expires at 2026-10-22 16:00 UTC, so its week is used up first;"
-        " its week resets at 2026-10-23 13:00 UTC, in 100 h, with 68 % of it left, and its 5-hour window is on course"
+        "it holds a banked usage-limit reset that expires at 2026-01-22 16:00 UTC, so its week is used up first;"
+        " its week resets at 2026-01-23 13:00 UTC, in 100 h, with 68 % of it left, and its 5-hour window is on course"
         " for 22 %"))
     # Near the end of its week it still gets new work: reaching the limit is when the reset pays.
     found["work"] = record(NOW, (10, 3), (95, 100), NOW.timestamp())
@@ -462,7 +461,7 @@ def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_
         assert pick(found, claude_accounts)[0] == personal
     # A reset spent, paused, expired, without an end or one that leaves the week in place counts for nothing.
     found["work"] = record(NOW, (10, 3), (32, 100), NOW.timestamp())
-    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}, {"ends_at": None},
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-01-19T08:59:00+00:00"}, {"ends_at": None},
                   {"clears": ["five_hour"]}):
         bank(**spent)
         assert pick(found, claude_accounts)[0] == personal
@@ -474,7 +473,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
     sign_in(work, "sam@work.test")
-    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-10-22T16:00:00+00:00",
+    grant = {"label": "Launch offer", "left": 1, "total": 1, "ends_at": "2026-01-22T16:00:00+00:00",
              "usable_now": True, "needs_limit": False, "paused": False, "clears": ["five_hour", "seven_day"]}
 
     def bank(cooldown_until: str | None = None, **changed: Any) -> None:
@@ -503,7 +502,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
         assert pick(found, claude_accounts)[0] == personal
     bank(clears=["five_hour", "seven_day"])
     assert pick(found, claude_accounts)[0] == work
-    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-10-20T09:00:00+00:00")
+    bank(clears=["five_hour", "seven_day"], cooldown_until="2026-01-20T09:00:00+00:00")
     assert pick(found, claude_accounts)[0] == personal
     # Only its 5-hour window at its limit: a reset that clears it gets past one that ends sooner elsewhere.
     found = {
@@ -512,7 +511,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
     }
     bank(clears=["five_hour"])
     assert pick(found, claude_accounts)[0] == work
-    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-10-19T08:59:00+00:00"}):
+    for spent in ({"left": 0}, {"paused": True}, {"ends_at": "2026-01-19T08:59:00+00:00"}):
         bank(clears=["five_hour"], **spent)
         assert pick(found, claude_accounts)[0] == personal
 
@@ -532,7 +531,7 @@ def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     preference = accounts.preference(conn, NOW)
     assert preference == accounts.usage.Preference("personal", NOW + timedelta(hours=2), 120)
     assert accounts.pick([personal, work], found, NOW, preference, {}) == (
-        personal, "you chose it for new sessions until 2026-10-19 11:00 UTC",
+        personal, "you chose it for new sessions until 2026-01-19 11:00 UTC",
     )
     # Ahead of a 5-hour window way over, too: the choice is the user's.
     found["personal"] = record(NOW, (95, 3), (20, 100), NOW.timestamp())

@@ -13,7 +13,7 @@ import pytest
 
 from cockpit import codex, config, usage
 
-NOW = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
+NOW = datetime(2026, 1, 12, 10, 0, tzinfo=UTC)
 SESSION = "a0a0a001-0000-4000-8000-000000000001"
 CHILD = "a0a0a002-0000-4000-8000-000000000002"
 
@@ -38,7 +38,7 @@ def count(hours: float, total_input: int, cached: int, output: int, reasoning: i
 
 
 def rollout(home: Path, session_id: str, entries: list[dict[str, Any]]) -> Path:
-    path = home / "sessions" / "2026" / "10" / "12" / f"rollout-2026-10-12T09-37-59-{session_id}.jsonl"
+    path = home / "sessions" / "2026" / "01" / "12" / f"rollout-2026-01-12T10-00-00-{session_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         for entry in entries:
@@ -178,7 +178,7 @@ def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
 
 
 def child_meta(hours: float) -> dict[str, Any]:
-    return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": CHILD, "cwd": "/home/sam/dev/desk", "source": "exec"}}
+    return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": CHILD, "cwd": "/home/sam/dev/app", "source": "exec"}}
 
 
 def test_each_rise_of_the_meter_is_shared_out_over_the_calls_since_the_last_by_tokens(tmp_path: Path) -> None:
@@ -203,8 +203,8 @@ def test_each_rise_of_the_meter_is_shared_out_over_the_calls_since_the_last_by_t
     assert summary["week_percent"] == 3.0
     # The hours of the graph per day carry the same shares.
     hours = {hour["hour"]: hour for hour in index.hours(NOW - timedelta(days=1))}
-    assert (hours["2026-10-12T06:00:00Z"]["calls"], hours["2026-10-12T06:00:00Z"]["week_percent"]) == (2, 2.0)
-    assert hours["2026-10-12T06:00:00Z"]["tokens"]["fresh"] == 400
+    assert (hours["2026-01-12T06:00:00Z"]["calls"], hours["2026-01-12T06:00:00Z"]["week_percent"]) == (2, 2.0)
+    assert hours["2026-01-12T06:00:00Z"]["tokens"]["fresh"] == 400
     assert sum(hour["week_percent"] for hour in hours.values()) == 3.0
 
 
@@ -332,7 +332,7 @@ def test_reading_banked_resets_asks_a_codex_app_server(tmp_path):
     fake = tmp_path / "codex"
     fake.write_text(
         "#!/bin/sh\nread a\necho '{\"id\":1,\"result\":{}}'\nread b\nread c\n"
-        "echo '{\"id\":2,\"result\":{\"rateLimitResetCredits\":{\"credits\":[{\"title\":\"Full reset\",\"status\":\"available\",\"resetType\":\"codexRateLimits\",\"expiresAt\":1999999999}]}}}'\nsleep 60\n"
+        "echo '{\"id\":2,\"result\":{\"rateLimitResetCredits\":{\"credits\":[{\"title\":\"Full reset\",\"status\":\"available\",\"resetType\":\"codexRateLimits\",\"expiresAt\":1893456000}]}}}'\nsleep 60\n"
     )
     fake.chmod(0o755)
     started = time.monotonic()

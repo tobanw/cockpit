@@ -40,11 +40,11 @@ const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "comm
 const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "cockpit-comment-shots-"));
 
 const REPORT = (extra) => `<!doctype html><html><head><style>body{font:16px/1.5 system-ui;margin:24px}td{padding:4px 12px}</style></head><body>
-<h1>Signups report</h1>
-<p>Signups doubled in March after the referral change.</p>
-<svg width="320" height="120" role="img" aria-label="Signups by week"><title>Signups by week</title>
-<rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Signups by week</text></svg>
-<table><tr><td>February</td><td>410</td></tr><tr><td>March</td><td>830</td></tr></table>
+<h1>Exports report</h1>
+<p>Exports contain completed tasks in March after the list filter changed.</p>
+<svg width="320" height="120" role="img" aria-label="Exports by week"><title>Exports by week</title>
+<rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Exports by week</text></svg>
+<table><tr><td>February</td><td>10</td></tr><tr><td>March</td><td>20</td></tr></table>
 <button id="rerun">Run again</button>
 <script>for (const type of ["keydown", "keyup"]) document.getElementById("rerun").addEventListener(type, (event) => {
   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); window.reran = (window.reran || 0) + 1; } });</script>
@@ -76,9 +76,9 @@ async function main() {
     for (const [label, width, height, scheme] of sizes) {
       const key = `note:comments-${run}-${label}`;
       const item = await agent("PUT", "/api/items", { key, title: `Comments test ${label}`, priority: "urgent", sessions: [SESSION_B] });
-      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Signups report", html: REPORT("") });
+      const report = await agent("POST", `/api/items/${item.id}/pages`, { title: "Exports report", html: REPORT("") });
       const answer = await agent("POST", "/api/steps", {
-        item_key: key, need: `comments-${label}`, ask: "Ship the signups report?", score: 100, session_id: SESSION_B,
+        item_key: key, need: `comments-${label}`, ask: "Ship the exports report?", score: 100, session_id: SESSION_B,
         body: `Read [the report](${report.url}).`,
       });
       const stepId = answer.step.id;
@@ -87,6 +87,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error" && /Content Security Policy/.test(message.text())) errors.push(message.text()); });
@@ -102,7 +103,7 @@ async function main() {
         "a column, the ask or a reply box shows");
       await page.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();
       await page.locator(".pc-hint").waitFor();
-      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the signups report?", "");
+      check(`${at}: the step's ask heads the comments`, (await page.locator(".pages-side > .pages-step .pages-step-ask").textContent()) === "Ship the exports report?", "");
 
       // Words: select, Comment, write, save.
       await frame.evaluate(() => {
@@ -120,7 +121,7 @@ async function main() {
       await page.locator(".pc-draft textarea").fill("Say which month it compares with");
       // The page's own script proposes a part and presses Escape while the user writes: the comment stays.
       await frame.evaluate(() => {
-        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "h1", text: "Signups report" }, box: { top: 0, bottom: 9, left: 0, right: 9 } } }, "*");
+        parent.postMessage({ cockpitPage: { type: "part", anchor: { kind: "part", path: "h1", text: "Exports report" }, box: { top: 0, bottom: 9, left: 0, right: 9 } } }, "*");
         parent.postMessage({ cockpitPage: { type: "key", key: "Escape" } }, "*");
       });
       await sleep(300);
@@ -128,17 +129,17 @@ async function main() {
       check(`${at}: the page's own messages leave the comment being written`, writing === "Say which month it compares with", writing);
       // A poll while the user writes keeps the comment's focus and caret (regression check), and shows the step's ask as
       // the session put it since (regression check).
-      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report today?" });
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the exports report today?" });
       await page.locator(".pc-draft textarea").evaluate((area) => { area.focus(); area.setSelectionRange(4, 9); });
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      const asked = await waitFor(() => page.locator(".pages-step-ask").textContent(), (text) => text === "Ship the signups report today?");
-      check(`${at}: a poll shows the step's new ask`, asked === "Ship the signups report today?", asked);
+      const asked = await waitFor(() => page.locator(".pages-step-ask").textContent(), (text) => text === "Ship the exports report today?");
+      check(`${at}: a poll shows the step's new ask`, asked === "Ship the exports report today?", asked);
       const caret = await page.evaluate(() => {
         const area = document.querySelector(".pc-draft textarea");
         return { focused: document.activeElement === area, start: area.selectionStart, end: area.selectionEnd };
       });
       check(`${at}: a poll keeps the comment's focus and caret`, caret.focused && caret.start === 4 && caret.end === 9, JSON.stringify(caret));
-      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report?" });
+      await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the exports report?" });
       await page.locator(".pc-draft .button.primary").click();
       await page.locator(".pc-card.own").first().waitFor();
       check(`${at}: the comment shows on its words`, (await page.locator(".pc-card.own .pc-on").first().textContent()) === "“doubled in March”", "");
@@ -278,8 +279,8 @@ async function main() {
 
       // A new version: the words of the first comment leave, the chart stays; and the page rebuilds itself.
       const rebuilt = REPORT(`<script>setTimeout(() => { document.body.innerHTML = document.body.innerHTML; }, 300)</script>`)
-        .replace("Signups doubled in March", "Signups grew a lot in March");
-      await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt });
+        .replace("Exports contain completed tasks in March", "Exports include all tasks in March");
+      await agent("PUT", `/api/item-pages/${report.id}`, { title: "Exports report", html: rebuilt });
       await page.reload();
       const third = await frameOf(page, report.id);
       await page.locator(".pc-lost .pc-card").waitFor();
@@ -380,7 +381,7 @@ async function main() {
           await tab.locator(".pc-draft textarea").inputValue());
         await tab.locator(".pages-preview-buttons button", { hasText: "Hide comments" }).click();
         const before = await tab.locator(".pages-frame").getAttribute("data-src");
-        await agent("PUT", `/api/item-pages/${report.id}`, { title: "Signups report", html: rebuilt.replace("Signups grew a lot", "Signups grew") });
+        await agent("PUT", `/api/item-pages/${report.id}`, { title: "Exports report", html: rebuilt.replace("Exports include all tasks", "Exports include tasks") });
         await tab.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await tab.waitForFunction((src) => document.querySelector(".pages-frame")?.dataset.src !== src, before);
         await tab.locator(".pages-preview-buttons button", { hasText: "Comment" }).click();

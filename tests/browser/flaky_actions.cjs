@@ -320,7 +320,7 @@ async function until(test, ms) {
   return Boolean(await test());
 }
 
-// The messages written for the step in the harness's copy of the database.
+// The messages written for the step in the harness's synthetic database.
 function messagesFor(work, stepId) {
   const script = "import sqlite3, sys; conn = sqlite3.connect(sys.argv[1]); "
     + "print(conn.execute('SELECT COUNT(*) FROM messages WHERE step_id = ?', (int(sys.argv[2]),)).fetchone()[0])";

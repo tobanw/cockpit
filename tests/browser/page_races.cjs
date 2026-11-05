@@ -304,9 +304,9 @@ let browser;
 
   // A briefing whose text failed to load once.
   await check("A briefing whose text failed to load is asked again", async () => {
-    const listing = { briefings: [{ id: 7, day: "2026-10-21" }], read_id: 7, team: "Matching", hour: 7, launch: null };
-    const briefing = { id: 7, day: "2026-10-21", since: "2026-10-20T07:00:00Z", until: "2026-10-21T07:00:00Z",
-      created_at: "2026-10-21T07:05:00Z", updated_at: "2026-10-21T07:05:00Z", body_html: "<p>Race fixes landed.</p>" };
+    const listing = { briefings: [{ id: 7, day: "2026-01-15" }], read_id: 7, team: "Sam, Alex and Ana build Tasks", hour: 10, launch: null };
+    const briefing = { id: 7, day: "2026-01-15", since: "2026-01-14T10:00:00Z", until: "2026-01-15T10:00:00Z",
+      created_at: "2026-01-15T10:05:00Z", updated_at: "2026-01-15T10:05:00Z", body_html: "<p>Race fixes landed.</p>" };
     let bodyAsks = 0;
     await page.route("**/api/briefings", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify(listing) }));
     await page.route("**/api/briefings/7", (route) => {

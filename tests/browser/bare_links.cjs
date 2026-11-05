@@ -14,15 +14,15 @@ const { chromium } = require(PLAYWRIGHT);
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "bare-links-test", "content-type": "application/json" };
-const DEV_LINK = "https://app.example.test/reports?user=123&compare=456";
-const SCREENSHOT = "https://github.com/example-org/dashboard/blob/0123456789abcdef0123456789abcdef01234567/blog-search-results.png?raw=true";
-const SCREENSHOT_WORDS = "Blog search results with no matching posts";
+const DEV_LINK = "https://app.example.test/lists?list=10&export=20";
+const SCREENSHOT = "https://github.com/example-org/app/blob/aaaa111/list-sharing.png?raw=true";
+const SCREENSHOT_WORDS = "A shared task list with an invite button";
 // Markdown links, a screenshot, and a bare address that ends its sentence, with sentence punctuation
 const BODY = [
-  "**The search page** ([dashboard#42](https://github.com/example-org/dashboard/pull/42)) shows matching blog posts;"
-    + " [app#87](https://github.com/example-org/app/pull/87) adds the search endpoint.",
+  "**List sharing** ([app#10](https://github.com/example-org/app/pull/10)) adds an invite button;"
+    + " [app#20](https://github.com/example-org/app/pull/20) adds a shared-list export.",
   `![${SCREENSHOT_WORDS}](${SCREENSHOT})`,
-  `**Dev test, after both are on dev:** ${DEV_LINK}. Staging is then the place to compare.`,
+  `**Sample list:** ${DEV_LINK}. Open it to inspect the invite button and export link.`,
 ].join("\n\n");
 
 async function main() {

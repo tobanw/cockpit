@@ -16,7 +16,7 @@ def test_loopback_requests_bypass_http_proxy(monkeypatch, method, path):
     from io import BytesIO
     from urllib.response import addinfourl
 
-    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.test:15432")
     monkeypatch.delenv("http_proxy", raising=False)
     monkeypatch.delenv("NO_PROXY", raising=False)
     monkeypatch.delenv("no_proxy", raising=False)
@@ -113,13 +113,13 @@ def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world:
 
 def test_item_by_key_lists_every_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"}, headers=world.agent())
+    agent.put("/api/items", json={"key": "gh:example-org/app#40", "title": "PR 40"}, headers=world.agent())
     for need in ("merge", "review:abc"):
-        agent.post("/api/steps", json={"item_key": "gh:example-org/app#7", "need": need, "ask": need, "answers": ["Go ahead"]},
+        agent.post("/api/steps", json={"item_key": "gh:example-org/app#40", "need": need, "ask": need, "answers": ["Go ahead"]},
                    headers=world.agent())
-    first = agent.get("/api/items", params={"key": "gh:example-org/app#7"}, headers=world.agent()).json()
+    first = agent.get("/api/items", params={"key": "gh:example-org/app#40"}, headers=world.agent()).json()
     world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.user())
-    item = agent.get("/api/items", params={"key": "gh:example-org/app#7"}, headers=world.agent()).json()
+    item = agent.get("/api/items", params={"key": "gh:example-org/app#40"}, headers=world.agent()).json()
     assert [(step["need"], step["status"]) for step in item["steps"]] == [("merge", "dismissed"), ("review:abc", "open")]
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
 
@@ -192,14 +192,14 @@ def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatc
     route_cli_to(world, monkeypatch)
     assert cli.main(["goals"]) == 0
     assert capsys.readouterr().out == "(no goals from Sam)\n"
-    for text in ("Service first", "Then the benchmark PRs,\nmost of them"):
+    for text in ("Lists first", "Then the export PRs,\nmost of them"):
         world.client.post("/api/goals", json={"text": text}, headers=world.user())
     world.client.post("/api/goals/1/pause", headers=world.user())
     assert cli.main(["goals"]) == 0
     stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
     expected = (
-        rf"1\. Goal 2, {stamp}:\nThen the benchmark PRs,\nmost of them\n\n"
-        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nService first\n"
+        rf"1\. Goal 2, {stamp}:\nThen the export PRs,\nmost of them\n\n"
+        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nLists first\n"
     )
     assert re.fullmatch(expected, capsys.readouterr().out)
 
@@ -235,7 +235,7 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     world: World, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    item = agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"},
+    item = agent.put("/api/items", json={"key": "gh:example-org/app#40", "title": "PR 40"},
                      headers=world.agent()).json()
     route_cli_to(world, monkeypatch)
     graph = tmp_path / "graph"  # no extension: the first bytes decide the type
@@ -278,7 +278,7 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
 
 def test_page_add_update_get_and_remove(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    item = agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"},
+    item = agent.put("/api/items", json={"key": "gh:example-org/app#40", "title": "PR 40"},
                      headers=world.agent()).json()
     route_cli_to(world, monkeypatch)
     report = tmp_path / "report.html"
@@ -316,7 +316,7 @@ def test_attach_says_why_listing_the_sessions_failed(monkeypatch, capsys) -> Non
     # What systemd-run prints over an SSH command without the user's login PATH (SPEC SESSION-6).
     failing = ["sh", "-c", "echo 'Failed to find executable claude: No such file or directory' >&2; exit 1"]
     monkeypatch.setattr(cli.sessions, "claude_command", lambda account, args: failing)
-    assert cli.main(["attach", "648b8b37"]) == 1
+    assert cli.main(["attach", "aaaaaaaa"]) == 1
     assert capsys.readouterr().err == (
         "cockpit: listing Claude sessions failed: `claude agents --json --all` exited with code 1. Its output:"
         " Failed to find executable claude: No such file or directory\n"
@@ -328,12 +328,12 @@ def test_send_names_the_session_it_comes_from(monkeypatch) -> None:
     posted = []
     monkeypatch.setattr(cli, "call", lambda method, path, body, agent: posted.append(body) or {"state": "sent"})
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SESSION_A)
-    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-10", "Is it live?"]) == 0
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
-    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-10", "Is it live?"]) == 0
     monkeypatch.setenv("CODEX_THREAD_ID", SESSION_B)
-    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
+    assert cli.main(["send", "--session", SESSION_A, "--as", "todo-10", "Is it live?"]) == 0
     assert [body.get("from_session") for body in posted] == [SESSION_A, None, SESSION_B]
 
 
@@ -354,7 +354,7 @@ def test_readme_example_creates_an_item_and_step_and_reads_them(world, monkeypat
         monkeypatch.setattr(cli.sys, "stdin", StringIO(body))
         assert cli.main([kind, "put", "--as", "helper"]) == 0
     capsys.readouterr()
-    assert cli.main(["item", "get", "note:blog-search"]) == 0
+    assert cli.main(["item", "get", json.loads(bodies[0])["key"]]) == 0
     stored = json.loads(capsys.readouterr().out)
-    assert stored["title"] == "Blog search"
-    assert stored["steps"][0]["ask"] == "Ship the search page?"
+    assert stored["title"] == json.loads(bodies[0])["title"]
+    assert stored["steps"][0]["ask"] == json.loads(bodies[1])["ask"]

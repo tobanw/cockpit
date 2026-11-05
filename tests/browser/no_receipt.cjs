@@ -70,8 +70,8 @@ async function main() {
       const card = page.locator(`#next article[data-step="${id}"]`).first();
       await card.waitFor({ timeout: 90000 });
       // A message sent from the step, delivered: nothing under the box.
-      const words = `Please also check the staging numbers before Friday ${width}`;
-      const messageId = 987654321 + width;
+      const words = `Please also check the shared list export before lunch ${width}`;
+      const messageId = 10 + width;
       await page.evaluate(([id, words, name, messageId]) => {
         const step = ui.state.queue.find((other) => other.id === id);
         ui.state.messages = [{ id: messageId, author: "user", text: words, state: "sent", created_at: new Date().toISOString(),
@@ -81,7 +81,7 @@ async function main() {
       }, [id, words, LONG_NAME, messageId]);
       await sleep(300);
       check(`${width}: a delivered message leaves no line under the box`, (await card.locator(".receipt").count()) === 0, "a line shows");
-      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("staging numbers before Friday"), "words shown");
+      check(`${width}: the delivered message's words are not on the card`, !(await card.textContent()).includes("shared list export before lunch"), "words shown");
       check(`${width}: "You sent" is nowhere on the card`, !(await card.textContent()).includes("You sent"), "found");
       if (shots) await card.screenshot({ path: path.join(shots, `delivered-${width}.png`) });
 
@@ -95,7 +95,7 @@ async function main() {
       await sleep(300);
       const after = await card.evaluate((el) => ({ lines: el.querySelectorAll(".receipt").length, text: el.textContent }));
       check(`${width}: a failed message leaves no line under the box`, after.lines === 0, "a line shows");
-      check(`${width}: the failed message's words are not on the card`, !after.text.includes("staging numbers before Friday"), "words shown");
+      check(`${width}: the failed message's words are not on the card`, !after.text.includes("shared list export before lunch"), "words shown");
       if (shots) await card.screenshot({ path: path.join(shots, `failed-${width}.png`) });
       check(`${width}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();

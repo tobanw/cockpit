@@ -51,7 +51,7 @@ async function main() {
     };
     const tool = await put("tag-tool", "Tag the tool's work", "Cockpit", 100);
     const toolQueued = await put("tag-tool-two", "Tighter card spacing", "cockpit", 95);
-    const other = await put("tag-other", "Merge the parser fix", "app", 90);
+    const other = await put("tag-other", "Merge the reminder fix", "app", 90);
     // A step the user hands to its session, one an agent closes, and an item the user closes.
     const handed = await put("tag-hand", "Explain the Run key", "cockpit", 50);
     await user("POST", `/api/steps/${handed.step}/hand-off`, { text: "Go ahead with the shorter wording" });
@@ -66,7 +66,7 @@ async function main() {
       key: `note:${slug}-${run}`, title, project, stage: "building", waiting_on: [{ kind: "agent", who: SESSION_B }], sessions: [SESSION_B],
     });
     const toolWork = await resting("tag-tool-work", "Quieter sweep notes", "cockpit");
-    const otherWork = await resting("tag-other-work", "Refit the model", "app");
+    const otherWork = await resting("tag-other-work", "Add weekly reminders", "app");
     await user("PATCH", `/api/items/${toolWork.id}`, { pinned: true });
     await agent("POST", `/api/items/${toolWork.id}/pages`, { title: "Sweep notes plan", html: "<!doctype html><title>Plan</title><p>Plan</p>" });
     check("a put of \"Cockpit\" stores the project as cockpit", tool.item.project === "cockpit", tool.item.project);
@@ -142,7 +142,7 @@ async function main() {
         const where = (title) => entries.filter((entry) => entry.querySelector(".light-title")?.textContent === title)
           .map((entry) => ({ tag: Boolean(entry.querySelector(".chip.cockpit")), cockpit: Boolean(entry.closest(".stage-cockpit")) }));
         return { mine: where(mine), theirs: where(theirs) };
-      }, ["Quieter sweep notes", "Refit the model"]);
+      }, ["Quieter sweep notes", "Add weekly reminders"]);
       check(`${at}: the stage counts hold Cockpit work under Cockpit, untagged, and other work elsewhere`,
         lights.mine.length === 1 && lights.mine[0].cockpit && !lights.mine[0].tag && lights.theirs.length > 0
           && !lights.theirs.some((entry) => entry.tag || entry.cockpit), JSON.stringify(lights));
@@ -172,8 +172,8 @@ async function main() {
       await command.waitFor().catch(() => {});
       // Search rows read like the sidebar's rows: the key alone.
       check(`${at}: the search menu's entry shows the tag's key`, await shows(command.locator(".chip.cockpit"), false), await describe(command.locator(".chip.cockpit")));
-      await page.locator(".command-dialog input[type=search]").fill("Refit the model");
-      const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Refit the model" }).first();
+      await page.locator(".command-dialog input[type=search]").fill("Add weekly reminders");
+      const otherCommand = page.locator(".command-dialog li[role=option]").filter({ hasText: "Add weekly reminders" }).first();
       await otherCommand.waitFor().catch(() => {});
       check(`${at}: other work's entry in the search menu shows none`, await otherCommand.count() === 1 && await otherCommand.locator(".chip.cockpit").count() === 0,
         `${await otherCommand.count()} entries`);

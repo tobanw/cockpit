@@ -11,7 +11,7 @@ says nothing about it. Usage is back for an account when Claude's newest answer 
 first stop that waits on it went through (sessions.last_answer), or every window its latest record in
 `~/.claude/rate-limits.json` (usage.py, accounts.readings) reported used up has reset since. A record's time is no
 sign by itself: the status line writes the record again, at the time it runs, with the last numbers Claude Code
-handed it, also after the limit stopped the turn . A session is also free once the reset time its stop names has passed ("resets 3:40pm
+handed it, also after the limit stopped the turn . A session is also free once the reset time its stop names has passed ("resets 10:00am
 (UTC)"), which frees it when no session on its account runs. Cockpit then sends each such session a message to
 continue, and resumes it on its account.
 """

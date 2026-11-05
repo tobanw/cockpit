@@ -38,7 +38,7 @@ function check(ok, words) {
   const save = ask.getByRole("button", { name: "Save" });
   check(await save.isDisabled(), "Save waits for a name");
   await field.click();
-  await field.type("Ana Ruiz (GitHub ana-r), engineer on search");
+  await field.type("Ana works on Tasks reminders");
   check(await save.isEnabled(), "Save is ready once a name is typed");
   // A poll that redraws draws the banner anew (it is not one of the sections a poll leaves alone while
   // the user types in them): the words and the focus stay.
@@ -47,9 +47,9 @@ function check(ok, words) {
   const redrawn = await page.waitForFunction(() => document.querySelector(".team-ask textarea:not([data-old])"), null, { timeout: 10e3 })
     .then(() => true, () => false);
   check(redrawn, "the banner was drawn anew");
-  check(await page.locator(".team-ask textarea").inputValue() === "Ana Ruiz (GitHub ana-r), engineer on search", "a redraw keeps the words");
+  check(await page.locator(".team-ask textarea").inputValue() === "Ana works on Tasks reminders", "a redraw keeps the words");
   check(await page.evaluate(() => document.activeElement.dataset.key === "team-ask"), "a redraw keeps the focus in the box");
-  await page.keyboard.type("\nBo Lin: design");
+  await page.keyboard.type("\nAlex: list sharing");
   // While the save is on its way the box takes no words, which would go with the question once it is saved
   // (regression check).
   // The save is held until the check has read the box, so a slow browser cannot see it land first.
@@ -63,27 +63,27 @@ function check(ok, words) {
   await page.unroute("**/api/team");
   check(true, "Save stores the team and the question goes away");
   const state = await page.evaluate(() => fetch("/api/state").then((r) => r.json()));
-  check(state.team === "Ana Ruiz (GitHub ana-r), engineer on search\nBo Lin: design", "the state holds the team as typed");
+  check(state.team === "Ana works on Tasks reminders\nAlex: list sharing", "the state holds the team as typed");
 
   await page.goto(cookie.origin + "/briefing", { waitUntil: "networkidle" });
   const box = page.locator("#team textarea");
   check(await box.inputValue() === state.team, "the Briefing page shows the team");
-  await box.fill("Bo Lin: design");
+  await box.fill("Alex: list sharing");
   await page.locator("#team").getByRole("button", { name: "Save" }).click();
   await page.waitForFunction(() => document.querySelector("#team [role=status]").textContent.startsWith("Saved"));
   const after = await page.evaluate(() => fetch("/api/briefings").then((r) => r.json()));
-  check(after.team === "Bo Lin: design", "the Briefing page saves a change");
+  check(after.team === "Alex: list sharing", "the Briefing page saves a change");
   // The confirming read and later polls keep the editor and its confirmation.
   await page.evaluate(() => load());
   check((await page.locator("#team [role=status]").textContent()).startsWith("Saved"), "the confirmation stays after a read");
   // Words typed while a save is under way stay in the box.
   await page.route("**/api/team", async (route) => { await new Promise((done) => setTimeout(done, 800)); await route.continue(); });
-  await box.fill("Cy Moss: data");
+  await box.fill("Sam: exports");
   await page.locator("#team").getByRole("button", { name: "Save" }).click();
   await box.press("End");
   await box.type(", part time");
   await page.waitForFunction(() => document.querySelector("#team [role=status]").textContent.startsWith("Saved"));
-  check(await box.inputValue() === "Cy Moss: data, part time", "words typed during a save stay");
+  check(await box.inputValue() === "Sam: exports, part time", "words typed during a save stay");
   check(await page.locator("#team").getByRole("button", { name: "Save" }).isEnabled(), "Save is ready for those words");
   await page.unroute("**/api/team");
   // A read that started during a save, with the team from before it, and answered after: the box keeps
@@ -94,11 +94,11 @@ function check(ok, words) {
     await new Promise((done) => setTimeout(done, 1200));
     await route.fulfill({ response });
   });
-  await box.fill("Di Park: support");
+  await box.fill("Ana: reminders");
   await page.locator("#team").getByRole("button", { name: "Save" }).click();
   const staleRead = page.evaluate(() => load());
   await staleRead;
-  check(await box.inputValue() === "Di Park: support", "a read from before a save ended leaves the saved team");
+  check(await box.inputValue() === "Ana: reminders", "a read from before a save ended leaves the saved team");
   await page.unroute("**/api/team");
   await page.unroute("**/api/briefings");
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);

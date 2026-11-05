@@ -15,9 +15,9 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const LINES = [
-  "review-bot reviews the parser fix",
-  "Goes to prod with Tuesday's release, then comes back to you to check the numbers there",
-  "Alex decides the rollout date on Monday",
+  "review-bot checks the reminder change",
+  "Alex is checking whether shared lists keep their reminder dates when exported",
+  "Ana chooses a default reminder time for shared lists",
 ];
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "one-view", "content-type": "application/json" };

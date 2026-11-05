@@ -67,16 +67,16 @@ async function round({ browser, info, user, call, check, work, scheme }) {
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${scheme}-${Date.now()}`;
   const keys = { finish: `note:next-dim-finish-${stamp}`, work: `note:next-dim-work-${stamp}` };
-  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Priorities box above Search", stage: "prod", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Weekly reminder selector", stage: "prod", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Shared list exports", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
-  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90,
-    body: "The priorities box appears above Search. It stays visible while you move between projects." });
-  const send = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70,
-    body: "A blocked call's card names the command but not the folder it runs in. Showing the folder tells you where it would run.",
+  const finish = await put({ item_key: keys.finish, need: "complete", ask: "Weekly reminders are ready: confirm it is done", score: 90,
+    body: "Tasks now lets you choose a weekly reminder on each list." });
+  const send = await put({ item_key: keys.work, need: "n1", ask: "Show shared lists in exports?", score: 70,
+    body: "The export selector now includes shared lists. Choose which lists to include in the CSV.",
     answers: [{ text: "Show it", closes: false }] });
-  const third = await put({ item_key: keys.work, need: "n2", ask: "Keep the folder short?", score: 68,
-    body: "Long folders take two lines on a phone. A short form keeps the card one line shorter." });
+  const third = await put({ item_key: keys.work, need: "n2", ask: "Export completed tasks too?", score: 68,
+    body: "Completed tasks can be included or left out of the CSV export." });
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
   await context.setExtraHTTPHeaders({ cookie: user.cookie });

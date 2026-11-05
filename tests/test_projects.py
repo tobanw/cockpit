@@ -40,7 +40,7 @@ def put_item(world: World, key: str, project: str):
 def test_the_migration_makes_a_project_of_each_project_the_items_name(tmp_path: Path) -> None:
     version = next(index for index, sql in enumerate(db.MIGRATIONS) if "CREATE TABLE projects" in sql)
     old = database_at(tmp_path / "old.db", version)
-    at = "2026-11-01T09:00:00Z"
+    at = "2026-02-01T09:00:00Z"
     for key, project in (("note:a", "app"), ("note:b", " app "), ("note:c", "dashboard"), ("note:d", "")):
         old.execute(
             "INSERT INTO items (key, title, project, created_at, updated_at, updated_by) VALUES (?, 'A', ?, ?, ?, 'x')",
@@ -64,8 +64,8 @@ def test_an_item_put_names_a_project_that_exists_in_its_own_spelling(world: Worl
     assert "there is no project 'app'. The projects: cockpit." in refused.json()["detail"]
     assert "cockpit project put" in refused.json()["detail"]
 
-    made = put_project(world, name="app", about="The search service")
-    assert (made["name"], made["about"], made["has_logo"]) == ("app", "The search service", False)
+    made = put_project(world, name="app", about="The Tasks to-do app")
+    assert (made["name"], made["about"], made["has_logo"]) == ("app", "The Tasks to-do app", False)
     assert put_item(world, "note:a", "app").json()["project"] == "app"  # in the project's own spelling
     assert put_item(world, "note:b", "Cockpit").json()["project"] == "cockpit"
     # An empty project stays empty: the session or the tidy session sorts it.
@@ -80,26 +80,26 @@ def test_a_project_s_name_and_about_are_short(world: World) -> None:
     assert long.status_code == 400 and "at most 200" in long.json()["detail"]
     # A put of an existing project in another case changes that one.
     put_project(world, name="app")
-    assert put_project(world, name="app", about="Matching")["name"] == "app"
+    assert put_project(world, name="app", about="Lists")["name"] == "app"
     assert [project["name"] for project in world.client.get("/api/projects").json()] == ["app", "cockpit"]
 
 
 def test_merging_moves_the_items_and_keeps_the_old_name_as_an_alias(world: World) -> None:
-    put_project(world, name="bench-tools", about="The benchmark")
-    put_project(world, name="Benchmark suite")
-    put_item(world, "note:a", "Benchmark suite")
-    put_item(world, "note:b", "bench-tools")
-    response = agent(world).post("/api/projects/Benchmark%20suite/merge", json={"into": "bench-tools"},
+    put_project(world, name="tasks", about="Shared task lists")
+    put_project(world, name="Task lists")
+    put_item(world, "note:a", "Task lists")
+    put_item(world, "note:b", "tasks")
+    response = agent(world).post("/api/projects/Task%20lists/merge", json={"into": "tasks"},
                                  headers=world.agent("projects"))
     assert response.status_code == 200, response.text
-    assert (response.json()["moved_items"], response.json()["aliases"]) == (1, ["Benchmark suite"])
+    assert (response.json()["moved_items"], response.json()["aliases"]) == (1, ["Task lists"])
     listed = {project["name"]: project for project in world.client.get("/api/projects").json()}
-    assert set(listed) == {"bench-tools", "cockpit"} and listed["bench-tools"]["open_items"] == 2
+    assert set(listed) == {"tasks", "cockpit"} and listed["tasks"]["open_items"] == 2
     # A later put naming the merged project lands in the one it went into.
-    assert put_item(world, "note:c", "Benchmark suite").json()["project"] == "bench-tools"
-    same = agent(world).post("/api/projects/bench-tools/merge", json={"into": "Benchmark suite"}, headers=world.agent())
+    assert put_item(world, "note:c", "Task lists").json()["project"] == "tasks"
+    same = agent(world).post("/api/projects/tasks/merge", json={"into": "Task lists"}, headers=world.agent())
     assert same.status_code == 400 and "same project" in same.json()["detail"]
-    away = agent(world).post("/api/projects/cockpit/merge", json={"into": "bench-tools"}, headers=world.agent())
+    away = agent(world).post("/api/projects/cockpit/merge", json={"into": "tasks"}, headers=world.agent())
     assert away.status_code == 400 and "stays" in away.json()["detail"]
 
 
@@ -267,15 +267,15 @@ def test_a_new_item_s_session_is_asked_to_put_it_in_a_project(world: World) -> N
 
 def test_the_cli_lists_creates_and_merges_projects(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "app", "about": "The search service"}'))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "app", "about": "The Tasks to-do app"}'))
     assert cli.main(["project", "put", "--as", "projects"]) == 0
-    put_project(world, name="app eval")
+    put_project(world, name="Tasks app")
     put_item(world, "note:a", "app")
-    assert cli.main(["project", "merge", "app eval", "--into", "app", "--as", "projects"]) == 0
+    assert cli.main(["project", "merge", "Tasks app", "--into", "app", "--as", "projects"]) == 0
     capsys.readouterr()
     assert cli.main(["project", "list"]) == 0
     assert capsys.readouterr().out == (
-        "app: 1 open, no logo yet (also called app eval)\n  The search service\ncockpit: 0 open\n"
+        "app: 1 open, no logo yet (also called Tasks app)\n  The Tasks to-do app\ncockpit: 0 open\n"
     )
     assert cli.main(["project", "assign", "app", "--items", "1", "--as", "projects"]) == 0
 

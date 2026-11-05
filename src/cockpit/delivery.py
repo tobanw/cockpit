@@ -297,8 +297,8 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             ]
             if message["author"] == "user":
                 lines.append(
-                    f"Before you put a rewrite, run the reader check with {user_name()}'s message and the step as"
-                    f" {user_name()} saw it (the cockpit skill, \"One reader check\")."
+                    f"Before you put a rewrite, check it against {user_name()}'s message and the step as"
+                    f" {user_name()} saw it. Make sure the revised step answers the message and explains the next action."
                 )
     elif step["status"] != "open":
         lines += ["", f"The step is {step['status']} now."]

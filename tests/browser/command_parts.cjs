@@ -19,8 +19,8 @@ const root = path.resolve(__dirname, "../..");
 // The parts of a line as "kind:text", the text-kind words left bare.
 const shown = (command) => lines(command).map((line) => line.indent + line.tokens.map((token) => (token.kind === "text" ? token.text : `${token.kind}:${token.text}`)).join("|"));
 
-assert.deepEqual(shown("cd ~/dev; df -h / | tail -1 && echo \"$T\" > out 2>&1"), [
-  "command:cd| ~/dev",
+assert.deepEqual(shown("cd ~/dev/app; df -h / | tail -1 && echo \"$T\" > out 2>&1"), [
+  "command:cd| ~/dev/app",
   "command:df| |option:-h| / |operator:|",
   "command:tail| |option:-1| |operator:&&",
   "command:echo| |string:\"$T\"| |operator:>| out |operator:2>&1",
@@ -74,13 +74,13 @@ for (const [command, laid] of [
 ]) assert.equal(back(command), laid, command);
 console.log("PASS shell.js splits commands into parts and names their words");
 
-const COMMIT = "git commit -q -m \"Card colours\n\nThe body of the message.\"";
+const COMMIT = "git commit -q -m \"Tasks export columns\n\nThe body of the message.\"";
 // A long other command must not widen the page on a phone.
 const PUSH = `git push origin HEAD:refs/heads/${"long-branch-name-".repeat(12)}`;
-const COMMAND = `cd ~/dev && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
+const COMMAND = `cd ~/dev/app && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
 // The session's own line names a spec row, a feedback number and a time; Claude's heading does not (PERM-3).
-const DESCRIPTION = "Commit the PERM-22 change ";
-const HEADING = "Commit and push the card colours";
+const DESCRIPTION = "Commit the PERM-22 export change ";
+const HEADING = "Commit and push the export columns";
 const work = workFolder("cockpit-command-parts-");
 const python = path.join(root, ".venv/bin/python");
 const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
@@ -155,7 +155,7 @@ function explained(id) {
       const call = card.locator("pre.call");
       // One part per line: the parts are the command's own text, joined by line breaks.
       const text = await call.textContent();
-      assert.equal(text.split("\n")[0], "cd ~/dev &&");
+      assert.equal(text.split("\n")[0], "cd ~/dev/app &&");
       assert.equal(text.split("\n")[1], "git add -A src &&");
       assert.equal(text.replace(/\n/g, " ").replace(/\s+/g, " "), COMMAND.replace(/;/, "").replace(/\n/g, " ").replace(/\s+/g, " "));
       assert.equal(await call.locator(".sh-command").first().textContent(), "cd");
@@ -170,8 +170,8 @@ function explained(id) {
       await others.first().waitFor();
       const items = await others.allTextContents();
       assert.equal(items.length, request.other_commands.length);
-      assert.ok(items.includes("git commit -q -m \"Card colours …"), JSON.stringify(items));
-      assert.equal(await others.filter({ hasText: "Card colours" }).getAttribute("data-tip"), COMMIT);
+      assert.ok(items.includes("git commit -q -m \"Tasks export columns …"), JSON.stringify(items));
+      assert.equal(await others.filter({ hasText: "Tasks export columns" }).getAttribute("data-tip"), COMMIT);
       const oneLine = await others.evaluateAll((els) => els.every((el) => el.getBoundingClientRect().height < 24));
       assert.equal(oneLine, true, "an other command takes more than one line");
 

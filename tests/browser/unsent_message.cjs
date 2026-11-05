@@ -28,7 +28,7 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Runs SQL on the server's copy of the database (never the live one).
+// Runs SQL on the server's synthetic database.
 function sql(work, statement, params) {
   const script = "import json, sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute(sys.argv[2], json.loads(sys.argv[3])); c.commit()";
   execFileSync(PYTHON, ["-c", script, path.join(work, "cockpit.db"), statement, JSON.stringify(params)]);

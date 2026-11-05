@@ -27,7 +27,7 @@ def test_choices_go_with_the_answer_and_come_back_on_take_back(world: World) -> 
     ]
     pending = world.client.get("/api/state").json()["page_choices"]
     assert [(c["name"], c["step_id"], c["page_title"]) for c in pending] == [
-        ("extras", step["id"], "Signups"), ("plan", step["id"], "Signups"),
+        ("extras", step["id"], "Completed tasks"), ("plan", step["id"], "Completed tasks"),
     ]
 
     # The answer carries the user's words, the comments, then the choices, and marks the choices sent.
@@ -37,7 +37,7 @@ def test_choices_go_with_the_answer_and_come_back_on_take_back(world: World) -> 
     assert text.startswith("Go\n\nSam's 1 page comment on this step:\n\n")
     assert text.endswith(
         "\n\nSam's choices on this item's pages:\n\n"
-        f'On the page "Signups" (page {page["id"]}; `cockpit page choices {page["id"]}` lists them):\n'
+        f'On the page "Completed tasks" (page {page["id"]}; `cockpit page choices {page["id"]}` lists them):\n'
         "- extras: chart, table (Chart, Table)\n"
         "- plan: a (Plan A: ship now)"
     )

@@ -62,9 +62,9 @@ async function main() {
     const copied = await getState();
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const itemKey = `note:ask-fork-${Date.now()}`;
-    await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Blog search trial", sessions: [SESSION_B] });
+    await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Tasks reminder trial", sessions: [SESSION_B] });
     const { step: own } = await call("POST", "/api/steps", AGENT,
-      { item_key: itemKey, need: "decide:trial", ask: "Run the blog search trial on staging?", score: 100, session_id: SESSION_B });
+      { item_key: itemKey, need: "decide:trial", ask: "Run the Tasks reminder trial on staging?", score: 100, session_id: SESSION_B });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {

@@ -81,13 +81,13 @@ class StepSkipped(CockpitError):
 
 ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
-  key         required: gh:example-org/app#87, linear:ENG-123, slack:<channel>/<ts>, session:<uuid>, note:<slug>.
+  key         required: gh:example-org/app#10, linear:ENG-123, slack:<channel>/<ts>, session:<uuid>, note:<slug>.
               todo-<n> is an item $user added with Add. You may update it but not create one.
-  title       required for a new item: what the item is about in 3 to 4 words, such as "Debug 99% performance".
+  title       required for a new item: what the item is about in 3 to 4 words, such as "Fix recurring reminders".
               Refused past 5 words or 40 characters.
   summary     one line: where it stands. On an item $user added, ${user}'s text stays, and yours shows
               beside it as the session's latest status (agent_summary).
-  doing       what you work on now, in a few words, such as "Build the Busy group"; at most 60 characters.
+  doing       what you work on now, in a few words, such as "Add list sharing"; at most 60 characters.
               Put it when you start a new piece of work on the item. The page shows it when $user hovers
               the item in Busy.
   project     the project the task is in: the one from `cockpit project list` it fits. A put naming a project
@@ -101,7 +101,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
               With until goes "why": why the work rests until then, in a few words (at most 60 characters),
-              such as "recount the misread questions"; $user reads it on the row's hover in Waiting. Add
+              such as "check the reminder after lunch"; $user reads it on the row's hover in Waiting. Add
               "by_user": true when $user chose the time, such as a reminder $user asked for: the item then
               sits under Snoozed by you rather than Agent resumes later.
               30 minutes after it the work counts as stalled, and the sweeper wakes its session unless the
@@ -116,7 +116,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   blocks      whose goal it blocks, in words
   sessions    [session uuid, ...], primary first
   links       [{"label": "...", "url": "https://..."}]
-  pinged_at, touched_at   ISO times with an offset, such as 2026-10-04T09:30:00Z, not in the future
+  pinged_at, touched_at   ISO times with an offset, such as 2026-01-15T10:00:00Z, not in the future
   archived    true | false. Only ${user}'s press sets true; see note.
   todo        true for a plain to-do: ${user}'s own task, with no PR, ticket or thread behind it
   note        one line: why the work is finished, such as "merged". It goes with "stage": "done" or
@@ -135,7 +135,7 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               (HTTP 409): put the result on the item $user asked on, or on a new item.
   need        required: a stable name for the ask, unique per item, such as merge, decide:fallback, review:<sha>
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
-              question under the item's title, such as "Change the batch job order?"
+              question under the item's title, such as "Include completed tasks in exports?"
   why         one line, at most 160 characters: why now
   body        Markdown context, at most 1,800 characters. Link URLs do not count, but the source
               with them stays under 20,000 characters.
@@ -144,7 +144,7 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               2,500 characters, counted like the body.
   draft       Markdown text to post
   reply_hint  one line, at most 80 characters: the kind of answer you expect, shown greyed in the empty reply
-              box, such as "Tell how many rows to keep" or "Say which of the two fixes to try". Not a draft
+              box, such as "Say which lists to export" or "Say which of the two fixes to try". Not a draft
               of the answer.
   score       0-100
   reasons     ["chip label", ...], up to 60 characters each
@@ -164,9 +164,9 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               what each part of the command does and whether it changes anything; the page shows it above
               the command. Run on the page runs it as $user in bash -lc, for at most 30 minutes, and sends
               its output to the step's session. null clears it.
-  permission  {"list": "allow", "rule": "Bash(kubectl get *)"} or {"list": "auto", "rule": "<sentence>"}.
+  permission  {"list": "allow", "rule": "Bash(ls /tmp/tasks-export *)"} or {"list": "auto", "rule": "<sentence>"}.
               Allow on the page adds the rule to ${user}'s settings and tells the session. null clears it.
-  closes      [{"item_id": 123, "why": "<what shows it is done>"}, ...]: other tasks you judge done, at most
+  closes      [{"item_id": 10, "why": "<what shows it is done>"}, ...]: other tasks you judge done, at most
               50, for $user to close with one press. The step lists them with your why, all ticked; $user
               unticks any to keep open, and the plum key completes the rest, each as its Task done would,
               from its finish step (Cockpit writes one from your why where none is open). Each task's
@@ -439,8 +439,8 @@ def summary(state: dict[str, Any]) -> str:
     if stalled:
         lines.append("")
         lines.append(
-            "Agent work that stalled: no session on it has worked for 30 minutes or more. Wake the sessions of all"
-            " but the low ones, as the sweep procedure says under 'Stalled work':"
+            "Agent work that stalled: no session on it has worked for 30 minutes or more. Ask the sessions of all"
+            " but the low-priority items to check their work and record their next move:"
         )
         states = {session["session_id"]: session["state"] for session in state["sessions"]}
         for item in stalled:
@@ -1052,7 +1052,7 @@ def main(argv: list[str] | None = None) -> int:
                 "--note",
                 help=f"your reply to {help_user}'s message, shown first on the step under it. A finish step needs it"
                 " once everything the message asked is done. Cockpit then writes the step again from it, with its"
-                ' first sentence as the ask, such as "example-org/app#87 is merged and deployed. Alex knows."',
+                ' first sentence as the ask, such as "The Tasks CSV export now includes completed tasks. The export check passed."',
             )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"
@@ -1128,7 +1128,7 @@ def main(argv: list[str] | None = None) -> int:
     dismiss.add_argument("message_id", type=int, metavar="ID")
     dismiss.add_argument(
         "--reason", required=True, metavar="TEXT",
-        help="one line: why it needs nothing more, e.g. 'the item has a working session since 06:10'",
+        help="one line: why it needs nothing more, e.g. 'the item has a working session since 10:00'",
     )
     retry = message_commands.add_parser(
         "retry", parents=[agent], help="send one of your failed messages again and wait until it is delivered"
@@ -1148,7 +1148,7 @@ def main(argv: list[str] | None = None) -> int:
     close.add_argument("session_id", metavar="UUID")
     close.add_argument(
         "--reason", required=True, metavar="TEXT",
-        help="one line: why its work is done, e.g. 'PR merged 10-09, nothing left on its item'",
+        help="one line: why its work is done, e.g. 'export checked, nothing left on its item'",
     )
 
     move = session_commands.add_parser(

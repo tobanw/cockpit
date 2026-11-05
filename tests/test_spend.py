@@ -15,7 +15,7 @@ from tests.test_api import put_item, put_step
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 SESSION = "33333333-3333-4333-8333-333333333333"
 COPY = "44444444-4444-4444-8444-444444444444"
-FOLDER = "-home-sam-dev"
+FOLDER = "-home-sam-dev-app"
 
 
 def at(minutes: int) -> str:
@@ -40,7 +40,7 @@ def call(message_id: str, minutes: int, tokens: dict[str, Any], content: list[di
             "model": model, "id": message_id, "type": "message", "role": "assistant",
             "content": content or [{"type": "text", "text": "done"}], "stop_reason": "end_turn", "usage": tokens,
         },
-        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/sam/dev",
+        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/sam/dev/app",
     }
 
 
@@ -62,7 +62,7 @@ def skill_call(message_id: str, minutes: int, skill: str) -> dict[str, Any]:
 def prompt(minutes: int, text: Any, **extra: Any) -> dict[str, Any]:
     return {
         "parentUuid": "p", "isSidechain": False, "type": "user", "message": {"role": "user", "content": text},
-        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/sam/dev", **extra,
+        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/sam/dev/app", **extra,
     }
 
 
@@ -232,7 +232,7 @@ def test_a_compaction_or_a_subagent_starts_a_new_prompt_without_a_miss(tmp_path:
     ("Message from Sam via Cockpit:\n\nCockpit check: Sam pressed Update.", False, "sweep"),
     ("Message from agent sweep via Cockpit (another agent, not Sam):\n\nGet item 5 ready", False, "sweeper_asks"),
     ("Message from agent check via Cockpit (another agent, not Sam):\n\nStep 12 is stale", False, "sweeper_asks"),
-    ("Message from agent app-1540 via Cockpit (another agent, not Sam):\n\nRebase", False, "session_asks"),
+    ("Message from agent app-10 via Cockpit (another agent, not Sam):\n\nRebase", False, "session_asks"),
     ('<cross-session-message from="x">Rebase</cross-session-message>', False, "session_asks"),
     ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nClaude's usage works again", False, "cockpit"),
     ("Summarize this ticket", True, "script"),
@@ -519,7 +519,7 @@ def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> No
         prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_5", 1, usage(output=100), model="claude-haiku-5-5"),
     ])
     # Two days ago is past the day the page shows it for.
-    transcript(tmp_path, old, [prompt(-2880, "Fix the model"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
+    transcript(tmp_path, old, [prompt(-2880, "Fix the export format"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
     index = index_of(tmp_path)
     assert index.wrong_models(NOW, {}) == [{
         "session_id": SESSION, "title": "Parser fix", "first_prompt": "Fix the parser", "model": "claude-sonnet-5-5",

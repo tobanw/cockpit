@@ -27,7 +27,7 @@ const STILL_MS = 3000;
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "smooth-next-test", "content-type": "application/json" };
 const CHART = `<!doctype html><style>body{margin:8px;font:14px sans-serif}.bar{height:40px;margin:10px 0;background:#5b7cfa}</style>
-<h3>Signups by week</h3>${[60, 75, 90, 120, 160].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
+<h3>Exports by week</h3>${[20, 40, 60, 80, 100].map((width) => `<div class="bar" style="width:${width * 2}px"></div>`).join("")}
 <div style="height:100px"></div>`;
 
 const { chromium } = require(PLAYWRIGHT);
@@ -85,14 +85,14 @@ async function main() {
     const run = Date.now();
     const first = await agent("PUT", "/api/items", { key: `note:smooth-first-${run}`, title: "Smooth test first", priority: "urgent" });
     const second = await agent("PUT", "/api/items", { key: `note:smooth-next-${run}`, title: "Smooth test next", priority: "urgent" });
-    const chart = await agent("POST", `/api/items/${second.id}/pages`, { title: "Signups by week", html: CHART });
+    const chart = await agent("POST", `/api/items/${second.id}/pages`, { title: "Exports by week", html: CHART });
     const image = await call(info.origin, { ...cookie, "content-type": "image/png" }, "POST", `/api/items/${second.id}/images`, png(240, 90));
     const sentStep = (await agent("POST", "/api/steps", {
       item_id: first.id, need: `send-${run}`, ask: "Reply to this step", score: 100, session_id: SESSION_B, body: "A step to send on.",
     })).step.id;
     await agent("POST", "/api/steps", {
-      item_id: second.id, need: `next-${run}`, ask: "Ship the signup change?", score: 90, session_id: SESSION_B,
-      body: `Signups rose each week since the change.\n\n![Signups by week](page:${chart.id})\n\n![The new form](image:${image.id})\n\nThe form is shorter now.`,
+      item_id: second.id, need: `next-${run}`, ask: "Ship the export change?", score: 90, session_id: SESSION_B,
+      body: `Exports rose each week since the change.\n\n![Exports by week](page:${chart.id})\n\n![The new form](image:${image.id})\n\nThe form is shorter now.`,
     });
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

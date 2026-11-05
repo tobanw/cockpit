@@ -6,9 +6,9 @@ from cockpit import app as app_module
 from cockpit import db
 from tests.conftest import ORIGIN, SESSION_A, World
 
-REPORT = "<!doctype html><title>Report</title><h1>Signups</h1><p>Signups doubled in March.</p>"
-WORDS = {"kind": "text", "quote": "doubled in March", "prefix": "Signups ", "suffix": "."}
-CHART = {"kind": "part", "path": "body > svg", "text": "Signups by week"}
+REPORT = "<!doctype html><title>Report</title><h1>Completed tasks</h1><p>Completed tasks doubled in March.</p>"
+WORDS = {"kind": "text", "quote": "doubled in March", "prefix": "Completed tasks ", "suffix": "."}
+CHART = {"kind": "part", "path": "body > svg", "text": "Completed tasks by week"}
 
 
 def agent(world: World) -> TestClient:
@@ -17,10 +17,10 @@ def agent(world: World) -> TestClient:
 
 def setup(world: World) -> tuple[dict, dict]:
     """An item with a page and an open step; returns the page and the step."""
-    agent(world).put("/api/items", json={"key": "note:a", "title": "Signups report", "sessions": [SESSION_A]},
+    agent(world).put("/api/items", json={"key": "note:a", "title": "Completed tasks report", "sessions": [SESSION_A]},
                      headers=world.agent()).raise_for_status()
     item_id = agent(world).get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()["id"]
-    page = agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Signups", "html": REPORT},
+    page = agent(world).post(f"/api/items/{item_id}/pages", json={"title": "Completed tasks", "html": REPORT},
                              headers=world.agent("app")).json()
     step = agent(world).post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Ship the report?"},
                              headers=world.agent()).json()["step"]
@@ -55,7 +55,7 @@ def test_page_comments_go_with_the_answer_and_come_back_on_take_back(world: Worl
     # The step cards list them, so an answer from the card shows what goes with it.
     pending = world.client.get("/api/state").json()["page_comments"]
     assert [(entry["id"], entry["step_id"], entry["page_title"]) for entry in pending] == [
-        (first.json()["id"], step["id"], "Signups"), (second["id"], step["id"], "Signups"),
+        (first.json()["id"], step["id"], "Completed tasks"), (second["id"], step["id"], "Completed tasks"),
     ]
 
     # The answer carries the user's words, then the comments, and marks them sent.
@@ -65,9 +65,9 @@ def test_page_comments_go_with_the_answer_and_come_back_on_take_back(world: Worl
     text = message_text(world, handed.json()["id"])
     assert text == (
         "Yes, after these fixes\n\nSam's 2 page comments on this step:\n\n"
-        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        f'On the page "Completed tasks" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
         '1. On the words "doubled in March": Say which month it compares with\n'
-        '2. On the part `body > svg` showing "Signups by week": Start the axis at zero'
+        '2. On the part `body > svg` showing "Completed tasks by week": Start the axis at zero'
     )
     assert [(entry["state"], entry["message_id"]) for entry in comments(world, page)] == [("sent", handed.json()["id"])] * 2
     assert world.client.get("/api/state").json()["page_comments"] == []
@@ -107,7 +107,7 @@ def test_words_the_page_proposes_stay_on_one_line_in_the_message(world: World) -
 
 def test_a_comment_needs_the_version_shown_and_a_step_that_takes_it(world: World) -> None:
     page, step = setup(world)
-    agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Signups", "html": REPORT + "<p>more</p>"},
+    agent(world).put(f"/api/item-pages/{page['id']}", json={"title": "Completed tasks", "html": REPORT + "<p>more</p>"},
                      headers=world.agent("app")).raise_for_status()
     stale = comment(world, page, step["id"], WORDS, "Old version")
     assert stale.status_code == 409 and "changed since it was opened" in stale.json()["detail"]
@@ -164,10 +164,10 @@ def test_add_as_new_item_makes_a_to_do_from_the_comments(world: World) -> None:
                               json={"comment_ids": [loose["id"]]}, headers=world.user())
     assert added.status_code == 200, added.text
     item = added.json()
-    assert item["key"] == f"todo-{item['id']}" and item["title"] == 'Comments on the page "Signups"'
+    assert item["key"] == f"todo-{item['id']}" and item["title"] == 'Comments on the page "Completed tasks"'
     assert item["summary"] == (
-        'Comments on the page "Signups"\n\nSam chose to open these page comments as a separate item.\n\n'
-        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        'Comments on the page "Completed tasks"\n\nSam chose to open these page comments as a separate item.\n\n'
+        f'On the page "Completed tasks" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
         '1. On the words "doubled in March": Check March against February'
     )
     states = {entry["id"]: (entry["state"], entry["item_id"]) for entry in comments(world, page)}
@@ -198,7 +198,7 @@ def test_send_takes_comments_no_step_takes_to_the_items_session(world: World) ->
     assert (message["session_id"], message["item_id"], message["step_id"]) == (SESSION_A, page["item_id"], None)
     assert message_text(world, message["id"]) == (
         "Keep the rows that agree\n\nSam's 1 page comment:\n\n"
-        f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
+        f'On the page "Completed tasks" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
         '1. On the words "doubled in March": Check March against February'
     )
     states = {entry["id"]: (entry["state"], entry["message_id"]) for entry in comments(world, page)}

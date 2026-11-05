@@ -42,7 +42,7 @@ def serve(work: Path) -> None:
     config.DB_PATH = work / "configured.db"
     sessions.PROJECTS_DIR = work / "projects"
     fixture = world.__wrapped__(work)
-    for at, title in enumerate(("Alpha release review", "Beta model evaluation", "Gamma incident follow-up")):
+    for at, title in enumerate(("Alpha list reminders", "Beta CSV export", "Gamma list sharing")):
         key = f"note:keyboard-{at}"
         # Alpha's summary holds a to-do's second ask, which the switcher finds on the item and its session.
         extra = {"summary": "Review it and make a skill for the session", "sessions": [SESSION_A]} if at == 0 else {}
@@ -54,14 +54,14 @@ def serve(work: Path) -> None:
                                        headers=fixture.agent())
         response.raise_for_status()
     # A to-do whose agent's summary (agent_summary) holds a word nothing else has.
-    todo = fixture.client.post("/api/items/add", json={"text": "Plan the offsite", "part": None, "pinned": False},
+    todo = fixture.client.post("/api/items/add", json={"text": "Prepare a grocery list", "part": None, "pinned": False},
                                headers=fixture.user())
     todo.raise_for_status()
-    fixture.client.put("/api/items", json={"key": todo.json()["key"], "summary": "Booked the zebra lodge"},
+    fixture.client.put("/api/items", json={"key": todo.json()["key"], "summary": "Added zebra pasta to the grocery list"},
                        headers=fixture.agent()).raise_for_status()
     # Finished work on the same session: listed for a while, but it lends the session no words.
-    fixture.client.put("/api/items", json={"key": "note:keyboard-done", "title": "Delta cleanup",
-                                           "summary": "The walrus migration", "sessions": [SESSION_A]},
+    fixture.client.put("/api/items", json={"key": "note:keyboard-done", "title": "Delta list archive",
+                                           "summary": "The archived walrus supplies list", "sessions": [SESSION_A]},
                        headers=fixture.agent()).raise_for_status()
     with db.connect(fixture.db_path) as conn:
         conn.execute("UPDATE items SET stage = 'done', done_at = updated_at WHERE key = 'note:keyboard-done'")

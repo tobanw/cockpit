@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from cockpit import rank
 
-NOW = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)
+NOW = datetime(2026, 1, 4, 12, 0, tzinfo=UTC)
 
 
 def iso(moment: datetime) -> str:

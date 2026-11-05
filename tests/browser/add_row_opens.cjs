@@ -126,7 +126,7 @@ function gate() {
   const second = "Book the train tickets";
   await add(second);
   await press(second);
-  await press("Alpha release review");
+  await press("Alpha list reminders");
   const other = await page.evaluate(() => ui.shownItem);
   assert.notEqual(other, made, "the click on Alpha did not open it");
   adds.open();

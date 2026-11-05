@@ -33,10 +33,10 @@ const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "code
 const LOG = {
   total: 80,
   parts: [
-    { at: "2026-10-30T06:10:00Z", kind: "instruction", author: "user", text: "Run the tests (Codex log check)" },
-    { at: "2026-10-30T06:10:02Z", kind: "call", id: "call-1", tool_name: "Bash", title: "", text: "pytest -q", result: "1 failed", error: true },
-    { at: "2026-10-30T06:10:02Z", kind: "call", id: "call-2", tool_name: "Bash", title: "", text: "git status", result: "clean", error: false },
-    { at: "2026-10-30T06:10:04Z", kind: "says", text: "One test **fails**", html: "<p>One test <strong>fails</strong></p>" },
+    { at: "2026-01-15T10:00:00Z", kind: "instruction", author: "user", text: "Run the tests (Codex log check)" },
+    { at: "2026-01-15T10:00:02Z", kind: "call", id: "call-1", tool_name: "Bash", title: "", text: "pytest -q", result: "1 failed", error: true },
+    { at: "2026-01-15T10:00:02Z", kind: "call", id: "call-2", tool_name: "Bash", title: "", text: "git status", result: "clean", error: false },
+    { at: "2026-01-15T10:00:04Z", kind: "says", text: "One test **fails**", html: "<p>One test <strong>fails</strong></p>" },
   ],
 };
 
@@ -78,7 +78,7 @@ async function main() {
       await page.route(`**/api/sessions/${SESSION_B}/log`, (route) => {
         asked += 1;
         // Each later read has one more line, so the view draws it anew (it skips an unchanged log).
-        const more = Array.from({ length: asked - 1 }, (_, n) => ({ at: "2026-10-30T06:11:00Z", kind: "says", text: `Still working (${n})` }));
+        const more = Array.from({ length: asked - 1 }, (_, n) => ({ at: "2026-01-15T10:01:00Z", kind: "says", text: `Still working (${n})` }));
         const body = { total: LOG.total + more.length, parts: [...LOG.parts, ...more] };
         return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
       });

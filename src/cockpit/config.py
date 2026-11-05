@@ -224,7 +224,7 @@ def read_setup(path: Path) -> Setup:
     if (not isinstance(last_use, dict)
             or any("@" not in address or not isinstance(end, datetime) or end.tzinfo is None for address, end in last_use.items())):
         raise SetupError(f"{path}: last_use must give each address a time with its offset, such as "
-                         '{"you@example.com" = 2030-01-31T12:00:00Z}')
+                         '{"you@example.com" = 2030-01-15T10:00:00Z}')
     retired_accounts = values["retired_accounts"]
     others = {account.name for account in ACCOUNTS if not account.default}
     if not isinstance(retired_accounts, list) or any(not isinstance(name, str) or name not in others for name in retired_accounts):

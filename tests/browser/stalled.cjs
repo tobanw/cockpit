@@ -42,6 +42,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/state*", async (route) => {

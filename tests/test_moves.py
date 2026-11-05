@@ -264,7 +264,7 @@ def test_a_busy_session_names_what_keeps_it_busy(tmp_path: Path) -> None:
     assert busy("working", "idle", "idle", ["session_cron"], tmp_path).busy_with == ["a scheduled prompt or wakeup"]
     dialog = replace(busy("blocked", "idle", "blocked", [], tmp_path), needs="allow Bash")
     assert dialog.busy_with == ["a dialog that waits for an answer (allow Bash)"]
-    # The training session
+    # The reminder session
     stale = busy("working", "idle", "idle", [], tmp_path)
     assert stale.turn_over and stale.busy_with == []
     assert sessions.as_dict(busy("working", "busy", "active", ["local_agent"], tmp_path))["busy_with"] == [
@@ -376,7 +376,7 @@ def test_a_limit_stopped_session_is_told_to_continue_on_the_new_account(
 
     world.deliverer.run = runner
     world.runner.output = f"backgrounded · {SESSION_A[:8]}\n"
-    response = move(world, {"account": "work"}, "bench-experiments")
+    response = move(world, {"account": "work"}, "export-checks")
     assert response.status_code == 200, response.text
     conn = db.connect(world.db_path)
     try:
@@ -396,7 +396,7 @@ def test_a_limit_stopped_session_is_told_to_continue_on_the_new_account(
 def item(world: World, priority: str) -> int:
     conn = db.connect(world.db_path)
     try:
-        fields = {"key": "bench-run", "title": "benchmark run", "priority": priority, "sessions": [SESSION_A]}
+        fields = {"key": "export-check", "title": "export check", "priority": priority, "sessions": [SESSION_A]}
         return store.upsert_item(conn, fields, "sweep")["id"]
     finally:
         conn.close()
@@ -483,11 +483,11 @@ def test_an_agent_may_not_replace_a_move_step_s_answers(
     [step] = recommend(world, ROOMY)
     agent = TestClient(world.client.app, base_url=ORIGIN)
     refused = agent.post(
-        "/api/steps", json={"item_key": "bench-run", "need": step["need"], "answers": ["Yes, move it"]}, headers=world.agent()
+        "/api/steps", json={"item_key": "export-check", "need": step["need"], "answers": ["Yes, move it"]}, headers=world.agent()
     )
     assert refused.status_code == 400 and "Cockpit sets the answers of a move step" in refused.text
     assert agent.post(
-        "/api/steps", json={"item_key": "bench-run", "need": step["need"], "score": 90}, headers=world.agent()
+        "/api/steps", json={"item_key": "export-check", "need": step["need"], "score": 90}, headers=world.agent()
     ).status_code == 200
 
 
@@ -496,7 +496,7 @@ def test_an_agent_may_not_give_an_answer_an_action(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
     response = agent.post(
         "/api/steps",
-        json={"item_key": "bench-run", "need": "decide:x", "ask": "Pick one?",
+        json={"item_key": "export-check", "need": "decide:x", "ask": "Pick one?",
               "answers": [{"text": "Yes", "closes": False, "action": "move"}]},
         headers=world.agent(),
     )
@@ -552,7 +552,7 @@ def test_a_resumed_session_that_stopped_or_has_a_duplicate_step_keeps_one_step_a
     [step] = recommend(world, ROOMY)
     conn = db.connect(world.db_path)
     try:
-        store.upsert_step(conn, {"item_id": step["item_id"], "need": f"move:{SESSION_A}:work:20261031T030257", "ask": "Move?"}, "cockpit")
+        store.upsert_step(conn, {"item_id": step["item_id"], "need": f"move:{SESSION_A}:work:20260115T100000", "ask": "Move?"}, "cockpit")
     finally:
         conn.close()
     message(world, NOW - timedelta(minutes=1), None)
@@ -593,8 +593,8 @@ def test_a_session_that_asks_on_a_high_item_without_being_listed_gets_a_move_ste
 ) -> None:
     conn = db.connect(world.db_path)
     try:
-        item_id = store.upsert_item(conn, {"key": "bench-run", "title": "benchmark run", "priority": "high"}, "sweep")["id"]
-        store.upsert_step(conn, {"item_id": item_id, "need": "decide", "ask": "Which run?", "session_id": SESSION_A}, "bench")
+        item_id = store.upsert_item(conn, {"key": "export-check", "title": "export check", "priority": "high"}, "sweep")["id"]
+        store.upsert_step(conn, {"item_id": item_id, "need": "decide", "ask": "Which run?", "session_id": SESSION_A}, "exports")
     finally:
         conn.close()
     [step] = [step for step in recommend(world, ROOMY) if step["need"].startswith("move:")]
@@ -628,7 +628,7 @@ def test_a_new_stop_after_a_resume_keeps_the_open_step(
     assert (kept["id"], kept["need"]) == (step["id"], step["need"])
     assert f"until {NOW + timedelta(hours=5):%a %H:%M} UTC" in kept["why"]
     # A second open step for the same move, as the bug left one, gives way to the first.
-    duplicate = f"move:{SESSION_A}:work:20261019T153022"
+    duplicate = f"move:{SESSION_A}:work:20260115T110000"
     conn = db.connect(world.db_path)
     try:
         store.upsert_step(conn, {"item_id": step["item_id"], "need": duplicate, "ask": "Move?"}, "cockpit")
@@ -651,7 +651,7 @@ def test_the_step_follows_the_session_to_its_other_item_once_the_first_is_archiv
     first = item(world, "urgent")
     conn = db.connect(world.db_path)
     try:
-        fields = {"key": "bench-report", "title": "benchmark report", "priority": "high", "sessions": [SESSION_A]}
+        fields = {"key": "export-report", "title": "export report", "priority": "high", "sessions": [SESSION_A]}
         second = store.upsert_item(conn, fields, "sweep")["id"]
     finally:
         conn.close()

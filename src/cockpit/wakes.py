@@ -7,7 +7,7 @@ FAILURES_TO_WAKE times in a row, Cockpit messages the item's session, as Cockpit
 it its next move: a step for the user, or a new wait with a new time to look again. With no session on the item, a
 new one starts in the checkout of the item's project. While the wait stays as it was, Cockpit asks again every
 WAKE_AGAIN, so work does not rest on a wait that came and went; a changed wait starts over. Which waits a session
-sets, and how the sweeper sets or changes them, is in the cockpit skill (references/sweep.md, "Wake conditions")."""
+sets, and how the sweeper sets or changes them, is described in the bundled cockpit skill."""
 
 from __future__ import annotations
 
@@ -161,11 +161,9 @@ def message_text(wake: Wake) -> str:
         f"Item {item['id']} ({item['title']}, stage {item['stage'] or 'none'}) waits on {wait['kind']}"
         f" {wait['who']}{what}. {came}\n\n"
         "Look at where the work stands now and, in this turn, give the item its next move: a step for the user when"
-        " they have something to do (a `try:` step on staging, the finish step on prod), or a new wait with a new"
-        " `until` and, where Cockpit can check it, a new `check` (the cockpit skill's \"Wake conditions\"). Move the"
-        " item's stage when the work moved, and carry the task through the team's whole process (SPEC STATE-7): once"
-        " the user's QA on staging passes, move the tickets to \"Staging - Ready for Prod\" and wait on the prod"
-        f" release. Cockpit asks again in {WAKE_AGAIN.seconds // 3600} hours while this wait stays as it is. If this"
+        " they have something to do, or a new wait with a new `until` and, where Cockpit can check it, a new `check`."
+        " Move the item's stage when the work moved."
+        f" Cockpit asks again in {WAKE_AGAIN.seconds // 3600} hours while this wait stays as it is. If this"
         " item is not yours any more, say so in the summary and run `cockpit sweep request`."
     )
 

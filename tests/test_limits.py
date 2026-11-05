@@ -10,8 +10,8 @@ from cockpit.sessions import LimitStop
 from tests.conftest import SESSION_A, SESSION_B, World, make_session
 
 NOW = datetime.now(UTC).replace(microsecond=0)
-STOP_A = (NOW - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%S.201Z")
-STOP_B = (NOW - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.512Z")
+STOP_A = (NOW - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%S.250Z")
+STOP_B = (NOW - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.500Z")
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +250,7 @@ def test_a_session_wakes_at_the_reset_its_stop_names_without_a_new_record(world:
 @pytest.mark.parametrize("resets_at", [None, "soon", {}])
 def test_a_used_up_window_without_a_readable_reset_is_no_sign(resets_at, caplog) -> None:
     """The status line writes the record; a bad window is logged and the stop waits for another sign."""
-    now = datetime(2026, 10, 24, 12, 30, tzinfo=UTC)
+    now = datetime(2026, 1, 24, 12, 30, tzinfo=UTC)
     window = {"used_percentage": 100} | ({} if resets_at is None else {"resets_at": resets_at})
     record = {"rate_limits": {"seven_day": window}}
     assert limits.usage_back(record, now - timedelta(hours=1), now, None) is None

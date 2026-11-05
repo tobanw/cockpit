@@ -249,7 +249,7 @@ def tidy_prompt(setup: Setup, unsorted_items: list[dict[str, Any]], without_logo
     logos = ", ".join(without_logo) or "none"
     return store.defused(f"""Tidy the projects on Cockpit, {name}'s work page. Every task on Cockpit is in a project. \
 Projects are a few broad areas of {name}'s work, such as a product repository, research, infrastructure, the team or \
-Cockpit itself, and big bodies of work that span many tasks, such as autoresearch: at most {MAX_PROJECTS}, and fewer \
+Cockpit itself, and big bodies of work that span many tasks, such as a new export format: at most {MAX_PROJECTS}, and fewer \
 is better. Each has its own logo before every task in the list at \
 the left, so every extra project is one more logo to tell apart. Keep projects broad and few.
 

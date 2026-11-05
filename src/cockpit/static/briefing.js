@@ -53,7 +53,7 @@ function at(iso) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-// A time today in this browser's time: "14:37".
+// A time today in this browser's time: "10:00".
 function clock(iso) {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
@@ -92,7 +92,7 @@ function renderTeam(text, savesAtRead) {
 function drawTeam() {
   team.field = h("textarea", {
     id: "team-field", class: "field", rows: 5, "aria-label": "The people you work with most closely",
-    placeholder: "One person a line, with what they do: Ana Ruiz (GitHub ana-r), engineer on search",
+    placeholder: "One person a line, with what they do: Ana works on Tasks reminders",
   });
   team.save = h("button", { class: "button small primary", type: "button", disabled: true, text: "Save" });
   team.said = h("span", { class: "note", role: "status" });

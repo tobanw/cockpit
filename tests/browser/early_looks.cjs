@@ -45,7 +45,7 @@ async function main() {
     };
     const key = `note:early-looks-${Date.now()}`;
     await call(AGENT, "PUT", "/api/items", { key, title: "Early looks test", stage: "building", sessions: [SESSION_B] });
-    const early = (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "early:numbers", ask: "First numbers are in: 3 of 40 pairs scored", session_id: SESSION_B, score: 99, size: "small", progress: 0, early: true })).step;
+    const early = (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "early:export", ask: "The sample export is ready: keep the reminder column?", session_id: SESSION_B, score: 99, size: "small", progress: 0, early: true })).step;
     let state = await call(headers, "GET", "/api/state");
     const others = state.ready_next.filter((step) => !step.early);
     const placed = state.queue.some((step) => step.id === early.id);
@@ -75,7 +75,7 @@ async function main() {
 
     const ordinary = [];
     for (let n = 0; n < 4; n += 1) {
-      ordinary.push((await call(AGENT, "POST", "/api/steps", { item_key: key, need: `decide:${n}`, ask: `Pick threshold ${n}`, session_id: SESSION_B, score: 10 })).step.id);
+      ordinary.push((await call(AGENT, "POST", "/api/steps", { item_key: key, need: `decide:${n}`, ask: `Include list ${n} in the export?`, session_id: SESSION_B, score: 10 })).step.id);
     }
     state = await call(headers, "GET", "/api/state");
     const queued = state.queue.map((step) => step.id);
