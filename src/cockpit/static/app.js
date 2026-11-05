@@ -11976,7 +11976,10 @@ document.addEventListener("keydown", (event) => {
   if (timeDialog().open) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
-  if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
+  if (!document.getElementById("lightbox").hidden) {
+    if (event.key === "Escape") closeLightbox();
+    return;
+  }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }
