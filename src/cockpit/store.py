@@ -791,15 +791,16 @@ def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, 
     (SPEC NEXT-37), inside the caller's transaction. A finish step is written again from the item and the reply
     (`_returned_finish_text`), whose note `_require_done_note` asks for: an agent's rewrite of it since the hand-off
     says what was still left (the cockpit skill's "Handed a step"), which the reply now answers. Another step that
-    an agent wrote again since the hand-off keeps that text; one left as it was opens with the message and the note,
-    and without a note it stays with the agent, since its text answers nothing yet."""
+    an agent wrote again after the message reached it keeps that text; a rewrite made before then answers an earlier
+    question (SPEC NEXT-52). A step left as it was opens with the message and the note, and without a note it stays
+    with the agent, since its text answers nothing yet."""
     asked = get_message(conn, step["handoff_message_id"])
     who = actor.removeprefix("agent:")
     if rank.finishing(step):
         text = _returned_finish_text(get_item(conn, step["item_id"]), who, note, asked)
     elif conn.execute(
-        "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ?",
-        (step["id"], asked["step_version"] or 0),
+        "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ? AND at >= ?",
+        (step["id"], asked["step_version"] or 0, asked["sent_at"] or ""),
     ).fetchone():
         return
     elif not note.strip():
@@ -1579,6 +1580,15 @@ UNREACHED = (
     "Cockpit has not confirmed that {user}'s message on step {step} reached its session, so a close or a finish step"
     " waits for now. Read the message when it arrives and do this again; if it failed to send or this refusal keeps"
     ' coming, give the step back with `cockpit step return {step} --note "<your reply>"`.'
+)
+# Why an agent's return or withdraw of a step waits while the user's message that handed it is still on its way (SPEC
+# NEXT-52, to-do 582): the step would go back to the user's queue answering their earlier question, and the message,
+# arriving after, would be told to leave the step alone, so each answer came one question behind.
+IN_FLIGHT = (
+    "{user} handed you step {step} with a message that has not reached its session yet (message {message}). It"
+    " arrives when that session's current turn ends. The step stays with you, out of {user}'s queue, until that"
+    " message is answered: read it when it arrives, rewrite the step so it answers it, then {action} it. A step put"
+    " still goes through meanwhile."
 )
 
 
@@ -2574,6 +2584,10 @@ def step_action(
                     " closes a task. Withdraw the step when work is left."
                 )
             action, returned = "return", True
+        if actor != "user" and action in ("return", "withdraw") and step["handoff_message_id"] is not None:
+            asked = get_message(conn, step["handoff_message_id"])
+            if asked["author"] == "user" and asked["state"] in ("queued", "sending") and asked["dismissed_at"] is None:
+                raise Conflict(IN_FLIGHT.format(user=user_name(), step=step_id, message=asked["id"], action=action))
         if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
             _require_done_note(conn, step, body.get("note", ""))
         if actor != "user" and action == "return" and step["handoff_message_id"] is not None and step["status"] == "open":

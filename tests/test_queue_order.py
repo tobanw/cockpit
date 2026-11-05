@@ -8,13 +8,14 @@ from pathlib import Path
 
 from cockpit import db
 from tests.conftest import SESSION_A, World
-from tests.test_api import add_item, agent_client, put_item, put_step, queue_ids, run_sql, start_timer
+from tests.test_api import add_item, agent_client, all_reached, put_item, put_step, queue_ids, run_sql, start_timer
 from tests.test_db import database_at
 
 
 def returned(world: World, step_id: int) -> None:
     handed = world.client.post(f"/api/steps/{step_id}/hand-off", json={"text": "Check it"}, headers=world.user())
     assert handed.status_code == 200, handed.text
+    all_reached(world)
     back = agent_client(world).post(f"/api/steps/{step_id}/return", json={"note": "Checked."}, headers=world.agent())
     assert back.status_code == 200, back.text
 
@@ -73,6 +74,7 @@ def test_an_agent_s_return_takes_a_place_by_score(world: World) -> None:
     other = put_step(world, item_key="note:other", need="read:1", ask="Read the note", score=40)["step"]
     assert other["id"] in queue_ids(world)[0]  # took the free place
     weak = put_step(world, item_key="note:other", need="read:2", ask="Read the other note", score=10)["step"]
+    all_reached(world)
     back = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={"note": "Checked."}, headers=world.agent())
     assert back.status_code == 200, back.text
     state = world.client.get("/api/state").json()

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from cockpit import config, db, questions, sessions, store
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
+from tests.test_api import all_reached
 
 NEED_A = f"question:{SESSION_A}:2026-10-04T09:00:00Z"
 
@@ -145,7 +146,7 @@ def test_a_session_s_question_goes_on_the_step_the_user_handed_it(world: World) 
                                headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (put["id"],))
     conn.commit()
     conn.close()
     sync(world)
@@ -167,7 +168,7 @@ def test_a_hand_off_sent_in_the_second_the_question_came_still_takes_it(world: W
                                headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:00:00Z' WHERE step_id = ?", (put["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:00:00Z' WHERE step_id = ?", (put["id"],))
     conn.commit()
     conn.close()
     sync(world)
@@ -184,7 +185,7 @@ def handed_step(world: World, fields: dict, to: str) -> dict:
                                headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T08:00:00Z' WHERE step_id = ?", (step["id"],))
     conn.commit()
     conn.close()
     return step
@@ -279,7 +280,7 @@ def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: W
                                    headers=world.user())
         assert handed.status_code == 200, handed.text
         conn = db.connect(world.db_path)
-        conn.execute("UPDATE messages SET sent_at = ? WHERE step_id = ?", (sent_at, step_id))
+        conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = ? WHERE step_id = ?", (sent_at, step_id))
         conn.close()
     sync(world)
     sync(world)
@@ -309,7 +310,7 @@ def given_back(world: World) -> dict:
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
     rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export", "answers": ["Take B"]}
     assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
@@ -361,7 +362,7 @@ def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_ste
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
     # Left as it was, the step stays with the agent (SPEC NEXT-37) until the user takes it back.
     assert agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 400
@@ -460,7 +461,7 @@ def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world
                              headers=world.user())
     assert sent.status_code == 200, sent.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:50:00Z' WHERE id = ?", (sent.json()["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:50:00Z' WHERE id = ?", (sent.json()["id"],))
     conn.close()
     sync(world)
     sync(world)
@@ -515,7 +516,7 @@ def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_q
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.execute("UPDATE step_versions SET at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (step["id"],))
     conn.close()
     if back != "user takes it back":
@@ -542,7 +543,7 @@ def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world:
         handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
         assert handed.status_code == 200, handed.text
         conn = db.connect(world.db_path)
-        conn.execute("UPDATE messages SET sent_at = ? WHERE step_id = ? AND sent_at IS NULL", (sent_at, step["id"]))
+        conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = ? WHERE step_id = ? AND sent_at IS NULL", (sent_at, step["id"]))
         conn.close()
         if sent_at.endswith("09:10:00Z"):
             rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export"}
@@ -573,6 +574,7 @@ def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(
     [question] = state(world)["queue"]
     handed = world.client.post(f"/api/steps/{question['id']}/hand-off", json={"text": "Why B?"}, headers=world.user())
     assert handed.status_code == 200, handed.text
+    all_reached(world)
     rewrite = {"item_key": "note:a", "need": NEED_A, "ask": "B, because it keeps the export"}
     assert agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     assert agent(world).post(f"/api/steps/{question['id']}/return", json={}, headers=world.agent()).status_code == 200
@@ -584,9 +586,9 @@ def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(
                                headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (question["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:10:00Z' WHERE step_id = ?", (question["id"],))
     conn.execute("UPDATE step_versions SET at = '2026-10-04T09:15:00Z' WHERE step_id = ?", (question["id"],))
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:20:00Z' WHERE step_id = ?", (merge_id,))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:20:00Z' WHERE step_id = ?", (merge_id,))
     conn.close()
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]
     sync(world)
@@ -658,7 +660,7 @@ def test_a_question_back_on_its_handed_step_stays_while_another_step_names_the_s
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z', author = ? WHERE step_id = ?", (author, step["id"]))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:30:00Z', author = ? WHERE step_id = ?", (author, step["id"]))
     conn.commit()
     conn.close()
     put_item(world, "note:b", [])
@@ -754,7 +756,7 @@ def test_a_question_step_handed_to_the_session_keeps_its_next_question(world: Wo
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())
     assert handed.status_code == 200, handed.text
     conn = db.connect(world.db_path)
-    conn.execute("UPDATE messages SET sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
+    conn.execute("UPDATE messages SET state = 'sent', take_back_until = NULL, sent_at = '2026-10-04T09:30:00Z' WHERE step_id = ?", (step["id"],))
     conn.commit()
     conn.close()
     world.cache.sessions = [replace(make_session(SESSION_A, pid=None), needs="pick C", updated_at="2026-10-04T10:00:00Z")]

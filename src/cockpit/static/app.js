@@ -9558,8 +9558,8 @@ function historyBlock(item, state, stepId, quoted) {
 }
 
 // A step card's history, folded (NEXT-50, NEXT-52): the story's one sentence on the whole task, when this is not
-// the task's first exchange; the user's own latest message, its first words and how long ago, a reminder of what
-// they last said, which opens to the whole message; and one line that opens the whole history as historyBlock
+// the task's first exchange; the user's message the step's text answers (answeredMessage), its first words and how
+// long ago, a reminder of what they asked, which opens to the whole message; and one line that opens the whole history as historyBlock
 // draws it. `quoted`: the user's message the step's body quotes in full ("You wrote …:"), or null; `quotes`: the
 // texts of the body's quoted blocks. A message the body already quotes stays out of the fold.
 function historyFold(item, state, stepId, quoted, quotes) {
@@ -9573,7 +9573,7 @@ function historyFold(item, state, stepId, quoted, quotes) {
   const entries = data.entries;
   if (!entries.length && !data.start) return Loading.arrive(`history:${item.id}`, null);
   const summary = entries.length > 1 && data.story && data.story.summary;
-  const said = entries.filter((entry) => entry.you.kind === "message").at(-1);
+  const said = answeredMessage(entries, data.steps[stepId], stepId);
   const flat = (text) => text.split(/\s+/).join(" ").trim();
   // Left out only when the body quotes the whole message: a quote cut short leaves the reminder, which opens the rest.
   const message = said && flat(said.you.text);
@@ -9591,10 +9591,22 @@ function historyFold(item, state, stepId, quoted, quotes) {
       whole)));
 }
 
+// The user's message the step's text answers, as the fold keeps it in view (NEXT-52, to-do 582): the latest one that
+// reached the session by the time an agent last wrote the step (in whole seconds), on this step or to the item's
+// session without a step, else on another of the item's steps. A message the session got after that write is left out, so the reminder
+// matches the answer below it; the full history still shows it. `step`: the history's entry for the step, or
+// undefined.
+function answeredMessage(entries, step, stepId) {
+  const writtenAt = step && step.written_at;
+  const before = entries.filter((entry) => entry.you.kind === "message" && entry.answer.kind !== "unsent"
+    && (!writtenAt || entry.at <= writtenAt));
+  return before.filter((entry) => entry.step_id === stepId || entry.step_id === null).at(-1) || before.at(-1);
+}
+
 // Words of the user's latest message shown before "N more words" opens the rest.
 const SAID_WORDS = 24;
 
-// The user's latest message on the task, as the fold keeps it in view: who and when, then its first words.
+// The user's message the fold keeps in view (answeredMessage): who and when, then its first words.
 function saidLine(key, entry) {
   const words = entry.you.text.split(/\s+/).filter(Boolean);
   const open = ui.expanded.has(key);

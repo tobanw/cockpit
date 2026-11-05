@@ -538,7 +538,15 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         # when delivery moves it.
         "story": _story(conn, item, start_entry, [entry for entry in entries if entry["answer"]["kind"] != "unsent"], steps),
         "entries": entries,
-        "steps": {str(step_id): {"ask": step["ask"], "status": step["status"]} for step_id, step in steps.items()},
+        # `written_at`: when an agent last wrote the step's text, so the card can show the user's message that text
+        # answers (NEXT-52); None for a step with no agent version.
+        "steps": {
+            str(step_id): {
+                "ask": step["ask"], "status": step["status"],
+                "written_at": max((v["at"] for v in versions if v["step_id"] == step_id), default=None),
+            }
+            for step_id, step in steps.items()
+        },
     }
 
 

@@ -18,6 +18,13 @@ hint, Busy's lit heading and rolled count, Finished's count, the notice, the row
 state. At desktop light it also checks that a refused Send leaves the task finished with the words back in the box, and
 that a Send behind a finish still on its way reaches the server after it (SPEC CONTROL-28).
 
+## The step card's You line
+
+`answered_message.cjs` hands a step off with a question, has the session answer it on the step, then sends the
+session a second message on the item, on a copy of the live database through `serve_preview.py`. At desktop light,
+desktop dark and phone width it checks that the card's You line quotes the question the step answers, that the later
+message is still in the full history, and that the page logs no errors (SPEC NEXT-52, to-do 582).
+
 ## Vim prompt editor
 
 `vim_editor.cjs` uses the same isolated fixture as `keyboard.cjs`, with no live data or real
