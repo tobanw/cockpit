@@ -107,7 +107,8 @@ def test_restoring_an_item_leaves_no_early_look_in_a_place_another_step_waits_fo
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(5)]
     assert world.client.patch(f"/api/items/{item['id']}", json={"archived": False}, headers=world.user()).status_code == 200
     queue, ready = queue_ids(world)
-    assert early["id"] in ready and steps[4]["id"] in queue
+    assert early["id"] in ready and steps[4]["id"] in ready
+    assert queue == [step["id"] for step in steps[:4]]  # the four places stay four
 
 
 def test_a_queue_of_only_early_looks_still_asks_the_sweeper_for_work(world: World) -> None:
