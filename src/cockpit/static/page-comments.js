@@ -199,16 +199,23 @@ window.PageComments = (() => {
     }
 
     async function remove(comment) {
-      const deletion = write("DELETE", `/api/page-comments/${comment.id}`);
-      const entry = { stepId, result: deletion.then(() => null, (failure) => failure) };
-      deletions.set(comment.id, entry);
+      let entry = deletions.get(comment.id);
+      if (!entry || entry.failed) {
+        const deletion = write("DELETE", `/api/page-comments/${comment.id}`).catch((failure) => {
+          if (failure.status !== 404) throw failure;
+        });
+        entry = { stepId, failed: false, result: deletion.then(() => null, (failure) => failure) };
+        deletions.set(comment.id, entry);
+      }
       try {
-        await deletion;
+        const failure = await entry.result;
+        if (failure) throw failure;
         if (deletions.get(comment.id) === entry) deletions.delete(comment.id);
         writes += 1;
         comments = comments.filter((entry) => entry.id !== comment.id);
         onChange(comments);
       } catch (failure) {
+        entry.failed = true;
         error = `Not deleted: ${failure.message}`;
         logError("deleting a page comment", failure);
       }

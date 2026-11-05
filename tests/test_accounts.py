@@ -29,6 +29,18 @@ HOUR = 3600.0
 DAY = 24 * HOUR
 
 
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_missing_secondary_account_folder_is_unused(claude_accounts, monkeypatch, platform):
+    personal, work = claude_accounts
+    monkeypatch.setattr(sys, "platform", platform)
+    assert not work.folder.exists()
+    assert not accounts.signed_in(work)
+    assert accounts.signed_in(personal) == (platform == "darwin")
+    assert accounts.in_use(claude_accounts, []) == [personal]
+    work.folder.mkdir(parents=True)
+    assert accounts.signed_in(work) == (platform == "darwin")
+
+
 def sign_in(account: Account, email: str) -> None:
     """What `/login` leaves in an account's folder: a sign-in and a state file naming the address."""
     account.folder.mkdir(parents=True, exist_ok=True)

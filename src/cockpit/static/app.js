@@ -3234,6 +3234,8 @@ function releaseHandOff(handing, mark) {
 // Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
 // with a message of its own; the step leaves for You handed these at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
+  const before = ui.inFlight.get(step.id);
+  if (before && !before.undoing) return Promise.resolve(false);
   followQueue(step);
   const now = new Date().toISOString();
   const handoff = {
@@ -3244,17 +3246,24 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
   ui.removedByUser.set(step.id, Date.now());
-  const pressing = run(`${path}:${step.id}`, async () => {
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
+  const pressing = run(`${path}:${step.id}:${++ui.sendCount}`, async () => {
     try {
       await optimistic((state) => handedOff(state, shown, handoff),
         async () => {
+          if (before) await before.request;
           await choicesSaved(step);
           return api("POST", `/api/steps/${step.id}/${path}`, body);
         });
+      answered(true);
     } catch (error) {
+      answered(false);
       throw refused(refusal, error);
     }
   }, after);
+  track(step.id, sent, false);
+  if (before) holdLeave(sent);
   flyToAgents(step, fromRect);
   return pressing;
 }

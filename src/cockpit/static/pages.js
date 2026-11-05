@@ -654,13 +654,16 @@ async function takeBack() {
 // session working on the page's item, at once.
 async function sendToItem() {
   const page = pages.find((entry) => entry.id === shown);
-  const ids = column ? column.mine().map((comment) => comment.id) : [];
-  if (busy || !page || !ids.length) return;
+  const comments = column;
+  if (busy || !page || !comments) return;
   const key = replyKey(false);
   busy = true;
   replyError = "";
   renderReply();
   try {
+    await PageComments.settled(comments.stepId);
+    const ids = comments.mine().map((comment) => comment.id);
+    if (!ids.length) return;
     const message = await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) }, null);
     keepReply(key, "");
     notice(message.reopened ? `Reopened “${page.item_title}”. It is back in Busy.` : `Sent to the session working on ${page.item_title}.`);
@@ -669,22 +672,27 @@ async function sendToItem() {
     logError("sending page comments to the item's session", error);
   } finally {
     busy = false;
+    renderReply();
   }
   await reload();
 }
 
 // Add as new item: a to-do of the user's unsent comments on this page, whose session starts as Add starts one.
 async function addAsItem() {
-  const ids = column.mine().map((comment) => comment.id);
-  if (busy || !ids.length) return;
+  const comments = column;
+  const pageId = shown;
+  if (busy || !comments) return;
   busy = true;
   replyError = "";
   renderReply();
   try {
+    await PageComments.settled(comments.stepId);
+    const ids = comments.mine().map((comment) => comment.id);
+    if (!ids.length) return;
     // The new item's session starts in Cockpit's first checkout, which Cockpit's state names.
     if (!state) await loadState();
     if (!state) throw new Error("Cockpit could not read its state, so it cannot start the new item's session");
-    const item = await write(`/api/item-pages/${shown}/comments/item`, { comment_ids: ids }, null);
+    const item = await write(`/api/item-pages/${pageId}/comments/item`, { comment_ids: ids }, null);
     try {
       await write("/api/messages", {
         text: item.summary, target: { item_id: item.id, step_id: null, session_id: null, new_cwd: state.checkouts[0] },
@@ -700,6 +708,7 @@ async function addAsItem() {
     logError("adding page comments as an item", error);
   } finally {
     busy = false;
+    renderReply();
   }
   await reload();
 }

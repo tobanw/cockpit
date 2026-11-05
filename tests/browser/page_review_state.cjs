@@ -25,8 +25,9 @@ function world(extra) {
     console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop, URLSearchParams, CustomEvent,
     holding: new Set(), TRY_MS: 30000, errors: [],
     ui: { busy: new Set(), finishing: new Set(), removedByUser: new Map(), leftAt: new Map(), state: {},
-      snoozing: new Map(), sendCount: 0 },
+      snoozing: new Map(), inFlight: new Map(), sendCount: 0 },
     refresh: async () => {}, render: noop, toast: noop, logError: noop,
+    PageComments: { settled: async () => {} }, Icons: { setProjects: noop },
     optimistic: async (_apply, work, undo) => { try { return await work(); } catch (e) { if (undo) undo(); throw e; } },
     refused: (_label, error) => error,
     addEventListener: (name, handler) => { handlers.set(name, [...(handlers.get(name) || []), handler]); },
@@ -40,7 +41,7 @@ function world(extra) {
 }
 function actionWorld(extra) {
   const w = world(extra);
-  w.run(part("app.js", "async function run(key, work, success)", "// An undo pressed"));
+  w.run(part("app.js", "async function run(key, work, success)", "// Optimistic changes:"));
   return w;
 }
 const tests = [];
