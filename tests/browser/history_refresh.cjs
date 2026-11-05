@@ -17,7 +17,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "history-refresh-test", "content-type": "application/json" };
 // Longer than the 140 characters past which a text shows its summary; the answer is at its end.
-const REPLY = `${"I looked through the notes and the goals page for what you asked about. ".repeat(6)}Your weekly goal is THE-ANSWER.`;
+const REPLY = `${"The Tasks sharing guide describes how Sam can invite Alex to a grocery list. ".repeat(6)}The sharing option is THE-ANSWER.`;
 // Runs one SQL statement on the fixture database; `:now` and `:before` are now and two seconds ago, to the second.
 // The harness's fake sessions never confirm a delivery, and its server reads no transcripts, so the test writes
 // what Cockpit would: the message as sent, and the turn as `history.read_turns` keeps it.
@@ -64,12 +64,12 @@ async function main() {
       body: "The step the session gave back.",
     });
     const id = answer.step.id;
-    const handed = await user("POST", `/api/steps/${id}/hand-off`, { text: "What is my weekly goal?" });
+    const handed = await user("POST", `/api/steps/${id}/hand-off`, { text: "How can Sam share a grocery list with Alex?" });
     // The history counts the message once it went to the session.
     const sent = sql(work, "UPDATE messages SET state = 'sent', sent_at = :now, take_back_until = NULL WHERE id = :a", String(handed.id), "");
     check("the hand-off message is marked sent", sent.status === 0, sent.stderr);
     // A handed step comes back with an answer on it (NEXT-37); the reply below comes from a later session turn.
-    await agent("POST", `/api/steps/${id}/return`, { note: "The goals list holds it." });
+    await agent("POST", `/api/steps/${id}/return`, { note: "The Tasks sharing guide describes the invitation." });
     await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });

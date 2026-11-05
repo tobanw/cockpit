@@ -1,7 +1,7 @@
 """The user's Claude subscription usage: the rate-limit windows and the account (SPEC UI-12).
 
 Claude Code hands its status line the account's rate limits after each API response.
-The user's status line script (`~/.claude/statusline-command.sh`) saves the latest ones per
+An optional status-line capture script (README, "Claude usage meters") saves the latest ones per
 account to `~/.claude/rate-limits.json`, shared by every Claude instance on the host:
 
     {"accounts": {"sam@example.com": {

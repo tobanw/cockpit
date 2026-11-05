@@ -886,7 +886,7 @@ async function refresh() {
     // The banner says the cards are old; they show again under it.
     if (ui.catchUpFrom !== null) ui.catchUpFailed = true;
     endCatchUp();
-    // A page older than the running Cockpit may not draw its newer state (page error 9): Reload fixes it.
+    // Reload gives an older page the code for the running Cockpit's state.
     ui.error = newerVersion() ? `this page is older than the running Cockpit; press Reload (${error.message})` : error.message;
     renderStatus();
     if (ui.state) Motion.redraw(() => renderBanner(ui.state), "poll");
@@ -1749,7 +1749,7 @@ function secretBox(step, replyKey) {
     });
     return el;
   };
-  const name = field("name", { type: "text", class: "field secret-name", placeholder: "openrouter-api-key", "aria-label": "Name",
+  const name = field("name", { type: "text", class: "field secret-name", placeholder: "tasks-export-key", "aria-label": "Name",
     pattern: "[A-Za-z0-9_\\-]{1,64}", maxlength: 64 });
   const value = field("value", { type: "password", class: "field secret-value", placeholder: "Value", "aria-label": "Value" });
   const close = () => { secretFields.delete(key); toggle(key); };
@@ -4430,7 +4430,7 @@ function menu(key, label, entries, cls) {
     if (!el.open || !el.closest(".next-card > .actions")) return;
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
-    // A redraw can replace the card before the toggle event arrives (page error 12
+    // A redraw can detach the card before the toggle event arrives; measure attached menus only.
     if (!list.offsetParent) return;
     const header = document.getElementById("header");
     const ceiling = header && /sticky|fixed/.test(getComputedStyle(header).position) ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
@@ -11380,7 +11380,7 @@ function loadPermissions() {
 
 const RULE_LISTS = {
   allow: { name: "tool rule", placeholder: "Bash(npm test *)" },
-  auto: { name: "auto-mode sentence", placeholder: "Running the test suites in ~/dev checkouts is fine." },
+  auto: { name: "auto-mode sentence", placeholder: "Running the Tasks tests in ~/dev/app is fine." },
 };
 
 // Rule changes show in the lists at once; if the settings file refuses one, the

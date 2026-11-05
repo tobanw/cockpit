@@ -108,11 +108,11 @@ function explained(id) {
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the card fits the page`);
     await page.screenshot({ path: path.join(work, `note-${width}.png`) });
-    await box.fill("Push only this branch, then open the PR");
+    await box.fill("Use task title and due date as the CSV headings");
     await addRule(card, `Sessions may print the word note-${width} with echo`);
     const message = await sent(noted);
     assert.equal(message.author, "user");
-    assert.match(message.text, /echo note-\d+\n\nSam's note with this answer: Push only this branch, then open the PR$/);
+    assert.match(message.text, /echo note-\d+\n\nSam's note with this answer: Use task title and due date as the CSV headings$/);
     const other = await open(plain);
     assert.equal(await other.getByRole("textbox", { name: "Note for the session" }).count(), 0, "another card's note stays closed");
     await addRule(other, `Sessions may print the word plain-${width} with echo`);

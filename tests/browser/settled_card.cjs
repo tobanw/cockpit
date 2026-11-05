@@ -60,9 +60,9 @@ function closedAgo(id, seconds) {
       assert.equal(response.ok, true, await response.clone().text());
       return (await response.json()).id;
     };
-    const id = await ask(`rm -rf "$CLAUDE_JOB_DIR/tmp/clone-${width}"`, "Remove the sparse clone");
+    const id = await ask(`rm exports/preview-${width}.csv`, "Remove the Tasks export preview");
     await delay(1100);
-    const newer = await ask(`git -C "$CLAUDE_JOB_DIR/tmp" status --short # ${width}`, "Show the clone's status");
+    const newer = await ask(`cat reminders/weekly-${width}.txt`, "Read the Tasks reminder draft");
     const order = () => page.locator("#blocked .blocked-list > [data-request]").evaluateAll(
       (cards) => cards.map((card) => Number(card.dataset.request)));
 

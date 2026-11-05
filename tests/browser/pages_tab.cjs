@@ -42,8 +42,8 @@ async function main() {
       return response.json();
     };
     // Four pages to start; the list puts the last added first.
-    for (const [title, words] of [["Ranking notes", "How the queue ranks"], ["Release plan", "What ships when"],
-      ["Timer study", "Where the time went"], ["Weekly figures", "This week in numbers"]]) {
+    for (const [title, words] of [["Lists guide", "Create a grocery list in Tasks"], ["Reminders guide", "Choose a weekly reminder"],
+      ["Sharing guide", "Invite Alex to a list"], ["Exports guide", "Save a list as CSV"]]) {
       await addPage(title, `<h1>${title}</h1><p>${words}</p>`);
     }
     const listed = (await (await fetch(`${info.origin}/api/pages`, { headers: { cookie: `${info.name}=${info.value}` } })).json()).pages;

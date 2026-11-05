@@ -17,7 +17,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "reply-timer-test", "content-type": "application/json" };
 
-const PHRASE = "Failed imports stay out of the report";
+const PHRASE = "Completed tasks appear in the CSV export";
 const PAUSED_TOAST = "Paused: you left the step";
 
 const { chromium } = require(PLAYWRIGHT);
@@ -49,8 +49,8 @@ async function main() {
     const key = `note:reply-timer-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Reply timer test", priority: "urgent" });
     const answer = await agent("POST", "/api/steps", {
-      item_key: key, need: "decide:reply-timer", ask: "Keep only imports that finished?", score: 100, session_id: SESSION_B,
-      body: `${PHRASE}, so the report counts finished imports only.`,
+      item_key: key, need: "decide:reply-timer", ask: "Include completed tasks in the export?", score: 100, session_id: SESSION_B,
+      body: `${PHRASE}, with a separate column for the completion date.`,
     });
     const id = answer.step.id;
     await user("POST", `/api/steps/${id}/timer/start`);
@@ -73,9 +73,9 @@ async function main() {
     // Typing in the reply box.
     const reply = card.locator(`textarea[data-key="msg:step:${id}"]`);
     await reply.click();
-    await reply.pressSequentially("Only keep who clearly agrees", { delay: 20 });
+    await reply.pressSequentially("Include the completion date for each task", { delay: 20 });
     await sleep(800);
-    check("the reply box holds what was typed", (await reply.inputValue()).includes("Only keep who clearly agrees"), await reply.inputValue());
+    check("the reply box holds what was typed", (await reply.inputValue()).includes("Include the completion date for each task"), await reply.inputValue());
     check("typing in the reply box keeps the timer running", await running(), "the server's timer stopped");
     check("the card's clock still runs after typing", await card.locator('.step-menu [data-timer="running"]').count() === 1, "no running clock on the card");
     check("typing in the reply box toasts no pause", !(await toastShown()), "the pause toast showed");

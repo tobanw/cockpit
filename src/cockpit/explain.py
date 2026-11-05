@@ -6,7 +6,7 @@ about it. That line can say "Preview an export" while the command also replaces 
 the user needs the actual effect to decide whether to allow it. So Cockpit asks Claude, once per call,
 in the background (server.explain_forever): one `claude -p` run with no tools, given the call, the files it runs,
 Cockpit's own reading of why auto mode stopped it (permissions.block_cause, SPEC PERM-13), the session's work on
-Cockpit, its transcript up to the call, and the user's global instructions (~/AGENTS.md), when present. The answer
+Cockpit, its transcript up to the call, and the user's optional global instructions (~/AGENTS.md). The answer
 is stored on the request, and the card shows it in place of
 Cockpit's reading, above the command, with the facts Cockpit read itself (permissions.call_changes) below. For a
 blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
@@ -49,11 +49,10 @@ FILE_CHARS = 24_000
 FILES_MAX = 4
 REMOVALS_MAX = 10
 ENTRIES_MAX = 1000
-# The user's instructions for every session, in their home folder; Claude Code and Codex both load it.
+# Optional instructions in the user's home folder, included explicitly in permission explanations when present.
 GLOBAL_INSTRUCTIONS = "AGENTS.md"
 GLOBAL_INSTRUCTIONS_CHARS = 20_000
-# claude -p runs here. Its empty --setting-sources keeps every CLAUDE.md, AGENTS.md and settings file out, also
-# ~/AGENTS.md above this folder, so material() passes the global instructions itself.
+# claude -p runs here with empty --setting-sources. material() supplies the optional ~/AGENTS.md explicitly.
 WORK_DIR = config.DATA_DIR / "explain"
 
 FIELDS = ("heading", "plain", "sentence", "moved_on")

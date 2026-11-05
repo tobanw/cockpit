@@ -14,7 +14,7 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "hand-off-test", "content-type": "application/json" };
-const HINT = "Say skip or keep the count";
+const HINT = "Choose daily or weekly reminders";
 const TEXT = "Sent from the conversation (hand-off check)";
 
 const { chromium } = require(PLAYWRIGHT);
@@ -36,8 +36,8 @@ async function main() {
     for (const width of [1280, 390]) {
       const key = `note:session-hand-off-${width}-${Date.now()}`;
       const item = await agent("PUT", "/api/items", { key, title: "Hand-off test", priority: "urgent", sessions: [SESSION_B] });
-      const { step } = await agent("POST", "/api/steps", { item_key: key, need: "decide:count", ask: "answered; skip the count?",
-        body: "Hand-off from the conversation view.", reply_hint: HINT, score: 60, session_id: SESSION_B });
+      const { step } = await agent("POST", "/api/steps", { item_key: key, need: "decide:reminder", ask: "How often should Tasks remind Sam?",
+        body: "The grocery list can have a daily or weekly reminder.", reply_hint: HINT, score: 60, session_id: SESSION_B });
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();

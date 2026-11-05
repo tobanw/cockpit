@@ -162,7 +162,7 @@ def _check(text: str | None, what: str) -> str | None:
         return None
     return (
         f"{what} goes out under {user_name()}'s account, so its first line must say Claude Code wrote it "
-        f"on your behalf. Start the text with: {_example()}"
+        f"on {user_name()}'s behalf. Start the text with: {_example()}"
     )
 
 

@@ -8,10 +8,10 @@
 // one count at most once a minute, with at most 30 reports an hour in all. The server adds repeats to
 // one row, so the sweep reads one line however often an error comes.
 //
-// A restart of Cockpit (each deploy, about a second) is no error: a request that is safe to repeat goes
-// through `fetchThroughRestart`, which waits and tries again while Caddy answers 502 or the connection
-// fails, and the page sees a failure only when Cockpit is still away after about 30 s of tries made while
-// the page is visible and the browser online. A read goes through `readThroughRestart`, which reads the
+// A request that is safe to repeat goes through `fetchThroughRestart`, which waits and tries again while
+// a reverse proxy answers 502 or the connection fails during a restart. The page sees a failure only when
+// Cockpit is still away after about 30 s of tries made while the page is visible and the browser online.
+// A read goes through `readThroughRestart`, which reads the
 // answer's body within the same tries: a connection that breaks off mid-body (a reload, a laptop waking)
 // is tried again like one that never came up. A timer's start goes through `readWithin`, which tries the
 // same way but gives up a set time after the press: a start Cockpit gets much later would count time the
@@ -26,7 +26,7 @@
 // works on with an empty answer in place of Cockpit's.
 //
 // A page left open across a deploy runs the code it loaded against the newer Cockpit's answers, and may
-// read a field Cockpit no longer sends (page error 9). A page that knows it is older sets
+// read a field Cockpit no longer sends. A page that knows it is older sets
 // `window.pageOutdated`; its errors then say so in their place, so the sweep reads them apart from the
 // running code's errors and a reload may be all they need.
 
@@ -263,7 +263,7 @@
   // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page, and
   // counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body
   // carries `ago_ms`, the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on
-  // while a laptop sleeps; a change of that clock meanwhile moves the stop by as much, within the span. Page error 8
+  // while a laptop sleeps; a change of that clock meanwhile moves the stop by as much, within the span.
   function sendPressed(path, pressedAt, startPress) {
     const action = crypto.randomUUID();
     const body = () => JSON.stringify({ ago_ms: Math.max(0, Date.now() - pressedAt), start_press: startPress ?? undefined });

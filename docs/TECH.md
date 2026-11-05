@@ -341,7 +341,7 @@ dirty deployment checkout refuses spec edits and names the affected files.
 ```bash
 uv sync --extra test
 .venv/bin/python -m pytest -q -p no:warnings
-uvx ruff check src tests
+uvx ruff@0.17.3 check src tests
 uvx ty@0.0.89 check
 ```
 

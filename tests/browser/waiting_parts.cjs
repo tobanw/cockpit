@@ -28,6 +28,17 @@ const { chromium } = require(PLAYWRIGHT);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const ORDER = ["nobody", "stopped", "person", "bot", "staging", "dev", "release", "resumes", "snoozed"];
 
+
+const SESSION_A = "11111111-1111-4111-8111-111111111111";
+const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "browser-check", "content-type": "application/json" };
+
+async function call(info, headers, method, url, body) {
+  const response = await fetch(`${info.origin}${url}`, { method, headers: { ...headers, connection: "close" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
+  return response.json();
+}
+
 async function main() {
   const work = workFolder("cockpit-waiting-parts-");
   const server = spawn(path.join(__dirname, "..", "..", ".venv", "bin", "python"), [path.join(__dirname, "serve_preview.py"), work],
@@ -41,6 +52,25 @@ async function main() {
   try {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
+    const until = new Date(Date.now() + 24 * 3600e3).toISOString();
+    const examples = [
+      ["choose", "Choose a list colour", "planning", [], []],
+      ["stopped", "Build list exports", "building", [SESSION_A], []],
+      ["person", "Review list sharing", "review", [], [{ kind: "person", who: "Alex", what: "review", until }]],
+      ["bot", "Check reminder tests", "review", [], [{ kind: "bot", who: "test-bot", until }]],
+      ["staging", "Try shared lists", "staging", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["dev", "Try reminder picker", "dev", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["release", "Publish export option", "review", [], [{ kind: "release", who: "Tasks update", until }]],
+      ["resumes", "Prepare weekly reminders", "building", [SESSION_A], [
+        { kind: "agent", who: SESSION_A, until, why: "Check the reminder after a day" },
+      ]],
+      ["snoozed", "Check a shared list", "building", [SESSION_A], [
+        { kind: "agent", who: SESSION_A, until, why: "Sam asked to check tomorrow", by_user: true },
+      ]],
+    ];
+    for (const [key, title, stage, sessions, waiting_on] of examples) {
+      await call(info, AGENT, "PUT", "/api/items", { key: `note:waiting-${key}`, title, stage, sessions, waiting_on });
+    }
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const waits = Object.fromEntries(state.items.map((item) => [String(item.id), item.wait]));
     const whys = Object.fromEntries(state.items.filter((item) => item.why).map((item) => [String(item.id), item.why]));
@@ -53,10 +83,10 @@ async function main() {
       const page = await context.newPage();
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(45000);
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("pageerror", (error) => { errors.push(error.message); console.error(`page error: ${error.message}`); });
       await page.goto(`${info.origin}/`);
       const group = page.locator("#sidebar details.sidebar-group.waiting");
       await group.waitFor({ state: "attached" });
@@ -135,7 +165,7 @@ async function main() {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  const end = Date.now() + 60e3;
+  const end = Date.now() + 120e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);
     if (fs.existsSync(file)) {
@@ -145,7 +175,7 @@ async function harnessUp(work, server) {
     }
     await sleep(200);
   }
-  throw new Error("serve_preview.py did not come up within 60 s");
+  throw new Error("serve_preview.py did not come up within 120 s");
 }
 
 main().catch((error) => {

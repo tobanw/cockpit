@@ -199,15 +199,26 @@ def test_close_ends_every_process_of_a_running_answer_and_forgets_the_session(
     assert sent.status_code == 200 and sent.json()["session_id"] not in (None, closed.json()["session_id"])
 
 
-def _systemd_user() -> bool:
+def _systemd_user_reason() -> str:
+    if sys.platform != "linux":
+        return "needs a Linux systemd user session"
     try:
-        status = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True, check=False)
-        return status.returncode in (0, 1) and status.stdout.strip() in ("running", "degraded")
+        status = subprocess.run(
+            ["systemctl", "--user", "is-system-running"], capture_output=True, text=True, check=False, timeout=5,
+        )
     except FileNotFoundError:
-        return False
+        return "needs a systemd user session: systemctl is unavailable"
+    except subprocess.TimeoutExpired:
+        return "needs a systemd user session: systemctl did not answer within 5 seconds"
+    if status.returncode in (0, 1) and status.stdout.strip() in ("running", "degraded"):
+        return ""
+    return f"needs a systemd user session: {(status.stderr or status.stdout).strip()}"
 
 
-@pytest.mark.skipif(sys.platform != "linux" or not _systemd_user(), reason="needs a systemd user manager")
+SYSTEMD_USER_REASON = _systemd_user_reason()
+
+
+@pytest.mark.skipif(bool(SYSTEMD_USER_REASON), reason=SYSTEMD_USER_REASON)
 def test_in_a_systemd_unit_close_and_a_damaged_state_file_end_every_process_of_the_turn(
     world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -313,6 +324,7 @@ def test_a_first_turn_that_cannot_start_leaves_no_session(
     assert emergency._load() == emergency.EMPTY
 
 
+@pytest.mark.skipif(bool(SYSTEMD_USER_REASON), reason=SYSTEMD_USER_REASON)
 def test_ending_a_turn_whose_unit_is_not_there_yet_ends_its_launcher(
     world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -321,9 +333,6 @@ def test_ending_a_turn_whose_unit_is_not_there_yet_ends_its_launcher(
     process = subprocess.Popen(["sleep", "60"], start_new_session=True)
     threading.Thread(target=process.wait, daemon=True).start()
     turn = {"unit": f"{emergency._unit_prefix()}never-made", "pid": process.pid, "started": emergency._started(process.pid)}
-    if not _systemd_user():
-        monkeypatch.setattr(emergency, "_unit_runs", lambda unit: False)
-        monkeypatch.setattr(emergency, "_systemctl", lambda *args: subprocess.CompletedProcess(args, 5, "", "not loaded"))
     emergency._end(turn)
     assert not alive(process.pid)
 

@@ -27,9 +27,10 @@ Cockpit reports unavailable sources rather than treating them as checked.
 
 ## Install and run locally
 
-You need Python 3.12 or later, Git, [uv](https://docs.astral.sh/uv/), and a signed-in
+You need Python 3.12, Git, [uv](https://docs.astral.sh/uv/), and a signed-in
 [Codex CLI](https://developers.openai.com/codex/cli/) or Claude Code installation.
 The browser assets are included; running Cockpit needs no frontend build.
+The checkout's `.python-version` selects the tested Python 3.12 series for `uv`.
 
 Clone this repository, then open its folder. From the fresh checkout:
 
@@ -78,7 +79,7 @@ On Linux, run `cockpit-server` in the foreground or configure your own user serv
 Cockpit and its agents can work only while the host is awake and online.
 
 Claude sessions and `cockpit attach` run in tmux, so install it first (`brew install tmux` on macOS).
-On a Claude login held in the macOS Keychain, the page shows the account's usage meters as unknown.
+The optional usage capture below also works with a Claude login held in the macOS Keychain.
 
 ## Use agent sessions
 
@@ -113,6 +114,9 @@ settings. Add these entries to the existing `hooks` object, preserving other hoo
 Claude permission rules and generated explanations are specific to Claude. Codex
 approval and question cards appear directly on Cockpit.
 
+Permission explanations include your optional `~/AGENTS.md` instructions when that
+file exists. Cockpit works without this file.
+
 `cockpit-standing-rules` is an optional installer for Claude Code settings. It adds
 allow rules for Cockpit commands without file arguments, Git status, GitHub pull
 request reads, and Linear reads and comments. It also installs a hook that checks
@@ -131,12 +135,12 @@ back the item and its steps. `--as` records the agent name on each write.
 
 ```bash
 cockpit item put --as helper <<'JSON'
-{"key":"note:blog-search","title":"Blog search","summary":"Ready to review the search page","stage":"review"}
+{"key":"note:list-sharing","title":"List sharing","summary":"Ready to try sharing a Tasks list","stage":"review"}
 JSON
 cockpit step put --as helper <<'JSON'
-{"item_key":"note:blog-search","need":"review","ask":"Ship the search page?","why":"The search tests pass","answers":["Ship it","Revise it"]}
+{"item_key":"note:list-sharing","need":"review","ask":"Share the Tasks list?","why":"The sharing tests pass","answers":["Share it","Revise it"]}
 JSON
-cockpit item get note:blog-search
+cockpit item get note:list-sharing
 ```
 
 ## What this version assumes
@@ -153,14 +157,53 @@ Account discovery supports at most two Claude folders (`~/.claude` and
 `~/.codex-2`, `config.CODEX_HOMES`). A single account works; these folder lists
 are defined in code.
 
-Release wait conditions recognize only branches named `dev`, `staging` and `prod`.
-The branch names are defined in `stages.py` and `wakes.py`.
+An item can wait until its pull requests reach a release branch. Cockpit checks
+branches named `dev`, `staging` and `prod`, then wakes the item's session when the
+condition holds. These branch names are defined in `stages.py` and `wakes.py`.
 
 Claude usage estimates use a fixed reference to a $200 monthly plan: one week is
 $2,400 at API list prices (`spend.WEEK_LIST_USD`), and one percentage point of a
 week is $0.50 at the plan price (`spend.PLAN_USD_PER_PERCENT`). These are estimates,
 separate from the account's reported limits. Codex uses its own reported weekly
 limits.
+
+## Claude usage meters
+
+Claude Code passes subscription limits to its
+[status-line command](https://code.claude.com/docs/en/statusline#rate-limit-usage).
+The small [capture script](docs/claude-statusline.py) saves them for Cockpit in
+`~/.claude/rate-limits.json`. It reads the status-line JSON, uses an email you supply,
+and prints the five-hour and weekly percentages. It needs Python 3.12 on macOS or Linux.
+From the checkout, install it with:
+
+```bash
+mkdir -p ~/.claude
+cp docs/claude-statusline.py ~/.claude/cockpit-statusline.py
+```
+
+Merge this field into your Claude Code settings, using your checkout's absolute
+Python path and the email of the account signed in to Claude Code:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "/absolute/path/to/cockpit/.venv/bin/python ~/.claude/cockpit-statusline.py sam@example.com"
+  }
+}
+```
+
+This example replaces your current status-line command. For two accounts with
+separate settings, use the same installed script in both and supply each account's
+own email. Both write the shared file. Account folders that share settings need
+a custom command that selects the email for the current folder. The script stores each account's
+`rate_limits` windows (`used_percentage` and `resets_at` in Unix seconds), plus
+`account`, `captured_at`, `session_id` and `config_dir`.
+
+Without capture, Cockpit can still obtain limits through its background usage
+poll every 15 minutes when its Claude sign-in file is available. Otherwise meters
+show unknown until a reading arrives; a saved window becomes unknown after its
+reset. Session token and cost estimates from local transcripts remain available.
 
 Local mode listens on IPv4 loopback port 8790 only. Its `origin` must be
 `http://127.0.0.1:8790` or `http://localhost:8790`; choosing another local port
@@ -193,11 +236,14 @@ Tab leaves the editor. The preference is saved per browser.
 ```bash
 uv sync --extra test
 .venv/bin/python -m pytest -q -p no:warnings
-uvx ruff check src tests
+uvx ruff@0.17.3 check src tests
 uvx ty@0.0.89 check
 ```
 
 Python tests use temporary databases, fake agent processes and test configuration.
+The two Linux emergency-process checks require a systemd user session and skip
+with its connection error when one is unavailable. Lint and type checks currently
+report existing findings; cleanup is tracked separately.
 On macOS, a short temporary path helps Unix socket tests:
 
 ```bash
@@ -205,7 +251,20 @@ On macOS, a short temporary path helps Unix socket tests:
 ```
 
 Browser checks and editor build instructions are in
-[tests/browser/README.md](tests/browser/README.md). Changes to
+[tests/browser/README.md](tests/browser/README.md). The four board checks
+`stalled.cjs`, `messages_view.cjs`, `busy_waiting.cjs` and `waiting_parts.cjs`, as well
+as `keyboard.cjs` and `held_step.cjs`, start isolated servers and use synthetic data
+and fake sessions. They need `.venv`, Node 18+, Playwright, Chromium, and permission
+to open a loopback socket and launch a browser. Set `PLAYWRIGHT_MODULE` to your
+Playwright module path and optionally `BROWSER_EXECUTABLE` to an existing Chromium.
+For example, after installing Playwright as described in the browser README:
+
+```bash
+PLAYWRIGHT_MODULE=/tmp/cockpit-browser-tests/node_modules/playwright node tests/browser/stalled.cjs
+```
+
+The `*_state.cjs` checks run in Node with simulated browser state and need no
+Playwright or server. Changes to
 `frontend/prompt-editor.js` require `npm ci` and `npm run build` in `frontend/`;
 include the generated browser bundle and license notices with the source change.
 

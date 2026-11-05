@@ -55,9 +55,9 @@ let browser;
       assert.equal(response.ok, true, await response.clone().text());
       return (await response.json()).id;
     };
-    const older = await ask(`rm "$CLAUDE_JOB_DIR/tmp/link-${width}"`, "Remove the temporary env link");
+    const older = await ask(`rm exports/preview-${width}.csv`, "Remove the Tasks export preview");
     await delay(1100);
-    const newer = await ask(`git -C "$CLAUDE_JOB_DIR/tmp" status --short # ${width}`, "Show the clone's status");
+    const newer = await ask(`cat reminders/weekly-${width}.txt`, "Read the Tasks reminder draft");
 
     const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width, height } });
     const page = await context.newPage();
@@ -76,7 +76,7 @@ let browser;
       request: Number(row.dataset.request), words: row.textContent.trim(), picked: row.classList.contains("sel"), pulse: row.querySelector(".side-row").getAnimations().map((one) => one.animationName).join(","),
     })));
     assert.deepEqual(rows.map((row) => row.request), [newer, older], `${width}: rows ${JSON.stringify(rows)}`);
-    assert.deepEqual(rows.map((row) => row.words), ["Show the clone's status", "Remove the temporary env link"]);
+    assert.deepEqual(rows.map((row) => row.words), ["Read the Tasks reminder draft", "Remove the Tasks export preview"]);
     assert.ok(rows.every((row) => (row.picked ? row.pulse === "" : row.pulse === "warn-row-pulse")), `${width}: the rows do not pulse ${JSON.stringify(rows)}`);
     if (phone) {
       await page.screenshot({ path: path.join(work, `rows-${width}.png`) });
@@ -94,7 +94,7 @@ let browser;
     assert.ok(stepId, `${width}: the fixture's queue has no step`);
     await page.evaluate((id) => selectItem(ui.state.queue.find((step) => step.id === id).item_id), stepId);
     await page.locator("#next .warn-key").waitFor();
-    assert.equal((await page.locator("#next .warn-peek-title").textContent()).trim(), "Show the clone's status");
+    assert.equal((await page.locator("#next .warn-peek-title").textContent()).trim(), "Read the Tasks reminder draft");
     await page.locator("#next .warn-key").click();
     await card.waitFor();
 

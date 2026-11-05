@@ -57,7 +57,8 @@ async function main() {
     const stageOf = async (key) => (await itemOf(key)).stage;
     // A with a finish step, B with no step at all, C to untick; L is the cleanup session's own item.
     const keys = { a: "note:check-close-a", b: "note:check-close-b", c: "note:check-close-c", l: "note:check-close-list" };
-    const titles = { a: "Check close A", b: "Check close B", c: "Check close C", l: "Check close list" };
+    const titles = { a: "Tasks weekly reminders", b: "Tasks list sharing", c: "Tasks CSV export", l: "Tasks finished work" };
+    const reasons = { a: "Sam receives a reminder every Monday", b: "Alex can open the shared grocery list", c: "The CSV contains completed tasks" };
     const ids = {};
     for (const name of Object.keys(keys)) {
       ids[name] = (await call("PUT", "/api/items", agent, { key: keys[name], title: titles[name], stage: "building", sessions: [SESSION] })).id;
@@ -65,7 +66,7 @@ async function main() {
     await call("POST", "/api/steps", agent, { item_key: keys.a, need: "complete", ask: "Is this task done?" });
     const list = async () => (await call("POST", "/api/steps", agent, {
       item_key: keys.l, need: `close:check-${Date.now()}`, ask: "Close these three finished tasks?",
-      closes: ["a", "b", "c"].map((name) => ({ item_id: ids[name], why: `${titles[name]}: merged and checked on prod` })),
+      closes: ["a", "b", "c"].map((name) => ({ item_id: ids[name], why: reasons[name] })),
     })).step;
     let listing = await list();
 
@@ -92,7 +93,7 @@ async function main() {
     const shown = await rows.locator(".close-list-title").allTextContents();
     check("the step lists each task", JSON.stringify(shown) === JSON.stringify([titles.a, titles.b, titles.c]), JSON.stringify(shown));
     const why = await rows.first().locator(".close-list-why").textContent();
-    check("each task shows the session's why", why === `${titles.a}: merged and checked on prod`, why);
+    check("each task shows the session's why", why === reasons.a, why);
     const ticks = await rows.locator("input[type=checkbox]").evaluateAll((boxes) => boxes.map((box) => box.checked));
     check("all start ticked", ticks.every(Boolean), JSON.stringify(ticks));
     const go = card.locator(".close-list-go");

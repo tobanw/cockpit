@@ -18,8 +18,8 @@ def test_a_step_the_user_opened_keeps_its_place_when_stronger_work_arrives(world
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
     assert hold(world, steps[3]["id"]) == {"held": True}
-    put_item(world, key="note:login", title="Alex's login")
-    pressing = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=95)["step"] for n in range(4)]
+    put_item(world, key="note:sharing", title="Tasks: share a grocery list")
+    pressing = [put_step(world, item_key="note:sharing", need=f"reply:{n}", ask=f"Ask {n}", score=95)["step"] for n in range(4)]
     queue, ready = queue_ids(world)
     assert steps[3]["id"] in queue
     assert sorted(queue) == sorted([steps[3]["id"], *(step["id"] for step in pressing[:3])])
@@ -52,8 +52,8 @@ def test_a_step_opened_before_its_hand_off_gives_way_once_returned(world: World)
     for step in steps:
         hold(world, step["id"])
         returned(world, step["id"])
-    put_item(world, key="note:login", title="Alex's login")
-    pressing = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=95)["step"] for n in range(4)]
+    put_item(world, key="note:sharing", title="Tasks: share a grocery list")
+    pressing = [put_step(world, item_key="note:sharing", need=f"reply:{n}", ask=f"Ask {n}", score=95)["step"] for n in range(4)]
     queue, _ = queue_ids(world)
     assert sorted(queue) == sorted(step["id"] for step in pressing)
 
@@ -64,8 +64,8 @@ def test_a_step_opened_right_after_its_return_keeps_its_place(world: World) -> N
     for step in steps:
         returned(world, step["id"])
         assert hold(world, step["id"]) == {"held": True}
-    put_item(world, key="note:login", title="Alex's login")
-    pressing = put_step(world, item_key="note:login", need="reply:1", ask="Ask", score=95)["step"]
+    put_item(world, key="note:sharing", title="Tasks: share a grocery list")
+    pressing = put_step(world, item_key="note:sharing", need="reply:1", ask="Ask", score=95)["step"]
     queue, ready = queue_ids(world)
     assert sorted(queue) == sorted(step["id"] for step in steps) and ready == [pressing["id"]]
 
@@ -76,9 +76,9 @@ def test_a_snooze_lets_the_hold_go(world: World) -> None:
     hold(world, steps[0]["id"])
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": "2099-01-01T08:00:00Z"}, headers=world.user())
     world.client.post(f"/api/steps/{steps[0]['id']}/snooze", json={"until": None}, headers=world.user())
-    put_item(world, key="note:login", title="Alex's login")
+    put_item(world, key="note:sharing", title="Tasks: share a grocery list")
     for n in range(4):
-        put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=95)
+        put_step(world, item_key="note:sharing", need=f"reply:{n}", ask=f"Ask {n}", score=95)
     queue, _ = queue_ids(world)
     assert steps[0]["id"] not in queue
 
