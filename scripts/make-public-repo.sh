@@ -44,7 +44,7 @@ git archive --format=tar "$branch" | tar -xf - -C "$out"
 
 # What the tree must not hold, read case-insensitively over every file name and file, binary files included.
 # `allowed` names what looks like a hit and is not: a public model name and the fake keys tests use.
-denied='keeper|fela|winkelmolen|nimatar|\bcody\b|toban|\btony\b|nameer|\bjake\b|\bwes\b|michał|michal\b|dawid|shafqat|sslip\.io|34[-.]74[-.]51|gcloud|cloudsdk|google-cloud-sdk|secret manager|cloud sql|ig-11|ig11|admin-portal|algo-eval|\balgo\b|matchmak|\bgroom\b|attractiv|attraction|final judge|deep analysis|gestalt|\bastra\b|autoquant|hypergate|kamino|\bai-[0-9]{3,5}\b|devbox|desk-v1|sol-review|daily sol|6 nov\b|\braters?\b|abc93a61346c2031|chromium-1194'
+denied='keeper|fela|winkelmolen|nimatar|\bcody\b|toban|\btony\b|nameer|\bjake\b|\bwes\b|michał|michal\b|dawid|shafqat|sslip\.io|34[-.]74[-.]51|gcloud|cloudsdk|google-cloud-sdk|secret manager|cloud sql|ig-11|ig11|admin-portal|algo-eval|\balgo\b|matchmak|\bgroom\b|attractiv|attraction|final judge|deep analysis|gestalt|\bastra\b|autoquant|hypergate|kamino|\bai-[0-9]{3,5}\b|devbox|desk-v1|sol-review|daily sol|6 nov\b|\braters?\b|abc93a61346c2031|chromium-1194|ready for prod|skills-sync|libs/scripts|confirmDatabase|assertDatabaseTarget|score-store|not technical|gke_|\bscatter\b|pairs scored|run-script|app-tools|7th of november'
 secrets='AKIA[0-9A-Z]{12}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY'
 allowed='gpt-6-astra|GPT-6 Astra|sk-or-v1-browser-check-0123456789|sk-or-v1-0123456789abcdef|sk-ant-oat-secret-value'
 cd "$out"
