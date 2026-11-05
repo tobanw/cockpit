@@ -230,7 +230,7 @@ def read_setup(path: Path) -> Setup:
                          '{"you@example.com" = 2026-11-06T12:00:00Z}')
     retired_accounts = values["retired_accounts"]
     others = {account.name for account in ACCOUNTS if not account.default}
-    if not isinstance(retired_accounts, list) or any(name not in others for name in retired_accounts):
+    if not isinstance(retired_accounts, list) or any(not isinstance(name, str) or name not in others for name in retired_accounts):
         raise SetupError(f"{path}: retired_accounts must list Claude accounts other than the default one, such as"
                          f" {sorted(others)}")
     checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),

@@ -4,6 +4,7 @@ the account for new work, waking limit stops per account, trust per account and 
 from __future__ import annotations
 
 import json
+import os
 import logging
 import subprocess
 import threading
@@ -16,7 +17,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, config, db, delivery, limits, resets, sessions, usage
+from cockpit import accounts, config, db, delivery, limits, removals, resets, sessions, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -918,3 +919,27 @@ def test_a_retired_account_leaves_the_usage_display(
     retire_work(monkeypatch)
     shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
     assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+
+
+def test_removal_keeps_the_flags_of_the_newest_job_when_a_retired_account_holds_one(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    session = make_session(SESSION_A, None)
+    for account, age in ((personal, 100), (work, 10)):
+        job = account.jobs / session.id
+        job.mkdir(parents=True)
+        (job / "state.json").write_text("{}")
+        os.utime(job / "state.json", (NOW.timestamp() - age, NOW.timestamp() - age))
+    assert removals.holders(claude_accounts, session) == [personal, work]
+    retire_work(monkeypatch)
+    assert removals.holders(claude_accounts, session) == [work, personal]
+
+
+def test_new_calls_for_a_retired_session_still_alive_name_the_default_account(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert accounts.current_name("work") == "work"
+    retire_work(monkeypatch)
+    assert accounts.current_name("work") == "personal"
+    assert accounts.current_name("personal") == "personal"

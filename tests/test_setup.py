@@ -140,7 +140,7 @@ def test_retired_accounts_name_accounts_other_than_the_default(tmp_path: Path) -
     assert config.read_setup(path).retired_accounts == ("work",)
 
 
-@pytest.mark.parametrize("value", ['["personal"]', '["nobody"]', '"work"'])
+@pytest.mark.parametrize("value", ['["personal"]', '["nobody"]', '"work"', '[["work"]]'])
 def test_a_wrong_retired_account_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
     path = write_setup(tmp_path, {})
     path.write_text(path.read_text() + f"retired_accounts = {value}\n")

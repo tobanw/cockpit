@@ -506,6 +506,8 @@ def send(
     if (provider == "claude") != (account_name is not None):
         raise ValueError("A Claude turn names its account, and a Codex turn none")
     account = config.account(account_name) if account_name is not None else None
+    if account is not None and accounts.retired(account):
+        raise ValueError(f"The {account.name} Claude account is retired; pick another")
     if not _text(text, empty=False):
         raise ValueError("The message holds characters that are not valid text")
     with _lock:

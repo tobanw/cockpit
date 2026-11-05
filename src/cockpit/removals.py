@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from cockpit import config, db, store
+from cockpit.accounts import retired
 from cockpit.config import Account
 from cockpit.sessions import Session
 
@@ -113,8 +114,11 @@ def pinned(accounts: tuple[Account, ...]) -> set[str]:
 
 def holders(accounts: tuple[Account, ...], session: Session) -> list[Account]:
     """The accounts that list `session` in `claude agents`, its own first: each holds its job folder. A session the
-    user moved to another account is listed on both once it ran on the new one."""
+    user moved to another account is listed on both once it ran on the new one. A session held by a retired account
+    is tagged with the default one whichever it last ran on (SPEC UI-78), so there the newest job file comes first."""
     held = [account for account in accounts if (account.jobs / session.id / "state.json").exists()]
+    if any(retired(account) for account in held):
+        return sorted(held, key=lambda account: (account.jobs / session.id / "state.json").stat().st_mtime, reverse=True)
     return sorted(held, key=lambda account: account.name != session.account)
 
 
