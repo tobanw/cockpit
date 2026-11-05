@@ -8,7 +8,7 @@
    have. A full sweep reads every place the settings list that you have, such as Slack messages the user should answer, Linear
    comments, Notion comments and mentions, and documents a teammate asks the user to
    review wherever the ask is made. Each that needs the user becomes an item with a
-   `reply:` step and a draft. Do not send messages to other people without the user's
+   `reply:` step and a draft. Post messages to other people only with the user's
    authorization.
 3. Update work that has changed. Ask the owning session to prepare missing evidence
    using `cockpit send`. Avoid repeatedly messaging a session already working on it.
@@ -34,8 +34,8 @@
    fill, otherwise `Light:`. Cockpit counts a full sweep only by that word, and while
    none has finished in the last few hours `sweep finish` warns you: run a full sweep
    next. Say which sources were checked and which were unavailable. Record failures rather than success
-   when you could not complete the sweep. If feedback produced a commit, run
-   `cockpit deploy` after finishing, as the last command of your turn.
+   when you could not complete the sweep. Finish the sweep before an authorized service
+   restart.
 
 # To-dos
 
@@ -53,55 +53,38 @@ start, or a to-do whose last step closed. Read it and decide what comes next:
   The step says what to do, plainly, with anything that helps (a link, a deadline). You
   keep the item current yourself.
 - Agent work moves it forward (research, code, drafting, a review): start a session
-  on it with `cockpit send --item <id> --new-in <checkout>`; that session puts its
+  on it with `cockpit send --item <id> --new-in <checkout> --as sweep`; that session puts its
   steps.
 - Unclear: put one step that asks the user which they want, with your guess first.
 
-Never start a session just to turn a reminder into a step.
+Handle a reminder directly as a step when the user is the only one who can act.
 
 # Feedback
 
-`cockpit feedback` lists the user's unread comments on Cockpit itself. `target` names
-the part they picked (`page:<area>/…`, `spec:<block>`, `skill:<name>:<part>`) and
-`quote` the text it held. The user expects to stay on Cockpit: send feedback, then
-press Reload when the change is live. They never have to try a change by hand.
+`cockpit feedback` lists unread comments on Cockpit. `target` identifies the part
+picked (`page:<area>/…`, `spec:<block>`, `skill:<name>:<part>`); `quote` holds its
+text for context. Read the requested outcome before changing anything.
 
-Cockpit's code is `spec_repo` in `~/.config/cockpit/setup.toml`, on `deploy_branch`
-(the user's own long-lived branch, e.g. `<name>-main`). `skill:` feedback edits the
-skill under `skills_repo`/`skills_folder`.
+The configured `spec_repo` holds the code and spec. Skills live under
+`skills_repo`/`skills_folder`. Use the installation's configured branch and update
+policy. A clean deployment checkout allows spec edits to commit independently.
 
-1. Feedback you can carry out without a choice from the user: make the change in a
-   worktree of that checkout, on a branch of its own from `deploy_branch`:
-   `git -C <spec_repo> worktree add <spec_repo>/.claude/worktrees/feedback-<id> -b
-   feedback-<id> <deploy_branch>`. The checkout itself stays free of uncommitted work,
-   as Cockpit refuses spec edits while it holds any (SPEC CODE-8). First check that the
-   checkout is on `deploy_branch` and clean; if it is not, do not touch it and make a
-   step for the user instead. Keep the change small and in the code's existing style.
-   Record a lasting request in `docs/SPEC.md` as its rows do.
-2. Test it: `uv run --extra test pytest -q -p no:warnings --basetemp=/tmp/cockpit-tests`,
-   `uvx ruff check` on changed Python, and `uvx ty@0.0.89 check`, which must pass. Fix
-   type errors you introduce; add a `# ty: ignore[rule]` only for a value that is
-   Optional by type but always set there. For a change to the page, check it in a
-   browser if you have one. If tests fail and you cannot fix them, revert your change
-   and make a step that explains what you tried.
-3. Have Codex on sol 6.1 review the change before it is deployed (SPEC CODE-3): run
-   `codex exec -m gpt-6.1-sol -c model_reasoning_effort="xhigh" -s read-only
-   --skip-git-repo-check -o /tmp/cockpit-review.md "<the diff, the feedback and the spec
-   rows it touches; ask for findings>" </dev/null` in the checkout. Fix each real
-   finding and test again; run the review again on the fixes until it finds nothing
-   real. Without Codex on this machine, leave the change uncommitted and make a step
-   that says so.
-4. Commit only your files on the worktree's branch, naming the feedback id in the
-   message. Then merge that branch into `deploy_branch` in the checkout (`git -C
-   <spec_repo> merge feedback-<id>`) and remove the worktree. Never commit to or push
-   another branch, and never force-push.
-5. Feedback that needs the user's choice: make a step with the options, your
-   recommendation and screenshots or quotes of the part concerned.
-6. Mark each handled entry read: `cockpit feedback --mark-read sweep --ids N[,M]`.
-7. After the sweep is finished, run `cockpit deploy` once for all commits. It installs
-   the branch's last commit, pushes the branch and restarts Cockpit a few seconds
-   later; open pages then show Reload. The restart ends your turn, so do not run
-   anything after it. If deploy refuses the commit, fix it or revert, and say so on a step.
+1. Prepare the change in a separate worktree. Keep it small and follow the
+   repository's style. Record lasting behaviour in `docs/SPEC.md`, preserving row
+   IDs and the eight-column table. Use neutral examples in shared documentation.
+2. Test the affected behaviour. From the checkout, use `.venv/bin/python -m pytest`
+   for Python tests and the repository's lint and type checks. Check interface
+   changes in a browser when available. Record what could and could not be checked.
+3. Have an independent reviewer inspect the diff, request and affected
+   requirements. Fix verified findings and check the affected behaviour again.
+4. Follow the user's authorization and repository policy for committing, pushing
+   and updating the service. For a configured macOS service, `cockpit deploy`
+   installs committed code and schedules a restart. Manual services require
+   reinstalling into their environment and restarting through their service manager.
+5. When a choice is needed, put a step with concrete options, a recommendation and
+   the prepared result. Name any missing permission or tool that prevents progress.
+6. Mark handled feedback read with `cockpit feedback --mark-read sweep --ids N[,M]`.
+   When a service restart will end the session, finish the sweep before restarting.
 
 # Fill
 
@@ -117,11 +100,11 @@ When fewer than two steps still wait for the user after that, and no urgent or h
 item is about to bring one, prepare one or two pieces of work that no item covers yet,
 each up to one concrete action of the user's, such as a PR to approve or a reply to
 post. Put a `note:idea-<slug>` item for each (skip a key that already exists: it was
-offered before), then start a session in its checkout with `cockpit send --new-in`.
+offered before), then start a session in its checkout with `cockpit send --new-in <checkout> --as sweep`.
 That session does every part of the work that changes nothing shared: it reads, reviews,
-runs tests, builds a change on a branch of its own, drafts the reply or ticket. Approving,
-merging, opening a PR, posting, ticket changes and prod writes stay with the user. It
-then puts an ordinary step asking for that action, with the prepared work in it and
+runs tests, builds a change on a branch of its own, and drafts the reply or ticket.
+Follow the user's permissions for shared changes: approvals, merges, pull requests,
+posts, ticket changes and deployments. The session then puts an ordinary step asking for that action, with the prepared work in it and
 answers that name the action plus "Not now". The user can also reply to it. Score these
 below every step something waits on. Do the same in a full sweep when the queue is that
 short. Finish with "prepared: <n>" in the summary.

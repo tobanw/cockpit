@@ -60,7 +60,7 @@
     return null;
   };
   // With the sidebar the main column always shows the picked row's task, so it takes no mark of being picked:
-  // J/K and a click move through the rows, never onto the card, a conversation or their column (to-do 395).
+  // J/K and a click move through the rows, never onto the card, a conversation or their column.
   const shownCard = (node) => document.body.dataset.layout === "sidebar" && node.matches("#next, #next > .next-card, #session-view, #session-view > .session-card");
   // R replies on the highlighted row; with the sidebar and nothing highlighted, on the task the card shows.
   const replyTarget = () => {
@@ -194,9 +194,7 @@
   function commands() {
     const state = bridge.state?.() || cachedState;
     const liveItems = (state?.items || []).filter((item) => !item.archived);
-    // A to-do's summary holds the user's own words, so either finds the work, and the sessions on it (SESSION-3,
-    // feedback 280: "I thought I was creating an autoquant skill I lost the session.."). A session takes the words of
-    // the open work it is on (`context`), not of finished work, which the state still lists for a while.
+    // A to-do's summary holds the user's own words, so either finds the work, and the sessions on it (SESSION-3
     const itemWords = (item) => `${item.title} ${item.summary || ""} ${item.agent_summary || ""}`;
     const openWork = liveItems.filter((item) => item.stage !== "done");
     // A session works on an item it is listed on or that one of the item's steps goes to.
@@ -353,7 +351,7 @@
     }
     const found = scored.filter((entry) => entry.score >= 0).sort((a, b) => b.score - a.score || a.order - b.order);
     // A session lists right under the found work it is on, the best-ranked one when it is on several, as the rail
-    // lists an item's sessions (feedback 362); the group takes the place of its best-ranked member.
+    // lists an item's sessions; the group takes the place of its best-ranked member.
     const ranked = found.map((entry) => entry.command);
     const workAt = new Map(ranked.map((command, at) => [command.id, at]).filter(([, at]) => ranked[at].subtitle === "Work"));
     const parent = new Map();
@@ -388,8 +386,8 @@
     index = Math.max(0, results.findIndex((command) => command.id === keep));
     list.replaceChildren();
     for (const [at, command] of results.entries()) {
-      // One line per result (feedback 362): a mark that says what it is, as the rail draws it, then its title.
-      // Work leads with the Cockpit key on Cockpit's own work, as its row in the list does (to-do 390), and a
+      // One line per result: a mark that says what it is, as the rail draws it, then its title.
+      // Work leads with the Cockpit key on Cockpit's own work, as its row in the list does, and a
       // plain grey mark otherwise; a session leads with its state's dot, indented under the work it is on. Places
       // and actions lead with their icon and end with their keys; the other kinds end with a short word only where
       // the mark leaves it open.

@@ -1,11 +1,5 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_final.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// NEXT-41 (step 775 on 29 Oct came back from its session still showing Allow):
-// - Allow on a step adds its rule and hands the step to its session;
-// - once the session returns the step, its card says the user allowed it, with no Allow button;
-// - at desktop and phone width, in light and dark, nothing is wider than the window and the page logs no error.
-// Saves a screenshot of the permission block per width and look to the work folder it prints.
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_final.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  NEXT-41 (step 775
 "use strict";
 
 const assert = require("node:assert/strict");

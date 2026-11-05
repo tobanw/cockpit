@@ -28,8 +28,8 @@ LOGGED_COUNTS = (10, 100, 1000, 10000, 100000)
 
 
 def fingerprint(page: str, place: str, message: str) -> str:
-    # Ids and counts in a place or message ("action step:12", "step 123 is done") would make every sighting
-    # a new error. The page's errors.js tells its errors apart the same way.
+    # Ids and counts in a place or message  would make every sighting a new error. The page's errors.js tells its
+    # errors apart the same way.
     words = re.sub(r"\d+", "N", f"{place}\n{message}")
     return hashlib.sha1(f"{page}\n{words}".encode()).hexdigest()
 

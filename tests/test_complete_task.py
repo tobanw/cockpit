@@ -14,7 +14,7 @@ from tests.test_session_archive import _archives, _due, _turn_over
 
 LOOK_AGAIN = "2026-11-05T00:00:00Z"
 
-ITEM = "gh:Keeper-Dating/algo#9"
+ITEM = "gh:example-org/app#9"
 CLOSING = {"text": "I've sent it myself; close", "closes": True}
 
 
@@ -153,7 +153,7 @@ def test_a_session_with_other_open_steps_is_told_and_kept(world: World, monkeypa
     stops_and_resumes(world, live("working", "busy"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "complete", [])
-    elsewhere = {"key": "gh:Keeper-Dating/algo#10", "title": "PR 10", "sessions": [SESSION_A]}
+    elsewhere = {"key": "gh:example-org/app#10", "title": "PR 10", "sessions": [SESSION_A]}
     _agent(world).put("/api/items", json=elsewhere, headers=world.agent())
     _agent(world).post(
         "/api/steps", json={"item_key": elsewhere["key"], "need": "merge", "ask": "Merge", "answers": ["Merge it"]}, headers=world.agent()
@@ -210,14 +210,14 @@ def test_task_done_with_a_last_message_completes_the_item_and_tells_the_session(
     stops_and_resumes(world, live("done", "idle"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "complete", [])
-    response = _finish(world, item_id, step["id"], "complete", None, "", note="  Thanks, also warn Nameer  ")
+    response = _finish(world, item_id, step["id"], "complete", None, "", note="  Thanks, also warn Alex  ")
     assert response.status_code == 200, response.text
     finished = response.json()
     assert finished["send"] is None
     assert _item_state(world, item_id)["stage"] == "done"
     # The last message waits for Take back like a closing answer, then reaches the session as the user's message.
     sent = message(world, finished["message"]["id"])
-    assert (sent["author"], sent["text"], sent["completes"], sent["state"]) == ("user", "Thanks, also warn Nameer", 1, "queued")
+    assert (sent["author"], sent["text"], sent["completes"], sent["state"]) == ("user", "Thanks, also warn Alex", 1, "queued")
     [archive] = _archives(world)
     assert archive["message_id"] == sent["id"]
 
@@ -226,7 +226,7 @@ def test_a_later_message_keeps_the_last_message_of_task_done(world: World, monke
     stops_and_resumes(world, live("done", "idle"), monkeypatch)
     item_id = _item(world)
     step = _step(world, "complete", [])
-    finished = _finish(world, item_id, step["id"], "complete", None, "", note="Tell Tony the result").json()
+    finished = _finish(world, item_id, step["id"], "complete", None, "", note="Tell Alex the result").json()
     response = world.client.post(
         "/api/messages", json={"text": "One more thing", "target": {"session_id": SESSION_A}}, headers=world.user()
     )
@@ -402,8 +402,8 @@ def test_undo_while_the_message_is_on_its_way_tells_the_session_after_it(world: 
 
 
 def test_undo_gives_every_step_its_place_however_their_times_fall(world: World) -> None:
-    # Restored one by one, a step whose place began at or after the finish counted as a later place against the
-    # next step restored, and lost its own (review of 16 Oct).
+    # Restored one by one, a step whose place began at or after the finish counted as a later place against the next
+    # step restored, and lost its own
     item_id = _item(world)
     first = _step(world, "reply", [])
     second = _step(world, "decide", [])

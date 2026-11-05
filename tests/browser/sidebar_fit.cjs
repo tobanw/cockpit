@@ -1,21 +1,3 @@
-// What the daily Sol review of 2026-10-29 fixed on the page (docs/REVIEWS.md). Checks, at laptop and phone width:
-// - Take back of a hand-off to a new session puts back the checkout picked under To and the start line's picks
-//   with the words, so Send again starts the session the user picked (MSG-8, SESSION-21), also after a reload
-//   and from a Take back a reloaded page left behind, except into a box set to another To meanwhile, also when
-//   Usage answers it;
-// - an item of Cockpit's own work carries the Cockpit tag, its key alone, in the sidebar list, and the row's age
-//   still shows (UI-43);
-// - the rail's keys stay inside the rail with Reload showing, which shows as its icon there (VIEW-26), the foot is
-//   one line and Feedback sits beside Add at the rail's top (UI-50);
-// - the card's ⋯ menu lists the step's session first and the task's other sessions after it, each opening its
-//   conversation, and the sidebar lists no sessions (feedback 369, VIEW-29);
-// - pressing a session's button counts a control named by place, without the session's name
-//   (UI-45).
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/sidebar_fit.cjs [screenshot folder]
 
 "use strict";
 
@@ -25,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -280,7 +262,7 @@ async function main() {
       }
 
       // The card's ⋯ menu lists the step's session first, then the task's other sessions, each opening its
-      // conversation (VIEW-29); the sidebar lists no sessions under the row (feedback 369).
+      // conversation (VIEW-29); the sidebar lists no sessions under the row.
       const openMenu = async () => {
         // On a phone the first press slides the item's screen in over the list (UI-56), and the item stays picked.
         if (await row.isVisible()) await row.click();

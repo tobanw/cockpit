@@ -1,15 +1,4 @@
-// Busy and Waiting below the queue (SPEC VIEW-27; to-do 392, step 864). On the page with the list at its left and on
-// the classic page, checks:
-// - the list of work has the groups Busy and Waiting, both folded when the page opens, and none of the groups by who
-//   holds the ball (another person, a bot, a merge, with agents, no one, handed to agents);
-// - opened, a Waiting row's hover shows the dark tooltip with the item's line from the server (what it waits for),
-//   and a Busy row's shows the agent's goal;
-// Saves a screenshot of each tooltip in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/busy_waiting.cjs
+// Busy and Waiting below the queue (SPEC VIEW-27
 
 "use strict";
 

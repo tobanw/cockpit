@@ -22,7 +22,7 @@ from typing import IO
 
 from cockpit import auth, cli, config
 
-LABEL = "com.keeper.cockpit"
+LABEL = "cockpit.server"
 
 
 def codex_command() -> str:
@@ -54,7 +54,7 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
         "origin": config.API_BASE, "providers": [provider], "default_provider": provider,
         "codex_command": codex_command(), "checkouts": str(repo.parent), "spec_repo": str(repo),
         "skills_repo": str(repo), "skills_folder": "src/cockpit/skills", "skills_branch": branch,
-        "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
+        "deploy_branch": branch, "attach": "cockpit attach {session}", "timezone": timezone,
     }
     # Validate before writing a durable setup or any credentials.
     text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
@@ -114,7 +114,7 @@ RESTART_DELAY_SECONDS = 3
 # $1 the delay, $2 the service, $3 the launchd domain, $4 the plist: load the service if it is not, then restart it.
 RESTART_SCRIPT = ('sleep "$1"; launchctl print "$2" >/dev/null 2>&1 || launchctl bootstrap "$3" "$4";'
                   ' exec launchctl kickstart -k "$2"')
-# $1 the delay: restart the systemd user unit of TECH.md section 13 (CODEX-63).
+# $1 the delay: restart the systemd user unit of TECH.md section 13.
 SYSTEMD_RESTART_SCRIPT = 'sleep "$1"; exec systemctl --user restart cockpit'
 
 

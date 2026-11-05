@@ -2,11 +2,11 @@
 name = "Sam"
 email = "sam@example.com"
 origin = "https://cockpit.example.test"
-checkouts = "/srv/cockpit-test/checkouts"
+checkouts = "/home/sam/dev"
 spec_repo = "/srv/cockpit-test/spec"
 skills_repo = "/srv/cockpit-test/skills"
 skills_folder = "user-skills/sam"
 skills_branch = "sam/skills-sync"
-gcloud = "/usr/bin/gcloud"
+
 attach = "claude attach {session}"
 timezone = "Etc/GMT-7"

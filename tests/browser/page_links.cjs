@@ -1,14 +1,5 @@
-// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links
-// (SPEC API-3, feedback 220 of 17 Oct), even when the step's text links the page too. Checks, on the main page at phone
-// and desktop width, for the step in Next up and for a step opened in the queue:
-// - each of the item's pages is listed once, with the page icon, though the item's links name it as well;
-// - a GitHub link the step's text already holds stays out of the list.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about half a minute.
-//
-// Usage, from the checkout: node tests/browser/page_links.cjs
+// A step card lists its item's pages among the links of its ⋯ menu (VIEW-29), like its GitHub and Linear links (SPEC
+// API-3
 
 "use strict";
 
@@ -18,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -27,7 +18,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "links-test", "content-type": "application/json" };
-const GITHUB = "https://github.com/Keeper-Dating/algo/pull/1540";
+const GITHUB = "https://github.com/example-org/app/pull/1540";
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -60,7 +51,7 @@ async function main() {
       const page = await agent("POST", `/api/items/${item.id}/pages`, { title: `Plan page ${name}`, html: "<p>plan</p>" });
       pages[name] = page;
       // As on item 172: the item's links name its page too, and the step's text links both.
-      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "algo#1540", url: GITHUB }] });
+      await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "app#1540", url: GITHUB }] });
       const answer = await agent("POST", "/api/steps", {
         item_key: key, need: `links-${name}-${run}`, ask: `Links test: ${name}`, score: name === "next" ? 100 : 90, session_id: SESSION_B,
         body: `Read [the plan](${page.url}) and [the PR](${GITHUB}).`,

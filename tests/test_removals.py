@@ -13,7 +13,7 @@ from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
 from tests.test_delivery import send
 
-ITEM = "gh:Keeper-Dating/algo#9"
+ITEM = "gh:example-org/app#9"
 FLAGS = ["--effort", "high", "--name", "Review PR 9", "--model", "opus"]
 
 

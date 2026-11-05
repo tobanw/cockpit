@@ -1,4 +1,4 @@
-"""The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130)."""
+"""The sweeper closes a live session it judged done ."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def test_the_sweeper_closes_an_idle_session_and_records_why(world: World, tmp_pa
 
 def test_only_the_sweeper_closes_sessions(world: World, tmp_path: Path) -> None:
     stops(world, idle(tmp_path))
-    assert close(world, as_="algo-fix").status_code == 403
+    assert close(world, as_="app-fix").status_code == 403
     page = world.client.post(f"/api/sessions/{SESSION_A}/close", json=REASON, headers=world.user())
     assert page.status_code == 403
     assert world.runner.calls == []
@@ -151,14 +151,14 @@ def test_cockpit_get_lists_the_idle_sessions_the_sweeper_may_close(world: World,
         make_session(SESSION_B, pid=7, state="working", cwd=str(tmp_path)),
         status="busy", tempo="active", job_state="working", updated_at="2026-10-06T10:42:09.159Z",
     )
-    world.cache.sessions = [idle(tmp_path, name="Nameer asks", in_flight=["artifact_watch"]), working]
+    world.cache.sessions = [idle(tmp_path, name="Alex asks", in_flight=["artifact_watch"]), working]
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "note:x", "title": "Final Judge hand-over", "sessions": [SESSION_A]}, headers=world.agent())
+    agent.put("/api/items", json={"key": "note:x", "title": "benchmark hand-over", "sessions": [SESSION_A]}, headers=world.agent())
     state = world.client.get("/api/state").json()
     text = cli.summary(state)
     item_id = state["items"][0]["id"]
-    assert f"  {SESSION_A[:8]} Nameer asks [{SESSION_A}]\n    done, last change " in text
-    assert f"\n    background: artifact_watch\n    items: {item_id} Final Judge hand-over" in text
+    assert f"  {SESSION_A[:8]} Alex asks [{SESSION_A}]\n    done, last change " in text
+    assert f"\n    background: artifact_watch\n    items: {item_id} benchmark hand-over" in text
     assert SESSION_B not in text.split("Sessions idle over an hour")[1].split("Items by who holds the ball")[0]
     entries = {entry["session_id"]: entry for entry in state["sessions"]}
     assert entries[SESSION_A]["close_refusal"] is None
@@ -195,7 +195,7 @@ def test_while_memory_is_low_an_idle_session_stops_after_15_minutes(world: World
     quarter = idle(tmp_path, updated_at="2026-10-06T11:40:00Z")
     assert idle_stop(world, quarter, delivery.IDLE_STOP_AFTER) is None
     assert idle_stop(world, quarter, low) == (
-        "idle for 20 minutes with nothing running or waiting in it, while the devbox is low on memory"
+        "idle for 20 minutes with nothing running or waiting in it, while the host is low on memory"
     )
     assert idle_stop(world, replace(quarter, updated_at="2026-10-06T11:50:00Z"), low) is None
     # Without /proc (macOS), or when it does not parse, the hour holds and the wake poll goes on.

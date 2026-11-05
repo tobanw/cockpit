@@ -136,7 +136,7 @@ def test_a_skill_edit_waits_for_the_checkout_to_be_on_the_skills_branch(world: W
 
 
 def test_uncommitted_work_that_clashes_with_the_pull_stops_a_skill_edit_without_conflict_markers(world: World, remote: Path, tmp_path: Path) -> None:
-    """Sol's review of CODE-7: the pull succeeds while putting back clashing work with conflict markers. The skills
+    """The pull succeeds while putting back clashing work with conflict markers. The skills
     checkout still sets uncommitted work aside; the deploy checkout refuses it (CODE-8)."""
     skill = Path("user-skills") / "sam" / "cockpit" / "SKILL.md"
     other = clone(remote, tmp_path / "elsewhere")
@@ -160,7 +160,7 @@ def test_uncommitted_work_that_clashes_with_the_pull_stops_a_skill_edit_without_
 
 
 def test_a_clash_on_an_oddly_named_file_or_one_deleted_upstream_leaves_the_skills_checkout_usable(world: World, remote: Path, tmp_path: Path) -> None:
-    """Sol's second and third reviews of CODE-7: such files once stayed unmerged, or took a neighbour along."""
+    """Such files once stayed unmerged, or took a neighbour along."""
     checkout = tmp_path / "skills-repo"
     # A leading space and brackets: once trimmed, and read as a pattern that also matched " a 1.md".
     note = " a [1].md"

@@ -1,6 +1,6 @@
 /* A shared page opened over Cockpit's page (SPEC NEXT-47, page-overlay.js): the whole window, the page edge to edge
    in it, and the X in the top right corner over it. The Pages view inside draws the page's own buttons beside the X
-   (pages.css, .pages-overlay-mode). It slides in from the right, or from the bottom on a phone (page-overlay.js). */
+   (pages.css,.pages-overlay-mode). It slides in from the right, or from the bottom on a phone (page-overlay.js). */
 :root { --beside-w: clamp(400px, 34vw, 560px); }
 .page-overlay {
   width: 100vw;
@@ -35,7 +35,7 @@
 .page-overlay-close:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
 html.page-overlay-open { overflow: hidden; }
 
-/* Beside the step (to-do 452): the page takes the window's right part, edge to edge and not modal, with a shadow on
+/* Beside the step: the page takes the window's right part, edge to edge and not modal, with a shadow on
    its left edge so it reads as lying over Cockpit's page; the step's card is the column at its left. */
 .page-overlay.page-overlay-beside {
   position: fixed;

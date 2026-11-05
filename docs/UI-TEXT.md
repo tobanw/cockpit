@@ -1,8 +1,8 @@
 # Words and motion on Cockpit's page
 
-How the page's own words read: labels, hover texts, help lines, notices. Every session that changes the page follows this, together with Anthropic's `frontend-design` skill and the two looks the spec sets (UI-22, UI-29). Step cards that agents write follow the `cockpit` skill instead.
-
-The user, 2026-10-29 (to-do 350): "The more text the less total reading a user will do because they will be overwheled". Readers take in about a fifth of a page's words ([NN/g](https://www.nngroup.com/articles/how-little-do-users-read/)), so each extra word costs one already there.
+These rules cover labels, hover text, help lines, notices and motion. Step cards
+written by agents follow the bundled Cockpit skill. Keep decision context on the
+page and use labels and visible state to explain controls.
 
 ## The order of choices
 

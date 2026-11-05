@@ -40,14 +40,12 @@ log = logging.getLogger(__name__)
 
 PROJECTS_DIR = Path.home() / ".claude" / "projects"
 # How long one `claude agents` listing is reused before the next one starts in the background; the page polls
-# more often. A listing takes 4 to 14 s on a busy devbox (SPEC UI-39), so no page request waits for one.
+# more often. A listing takes 4 to 14 s on a busy host (SPEC UI-39), so no page request waits for one.
 CACHE_SECONDS = 10
 # A transcript is read from its end; the last message fits in this many bytes.
 TRANSCRIPT_TAIL_BYTES = 1024 * 1024
 # The latest instruction before a blocked call is looked for this far back from the transcript's end.
 INSTRUCTION_SEARCH_BYTES = 16 * 1024 * 1024
-# Kept whole enough to hold a sentence that tells the session to wait for the user (permissions.HOLD): agents' messages
-# put one up to 2,700 characters in by 2026-10-10, and 600 were kept before.
 INSTRUCTION_MAX = 4000
 # The transcript Claude reads to explain a blocked call (transcript_before): the first read of its end, and how
 # long each message, call or result in it may be.
@@ -102,7 +100,7 @@ class Session:
     tempo: str  # active | idle | blocked, from the job file; empty for a session without one
     job_state: str  # the job file's own state: it stays working while a turn is under way; empty without one
     # The kinds of background work the job file lists as running: local_bash (a command), local_agent (a
-    # subagent), session_cron (a scheduled prompt), artifact_watch, ...; empty without a job file.
+    # subagent), session_cron (a scheduled prompt), artifact_watch,...; empty without a job file.
     in_flight: list[str]
     cwd: str
     detail: str  # the session's own one-line summary of what it is doing
@@ -146,7 +144,7 @@ class Session:
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
         idle with state working; both live only in the running process, and the job file lists both in flight.
         A turn can also end with state working while its job file says idle and lists nothing in flight (the
-        AutoQuant session on 2026-10-19, after a background command's notice): nothing can wake it then either."""
+        training session"""
         if not self.alive or self.status != "idle" or self.waits_on_dialog:
             return False
         return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)

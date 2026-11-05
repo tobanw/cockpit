@@ -15,7 +15,7 @@ from tests.test_api import put_item, put_step
 NOW = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 SESSION = "33333333-3333-4333-8333-333333333333"
 COPY = "44444444-4444-4444-8444-444444444444"
-FOLDER = "-home-sam-dev-keeper"
+FOLDER = "-home-sam-dev"
 
 
 def at(minutes: int) -> str:
@@ -40,7 +40,7 @@ def call(message_id: str, minutes: int, tokens: dict[str, Any], content: list[di
             "model": model, "id": message_id, "type": "message", "role": "assistant",
             "content": content or [{"type": "text", "text": "done"}], "stop_reason": "end_turn", "usage": tokens,
         },
-        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/sam/dev/keeper",
+        "type": "assistant", "uuid": f"u-{message_id}", "timestamp": at(minutes), "cwd": "/home/sam/dev",
     }
 
 
@@ -62,7 +62,7 @@ def skill_call(message_id: str, minutes: int, skill: str) -> dict[str, Any]:
 def prompt(minutes: int, text: Any, **extra: Any) -> dict[str, Any]:
     return {
         "parentUuid": "p", "isSidechain": False, "type": "user", "message": {"role": "user", "content": text},
-        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/sam/dev/keeper", **extra,
+        "uuid": f"prompt-{minutes}", "timestamp": at(minutes), "cwd": "/home/sam/dev", **extra,
     }
 
 
@@ -100,7 +100,7 @@ def session_row(summary: dict[str, Any], session_id: str) -> dict[str, Any]:
 def test_each_kind_of_token_costs_its_list_price(tmp_path: Path) -> None:
     million = 1_000_000
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(fresh=million, write_5m=million, write_1h=million, read=million, output=million)),
     ])
     use = index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]
@@ -116,17 +116,17 @@ def test_each_kind_of_token_costs_its_list_price(tmp_path: Path) -> None:
 
 def test_a_call_counts_once_across_its_blocks_and_a_copied_session(tmp_path: Path) -> None:
     first = call("msg_1", 1, usage(output=1000))
-    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), first, first | {"uuid": "u-second-block"}])
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), first, first | {"uuid": "u-second-block"}])
     # A copy of a session repeats the history it was copied from under the same message ids.
-    transcript(tmp_path, COPY, [prompt(0, "Fix the scorer"), first, call("msg_2", 5, usage(output=1000))])
+    transcript(tmp_path, COPY, [prompt(0, "Fix the parser"), first, call("msg_2", 5, usage(output=1000))])
     summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     assert summary["total"]["calls"] == 2
     assert summary["total"]["tokens"]["output"] == 2000
 
 
 def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) -> None:
-    # In a subagent's transcript the entries of one reply carry a growing output count (2026-10-12).
-    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=10))])
+    # In a subagent's transcript the entries of one reply carry a growing output count
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), call("msg_1", 1, usage(output=10))])
     first = call("msg_sub", 2, usage(read=5000, output=4))
     subagent(tmp_path, SESSION, "a1", [first, first | {"uuid": "u-b"}, call("msg_sub", 3, usage(read=5000, output=900))])
     use = index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]
@@ -136,7 +136,7 @@ def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) ->
 
 def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Message from Sam via Cockpit: fix the scorer"),
+        prompt(0, "Message from Sam via Cockpit: fix the parser"),
         call("msg_1", 1, usage(output=1000)),
         tool_result(2),
         call("msg_2", 3, usage(output=1000)),
@@ -151,7 +151,7 @@ def test_a_turn_runs_from_one_prompt_to_the_next(tmp_path: Path) -> None:
     row = session_row(index_of(tmp_path).summary(NOW - timedelta(days=7)), SESSION)
     assert row["turns"] == 3
     assert row["use"]["calls"] == 5
-    assert row["first_prompt"] == "Message from Sam via Cockpit: fix the scorer"
+    assert row["first_prompt"] == "Message from Sam via Cockpit: fix the parser"
 
 
 def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_path: Path) -> None:
@@ -180,7 +180,7 @@ def test_work_after_a_background_task_woke_the_session_continues_its_turn(tmp_pa
 
 def test_a_call_that_writes_the_cached_prompt_again_is_a_cache_miss(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         # The first call writes the prompt to the cache: a new prompt, no miss.
         asks_tool(call("msg_1", 1, usage(write_1h=100_000, output=100))),
         tool_result(2),
@@ -210,7 +210,7 @@ def test_a_call_that_writes_the_cached_prompt_again_is_a_cache_miss(tmp_path: Pa
 
 def test_a_compaction_or_a_subagent_starts_a_new_prompt_without_a_miss(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(write_1h=150_000, output=100)),
         {"parentUuid": None, "isSidechain": False, "type": "system", "subtype": "compact_boundary",
          "content": "Conversation compacted", "timestamp": at(2)},
@@ -224,7 +224,7 @@ def test_a_compaction_or_a_subagent_starts_a_new_prompt_without_a_miss(tmp_path:
 
 
 @pytest.mark.parametrize(("text", "script", "expected"), [
-    ("Fix the scorer", False, "typed"),
+    ("Fix the parser", False, "typed"),
     ("Message from Sam via Cockpit:\n\nMerge it", False, "user_cockpit"),
     ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit wake-up: 2 steps changed", False, "sweep"),
     ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nCockpit pause: Sam is away", False, "sweep"),
@@ -232,7 +232,7 @@ def test_a_compaction_or_a_subagent_starts_a_new_prompt_without_a_miss(tmp_path:
     ("Message from Sam via Cockpit:\n\nCockpit check: Sam pressed Update.", False, "sweep"),
     ("Message from agent sweep via Cockpit (another agent, not Sam):\n\nGet item 5 ready", False, "sweeper_asks"),
     ("Message from agent check via Cockpit (another agent, not Sam):\n\nStep 12 is stale", False, "sweeper_asks"),
-    ("Message from agent algo-1540 via Cockpit (another agent, not Sam):\n\nRebase", False, "session_asks"),
+    ("Message from agent app-1540 via Cockpit (another agent, not Sam):\n\nRebase", False, "session_asks"),
     ('<cross-session-message from="x">Rebase</cross-session-message>', False, "session_asks"),
     ("Message from Cockpit itself (automatic, not from Sam or an agent):\n\nClaude's usage works again", False, "cockpit"),
     ("Summarize this ticket", True, "script"),
@@ -255,7 +255,7 @@ def test_use_splits_by_what_started_the_turn_and_the_kind_of_session(tmp_path: P
         peer(2, "Message from Sam via Cockpit:\n\nMerge it"),
         call("msg_4", 3, usage(output=4000)),
     ])
-    transcript(tmp_path, typed, [prompt(0, "Fix the scorer"), call("msg_5", 1, usage(output=500))])
+    transcript(tmp_path, typed, [prompt(0, "Fix the parser"), call("msg_5", 1, usage(output=500))])
     subagent(tmp_path, typed, "abc", [call("msg_sub", 2, usage(output=3000)) | {"isSidechain": True}])
     write(tmp_path / FOLDER / "66666666-6666-4666-8666-666666666666.jsonl",
           [prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_6", 1, usage(output=100))])
@@ -298,7 +298,7 @@ def test_a_skill_counts_the_turns_that_loaded_it(tmp_path: Path) -> None:
 
 def test_a_subagent_counts_in_the_turn_it_started_in(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(output=1000)),
         prompt(10, "Now review it"),
         call("msg_2", 11, usage(output=1000)),
@@ -321,7 +321,7 @@ def test_a_subagent_counts_in_the_turn_it_started_in(tmp_path: Path) -> None:
 
 
 def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
-    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000))])
+    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), call("msg_1", 1, usage(output=1000))])
     index = index_of(tmp_path)
     write(path, [call("msg_2", 2, usage(output=1000))])
     # A line Claude Code is still writing waits for the next refresh.
@@ -376,12 +376,12 @@ def test_an_entry_laid_out_otherwise_is_read_whole(tmp_path: Path) -> None:
     entry = call("msg_1", 1, usage(output=1000))
     reordered = {"type": "assistant", "timestamp": entry["timestamp"],
                  "message": {"id": "msg_1", "model": "claude-opus-5-5", "usage": usage(output=1000), "content": []}}
-    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), reordered])
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), reordered])
     assert index_of(tmp_path).summary(NOW - timedelta(days=7))["total"]["tokens"]["output"] == 1000
 
 
 def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer")])
+    path = transcript(tmp_path, SESSION, [prompt(0, "Fix the parser")])
     good = json.dumps(call("msg_2", 2, usage(output=1000)), separators=(",", ":"))
     # As seen in real transcripts: the start of a long user entry, then a whole assistant entry, on one line.
     cut = json.dumps(prompt(1, "x" * 1000), separators=(",", ":"))[:600]
@@ -396,7 +396,7 @@ def test_a_broken_line_is_skipped_with_a_warning(tmp_path: Path, caplog: pytest.
 
 def test_use_splits_by_model_with_subagents_included(tmp_path: Path) -> None:
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(output=1000)),
         prompt(10, "Now find the config file"),
         call("msg_2", 11, usage(output=1000)),
@@ -420,7 +420,7 @@ def test_use_splits_by_model_with_subagents_included(tmp_path: Path) -> None:
 
 
 def test_a_model_without_a_price_is_named(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    transcript(tmp_path, SESSION, [prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=1000), model="claude-x-9")])
+    transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), call("msg_1", 1, usage(output=1000), model="claude-x-9")])
     summary = index_of(tmp_path).summary(NOW - timedelta(days=7))
     assert summary["unpriced_models"] == ["claude-x-9"]
     assert summary["total"]["calls"] == 0
@@ -430,15 +430,15 @@ def test_a_model_without_a_price_is_named(tmp_path: Path, caplog: pytest.LogCapt
 def test_the_page_shows_use_per_session_and_skill(world: World) -> None:
     projects = world.spend_index.projects_dir
     transcript(projects, SESSION_A, [
-        prompt(0, "Fix the scorer"), skill_call("msg_1", 1, "review-pr"), call("msg_2", 2, usage(read=1_000_000)),
+        prompt(0, "Fix the parser"), skill_call("msg_1", 1, "review-pr"), call("msg_2", 2, usage(read=1_000_000)),
     ])
-    transcript(projects, SESSION, [{"type": "custom-title", "customTitle": "Scorer fix"}, prompt(0, "x"),
+    transcript(projects, SESSION, [{"type": "custom-title", "customTitle": "Parser fix"}, prompt(0, "x"),
                                    call("msg_3", 1, usage(output=1000))])
     world.spend_index.refresh(datetime.now(UTC))
     body = world.client.get("/api/spend", params={"period": "35"}).json()
     names = {row["session_id"]: row["name"] for row in body["sessions"]}
     # A session Cockpit lists shows Cockpit's name for it; others their own title or first prompt.
-    assert names == {SESSION_A: f"session {SESSION_A[:4]}", SESSION: "Scorer fix"}
+    assert names == {SESSION_A: f"session {SESSION_A[:4]}", SESSION: "Parser fix"}
     assert [row["skill"] for row in body["skills"]] == ["review-pr", ""]
     assert [row["origin"] for row in body["origins"]] == ["typed"]
     assert [row["kind"] for row in body["session_kinds"]] == ["terminal"]
@@ -505,8 +505,8 @@ def test_recent_use_counts_the_last_ten_minutes_of_a_session_and_its_subagents(t
 def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> None:
     script, old = COPY, "55555555-5555-4555-8555-555555555555"
     transcript(tmp_path, SESSION, [
-        {"type": "custom-title", "customTitle": "Scorer fix"},
-        prompt(0, "Fix the scorer"),
+        {"type": "custom-title", "customTitle": "Parser fix"},
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(output=100)),
         call("msg_2", 2, usage(output=100), model="claude-sonnet-5-5"),
         call("msg_3", 3, usage(output=100), model="claude-sonnet-5-5"),
@@ -519,10 +519,10 @@ def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> No
         prompt(0, "Summarize this ticket", entrypoint="sdk-cli"), call("msg_5", 1, usage(output=100), model="claude-haiku-5-5"),
     ])
     # Two days ago is past the day the page shows it for.
-    transcript(tmp_path, old, [prompt(-2880, "Fix the ranker"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
+    transcript(tmp_path, old, [prompt(-2880, "Fix the model"), call("msg_6", -2879, usage(output=100), model="claude-sonnet-5-5")])
     index = index_of(tmp_path)
     assert index.wrong_models(NOW, {}) == [{
-        "session_id": SESSION, "title": "Scorer fix", "first_prompt": "Fix the scorer", "model": "claude-sonnet-5-5",
+        "session_id": SESSION, "title": "Parser fix", "first_prompt": "Fix the parser", "model": "claude-sonnet-5-5",
         "intended": "claude-opus-5-5", "first": at(2), "last": at(3), "calls": 2, "back": False,
     }]
     transcript(tmp_path, SESSION, [prompt(10, "Go on"), call("msg_7", 11, usage(output=100))])
@@ -537,7 +537,7 @@ def test_a_session_that_answered_on_another_model_is_named(tmp_path: Path) -> No
 def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
     started_by_script = "55555555-5555-4555-8555-555555555555"
     transcript(tmp_path, SESSION, [
-        prompt(0, "Fix the scorer"),
+        prompt(0, "Fix the parser"),
         call("msg_1", 1, usage(output=100), model="claude-sonnet-5-5"),
         # A terminal session resumed by `claude -p` with a model of its own.
         prompt(2, "Summarize the session", entrypoint="sdk-cli"),
@@ -545,7 +545,7 @@ def test_a_wrong_model_counts_by_the_turn_it_answered(tmp_path: Path) -> None:
     ])
     # A `claude -p --fork-session` copy repeats the session's reply, whichever transcript is read first.
     write(tmp_path / "-home-sam" / f"{COPY}.jsonl", [
-        prompt(0, "Fix the scorer"), call("msg_1", 1, usage(output=100), model="claude-sonnet-5-5"),
+        prompt(0, "Fix the parser"), call("msg_1", 1, usage(output=100), model="claude-sonnet-5-5"),
         prompt(4, "Summarize the session", entrypoint="sdk-cli"), call("msg_3", 5, usage(output=100)),
     ])
     # A session a `claude -p` run started and someone then resumed in the terminal.
@@ -583,7 +583,7 @@ def test_a_session_started_elsewhere_is_judged_by_the_model_it_started_on(tmp_pa
 def test_the_page_names_a_session_on_another_model(world: World) -> None:
     projects = world.spend_index.projects_dir
     transcript(projects, SESSION_A, [
-        prompt(0, "Fix the scorer"), call("msg_0", 0, usage(output=100)),
+        prompt(0, "Fix the parser"), call("msg_0", 0, usage(output=100)),
         call("msg_1", 1, usage(output=100), model="claude-fable-5-1"),
     ])
     world.spend_index.refresh(datetime.now(UTC))
@@ -608,7 +608,7 @@ def test_a_closed_wrong_model_banner_stays_closed_until_the_session_answers_ther
     # while the first call sat at 10:00 and the wrong one an hour before now).
     first = call("msg_0", 0, usage(output=100)) | {"timestamp": stamp(now - timedelta(hours=2))}
     before = call("msg_1", 0, usage(output=100), model="claude-fable-5-1") | {"timestamp": stamp(now - timedelta(hours=1))}
-    transcript(projects, SESSION_A, [prompt(0, "Fix the scorer"), first, before])
+    transcript(projects, SESSION_A, [prompt(0, "Fix the parser"), first, before])
     world.spend_index.refresh(now)
     assert len(world.client.get("/api/state").json()["wrong_models"]) == 1
     closed = world.client.post("/api/wrong-models/dismiss", headers=world.user(),

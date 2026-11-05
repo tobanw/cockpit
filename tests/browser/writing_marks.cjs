@@ -2,11 +2,11 @@
 // FEEDBACK-8, VIEW-29). Checks, at 320, 390 and 1280 px in the light and the dark theme:
 // - Next up's ⋯ menu lists both, visible and not clipped once it is open; the card shows no writing keys outside it;
 // - every key of the card's action row stays inside the card, with short answers and with three long ones;
-// - a press on each keeps the step as an example with that verdict, with no notice (feedback 366);
+// - a press on each keeps the step as an example with that verdict, with no notice;
 // - a press shows at once: the entry is checked while Cockpit has the request, settles once it kept the mark, with
 //   Good writing's icon in green and Hard to understand's in red (checked or not), and the other verdict replaces it (one example per
-//   step text); choosing the checked entry again clears the mark (feedback 366); a refused press comes back unchecked
-//   with an error; after a reload the kept verdict shows checked (feedback 358, at 390 and 1280 px);
+//   step text); choosing the checked entry again clears the mark; a refused press comes back unchecked
+//   with an error; after a reload the kept verdict shows checked;
 // - the page does not scroll sideways, and has no page errors.
 // Saves a screenshot of the top of the page per width and theme in the work dir.
 //
@@ -23,7 +23,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -79,7 +79,7 @@ async function main() {
       const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // Each action waits for the page to settle after it, which takes minutes on a busy devbox.
+      // Each action waits for the page to settle after it, which takes minutes on a busy host.
       page.setDefaultTimeout(180e3);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -88,7 +88,7 @@ async function main() {
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click());
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
-      // The first drawing can take a while on a busy devbox.
+      // The first drawing can take a while on a busy host.
       await card.waitFor({ timeout: 120e3 });
       await page.screenshot({ path: path.join(work, `writing-marks-${width}-${scheme}.png`), timeout: 60e3 });
 
@@ -125,7 +125,7 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height } });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // Each action waits for the page to settle after it, which takes minutes on a busy devbox.
+      // Each action waits for the page to settle after it, which takes minutes on a busy host.
       page.setDefaultTimeout(180e3);
       await page.goto(`${info.origin}/classic`);
       const card = page.locator(`#next [data-step="${longStep}"]`).first();
@@ -145,7 +145,6 @@ async function main() {
   if (failed) process.exitCode = 1;
 }
 
-// The press as feedback 358 asks for it, with Cockpit's answer to the press held back until the pressed look is checked.
 async function pressChecks(page, at, card, stepId, user, check, work) {
   const [good, bad] = [mark(card, "Good writing"), mark(card, "Hard to understand")];
   // The entry's checked state and, once checked, whether its icon has the theme's green (Good writing) or red.
@@ -183,14 +182,14 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   const letThrough = () => { for (const request of held.splice(0)) request.resolve(); };
   const releaseHeld = () => { holding = false; letThrough(); };
   const heldVerdicts = () => [...new Set(held.map((request) => request.verdict))];
-  // A refresh after a press can take a minute on a busy devbox.
+  // A refresh after a press can take a minute on a busy host.
   const until = async (test, ms = 120e3) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await test()) return true;
     return false;
   };
   // The step holds Good writing (or no verdict, on the first width): press Hard to understand first, then Good writing.
   const start = (await kept()).map((example) => example.verdict);
-  // Both icons have their colour also while unchecked (to-do 497).
+  // Both icons have their colour also while unchecked.
   const unchecked = await look(start.length ? bad : good);
   check(`${at}: the unchecked entry's icon has its colour too`, unchecked.pressed === "false" && unchecked.themed, JSON.stringify(unchecked));
   holding = true;
@@ -209,7 +208,7 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   await page.screenshot({ path: path.join(work, `press-settled-${at.replace(/\W+/g, "-")}.png`) }).catch(() => {});
   await closeMenu(card);
   check(`${at}: Good writing stays unchecked`, (await look(good)).pressed === "false", JSON.stringify(await look(good)));
-  // The checked entry is the confirmation (feedback 366): no notice.
+  // The checked entry is the confirmation: no notice.
   const notice = await page.locator("#toast").evaluate((el) => (el.hidden ? "" : el.innerText));
   check(`${at}: a kept mark shows no notice`, !/Saved as/.test(notice), notice);
 
@@ -243,7 +242,7 @@ async function pressChecks(page, at, card, stepId, user, check, work) {
   check(`${at}: the other key pressed while the first is on its way shows at once and is kept`,
     shownLast && waited && last.length === 1 && last[0] === "good", `shown ${shownLast}, waited ${waited}, kept ${JSON.stringify(last)}`);
 
-  // Choosing the checked entry again clears the mark (feedback 366); a press after that marks the step again.
+  // Choosing the checked entry again clears the mark; a press after that marks the step again.
   check(`${at}: the checked entry's tooltip says a press clears it`, /again to clear/.test(await tip(good)), await tip(good));
   await choose(card, good);
   const cleared = await until(async () => (await look(good)).pressed === "false" && (await look(bad)).pressed === "false", 3e3);
@@ -374,7 +373,7 @@ async function call(origin, headers, method, url, body) {
 // The harness's cookie file, once it is written and the server answers.
 async function harnessUp(work, server) {
   const file = path.join(work, "cookie.json");
-  // Copying and migrating the live database takes minutes on a busy devbox.
+  // Copying and migrating the live database takes minutes on a busy host.
   const end = Date.now() + 180e3;
   while (Date.now() < end) {
     if (server.exitCode !== null) throw new Error(`serve_preview.py exited with ${server.exitCode}`);

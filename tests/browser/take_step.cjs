@@ -1,17 +1,4 @@
-// The user takes a ready-next step to the top of their queue (NEXT-36, feedback 241: "it should be easier to
-// take a step and bring it to the top"). Checks, at laptop and phone width:
-// - every ready-next row shows "Take it", and the page has no sideways scroll;
-// - its tooltip says which step gives up its place;
-// - pressing it puts the step first in the queue on Cockpit and as Next up on the page, and the weakest queue
-//   step the user did not work on waits in Ready next, while a weaker one the user started and paused stays, on
-//   the page before the server answers too;
-// - T on a highlighted ready-next row does the same, also while another step's timer runs.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/take_step.cjs [screenshot folder]
+// The user takes a ready-next step to the top of their queue (NEXT-36
 
 "use strict";
 
@@ -21,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -84,7 +71,7 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/classic`);
       const group = page.locator("details.ready-next");
-      // The first load of the copied database, and every action on a busy devbox, can take well over 5 s.
+      // The first load of the copied database, and every action on a busy host, can take well over 5 s.
       await group.locator("summary").click();
       const rows = group.locator(".step-row");
       await rows.first().waitFor();
@@ -177,7 +164,7 @@ async function main() {
       await context.close();
     }
 
-    // CODEX-51: a take over four places sends the weakest step the user did not work on to Ready next, on the page
+    // a take over four places sends the weakest step the user did not work on to Ready next, on the page
     // as on Cockpit. The queue goes by the sweeper's score only (RANK-18), so a finish step scored 1 is that step.
     {
       const key = `note:take-finish-${Date.now()}`;

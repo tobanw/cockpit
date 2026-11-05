@@ -23,7 +23,7 @@ def conn(tmp_path: Path) -> sqlite3.Connection:
     db.migrate(conn)
     conn.execute(
         "INSERT INTO items (id, key, title, created_at, updated_at, updated_by) VALUES"
-        " (1, 'gh:Keeper-Dating/algo#7', 'PR 7', ?, ?, 'user'), (2, 'note:plan', 'Plan', ?, ?, 'user')",
+        " (1, 'gh:example-org/app#7', 'PR 7', ?, ?, 'user'), (2, 'note:plan', 'Plan', ?, ?, 'user')",
         (AT, AT, AT, AT),
     )
     conn.execute(
@@ -56,7 +56,7 @@ def test_input_minutes_at_most_five_minutes_apart_make_one_stretch() -> None:
 
 
 def test_a_step_s_kind_is_the_first_word_of_its_need() -> None:
-    assert [timesheet.step_kind(need) for need in ("review@a1", "merge-algo-eval-74", "qa:2026-10-06", "connect")] == [
+    assert [timesheet.step_kind(need) for need in ("review@a1", "merge-app-tools-74", "qa:2026-10-06", "connect")] == [
         "review", "merge", "qa", "connect",
     ]
 
@@ -158,8 +158,6 @@ def test_timer_time_per_size_counts_steps_their_total_and_the_median_step(conn: 
         (AT, AT, AT, AT),
     )
     conn.execute("UPDATE steps SET size = 'small' WHERE id = 1")
-    # Step 1 (small): 4 minutes in two runs; step 3 (small): 10 minutes; step 4 (large): 40 minutes. Step 2 has
-    # no size and counts under none.
     _span(conn, 1, "2026-10-06T09:00:00Z", "2026-10-06T09:01:00Z")
     _span(conn, 1, "2026-10-06T09:10:00Z", "2026-10-06T09:13:00Z")
     _span(conn, 3, "2026-10-06T09:20:00Z", "2026-10-06T09:30:00Z")
@@ -175,9 +173,9 @@ def test_timer_time_per_size_counts_steps_their_total_and_the_median_step(conn: 
 def test_progress_estimates_on_finished_items_are_checked_against_the_users_timer_time(conn: sqlite3.Connection) -> None:
     assert timesheet.progress_check(conn, True) is None
     # Item 1 finished at 18:00. The user's timer ran on it 09:00-10:00, 12:00-13:00 and 17:00-17:30 (150 minutes),
-    # and again after the finish. At 10:00 (60 of 150 minutes behind: 40 %) its session said 50 %, at 16:00
-    # (120 of 150: 80 %) 70 %; an estimate after the finish does not count. One estimate of the earlier kind
-    # (how far the work was) said 80 % at 10:00. Item 2 is still open.
+    # and again after the finish. At 10:00 (60 of 150 minutes behind: 40 %) its session said 50 %, at 16:00 (120 of
+    # 150: 80 %) 70 %; an estimate after the finish does not count. One estimate of the earlier kind (how far the
+    # work was) said 80 % at 10:00. Item 2 is still open.
     conn.execute("UPDATE items SET stage = 'done', done_at = '2026-10-06T18:00:00Z' WHERE id = 1")
     _span(conn, 1, "2026-10-06T09:00:00Z", "2026-10-06T10:00:00Z")
     _span(conn, 1, "2026-10-06T12:00:00Z", "2026-10-06T13:00:00Z")

@@ -3,7 +3,7 @@
 // The Usage page (SPEC SESSION-9 to SESSION-16). It leads with the weekly meters: each Claude account's share of
 // its weekly limit and each Codex account's, as they last reported them, then a graph of Claude use, Codex use and steps done on
 // each of the last 30 days. Below come the period's core numbers, counted from the Claude Code transcripts on the
-// devbox (spend.py) and Codex's own session files (codex.py): Claude's total, the cost of cache misses, the share of
+// host (spend.py) and Codex's own session files (codex.py): Claude's total, the cost of cache misses, the share of
 // input read from the cache and Codex's total as tiles, the cost by kind of token, where the use went (sessions,
 // skills, what started the work, Codex sessions) and the work with the costliest cache misses as ranked bars. The
 // full tables per model, session, skill and turn, and per Codex session, sit behind one disclosure. Claude use shows
@@ -166,7 +166,6 @@ function tokens(count) {
   return String(count);
 }
 
-// "Sat 11 Oct, 14:05" in this browser's time.
 function moment(iso) {
   return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 }
@@ -243,9 +242,9 @@ const SHARE_COLUMNS = [
   },
 ];
 
-// One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in
-// the header (usage.py pace), and when it resets.
-// `used` is the figure the account reports; the bar shows `fill`, its share of all the account's room (SPEC UI-76).
+// One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in the
+// header (usage.py pace), and when it resets. `used` is the figure the account reports; the bar shows `fill`, its
+// share of all the account's room (SPEC UI-76).
 function meter({ name, plan, used, fill: filled, elapsed, pace, line, title }) {
   const bar = h("span", { class: "meter-bar", "aria-hidden": "true" });
   if (used !== null) {
@@ -362,7 +361,7 @@ function preferPassed(account, cls) {
   return strip;
 }
 
-// One choice goes at a time, in the order made, so a retried earlier one cannot land after a later one (CODEX-194).
+// One choice goes at a time, in the order made, so a retried earlier one cannot land after a later one.
 let preferring = Promise.resolve();
 // A choice waiting here is in no outbox yet, so leaving asks first until it went.
 function prefer(account, minutes) {
@@ -888,7 +887,7 @@ const CODEX_KINDS = [
 ];
 // How Codex's share of its weekly limit is counted (codex.py).
 const CODEX_SHARE = "Codex's share of its own weekly limit, from its meter: each whole-percent rise is shared out over the "
-  + "same account's Codex calls on the devbox since the rise before, by their tokens. Each account has its own meter, and "
+  + "same account's Codex calls on the host since the rise before, by their tokens. Each account has its own meter, and "
   + "use of the same Codex account elsewhere counts here too.";
 
 // The account a Codex session ran on, as the start of its row's line, when more than one account is signed in.
@@ -912,7 +911,7 @@ function renderCodex(data) {
   const mostShare = Math.max(0, ...codex.sessions.map((row) => row.week_percent));
   const most = Object.fromEntries(CODEX_KINDS.map(([kind]) => [kind, Math.max(0, ...codex.sessions.map((row) => row.tokens[kind]))]));
   fill("spend-codex",
-    head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the devbox. Cockpit has no price for Codex's models, so its use shows as a share of its own weekly limit and in tokens."),
+    head("codex-title", "Codex", "Counted apart from Claude, from Codex's session files on the host. Cockpit has no price for Codex's models, so its use shows as a share of its own weekly limit and in tokens."),
     codex.calls
       ? [
           h("table", { class: "spend-table kinds-table codex-kinds" },
@@ -975,11 +974,9 @@ function draw() {
   renderTop(data);
   renderCodex(data);
   fill("spend-method",
-    `Claude Code's and Codex's calls, read from their session files on the devbox; this week begins when the earlier of the Claude accounts' current weeks began. `
+    `Claude Code's and Codex's calls, read from their session files on the host; this week begins when the earlier of the Claude accounts' current weeks began. `
     + `List prices per million tokens on Opus 5.5: $4 input, $20 output, $0.20 for a cache read. `
-    + `The share of a week is estimated from them: on 12 Oct 2026 a whole account-week used $2,372 of list-price use for 99 %, `
-    + `and six shorter spans gave $2,278 to $2,540 per 100 %, so 100 % counts as ${dollars(data.week_list_usd)}. `
-    + `400 % is a month of one account, the plan's $200. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
+    + `The weekly share is an estimate using ${dollars(data.week_list_usd)} of list-price use as its reference budget. A turn runs from one prompt to the next; a subagent's calls count in the turn it started in, `
     + `and so does the work after a background command or subagent finished and woke the session.`);
   const banner = data.unpriced_models.length
     ? h("div", { class: "banner fail", text: `Calls to ${data.unpriced_models.join(", ")} are left out: Cockpit has no price for them.` })

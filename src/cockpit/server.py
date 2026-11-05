@@ -18,13 +18,12 @@ from cockpit import (
     briefing,
     codex,
     codex_agent,
+    codex_login,
     commands,
     config,
     db,
     delivery,
     explain,
-    gcloud,
-    codex_login,
     github,
     history,
     limits,
@@ -190,7 +189,7 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 idle_after = idle_stop_after(Path("/proc/meminfo"))
                 to_stop = delivery.stops_due(conn, sure, datetime.now(UTC), idle_after)
                 if to_stop and idle_after < delivery.IDLE_STOP_AFTER:
-                    log.warning("the devbox is low on memory: stopping %d idle sessions after %d minutes",
+                    log.warning("the host is low on memory: stopping %d idle sessions after %d minutes",
                                 len(to_stop), idle_after.total_seconds() // 60)
                 to_send += delivery.take_back_due(conn, datetime.now(UTC))
                 # The user's pause applies agents' held changes itself; this covers a hand-off by Run or Allow.
@@ -356,20 +355,6 @@ def check_codex_forever(index: codex.CodexIndex, command: str) -> None:
         time.sleep(codex.RESETS_EVERY_SECONDS)
 
 
-def check_gcloud_forever() -> None:
-    """Check the user's gcloud sign-in at startup and every gcloud.CHECK_MINUTES (SPEC UI-17)."""
-    while True:
-        try:
-            started = datetime.now(UTC)
-            error = gcloud.check([str(config.setup().gcloud)])
-            conn = db.connect(config.DB_PATH)
-            try:
-                gcloud.record_check(conn, error, started, datetime.now(UTC))
-            finally:
-                conn.close()
-        except Exception:
-            log.exception("checking the gcloud sign-in failed")
-        time.sleep(gcloud.CHECK_MINUTES * 60)
 
 
 def check_pulls_forever() -> None:
@@ -544,7 +529,7 @@ def explain_accounts(session_cache: codex_agent.ProviderSessions) -> list[config
 
 def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[str, str]:
     """Claude's explanation of a call from the accounts in turn; with every account signed out, an ExplainError, so
-    the card says so and the call waits its retry like any failed explanation (CODEX-58)."""
+    the card says so and the call waits its retry like any failed explanation ."""
     try:
         chosen = explain_accounts(session_cache)
     except accounts.SignedOut as exc:
@@ -574,7 +559,6 @@ def main() -> None:
         claude_settings=config.CLAUDE_SETTINGS,
         claude_rate_limits=config.CLAUDE_RATE_LIMITS,
         claude_accounts=config.ACCOUNTS,
-        gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         claude=["claude"],
         codex=setup.codex_command,
         attach=setup.attach,
@@ -614,8 +598,6 @@ def main() -> None:
     end_interrupted_runs(deliverer)
     threading.Thread(target=backup_forever, name="backup", daemon=True).start()
     threading.Thread(target=wake_sweeper_forever, args=(deliverer, session_cache), name="sweeper-wake", daemon=True).start()
-    if setup.gcloud:
-        threading.Thread(target=check_gcloud_forever, name="gcloud-check", daemon=True).start()
     threading.Thread(target=check_pulls_forever, name="pull-authors", daemon=True).start()
     threading.Thread(target=check_wakes_forever, args=(deliverer,), name="wakes", daemon=True).start()
     if "claude" in setup.providers:

@@ -11,8 +11,8 @@ from tests.conftest import ORIGIN, World
 NOW = datetime(2026, 11, 3, 4, 0, tzinfo=UTC)
 LATER = "2026-11-04T04:00:00Z"
 SESSION = "11111111-2222-3333-4444-555555555555"
-PULL = "https://github.com/Keeper-Dating/algo/pull/2209"
-OTHER = "https://github.com/Keeper-Dating/algo/pull/2210"
+PULL = "https://github.com/example-org/app/pull/2209"
+OTHER = "https://github.com/example-org/app/pull/2210"
 
 
 def agent(world: World) -> TestClient:
@@ -25,7 +25,7 @@ def put(world: World, key: str, **fields):
 
 
 def release(until: str = LATER, *pulls: str, stage: str = "prod") -> dict:
-    wait = {"kind": "release", "who": "algo prod release", "until": until}
+    wait = {"kind": "release", "who": "app prod release", "until": until}
     if pulls:
         wait["check"] = {"kind": "reached", "stage": stage, "pulls": list(pulls)}
     return wait
@@ -46,10 +46,10 @@ def on(stages_by_ref: dict[str, str | None]):
 
 def test_a_wait_on_a_release_person_or_bot_needs_a_time_to_look_again(world: World) -> None:
     refused = put(world, "note:bare", stage="staging", sessions=[SESSION],
-                  waiting_on=[{"kind": "release", "who": "algo prod release"}])
+                  waiting_on=[{"kind": "release", "who": "app prod release"}])
     assert refused.status_code == 400
-    assert "Nothing would wake this item again: waiting_on has release 'algo prod release' with no until" in refused.text
-    refused = put(world, "note:bare", stage="review", waiting_on=[{"kind": "person", "who": "Tony", "what": "review"}])
+    assert "Nothing would wake this item again: waiting_on has release 'app prod release' with no until" in refused.text
+    refused = put(world, "note:bare", stage="review", waiting_on=[{"kind": "person", "who": "Alex", "what": "review"}])
     assert refused.status_code == 400
     assert put(world, "note:bare", stage="staging", waiting_on=[release(LATER, PULL)]).status_code == 200
     # An agent's own session wakes its work; stall detection notices when it stops.
@@ -60,10 +60,10 @@ def test_an_item_that_already_waited_with_no_time_takes_other_changes_but_not_th
     assert put(world, "note:old", stage="building", sessions=[SESSION]).status_code == 200
     conn = db.connect(world.db_path)
     conn.execute("UPDATE items SET stage = 'staging', waiting_on = ? WHERE key = 'note:old'",
-                 ('[{"kind": "release", "who": "algo prod release"}]',))
+                 ('[{"kind": "release", "who": "app prod release"}]',))
     conn.commit()
     assert put(world, "note:old", summary="On staging since this morning").status_code == 200
-    again = put(world, "note:old", waiting_on=[{"kind": "release", "who": "algo prod release"}])
+    again = put(world, "note:old", waiting_on=[{"kind": "release", "who": "app prod release"}])
     assert again.status_code == 400
 
 
@@ -72,22 +72,22 @@ def test_a_check_goes_on_a_release_person_or_bot_and_names_pull_requests(world: 
     refused = put(world, "note:checked", stage="building", waiting_on=[on_agent])
     assert refused.status_code == 400
     assert "check goes on a bot, person or release" in refused.text
-    not_a_pull = release(LATER, "https://linear.app/keeperdating/issue/AI-1")
+    not_a_pull = release(LATER, "https://linear.app/exampleorg/issue/ENG-1")
     assert put(world, "note:checked", stage="staging", waiting_on=[not_a_pull]).status_code == 400
 
 
 def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_while(world: World) -> None:
     put(world, "note:scatter", stage="staging", sessions=[SESSION], waiting_on=[release(LATER, PULL, OTHER)])
     conn = db.connect(world.db_path)
-    stages_by_ref = {"Keeper-Dating/algo#2209": "prod", "Keeper-Dating/algo#2210": "staging"}
+    stages_by_ref = {"example-org/app#2209": "prod", "example-org/app#2210": "staging"}
     assert wakes.check_once(conn, on(stages_by_ref), world.checkout.parent, NOW) == []
-    stages_by_ref["Keeper-Dating/algo#2210"] = "prod"
+    stages_by_ref["example-org/app#2210"] = "prod"
     sent = wakes.check_once(conn, on(stages_by_ref), world.checkout.parent, NOW)
     assert len(sent) == 1
     message = messages(world)[-1]
     assert message["author"] == "cockpit"
     assert message["session_id"] == SESSION
-    assert ("waits on release algo prod release. Its check holds: [algo#2209](" + PULL + "), [algo#2210](" + OTHER
+    assert ("waits on release app prod release. Its check holds: [app#2209](" + PULL + "), [app#2210](" + OTHER
             + ") reached prod.") in message["text"]
     assert "a new wait with a new `until`" in message["text"]
     # The wait stays as it was: Cockpit asks again only after WAKE_AGAIN.
@@ -98,17 +98,17 @@ def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_
 def test_a_changed_wait_starts_over(world: World) -> None:
     put(world, "note:moved", stage="dev", sessions=[SESSION], waiting_on=[release(LATER, PULL, stage="staging")])
     conn = db.connect(world.db_path)
-    reached = on({"Keeper-Dating/algo#2209": "staging"})
+    reached = on({"example-org/app#2209": "staging"})
     assert len(wakes.check_once(conn, reached, world.checkout.parent, NOW)) == 1
     put(world, "note:moved", stage="staging", waiting_on=[release(LATER, PULL)])
     assert wakes.check_once(conn, reached, world.checkout.parent, NOW) == []
     assert conn.execute("SELECT COUNT(*) FROM wakes").fetchone()[0] == 1
-    assert len(wakes.check_once(conn, on({"Keeper-Dating/algo#2209": "prod"}), world.checkout.parent, NOW)) == 1
+    assert len(wakes.check_once(conn, on({"example-org/app#2209": "prod"}), world.checkout.parent, NOW)) == 1
 
 
 def test_the_time_to_look_again_wakes_the_item_whatever_its_check(world: World) -> None:
-    put(world, "note:tony", stage="review", sessions=[SESSION],
-        waiting_on=[{"kind": "person", "who": "Tony", "what": "review", "until": "2026-11-03T05:00:00Z"}])
+    put(world, "note:Alex", stage="review", sessions=[SESSION],
+        waiting_on=[{"kind": "person", "who": "Alex", "what": "review", "until": "2026-11-03T05:00:00Z"}])
     conn = db.connect(world.db_path)
     assert wakes.check_once(conn, on({}), world.checkout.parent, NOW) == []
     assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW + timedelta(hours=1))) == 1
@@ -138,14 +138,14 @@ def test_an_answer_resets_the_failures(world: World) -> None:
 
     wakes.check_once(conn, broken, world.checkout.parent, NOW)
     wakes.check_once(conn, broken, world.checkout.parent, NOW)
-    wakes.check_once(conn, on({"Keeper-Dating/algo#2209": "staging"}), world.checkout.parent, NOW)
+    wakes.check_once(conn, on({"example-org/app#2209": "staging"}), world.checkout.parent, NOW)
     assert wakes.check_once(conn, broken, world.checkout.parent, NOW) == []
 
 
 def test_without_a_session_a_new_one_starts_in_the_projects_or_repositorys_checkout(world: World) -> None:
     put(world, "note:alone", stage="staging", waiting_on=[release(LATER, PULL)])
     conn = db.connect(world.db_path)
-    wakes.check_once(conn, on({"Keeper-Dating/algo#2209": "prod"}), world.checkout.parent, NOW)
+    wakes.check_once(conn, on({"example-org/app#2209": "prod"}), world.checkout.parent, NOW)
     message = messages(world)[-1]
     assert message["session_id"] is None
     assert message["new_cwd"] == str(world.checkout)
@@ -191,12 +191,12 @@ def test_a_pull_request_is_asked_about_once_a_pass() -> None:
     reached = wakes.reacher(ask, lambda repo, branch, commit: branch == "staging")
     check = {"kind": "reached", "stage": "staging", "pulls": [PULL]}
     assert wakes.holds(check, reached) and wakes.holds(check, reached)
-    assert asked == ["Keeper-Dating/algo#2209"]
+    assert asked == ["example-org/app#2209"]
 
 
 def test_an_item_wakes_once_a_pass_however_many_of_its_waits_came(world: World) -> None:
-    tony = {"kind": "person", "who": "Tony", "what": "review", "until": "2026-11-03T03:00:00Z"}
-    put(world, "note:two", stage="review", waiting_on=[tony, tony, release("2026-11-03T03:00:00Z")])
+    Alex = {"kind": "person", "who": "Alex", "what": "review", "until": "2026-11-03T03:00:00Z"}
+    put(world, "note:two", stage="review", waiting_on=[Alex, Alex, release("2026-11-03T03:00:00Z")])
     conn = db.connect(world.db_path)
     assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW)) == 1
     assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW)) == 1

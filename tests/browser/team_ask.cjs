@@ -51,7 +51,7 @@ function check(ok, words) {
   check(await page.evaluate(() => document.activeElement.dataset.key === "team-ask"), "a redraw keeps the focus in the box");
   await page.keyboard.type("\nBo Lin: design");
   // While the save is on its way the box takes no words, which would go with the question once it is saved
-  // (CODEX-117).
+  // (regression check).
   // The save is held until the check has read the box, so a slow browser cannot see it land first.
   let release;
   const held = new Promise((done) => { release = done; });

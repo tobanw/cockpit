@@ -227,7 +227,7 @@ def test_undo_sets_the_message_to_the_listing_session_aside(world: World) -> Non
 
 
 def test_a_rewrite_of_only_a_tasks_why_is_new_text_with_its_own_writing_mark(world: World) -> None:
-    # CODEX-172: the list of tasks to close is part of a step's text, so rewriting only a why is a new version: the
+    # the list of tasks to close is part of a step's text, so rewriting only a why is a new version: the
     # user's mark on the old list stays with the old one, and a marked step keeps the list it showed.
     first, second = _item(world, "note:a"), _item(world, "note:b")
     listing = _list(world, [first, second]).json()["step"]

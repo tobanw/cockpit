@@ -1,4 +1,4 @@
-// A Codex session's conversation in the session view of the Cockpit page (SPEC VIEW-26, CODEX-141). Marks the
+// A Codex session's conversation in the session view of the Cockpit page (SPEC VIEW-26, regression check). Marks the
 // harness's second fake session as a Codex one in the page's state responses and answers its log with a Codex
 // thread's parts, then checks, at desktop width and at phone width:
 // - opening the session's view asks for its conversation and shows it: the user's message, the command folded into
@@ -20,7 +20,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

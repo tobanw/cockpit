@@ -270,8 +270,7 @@ def _handed_to(conn: sqlite3.Connection, session: Session) -> dict[str, Any] | N
 
 
 def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> None:
-    """The session's question goes on the step the user handed it, which goes back to the user (SPEC NEXT-37:
-    the user asked on step 527, and the session's answer had come back on a new step)."""
+    """The session's question goes on the step the user handed it, which goes back to the user ."""
     # One transaction, so a refused question leaves the step as it was and the next poll tries again. The user may
     # have taken the step back, or handed it on, since it was read: then it is no longer this session's to answer.
     with db.transaction(conn):
@@ -288,7 +287,7 @@ def _ask_on(conn: sqlite3.Connection, step: dict[str, Any], session: Session) ->
 def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Session) -> bool:
     """The step asks the session's question in place of what it asked, inside the caller's transaction; False when
     its item already has a step for that question. Every step that takes a question takes its need, so the next poll
-    weighs it like any question step (CODEX-57: a handed `decide:` step that kept its need was weighed by no poll and
+    weighs it like any question step (a handed `decide:` step that kept its need was weighed by no poll and
     covered the session, so its next question never showed); a merge or approve step's action needs an answer that
     offers it, a result to read covers no session (`_covered`), and a finish step ranks first. The question
     replaces what the step offered (its answers, Run, Allow, tasks to close, draft, reply hint and details), which answered the earlier ask, and
@@ -311,7 +310,7 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
         "command": None,
         "permission": None,
         "answers": [],
-        # A question closes no tasks: the list the earlier ask offered goes with it (CODEX-180).
+        # A question closes no tasks: the list the earlier ask offered goes with it.
         "closes": None,
     }
     store.upsert_step(conn, fields, ACTOR)
@@ -320,8 +319,7 @@ def _ask_in_place(conn: sqlite3.Connection, step: dict[str, Any], session: Sessi
 
 def _item_id(conn: sqlite3.Connection, session: Session) -> int | None:
     """The open item the session is primary on, else the first open one listing it, else its own item; None when its
-    own item is closed too. A task the user completed or closed takes no new ask (SPEC CONTROL-27): on 2026-11-03 a
-    question step reached the queue on an item the user had completed."""
+    own item is closed too. A task the user completed or closed takes no new ask (SPEC CONTROL-27):"""
     row = conn.execute(
         "SELECT i.id FROM items i WHERE i.archived = 0 AND i.stage IS NOT 'done'"
         " AND EXISTS (SELECT 1 FROM json_each(i.sessions) WHERE json_each.value = ?)"

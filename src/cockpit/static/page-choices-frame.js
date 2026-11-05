@@ -38,7 +38,7 @@
   }
 
   // A cleared choice (null, or an empty list) clears its control, also one the page checked or filled in to start
-  // with (CODEX-177).
+  // with.
   function write(name, chosen) {
     const values = Array.isArray(chosen) ? chosen : chosen === null ? [] : [chosen];
     for (const control of named(name)) {

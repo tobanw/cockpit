@@ -1,14 +1,4 @@
-// Play on a snoozed step wakes it and starts its timer (feedback 248: "I can't open a snoozed"; 249: "it auto
-// pauses maybe because it's snoozed kinda annoying"). Checks, at laptop and phone width:
-// - a snoozed step's row opens under Snoozed with a play named "Unsnooze and start the timer";
-// - the play brings the step back into the queue, starts its timer and shows the content;
-// - two seconds later the timer still runs.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/snooze_play.cjs [screenshot folder]
+// Play on a snoozed step wakes it and starts its timer
 
 "use strict";
 
@@ -18,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

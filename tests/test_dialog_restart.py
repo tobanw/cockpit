@@ -42,7 +42,6 @@ def restarts_on_answer(world: World, session: Session) -> None:
 
 
 def test_a_dialog_keeps_its_card_after_the_hook_gave_up_while_the_session_waits_at_it(world: World, tmp_path: Path) -> None:
-    # Request 109 of 2026-10-09: the hook gave up after 25 minutes, the card went, and the session waited on.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     hook_gives_up(world, asked)
@@ -73,8 +72,6 @@ def test_while_the_hook_waits_an_answer_goes_to_the_hook(world: World, tmp_path:
 
 
 def test_a_dialog_user_just_answered_offers_no_restart_while_the_session_listing_still_shows_it(world: World, tmp_path: Path) -> None:
-    # Feedback 157 (session c669ba61, 2026-10-12): the user allowed request 127 at 03:39:19; the session listing still
-    # showed the dialog, so a Restart card came up, and Restart 13 s later was refused with 409.
     world.cache.sessions = [dialog_now(tmp_path)]
     asked = report(world, "asked", PUSH)
     assert answer(world, asked["id"], "allow", {"rule": None, "list": None}).status_code == 200

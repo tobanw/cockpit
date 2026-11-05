@@ -1,15 +1,10 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/command_parts.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-22 (feedback 314, "maybe it should be formatted more nicely and in color for better redability", and 316):
-// - shell.js splits a command into its parts, one per line, and names each word's kind;
-// - at desktop and phone width, in light and dark, a blocked Bash call's card shows the command one part per line
-//   with its words coloured, and the text copied from it is the command's own;
-// - with a tool rule picked, the call's other commands show one per line, each cut to its first line;
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/command_parts.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-22: - shell.js splits a command into
+// its parts, one per line, and names each word's kind; - at desktop and phone width, in light and dark, a blocked
+// Bash call's card shows the command one part per line   with its words coloured, and the text copied from it is the
+// command's own; - with a tool rule picked, the call's other commands show one per line, each cut to its first line;
 // - the card's heading is Claude's plain one, with the session's own line in its tooltip, and the session is named
-//   by its item's title (PERM-3, feedback 317);
-// - nothing is wider than the window, and the page logs no error.
-// Saves a screenshot of the card per width and look to the work folder it prints.
+// by its item's title (PERM-3
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -66,7 +61,7 @@ for (const [command, laid] of [
   ["cat <<\\EOF\na;b\nEOF", "cat <<\\EOF\na;b\nEOF"],
   ["( cd x && ls ); echo done", "(\n  cd x &&\n  ls\n)\necho done"],
   ['echo "unclosed; x', 'echo "unclosed; x'],
-  // CODEX-61: an arithmetic for header lost its `;`, and `;&` was split from its `&`.
+  // an arithmetic for header lost its `;`, and `;&` was split from its `&`.
   ['for ((i=0;i<2;i++)); do echo "$i"; done', 'for ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ["case a in a) echo 1;& b) echo 2;;& *) echo 3;; esac", "case a in a) echo 1;&\nb) echo 2;;&\n*) echo 3;;\nesac"],
   // From its fix reviews: also with a `\` line end between `for` and the header, or no space.
@@ -82,9 +77,9 @@ console.log("PASS shell.js splits commands into parts and names their words");
 const COMMIT = "git commit -q -m \"Card colours\n\nThe body of the message.\"";
 // A long other command must not widen the page on a phone.
 const PUSH = `git push origin HEAD:refs/heads/${"long-branch-name-".repeat(12)}`;
-const COMMAND = `cd ~/dev/keeper && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
+const COMMAND = `cd ~/dev && git add -A src && ${COMMIT} && ${PUSH} 2>&1 | tail -2; echo "$HOME" # done`;
 // The session's own line names a spec row, a feedback number and a time; Claude's heading does not (PERM-3).
-const DESCRIPTION = "Commit the PERM-22 change (feedback 314, 2026-10-23 09:44 UTC)";
+const DESCRIPTION = "Commit the PERM-22 change ";
 const HEADING = "Commit and push the card colours";
 const work = workFolder("cockpit-command-parts-");
 const python = path.join(root, ".venv/bin/python");
@@ -134,7 +129,7 @@ function explained(id) {
   const state = await (await fetch(`${origin}/api/state`, { headers: { Cookie: cookie } })).json();
   const [request] = state.permission_requests;
   assert.ok(request.other_commands.length > 1, JSON.stringify(request.other_commands));
-  // The card names the session by its item's short title (feedback 317).
+  // The card names the session by its item's short title.
   const item = state.items.find((one) => one.sessions[0] === SESSION_A) || state.items.find((one) => one.sessions.includes(SESSION_A));
   assert.ok(item, "the fixture has no item for the session");
 
@@ -160,7 +155,7 @@ function explained(id) {
       const call = card.locator("pre.call");
       // One part per line: the parts are the command's own text, joined by line breaks.
       const text = await call.textContent();
-      assert.equal(text.split("\n")[0], "cd ~/dev/keeper &&");
+      assert.equal(text.split("\n")[0], "cd ~/dev &&");
       assert.equal(text.split("\n")[1], "git add -A src &&");
       assert.equal(text.replace(/\n/g, " ").replace(/\s+/g, " "), COMMAND.replace(/;/, "").replace(/\n/g, " ").replace(/\s+/g, " "));
       assert.equal(await call.locator(".sh-command").first().textContent(), "cd");

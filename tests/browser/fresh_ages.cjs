@@ -1,18 +1,4 @@
-// A history entry's age shows how fresh it is (SPEC VIEW-19; feedback 318: "make the background very green if it
-// is just a few minutes up to just a little green if around an hour, in logarithmic scale"). Checks, on a step
-// the user handed off and its session gave back, in the light and dark looks at 1440 and 390 px:
-// - the current entry's age, a moment old, sits on strong green, as does one a minute ahead of the browser's clock;
-// - ages of 1, 5, 20 and 59 minutes fade step by step, and one of 61 minutes has no green;
-// - every age reads on its green at 4.5:1 or more, and each green stays inside the history;
-// - as time passes the age's words and green follow without a redraw (an age moved to 90 minutes ago loses its
-//   green within two seconds);
-// - there is no sideways scroll, and there are no page errors.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/fresh_ages.cjs [screenshot folder]
+// A history entry's age shows how fresh it is (SPEC VIEW-19
 
 "use strict";
 
@@ -22,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

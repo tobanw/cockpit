@@ -7,13 +7,7 @@ FAILURES_TO_WAKE times in a row, Cockpit messages the item's session, as Cockpit
 it its next move: a step for the user, or a new wait with a new time to look again. With no session on the item, a
 new one starts in the checkout of the item's project. While the wait stays as it was, Cockpit asks again every
 WAKE_AGAIN, so work does not rest on a wait that came and went; a changed wait starts over. Which waits a session
-sets, and how the sweeper sets or changes them, is in the cockpit skill (references/sweep.md, "Wake conditions").
-
-The user, 2026-11-03 (step 1044), on the first version, which scanned every item's pull requests for a stage they
-reached: "I think that is way too specific, I feel something more generic should happen, tasks might have conditions
-that if met rewakens them, and the sweeper might change that for them / Nothing can just go idle without a condition
-it rewakes again".
-"""
+sets, and how the sweeper sets or changes them, is in the cockpit skill (references/sweep.md, "Wake conditions")."""
 
 from __future__ import annotations
 

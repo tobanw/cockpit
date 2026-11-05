@@ -61,10 +61,10 @@ def test_task_done_says_the_user_ended_it_with_the_last_message(world: World) ->
 
 def test_an_agent_s_close_of_a_merged_pr_says_who_closed_it_and_why(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="algo#9 merged")
+    merged_pulls.add("example-org/app#9")
+    _put(world, stage="done", note="app#9 merged")
     ended = _board(world, item_id)["ended"]
-    assert (ended["by"], ended["note"]) == ("agent:sweep", "algo#9 merged")
+    assert (ended["by"], ended["note"]) == ("agent:sweep", "app#9 merged")
 
 
 def test_an_item_moved_to_done_some_other_way_has_no_ender(world: World) -> None:
@@ -77,10 +77,10 @@ def test_an_item_moved_to_done_some_other_way_has_no_ender(world: World) -> None
 def test_closed_as_not_needed_stays_listed_for_the_week_with_the_user_s_reason(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "complete", [])
-    assert _finish(world, item_id, step["id"], "close", None, "Nameer took it over").status_code == 200
+    assert _finish(world, item_id, step["id"], "close", None, "Alex took it over").status_code == 200
     closed = _state(world)["closed_recently"]["items"]
     assert [(entry["id"], entry["action"], entry["closed_by"], entry["note"]) for entry in closed] == [
-        (item_id, "archived", "user", "Nameer took it over")
+        (item_id, "archived", "user", "Alex took it over")
     ]
     # Closed in All work, with no reason, two days ago: still listed, past the day the closed steps keep.
     other = _put(world, key="note:other", title="Other work", stage="review")["id"]
@@ -90,7 +90,7 @@ def test_closed_as_not_needed_stays_listed_for_the_week_with_the_user_s_reason(w
     world.client.patch(f"/api/items/{old}", json={"archived": True}, headers=world.user())
     run_sql(world, "UPDATE items SET updated_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), old))
     closed = _state(world)["closed_recently"]["items"]
-    assert [(entry["id"], entry["note"]) for entry in closed] == [(item_id, "Nameer took it over"), (other, "")]
+    assert [(entry["id"], entry["note"]) for entry in closed] == [(item_id, "Alex took it over"), (other, "")]
     # Unarchived, it leaves the list and is open work again.
     world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
     assert [entry["id"] for entry in _state(world)["closed_recently"]["items"]] == [other]
@@ -105,20 +105,20 @@ def test_an_agent_s_stage_done_stays_in_the_closes_for_a_day_only(world: World) 
     run_sql(world, "UPDATE items SET stage = 'done', done_at = ? WHERE id = ?", (at, item_id))
     run_sql(
         world, "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at, note)"
-        " VALUES ('item', ?, ?, 'stage done', 'agent:algo-1', ?, 'merged')", (item_id, item_id, at),
+        " VALUES ('item', ?, ?, 'stage done', 'agent:app-1', ?, 'merged')", (item_id, item_id, at),
     )
     run_sql(
-        world, "INSERT INTO events (at, actor, kind, item_id, data) VALUES (?, 'agent:algo-1', 'item.merged', ?, ?)",
-        (at, item_id, '{"pull": "Keeper-Dating/algo#1", "note": "merged"}'),
+        world, "INSERT INTO events (at, actor, kind, item_id, data) VALUES (?, 'agent:app-1', 'item.merged', ?, ?)",
+        (at, item_id, '{"pull": "example-org/app#1", "note": "merged"}'),
     )
     assert _state(world)["closed_recently"]["items"] == []
-    assert _board(world, item_id)["ended"] == {"by": "agent:algo-1", "note": "merged", "at": at}
+    assert _board(world, item_id)["ended"] == {"by": "agent:app-1", "note": "merged", "at": at}
 
 
 def test_a_close_reason_does_not_follow_the_item_past_unarchive(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "complete", [])
-    assert _finish(world, item_id, step["id"], "close", None, "Nameer took it over").status_code == 200
+    assert _finish(world, item_id, step["id"], "close", None, "Alex took it over").status_code == 200
     world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
     world.client.patch(f"/api/items/{item_id}", json={"archived": True}, headers=world.user())
     assert [(entry["id"], entry["note"]) for entry in _state(world)["closed_recently"]["items"]] == [(item_id, "")]
@@ -127,7 +127,7 @@ def test_a_close_reason_does_not_follow_the_item_past_unarchive(world: World) ->
 def test_a_new_close_reason_holds_after_an_unarchive_in_the_same_second(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "complete", [])
-    assert _finish(world, item_id, step["id"], "close", None, "Nameer took it over").status_code == 200
+    assert _finish(world, item_id, step["id"], "close", None, "Alex took it over").status_code == 200
     world.client.patch(f"/api/items/{item_id}", json={"archived": False}, headers=world.user())
     step = _step(world, "complete:again", [])
     assert _finish(world, item_id, step["id"], "close", None, "Not needed after all").status_code == 200
@@ -138,8 +138,8 @@ def test_a_new_close_reason_holds_after_an_unarchive_in_the_same_second(world: W
 
 def test_only_the_latest_move_to_done_says_how_it_ended(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="algo#9 merged")
+    merged_pulls.add("example-org/app#9")
+    _put(world, stage="done", note="app#9 merged")
     run_sql(world, "UPDATE closures SET closed_at = ? WHERE item_id = ?", (_ago(hours=2), item_id))
     run_sql(world, "UPDATE events SET at = ? WHERE item_id = ?", (_ago(hours=2), item_id))
     run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(hours=2), item_id))
@@ -153,8 +153,8 @@ def test_in_one_second_the_later_of_the_user_s_finish_and_the_agent_s_close_coun
     world: World, merged_pulls: set[str]
 ) -> None:
     item_id = _item(world)
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="algo#9 merged")
+    merged_pulls.add("example-org/app#9")
+    _put(world, stage="done", note="app#9 merged")
     step = _step_on_done(world)
     assert _finish(world, item_id, step["id"], "complete", CLOSING["text"], "").status_code == 200
     _in_one_second(world, item_id)
@@ -162,49 +162,49 @@ def test_in_one_second_the_later_of_the_user_s_finish_and_the_agent_s_close_coun
     assert (ended["by"], ended["note"]) == ("user", CLOSING["text"])
     # The work went on and the agent closed it again in that second: the agent's close describes it now.
     world.client.patch(f"/api/items/{item_id}", json={"stage": "building"}, headers=world.user())
-    _put(world, stage="done", note="algo#9 merged again")
+    _put(world, stage="done", note="app#9 merged again")
     _in_one_second(world, item_id)
     ended = _board(world, item_id)["ended"]
-    assert (ended["by"], ended["note"]) == ("agent:sweep", "algo#9 merged again")
+    assert (ended["by"], ended["note"]) == ("agent:sweep", "app#9 merged again")
 
 
 def test_a_done_item_still_waiting_on_someone_keeps_who_closed_it(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)  # waits on Ana
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="algo#9 merged")
+    merged_pulls.add("example-org/app#9")
+    _put(world, stage="done", note="app#9 merged")
     item = _board(world, item_id)
-    assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("done", "agent:sweep", "algo#9 merged")
+    assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("done", "agent:sweep", "app#9 merged")
 
 
 def test_undo_of_task_done_gives_the_agent_s_close_back(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="algo#9 merged")
+    merged_pulls.add("example-org/app#9")
+    _put(world, stage="done", note="app#9 merged")
     step = _step_on_done(world)
     assert _finish(world, item_id, step["id"], "complete", CLOSING["text"], "").status_code == 200
     assert world.client.post(f"/api/items/{item_id}/reopen", headers=world.user()).status_code == 200
     item = _board(world, item_id)
-    assert (item["stage"], item["ended"]["by"], item["ended"]["note"]) == ("done", "agent:sweep", "algo#9 merged")
+    assert (item["stage"], item["ended"]["by"], item["ended"]["note"]) == ("done", "agent:sweep", "app#9 merged")
 
 
 def test_a_close_reason_holds_past_the_week_while_the_item_stays_listed(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "complete", [])
-    assert _finish(world, item_id, step["id"], "close", None, "Nameer took it over").status_code == 200
+    assert _finish(world, item_id, step["id"], "close", None, "Alex took it over").status_code == 200
     long_ago = _ago(days=DONE_RECENT_DAYS + 1)
     run_sql(world, "UPDATE events SET at = ? WHERE item_id = ?", (long_ago, item_id))
     run_sql(world, "UPDATE item_finishes SET at = ? WHERE item_id = ?", (long_ago, item_id))
     # An agent's later put refreshes the archived item, which lists it again.
-    _put(world, summary="Nameer has it now")
+    _put(world, summary="Alex has it now")
     assert [(entry["id"], entry["note"]) for entry in _state(world)["closed_recently"]["items"]] == [
-        (item_id, "Nameer took it over")
+        (item_id, "Alex took it over")
     ]
 
 
 def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World, merged_pulls: set[str]) -> None:
     item_id = _item(world)
     _put(world, waiting_on=[{"kind": "bot", "who": "reviewer", "until": LOOK_AGAIN}])
-    merged_pulls.add("Keeper-Dating/algo#9")
+    merged_pulls.add("example-org/app#9")
     _put(world, stage="done", note="merged")
     item = _board(world, item_id)
     assert [(entry["kind"], entry["who"]) for entry in item["waiting_on"]] == [("bot", "reviewer")]

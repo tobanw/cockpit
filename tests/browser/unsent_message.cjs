@@ -1,5 +1,5 @@
 // A message the user sends shows in the task's history at once, also while its session is busy and the message
-// waits to reach it (to-do 529, 3 Nov: "it should show my last message as soon as I send it and it goes into busy").
+// waits to reach it.
 // On the first step card of Next up, checks:
 // - a message that waits for its session shows as the user's latest message in the card's fold, within seconds,
 //   with no reload;

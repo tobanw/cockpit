@@ -1,5 +1,4 @@
-// Only rows that came into Busy in the last minute are lit (to-do 479, 2 Nov: "the highlighted ones in this section
-// should be ones that recently moved here (again) like within hte last 1 minute max"). On the page with the list at
+// Only rows that came into Busy in the last minute are lit  like within hte last 1 minute max"). On the page with the list at
 // its left, checks:
 // - when the page opens, no Busy row is lit except one whose item was made in the last minute;
 // - a Busy item moved to Waiting and back comes in lit, first in Busy, and no other row is lit;
@@ -74,7 +73,7 @@ async function main() {
     check("at open only items made in the last minute are lit", litAtOpen.every((id) => Date.now() - made.get(id) < 70e3),
       litAtOpen.join(", "));
 
-    await put([{ kind: "person", who: "Tony", what: "review", until: "2026-11-05T00:00:00Z" }]);
+    await put([{ kind: "person", who: "Alex", what: "review", until: "2026-11-05T00:00:00Z" }]);
     await waitFor(() => row.count(), (count) => count === 0, 20e3);
     check("moved to Waiting, it leaves Busy", (await row.count()) === 0, "still in Busy");
     await put(target.waiting_on);

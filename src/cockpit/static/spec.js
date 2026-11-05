@@ -485,7 +485,7 @@ function savePart(block, newText) {
 
 // One cell of a row, chosen from a chip's menu: saved at once. One chosen while a save is on its way, or while
 // earlier choices wait (as during the reload after a save), waits behind them and then goes onto the row as the
-// reload shows it (CODEX-191). A waiting choice is in no outbox yet, so leaving the page asks first until the last
+// reload shows it. A waiting choice is in no outbox yet, so leaving the page asks first until the last
 // of them went.
 function saveCell(block, name, value) {
   ui.cellChoices.set(`${block.key}:${name}`, value);

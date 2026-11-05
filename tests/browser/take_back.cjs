@@ -1,21 +1,4 @@
-// Take back after Send says what became of the message, and gives its words back (feedback 244: "I clicked take
-// back but nothing clear happened, I wanted to add a follow up message"). Checks, at laptop and phone width:
-// - Send on Next up hands the step off, and the notice offers Take back;
-// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until
-//   Cockpit answers (item 362: "I clicked take back ... but it took a long time to come back");
-// - Take back brings the step back with its reply box open, holding the words that were not sent, and the
-//   notice says the message was not sent and its words are back in the box;
-// - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
-// - Send from the box again hands the step off with the added words.
-// - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its
-//   receipt kept (CODEX-190); its notice keeps Take back, and says so when the Take back found the earlier message
-//   already gone.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/take_back.cjs [screenshot folder]
+// Take back after Send says what became of the message, and gives its words back
 
 "use strict";
 
@@ -25,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -80,10 +63,10 @@ async function main() {
       page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
       await page.goto(`${info.origin}/classic`, { timeout: 90000 });
       const card = page.locator(`#next article[data-step="${id}"]`).first();
-      // The first drawing of a copy of the live board can take long on a busy devbox.
+      // The first drawing of a copy of the live board can take long on a busy host.
       await card.waitFor({ timeout: 90000 });
-      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit puts
-      // it, rather than waiting in Ready next until Cockpit's answer moves it (item 362).
+      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit
+      // puts it, rather than waiting in Ready next until Cockpit's answer moves it.
       const placed = await page.evaluate((id) => {
         const step = ui.state.queue.find((other) => other.id === id);
         const old = "2026-01-01T00:00:00Z";
@@ -147,7 +130,7 @@ async function main() {
       check(`${width}: Send again hands the step off with the added words`,
         handed && handed.handoff.text === `${words} and add a link to the PR.`, JSON.stringify(handed && handed.handoff.text));
 
-      // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (CODEX-190).
+      // Take back slow to reach Cockpit, and Send pressed before it answers: the Send waits for it, and goes (regression check).
       let slowed = false;
       await page.route(`**/api/steps/${id}/return`, async (route) => {
         if (slowed) return route.fallback();
@@ -164,7 +147,7 @@ async function main() {
       page.on("request", onRelease);
       await card.locator(".composer:not(.feedback-box) button.send").first().click();
       await sleep(4000);
-      // The Take back's own notice leaves the Send's in place, so the Send can still be taken back (CODEX-190 port review).
+      // The Take back's own notice leaves the Send's in place, so the Send can still be taken back (regression check port review).
       const notice = await page.locator("#toast").evaluate((el) => !el.hidden && [...el.querySelectorAll("button")].some((button) => button.textContent === "Take back"));
       check(`${width}: the Send that waited keeps its notice with Take back`, notice && releases.length === 0,
         `notice with Take back: ${notice}; releases: ${releases.join(", ")}`);
@@ -181,7 +164,7 @@ async function main() {
       await page.unroute(`**/api/steps/${id}/return`);
 
       // A Take back that finds its message already gone, answering after a newer Send: the newer notice keeps Take back
-      // and adds that the earlier message had gone (CODEX-190 port review, round 2). The page gets Cockpit's answer with
+      // and adds that the earlier message had gone (regression check port review, round 2). The page gets Cockpit's answer with
       // `stopped` false, as when the message reached its session before the Take back.
       let answeredLate = false;
       await page.route(`**/api/steps/${id}/return`, async (route) => {

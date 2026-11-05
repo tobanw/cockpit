@@ -75,8 +75,8 @@ CHECK_MINUTES = 10
 # While the user has the page open and nothing waits for them, a quick sweep looks for work for them this often,
 # with no change on the board (SPEC SWEEP-7, SWEEP-16).
 FILL_EVERY_MINUTES = 15
-# A queue with fewer steps than this gets a quick sweep for work: one step left is a queue about to run dry
-# (SPEC SWEEP-7, to-do 433).
+# A queue with fewer steps than this gets a quick sweep for work: one step left is a queue about to run dry (SPEC
+# SWEEP-7
 FILL_BELOW = 2
 # The user away: from this long without input or a write from the user, wake-ups wait the slow gap after a sweep;
 SLOW_AFTER_MINUTES = 60
@@ -398,7 +398,7 @@ def describe(conn: sqlite3.Connection, event: dict[str, Any]) -> str:
             ' Resend or dismiss it as sweep step 8 says ("clear the failed messages").'
         )
     if kind == "permission.requested":
-        # Refusals recorded before 30 Oct 2026 name no request or session; `cockpit get` lists the open ones.
+        # Older refusal events may name no request or session; `cockpit get` lists the open ones.
         which = f" (request {data['request_id']}, session {data['session_id']})" if "request_id" in data else ""
         return (
             f"{at} auto mode refused a {data['tool']} call{which}. Get the session past it, or have it put a step,"

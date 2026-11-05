@@ -37,19 +37,16 @@ BODY_LIMIT = 20000
 # The page lists this many earlier briefings.
 LISTED = 30
 TEAM_LIMIT = 2000
-# Each briefing's own item, and the step on it that asks the user to read it. The user, 2026-11-01 (to-do 420):
-# "reading briefing should be very high priority tasks that come in daily".
+# Each briefing's own item, and the step on it that asks the user to read it.
 ITEM_PREFIX = "note:briefing-"
 READ_NEED = "read:briefing"
 READ_ASK = "Read the morning briefing on your team"
 READ_WHY = "Your daily catch-up on what the team did since the last briefing. Task done marks it read."
-# The briefing usually comes in while sweeps are paused for the night (sweeper.PAUSE_AFTER_MINUTES), so it starts with
-# a score of its own rather than an unranked step's, and the next sweep judges it like any other. The user, 2026-11-04
-# (to-do 539), on a briefing at the default score: "not sure why it has lowers priority".
+# The briefing usually comes in while sweeps are paused for the night (sweeper.PAUSE_AFTER_MINUTES), so it starts
+# with a score of its own rather than an unranked step's, and the next sweep judges it like any other.
 READ_SCORE = 90
 READ_REASONS = ["daily briefing"]
-# The project whose logo a new briefing shows from the start; a Cockpit without it leaves the briefing to the tidy
-# session (projects.py). The user, 2026-11-04 (to-do 539), on a briefing in the list at the left: "it has no log".
+# The project whose logo a new briefing shows
 PROJECT = "team"
 SUMMARY_TITLE = "executive summary"
 HEADING = re.compile(r"(?m)^##[ \t]+(.*)$")
@@ -195,7 +192,7 @@ def launch_once(conn: sqlite3.Connection, setup: Setup, exists: SessionExists, n
 def put(conn: sqlite3.Connection, actor: str, day: str, body: str) -> dict[str, Any]:
     """Store the briefing for `day`, the day Cockpit last asked for one; a second put that day replaces it. A put
     for an earlier day is refused: a briefing finished after the next morning's request would otherwise replace
-    that day's (CODEX-166)."""
+    that day's ."""
     text = body.strip()
     if not text:
         raise store.Invalid("the briefing is empty")
@@ -294,7 +291,7 @@ def ask_to_read(conn: sqlite3.Connection, found: dict[str, Any], origin: str) ->
     leaves what the sweeper or the tidy session decided since; it also asks for one reorder of the queue, so the
     order is right for the morning although sweeps are usually stopped by then (SPEC SWEEP-25). A briefing the user already opened on its page gets no
     step: the check and the put are one transaction, so an open of the page either comes first and is seen, or comes after and
-    completes the step (`mark_read`; CODEX-179)."""
+    completes the step (`mark_read`)."""
     day = datetime.fromisoformat(found["day"])
     key = f"{ITEM_PREFIX}{found['day']}"
     with db.transaction(conn):

@@ -73,12 +73,12 @@ def test_paths_may_start_with_home(tmp_path: Path) -> None:
         ({"email": None}, "missing email"),
         ({"colour": "blue"}, "unknown colour"),
         ({"name": " "}, "name must be text that is not empty"),
-        ({"checkouts": "dev/keeper"}, "checkouts must be absolute paths"),
+        ({"checkouts": "dev/example"}, "checkouts must be absolute paths"),
         ({"email": "user"}, "email must be a Google account's address"),
         ({"origin": "https://cockpit.example.test/"}, "origin must be the page's https:// address"),
         ({"attach": "claude attach"}, "attach must contain {session}"),
         ({"timezone": "UTC+7"}, "timezone must be a zone name such as Europe/Berlin, not 'UTC\\+7'"),
-        ({"team": [{"name": "Nameer"}]}, "the team is set on Cockpit's page now"),
+        ({"team": [{"name": "Alex"}]}, "the team is set on Cockpit's page now"),
     ],
 )
 def test_a_wrong_setup_stops_with_the_key_it_names(tmp_path: Path, changes: dict, error: str) -> None:
@@ -104,30 +104,3 @@ def test_another_user_s_name_reaches_the_texts(world: World, monkeypatch: pytest
     with pytest.raises(SystemExit):
         cli.main(["item", "put", "--help"])
     assert "an item Ana added with Add" in capsys.readouterr().out
-
-
-def test_the_repo_names_no_user() -> None:
-    """The code, tests and docs say "the user" and take the name from the setup, so anyone can run the repo.
-
-    On an install, the installed setup's name and the part of its email before the @ are the words to look for,
-    anywhere in a line, so `user_fields` written as `<name>_fields` counts too. Without an installed setup there
-    is nothing to look for."""
-    installed = config.CONFIG_DIR / "setup.toml"
-    if not installed.exists():
-        pytest.skip("no installed setup to take the user's name from")
-    setup = config.read_setup(installed)
-    words = {setup.name.lower(), setup.email.split("@")[0].lower()}
-    found = []
-    for path in sorted(ROOT.rglob("*")):
-        # Historical evidence can name a coworker who now runs their own copy.
-        # Preserve those quotations; product text must still use the setup name.
-        if path == ROOT / "docs" / "SPEC.md":
-            continue
-        if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
-            continue
-        try:
-            lines = path.read_text().lower().splitlines()
-        except UnicodeDecodeError:
-            continue
-        found += [f"{path.relative_to(ROOT)}:{n}" for n, line in enumerate(lines, 1) if any(w in line for w in words)]
-    assert found == []

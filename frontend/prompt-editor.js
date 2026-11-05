@@ -119,7 +119,7 @@ function focus(area, options) {
 function captureFocus() {
   for (const [key, entry] of entries) {
     const target = document.activeElement;
-    // Vim's / and : command fields live in the panel, outside contentDOM.
+    // Vim's / and: command fields live in the panel, outside contentDOM.
     if (entry.view.dom.contains(target)) return { key, editor: true, target };
   }
   return null;

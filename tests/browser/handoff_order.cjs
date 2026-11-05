@@ -1,5 +1,5 @@
-// A message to a session waits for a hand-off to that session still on its way (CODEX-234), and Done sends the
-// session the page showed as the step's target (CODEX-236). Puts three steps for the harness's second fake session,
+// A message to a session waits for a hand-off to that session still on its way (regression check), and Done sends the
+// session the page showed as the step's target (regression check). Puts three steps for the harness's second fake session,
 // then checks:
 // - with the first step's hand-off held back before its request (its page choices still saving) and a second
 //   step's hand-off to the same session going at once, a message sent to that session meanwhile goes only after

@@ -13,7 +13,7 @@ is the first word of its need: review, merge, decide, qa. A step's size is how b
 judged the user's part (SPEC NEXT-35); the timers' time per size shows how well the sizes fit.
 
 A step's progress is how much of the user's own time on the item's work its session judged to be behind them
-(SPEC NEXT-35, since 2026-10-20; before, how far the item's work was). Once an item finished (stage done), each
+. Once an item finished (stage done), each
 estimate given on it is checked against the share of the user's timer time on the item's steps, up to the
 finish, that had passed when it was given. The page takes the estimates' typical lead off the bar once enough
 of them are checked (progress_correction).
@@ -84,7 +84,7 @@ def _seconds(intervals: list[Interval]) -> int:
 
 
 def step_kind(need: str) -> str:
-    """The first word of a need: "review@a1", "merge-algo-eval-74" and "qa:x" are review, merge and qa."""
+    """The first word of a need: "review@a1", "merge-app-tools-74" and "qa:x" are review, merge and qa."""
     return re.match(r"[a-z]*", need.lower()).group() or need  # ty: ignore[unresolved-attribute]
 
 
@@ -185,8 +185,7 @@ def progress_check(conn: sqlite3.Connection, of_user_time: bool) -> dict[str, An
     """How the progress estimates on finished items compare with the share of the user's timer time on each item
     that had passed when each was given: the items and estimates counted, the median gap in percentage points
     (positive: the estimate was ahead of the user's time) and the median distance either way. None before any
-    finished item has an estimate. `of_user_time` picks the estimates given as the user's time (since
-    2026-10-20), or the earlier ones, given as how far the item's work was.
+    finished item has an estimate. `of_user_time` picks the estimates given as the user's time , or the earlier ones, given as how far the item's work was.
 
     An item finished when it last moved to stage done (`done_at`); estimates and timer time after that are left
     out, and so is an item the user's timer never ran on."""

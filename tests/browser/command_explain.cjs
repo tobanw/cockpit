@@ -1,10 +1,10 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/command_explain.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// NEXT-40 (feedback 348, "probably I should have an explanation when asked to run something complex like this"):
+// NEXT-40:
 // - a step's command shows what it does, in the session's words, above the command;
 // - the command shows one part per line, its words coloured (PERM-22), and Copy copies the command as put;
-// NEXT-44 (to-do 415, "Run steps should have run at the top.."): the Run block comes right under the ask and
+// NEXT-44: the Run block comes right under the ask and
 // why, above the step's body and details.
 // - at desktop and phone width, in light and dark, nothing is wider than the window and the page logs no error.
 // Saves a screenshot of the Run block per width and look to the work folder it prints.
@@ -18,15 +18,15 @@ const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 
-// Step 631's command (28 Oct), the one feedback 348 was about.
-const RUN = "systemd-run --user --unit ranker-prod-forward -p Restart=always -p RestartSec=5 /snap/bin/kubectl"
-  + " --context gke_example_us-east1_primary port-forward svc/ranker-prod 18080:80 -n ranker --address 127.0.0.1"
-  + " && sleep 10 && systemctl --user is-active ranker-prod-forward"
-  + " && curl -sS -o /dev/null -w 'Ranker answered HTTP %{http_code}\\n' http://127.0.0.1:18080/";
-const EXPLAIN = "It connects the devbox to prod Ranker and checks the connection. It changes nothing on prod.\n\n"
+// Step 631's command
+const RUN = "systemd-run --user --unit api-prod-forward -p Restart=always -p RestartSec=5 /snap/bin/kubectl"
+  + " --context gke_example_us-east1_primary port-forward svc/api-prod 18080:80 -n api --address 127.0.0.1"
+  + " && sleep 10 && systemctl --user is-active api-prod-forward"
+  + " && curl -sS -o /dev/null -w 'API answered HTTP %{http_code}\\n' http://127.0.0.1:18080/";
+const EXPLAIN = "It connects the host to the prod API and checks the connection. It changes nothing on prod.\n\n"
   + "1. `systemd-run` starts the connection as a background service that restarts itself if it drops.\n"
   + "2. `sleep 10` waits for it to come up.\n"
-  + "3. `systemctl is-active` and `curl` check that it runs and that Ranker answers.";
+  + "3. `systemctl is-active` and `curl` check that it runs and that the API answers.";
 const work = workFolder("cockpit-command-explain-");
 const python = path.join(root, ".venv/bin/python");
 const server = spawn(python, [path.join(__dirname, "serve_keyboard.py"), work], {
@@ -58,15 +58,15 @@ let browser;
     assert.equal(response.ok, true, await response.clone().text());
     return response.json();
   };
-  await send("PUT", "/api/items", { key: "note:command-explain", title: "Connect prod Ranker", sessions: [SESSION_A] });
+  await send("PUT", "/api/items", { key: "note:command-explain", title: "Connect the prod API", sessions: [SESSION_A] });
   // Without its explanation the put is refused.
   const bare = await fetch(origin + "/api/steps", { method: "POST", headers: AGENT,
     body: JSON.stringify({ item_key: "note:command-explain", need: "run", ask: "Press Run", command: { run: RUN, cwd: work } }) });
   assert.equal(bare.status, 400);
   const { step } = await send("POST", "/api/steps", { item_key: "note:command-explain", need: "run", session_id: SESSION_A,
-    ask: "Press Run to connect the devbox to prod Ranker", why: "The AutoQuant run reads prod Ranker through it.", score: 100,
+    ask: "Press Run to connect the host to the prod API", why: "The training run reads the prod API through it.", score: 100,
     body: "**Why now?** The research run waits on this connection.\n\nIt needs no other step.",
-    details: [{ title: "The situation from scratch", body: "Ranker serves the scores." }],
+    details: [{ title: "The situation from scratch", body: "The API serves the requests." }],
     command: { run: RUN, cwd: work, explain: EXPLAIN } });
 
   const executablePath = process.env.BROWSER_EXECUTABLE;

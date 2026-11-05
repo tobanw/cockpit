@@ -1,20 +1,4 @@
-// After Send on the page with the list at its left, the Undo sits in Busy, not on a notice at the foot (to-do 482,
-// 2 Nov: "we don't need black undo take back at the bottom it's enough to have an undo in the busy where it should be
-// going"). On a copy of the live data, at 1440 px:
-// - Send shows no notice at the foot;
-// - Busy, folded, lights up, its count rolls up by one, and an Undo sits at its heading's right;
-// - while the Undo is on offer the message waits (no release request);
-// - that Undo takes the step back to the top of the queue with its words in the reply box, the message unsent, and
-//   Busy stays folded;
-// - with Busy open, the step's row is the Undo, and it takes the step back;
-// - once the Undo time ends the heading is plain again and the message goes to the session then (its release);
-// - no page errors.
-// Saves screenshots of the heading and the row, light and dark, in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
-// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/send_undo_busy.cjs
+// After Send on the page with the list at its left, the Undo sits in Busy, not on a notice at the foot
 
 "use strict";
 

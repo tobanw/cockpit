@@ -1,20 +1,5 @@
-// The Pages tab lists every page sessions shared on an item, open or closed, and shows a chosen one across the
-// whole width (SPEC API-4, to-do 209 of 19 Oct, feedback of 28 Oct). Checks, on a copy of the live database whose
-// pages it removes, so the list holds only the pages this run adds on an item of its own:
-// - at 1280 px the list shows alone with one row per page, last changed first; a click draws that page in the
-//   list's place, most of the screen, without comments until Comment is pressed, and names it in the address;
-//   All pages and Back return to the list; the box finds pages by page or item title;
-// - a link on a page opens a new tab, a link within it moves within it, and feedback mode picks the page;
-// - at 390 px the preview is hidden, a row is a link to the page itself, and a page named in the address
-//   shows most of the screen high;
-// - every Cockpit page's header leads to the tab;
-// - no page error or blocked resource on the way.
-// Saves a screenshot per width, in light and dark, to the work folder it prints.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/pages_tab.cjs
+// The Pages tab lists every page sessions shared on an item, open or closed, and shows a chosen one across the whole
+// width (SPEC API-4
 
 "use strict";
 
@@ -23,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { startPreview } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -78,8 +63,7 @@ async function main() {
       return page;
     };
 
-    // Desktop: the list alone, then a page across the whole width (Sam, 28 Oct: "the main content I think is
-    // less than half of the area of the page").
+    // Desktop: the list alone, then a page across the whole width
     const wide = await open(1280, 860, "light");
     await wide.goto(`${info.origin}/pages`);
     await wide.waitForSelector(".pages-row");
@@ -174,8 +158,7 @@ async function main() {
     check("a search with no match says so", (await wide.locator(".pages-empty").innerText()).includes("zzqqxx"), "");
     await wide.fill("#pages-find", "");
 
-    // Links on a page work as on the page itself (Sam, 28 Oct: "I can't click anything in pages"): a link to
-    // another address opens a new tab and leaves the page in place, a link within the page moves within it.
+    // Links on a page work as on the page itself
     const linked = await addPage("Pages test links", '<p><a id="out" href="https://example.com/">out</a></p>'
       + '<svg width="200" height="30"><a xlink:href="https://example.com/svg"><text id="chart" x="4" y="20">chart link</text></a></svg>'
       + '<p><a id="down" href="#end">down</a></p><div style="height:3000px"></div><p id="end">end</p>');
@@ -195,8 +178,7 @@ async function main() {
     await sleep(300);
     check("a link within the page moves within it", (await inner.evaluate(() => scrollY)) > 1000, `${await inner.evaluate(() => scrollY)} px`);
 
-    // Feedback mode picks the page itself (Sam, 28 Oct: "sometimes I already click but then it is still in
-    // selecting item to mark mode").
+    // Feedback mode picks the page itself
     await wide.locator("#feedback-mode").click();
     const frameBox = await wide.locator(".pages-frame").boundingBox();
     await wide.mouse.click(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height / 2);

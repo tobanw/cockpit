@@ -1,12 +1,8 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/settled_card.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-23 (item 379, a dialog's card that went while the user read it): at desktop and phone width,
-// - a dialog shows at once as a card with Run, and counts in Blocked;
-// - once the hook sees it close in its session, the card stays in place below a newer open dialog, marked closed,
-//   with nothing to press, and leaves the Blocked count;
-// - a minute after it closed, it has gone;
-// - nothing is wider than the window, and the page logs no error.
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/settled_card.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-23: at desktop and phone width, - a
+// dialog shows at once as a card with Run, and counts in Blocked; - once the hook sees it close in its session, the
+// card stays in place below a newer open dialog, marked closed,   with nothing to press, and leaves the Blocked
+// count; - a minute after it closed, it has gone; - nothing is wider than the window, and the page logs no error.
 "use strict";
 
 const assert = require("node:assert/strict");

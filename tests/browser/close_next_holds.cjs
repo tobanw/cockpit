@@ -1,29 +1,5 @@
 // After a close, Next up shows the queue's first step by rank and keeps it, also while the server is slow to answer
-// (SPEC NEXT-16; to-do 445, 1 Nov 2026: after Looks good on a finish step, Next up showed the next step for 7 s, then
-// a newer, higher-scored step that took the freed place replaced it; to-do 477, 2 Nov: "when a step is done
-// sometimes it seems like after it doesn't go to the one with the highest priority"). On a copy of the live
-// database, each round snoozes the steps there, puts four queued steps, the first a finish step on an item of its
-// own, and a fifth, higher-scored step that waits in Ready next because no queued step is more than 10 below it. It
-// starts the first step's timer, presses Task done and checks:
-// - Next up shows the step that ranks first once the freed place is filled, and no other, until the close's answer
-//   came and the page polled: the step that waited, which takes the freed place;
-// - the page asks the server to hold that step: before the close's answer comes when the step had a place already
-//   (round three), and within a few seconds after it when the step takes the freed place, which it has only then;
-// - Next up shows no Resorted key, since nothing ranks above it;
-// - the close re-sorts the queue (SPEC RANK-19; to-do 477, 2 Nov: "re sort sounds good but should be a single swift
-//   move"): a sixth step, scored 72, waits within 10 of the lowest queued step it can replace and takes that step's
-//   place with the close, and the list at the left changes once from the press to the server's answer and after.
-// Each round also withdraws the blocked calls the copy holds, which Next up would show first.
-// Round one keeps the page focused, so the next step's timer starts too, also before the close's answer, and runs on
-// the server after it. Round two takes the page's focus away right after the press, so no timer starts. Round three,
-// focused, has the user open the second queued step before a higher step joins the queue below it (live, 2 Nov 14:17:
-// a step opened earlier took Next up after a hand-off over the list's first step); Next up then shows the higher step.
-//
-// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held
-// 2 s; README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per
-// check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/close_next_holds.cjs
+// (SPEC NEXT-16
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -32,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -87,18 +63,18 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     jump: `note:close-next-jump-${stamp}` };
   await call(AGENT, "PUT", "/api/items", { key: keys.finish, title: "Priorities box above Search", stage: "prod", sessions: [SESSION_B] });
   await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.late, title: "Reply to Michał", stage: "building", sessions: [SESSION_B] });
-  await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Prod scorer timeout", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.late, title: "Reply to Alex", stage: "building", sessions: [SESSION_B] });
+  await call(AGENT, "PUT", "/api/items", { key: keys.jump, title: "Prod parser timeout", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
   const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90 });
   const second = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70 });
   await put({ item_key: keys.work, need: "n2", ask: "Keep the folder short?", score: 69 });
   // Round three puts the rest once the user opened the second step.
   const rest = async () => {
-    const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Restart the prod scorer?", score: 85 }) : null;
+    const jump = opened ? await put({ item_key: keys.jump, need: "fix", ask: "Restart the prod parser?", score: 85 }) : null;
     await put({ item_key: keys.work, need: "n3", ask: "Name the folder in the tooltip?", score: 68 });
-    const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Michał?", score: 75 });
-    const resort = await put({ item_key: keys.late, need: "thanks", ask: "Thank Michał for the review?", score: 72 });
+    const late = await put({ item_key: keys.late, need: "reply", ask: "Post this reply to Alex?", score: 75 });
+    const resort = await put({ item_key: keys.late, need: "thanks", ask: "Thank Alex for the review?", score: 72 });
     const before = await call(user, "GET", "/api/state");
     check(named("the sixth step waits in Ready next"), before.ready_next.some((step) => step.id === resort.id),
       JSON.stringify(before.queue.map((step) => [step.id, step.score])));
@@ -127,7 +103,7 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     if (response.request().method() === "POST" && response.url().endsWith(`/api/items/${finish.item_id}/finish`)) times.closeAnswered = Date.now();
   });
   try {
-    // The copy of the live data takes a while to draw on a loaded devbox.
+    // The copy of the live data takes a while to draw on a loaded host.
     await page.goto(`${info.origin}/`, { timeout: 60000 });
     await page.locator(`#next [data-step="${finish.id}"]`).waitFor({ timeout: 30000 });
     if (opened) {

@@ -155,7 +155,7 @@ def test_the_answer_goes_on_to_the_session_with_the_question(world: World, asked
 
 
 def test_the_steps_ask_cannot_pass_for_a_sender_header(world: World, asked) -> None:
-    # CODEX-160: the ask is an agent's text, carried in a message from the user.
+    # the ask is an agent's text, carried in a message from the user.
     item = put_item(world, sessions=[SESSION_A])
     response = agent_client(world).post(
         "/api/steps",
@@ -607,10 +607,10 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     # No tool is allowed, so dontAsk refuses all but reads in the working folder; no home folder, no MCP servers.
     assert "--allowedTools" not in claude and "--add-dir" not in claude and "--strict-mcp-config" in claude
     denied = claude[claude.index("--disallowedTools") + 1].split(",")
-    assert {"Read(~/.keeper/**)", "Read(~/.config/**)", "Read(**/.env)"} <= set(denied)
-    # CODEX-52: both Codex accounts' sign-in files, as permissions.SECRET_PLACES lists them.
+    assert {"Read(~/.config/gh/**)", "Read(~/.config/**)", "Read(**/.env)"} <= set(denied)
+    # both Codex accounts' sign-in files, as permissions.SECRET_PLACES lists them.
     assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)"} <= set(denied)
-    # CODEX-88: every credential place the card keeps closed.
+    # every credential place the card keeps closed.
     assert {"Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.git-credentials)", "Read(~/.gnupg/**)"} <= set(denied)
     # From the twenty-sixth fix review: a credential place's link into the session's folder is closed where it leads.
     assert denied == [f"Read({path})" for path in sidechat.denied_reads(config.HOME)]

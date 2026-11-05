@@ -21,8 +21,8 @@
 #cockpit-command-results { max-height: min(48vh, 430px); overflow: auto; margin: 0; padding: 4px 8px 8px; list-style: none; }
 #cockpit-command-results [role="option"] { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; padding: 4px 12px; border-radius: 6px; cursor: pointer; }
 #cockpit-command-results [aria-selected="true"] { background: var(--selected); outline: 1px solid var(--accent); outline-offset: -1px; }
-/* One line per result (feedback 362): a 16 px mark column, then the title. Work's mark is the rail's round item
-   mark, a session's its state's dot in the rail's smaller, quieter session row (sidebar.css .session-row). */
+/* One line per result: a 16 px mark column, then the title. Work's mark is the rail's round item
+   mark, a session's its state's dot in the rail's smaller, quieter session row (sidebar.css.session-row). */
 .command-label { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .command-label > :first-child { flex: 0 0 auto; justify-self: center; }
 .command-label > .icon { width: 16px; height: 16px; color: var(--text-3); }
@@ -31,8 +31,8 @@
 .command-closed .command-mark { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
 .command-label > .dot { margin: 0 4px; }
 .command-session { color: var(--text-2); font-size: 13px; }
-#cockpit-command-results .command-session { min-height: 30px; }
-#cockpit-command-results .command-session.under { margin-left: 18px; }
+#cockpit-command-results.command-session { min-height: 30px; }
+#cockpit-command-results.command-session.under { margin-left: 18px; }
 .command-label > .chip.cockpit { padding: 0 1px; box-shadow: none; background: none; }
 .command-label > .chip.cockpit > .chip-words { display: none; }
 /* The kind gives way first on a narrow screen, so the title stays readable; the option's label holds both. */

@@ -1,14 +1,14 @@
 "use strict";
 
-// Cards that leave the page within a minute of showing (SPEC PERM-24). The user saw cards in Blocked and waiting,
-// and steps, show and go again before they could read them (item 379). After each drawing, this reads which cards
-// the page shows: each request, waiting session and Codex question in Blocked and waiting, and each step of the
-// user's queue (Next up and the queue's rows, or the sidebar's queue group). A card is in view from when it is drawn
-// while the page is in view and not folded away, or from when the page comes into view or its group opens; one that
-// goes within a minute goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the
-// user pressed or typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show
-// fewer", folding a group, picking another item, switching a phone's screen), since the user took it away. Cockpit leaves out a step the user's
-// own press took away.
+// Cards that leave the page within a minute of showing (SPEC PERM-24). The user saw cards in Blocked and waiting, and
+// steps, show and go again before they could read them. After each drawing, this reads which cards the page shows:
+// each request, waiting session and Codex question in Blocked and waiting, and each step of the user's queue (Next up
+// and the queue's rows, or the sidebar's queue group). A card is in view from when it is drawn while the page is in
+// view and not folded away, or from when the page comes into view or its group opens; one that goes within a minute
+// goes to Cockpit, which adds what took it away. Left out here: a card in Blocked and waiting the user pressed or
+// typed in, and any card that went within a few seconds of a press elsewhere on the page ("Show fewer", folding a
+// group, picking another item, switching a phone's screen), since the user took it away. Cockpit leaves out a step
+// the user's own press took away.
 
 (() => {
   const BRIEF_MS = 60e3;

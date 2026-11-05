@@ -9,7 +9,7 @@
 // loading sheet in the page's place, with the page's name, and the X, Escape and Back close it as they close a page.
 // The pages linked from the first two step cards load ahead in hidden layers, so a click on one shows it at once.
 //
-// Beside the step (to-do 452): on a wide screen, a page opened from a step's card slides in from the right and the
+// Beside the step: on a wide screen, a page opened from a step's card slides in from the right and the
 // card moves to a column at the left, with the rest of Cockpit's page out of view. The card stays live: the user
 // reads the page beside the question it answers, and the comments they leave on the page show in the card's reply
 // box, whose Send takes them with the answer (`&beside=1` leaves the Pages view's own reply box out). When the card
@@ -25,7 +25,7 @@
   const PRELOAD_MS = 1500;
   // The comments the Pages view kept as its layer closed (pages.js), as [page id, comment] pairs: the next layer
   // takes them as it starts, so none loads ahead while one waits. They live in this page, which outlives the layer's
-  // frame; the tab's sessionStorage carries them across a reload where the browser lets it (CODEX-187).
+  // frame; the tab's sessionStorage carries them across a reload where the browser lets it.
   const UNFINISHED_KEY = "cockpit-unfinished-comments";
   let unfinished = [];
   try {

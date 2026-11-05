@@ -1,24 +1,4 @@
-// Priorities as one line above Search (SPEC UI-65; to-do 430: "move the priorities above the search bar, have a
-// "[empty]" if nothing is there [...] and editing it will just open a modal for editing"; to-do 441: "It should be one
-// line"). Checks, on a copy of the live database:
-// - in the rail, Priorities sit above Search;
-// - with no priorities the line reads "Priorities [empty]";
-// - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in
-//   that order, with the whole list in its hover;
-// - the line stays one row whatever the list's length, and shows the summary the server gives, not the list's start
-//   (to-do 520: "I asked to get summary displayed here but it displayes just the start"; to-do 546: "this should be a
-//   single line and a summary");
-// - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back
-//   to the box;
-// - G P opens the editor;
-// - at phone width the box shows without sideways scroll;
-// - no page errors.
-// Saves a screenshot per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/goals_box.cjs
+// Priorities as one line above Search (SPEC UI-65
 "use strict";
 
 const { execFileSync, spawn } = require("node:child_process");
@@ -27,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -88,13 +68,13 @@ async function main() {
 
     await page.click("#goals .goals-box");
     check("a click opens the editor as a modal", await dialogOpen(), "no dialog");
-    await page.locator("#goals-dialog textarea").fill("Groom first\n\n  Ship A  \nReviews");
+    await page.locator("#goals-dialog textarea").fill("Service first\n\n  Ship A  \nReviews");
     await page.screenshot({ path: path.join(work, "goals-editor-1280.png") });
     await page.click("#goals-dialog button[type=submit]");
     const shown = await waitFor(boxText, (text) => text.includes("Reviews"));
     const saved = await waitFor(goals, (texts) => texts.length === 3);
     check("Save writes one priority per line, in order, and the line shows them",
-      !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Groom first", "Ship A", "Reviews"]) && shown === "Groom first; Ship A; Reviews",
+      !(await dialogOpen()) && JSON.stringify(saved) === JSON.stringify(["Service first", "Ship A", "Reviews"]) && shown === "Service first; Ship A; Reviews",
       `saved ${JSON.stringify(saved)}, shown ${JSON.stringify(shown)}`);
     const measure = () => page.evaluate(() => {
       const box = document.querySelector("#goals .goals-box");
@@ -115,20 +95,20 @@ async function main() {
       (await boxText()) === "admin portal in staging" && !summarised.cut && summarised.height <= 32 && summarised.title === `1. ${longText}`,
       JSON.stringify(summarised));
     await page.screenshot({ path: path.join(work, "goals-box-summary-1280.png") });
-    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others",
+    await call("PUT", "/api/goals", { texts: ["Service first", "Ship A", "Reviews", "A long fourth priority that cannot fit on the line beside the others",
       "A fifth priority, also long enough that the list runs past three lines of the rail"] });
     await waitFor(boxText, (text) => text.includes("fifth"));
     const line = await measure();
     check("a long list with no summary yet stays one row, with the whole list in its hover",
-      line.height <= 32 && line.title.startsWith("1. Groom first\n2. Ship A\n3. Reviews\n4. A long fourth"),
+      line.height <= 32 && line.title.startsWith("1. Service first\n2. Ship A\n3. Reviews\n4. A long fourth"),
       JSON.stringify(line));
-    await call("PUT", "/api/goals", { texts: ["Groom first", "Ship A", "Reviews"] });
+    await call("PUT", "/api/goals", { texts: ["Service first", "Ship A", "Reviews"] });
     await waitFor(boxText, (text) => !text.includes("fifth"));
     await page.screenshot({ path: path.join(work, "goals-box-1280.png") });
 
     const before = await call("GET", "/api/goals");
     await page.click("#goals .goals-box");
-    await page.locator("#goals-dialog textarea").fill("Reviews\nGroom first\nShip A");
+    await page.locator("#goals-dialog textarea").fill("Reviews\nService first\nShip A");
     await page.keyboard.press("Control+Enter");
     const moved = await waitFor(() => call("GET", "/api/goals"), (list) => list[0]?.text === "Reviews");
     const reviews = before.find((goal) => goal.text === "Reviews");
@@ -142,7 +122,7 @@ async function main() {
     await page.keyboard.press("Escape");
     await sleep(300);
     check("Cancel and Escape change nothing, and the editor reopens on the saved list",
-      JSON.stringify(await goals()) === JSON.stringify(["Reviews", "Groom first", "Ship A"]) && reopenedText === "Reviews\nGroom first\nShip A" && !(await dialogOpen()),
+      JSON.stringify(await goals()) === JSON.stringify(["Reviews", "Service first", "Ship A"]) && reopenedText === "Reviews\nService first\nShip A" && !(await dialogOpen()),
       `${JSON.stringify(await goals())} ${JSON.stringify(reopenedText)}`);
     const focused = await page.evaluate(() => document.activeElement?.matches("#goals .goals-box") ?? false);
     check("closing the editor puts the focus back on the box", focused, "focus elsewhere");

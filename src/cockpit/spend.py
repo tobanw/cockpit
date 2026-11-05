@@ -18,8 +18,7 @@ A call is a cache miss when it writes to the prompt cache again (or reads uncach
 the call before it in the same transcript had cached (SESSION-16): the cache expired while the conversation paused, or
 the start of the prompt changed. Its missed tokens are the shorter of the two calls' inputs less what the call read
 from the cache, and its miss cost is what those tokens cost over reading them back. Every other call misses under a
-thousand tokens, the end of the prompt (2026-10-16, three days of transcripts: 398 calls missed 20k tokens or more,
-389 of them after a pause of an hour or more, and 55,825 missed under 1k). A transcript's first call, and the first
+thousand tokens, the end of the prompt . A transcript's first call, and the first
 call after a compaction's summary, start a new prompt and miss nothing. A miss after a pause of PAUSE_MINUTES or more
 counts apart, as the cache's time running out.
 
@@ -29,15 +28,8 @@ that prices it, so Haiku's subagent calls show apart from Opus's.
 Each turn has an origin, what started it (ORIGINS), read from its prompt. Each session has a kind (KINDS_OF_SESSION):
 the sweeper, the one session Cockpit sends sweeps, checks and pauses to, or else what started its first turn.
 
-Use is shown at API list prices and as a share of one account's weekly limit. About WEEK_LIST_USD of list-price use
-filled one Max 20x account's 7-day limit in October 2026: on 2026-10-12, six stretches between two readings of an
-account's 7-day meter, with only that account in use, gave $2,278 to $2,540 per 100 %, and the personal account's
-whole week from 9 Oct 06:00 to its 99 % at 12 Oct 05:29 UTC gave $2,396. Measure it again when the plan or the prices
-change. The user counts 400 % of a weekly limit, a month of one account, as the plan's $200, so one percent is
-PLAN_USD_PER_PERCENT of plan money.
-
-The index reads each transcript once and then only what was appended since, every REFRESH_SECONDS.
-"""
+Use is shown at API list prices and as an estimated share of one account's weekly limit.
+WEEK_LIST_USD is the fixed reference budget used for that estimate."""
 
 from __future__ import annotations
 
@@ -124,7 +116,7 @@ TOP_TURNS = 50
 MISS_TURNS = 10
 # The start of a turn's prompt kept to show it.
 PROMPT_CHARS = 240
-# Claude Code writes an assistant entry's message as {"model", "id", ..., "content", ..., "usage", ...} and its
+# Claude Code writes an assistant entry's message as {"model", "id",..., "content",..., "usage",...} and its
 # timestamp after the message. These read a call without parsing its content, which can run to megabytes; an entry
 # laid out otherwise is parsed whole.
 CALL_HEAD = re.compile(r'"message":\{"model":"([^"]*)","id":"([^"]*)"')
@@ -492,8 +484,7 @@ class SpendIndex:
                 # One reply is several entries with the same message id.
                 calls.ids.add(call.message_id)
         # Claude Code writes one reply as several entries with the same message id. In a subagent's transcript the
-        # output count grows from entry to entry (2026-10-12: 41k output tokens in the first entries, 169k in the
-        # last), so a later entry counts the output it adds.
+        # output count grows
         counted = self._seen.get(call.message_id)
         output = int(call.usage.get("output_tokens") or 0)
         if call.model.startswith("<") or (counted is not None and output <= counted):

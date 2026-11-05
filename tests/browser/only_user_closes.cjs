@@ -1,19 +1,4 @@
-// Only the user closes a task (SPEC CONTROL-17; feedback 261). On a copy of the live data, per width (1440 and
-// 390 px), on a new item:
-// - an agent's put of stage done is refused while the item has no finish step open (CONTROL-19); with the
-//   finish step its session wrote, the put leaves the item open and points at that step;
-// - the user hands another step of the item to the agent, whose done closes it: the closed steps folded in
-//   Finished this week (VIEW-20) show that close as handled, in grey, not with the user's plum check;
-// - an agent's done on the handed finish step returns it to the user's queue instead of closing it;
-// - the user's Done on the finish step opens the finish panel, also while another step of the item is open,
-//   and Task done closes the task (stage done);
-// - no page errors.
-// Saves a screenshot of the closed steps per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/only_user_closes.cjs
+// Only the user closes a task (SPEC CONTROL-17
 
 "use strict";
 
@@ -23,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -115,7 +100,7 @@ async function main() {
       console.error(`  screenshot ${shot}`);
 
       // The returned finish step, scored 100, has a place in the queue; the user's one press on Task done closes the
-      // task (feedback 265).
+      // task.
       const card = page.locator(`[data-step="${finish.id}"]:visible`).first();
       await card.waitFor();
       // The close animation draws in software here, so the press can take a few seconds to return.

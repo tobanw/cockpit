@@ -5,8 +5,7 @@ holding its database copy. With stop_with_parent the server sends itself SIGTERM
 that started it ending, and after LIFETIME_HOURS at the latest. SIGTERM and SIGHUP raise SystemExit, so the server's
 `finally` runs; there `stopped` ignores any further signal, and when the test has ended it clears the work folder
 as work.cjs would, since the server may have written to it after the test's own cleanup ran. Copies left behind filled
-the devbox disk on 2026-10-29 (item 366).
-"""
+the host disk"""
 
 from __future__ import annotations
 
@@ -19,9 +18,7 @@ import time
 from pathlib import Path
 
 # The server exits on its own this long after it starts. A session starts a preview as a background command, and
-# stopping the session leaves the command running: on 2026-10-20 two previews of sessions long stopped still held
-# 150 MB each after 6 and 7 days. A test killed at once (SIGKILL) before its server read its parent leaves the server
-# watching the process that adopted it, so this also bounds that case.
+# stopping the session leaves the command running
 LIFETIME_HOURS = 6
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 

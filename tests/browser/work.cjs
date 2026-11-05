@@ -1,10 +1,7 @@
 // A browser test's work folder under the temporary folder, cleared when the test's process ends: after a pass, a
 // failure, an uncaught error, Ctrl-C, SIGTERM or SIGHUP. The screenshots (*.png) at its top level stay for the
-// session to look at; everything else goes, chiefly the copy of the live database (about 200 MB) that
-// serve_slow.py puts there, and the folder goes too when it held no screenshot. Runs that kept their folders
-// filled the devbox disk on 2026-10-29 (item 366): 1,618 folders, about 160 GB.
-//
-// Usage: const { workFolder } = require("./work.cjs"); const work = workFolder("cockpit-held-step-");
+// session to look at; everything else goes, chiefly the copy of the live database (about 200 MB) that serve_slow.py
+// puts there, and the folder goes too when it held no screenshot. Runs that kept their folders filled the host disk
 "use strict";
 
 const { spawn } = require("node:child_process");

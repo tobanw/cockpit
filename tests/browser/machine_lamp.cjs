@@ -1,4 +1,4 @@
-// The devbox's rack in the header (SPEC UI-69, UI-73): three slots after the weekly-limit lanes, centred on them, in
+// The host's rack in the header (SPEC UI-69, UI-73): three slots after the weekly-limit lanes, centred on them, in
 // one colour on the smooth green-to-orange scale; its hover card names the three readings, each in its own colour. Checked in both themes on the main page, the classic page and a phone, with
 // screenshots of the header and the card.
 //
@@ -84,7 +84,7 @@ async function main() {
               const line = document.querySelector(".rail-line").getBoundingClientRect();
               // A family runs from its mark to its lane's end, so a collapsed lane shows in its width.
               const lanes = [...document.querySelectorAll(".rail-foot .lane")].map((lane) => Math.round(lane.getBoundingClientRect().width));
-              const parts = [...document.querySelectorAll(".rail-foot :is(.fam, .fam-sep, .machine-rack, .gcloud-cloud), #reload:not([hidden])")]
+              const parts = [...document.querySelectorAll(".rail-foot :is(.fam, .fam-sep, .machine-rack), #reload:not([hidden])")]
                 .map((el) => {
                   const box = el.getBoundingClientRect();
                   const lane = el.matches(".fam") && el.querySelector(".lane").getBoundingClientRect();

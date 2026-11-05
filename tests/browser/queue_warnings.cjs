@@ -1,25 +1,20 @@
-// The warnings on the main page as rows in Inbox (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark
-// with reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
-// soon, gcloud signed out, a session on the wrong model, a warning the server sends, an account problem). Checks that
-// - no warning is a card above the step; only the question about the user's team stays there;
-// - each warning is a row in Inbox, red ones first, in the page's own red: a pale red ground, red words and a mark
-//   in the text colour (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on
-//   one clock that a redraw keeps;
-// - with nothing picked and the first step not opened, Next up shows the first warning as a card with its fix, and
-//   the rows head Inbox; the ready-next steps fold into its "N more" row;
-// - once the user is on a step, the rows stay above that step's row and the change-order arrows on Next up are dark red
-//   and pulse; hovering them shows a small card with the next warning's few words, its button and how many more;
-//   the card stays open on its button and across a redraw; pressing them opens that warning, also one with long
-//   words fits the window; pressing a row opens its warning;
-// - closing an opened warning while a step holds its place opens the next warning, not the step;
-// - J/K move onto the warning rows and Enter opens the highlighted one;
-// - nothing is wider than the window, and the page throws no errors.
-//
-// Serves this checkout with serve_preview.py and fills each /api/state answer with the warnings, so the check needs
-// no signed-out account. Prints one line per check, saves screenshots as queue-warnings-<width>-*.png in the work
-// folder, and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/queue_warnings.cjs
+// The warnings on the main page as rows in Inbox (SPEC UI-52), at 1280 px in the light look, 1100 px in the dark with
+// reduced motion, and 390 px in the dark: every kind at once (a signed-out Claude account, one whose sign-in ends
+// soon, the account signed out, a session on the wrong model, a warning the server sends, an account problem). Checks
+// that - no warning is a card above the step; only the question about the user's team stays there; - each warning is
+// a row in Inbox, red ones first, in the page's own red: a pale red ground, red words and a mark   in the text colour
+// (dark on the light page, light on the dark one), pulsing (still with reduced motion), all on   one clock that a
+// redraw keeps; - with nothing picked and the first step not opened, Next up shows the first warning as a card with
+// its fix, and   the rows head Inbox; the ready-next steps fold into its "N more" row; - once the user is on a step,
+// the rows stay above that step's row and the change-order arrows on Next up are dark red   and pulse; hovering them
+// shows a small card with the next warning's few words, its button and how many more;   the card stays open on its
+// button and across a redraw; pressing them opens that warning, also one with long   words fits the window; pressing
+// a row opens its warning; - closing an opened warning while a step holds its place opens the next warning, not the
+// step; - J/K move onto the warning rows and Enter opens the highlighted one; - nothing is wider than the window, and
+// the page throws no errors.  Serves this checkout with serve_preview.py and fills each /api/state answer with the
+// warnings, so the check needs no signed-out account. Prints one line per check, saves screenshots as queue-
+// warnings-<width>-*.png in the work folder, and exits 1 when one failed.  Usage, from the checkout: node
+// tests/browser/queue_warnings.cjs
 
 "use strict";
 
@@ -29,7 +24,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -49,9 +44,8 @@ const WARNINGS = {
     { account: "personal", signed_out: false, text: "The personal Claude account's sign-in ends Sat 31 Oct 18:00 UTC." },
     { account: "work", signed_out: true, text: "The work Claude account is signed out: its sessions answer \"Login expired\" and new sessions go to the other account." },
   ],
-  gcloud: { ok: false, since: AGO, error: "Reauthentication required" },
   wrong_models: [{
-    session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
+    session_id: "33333333-3333-4333-8333-333333333333", name: "Parser fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
     first: AGO, last: AGO, calls: 12, back: false,
   }],
   // Blocked calls are warnings too (PERM-25, tests/browser/blocked_warnings.cjs); none here, whatever the live copy holds.
@@ -60,8 +54,7 @@ const WARNINGS = {
 // Each row's words, top to bottom.
 const ROWS = [
   "Claude work is signed out",
-  "gcloud is signed out",
-  "“Scorer fix” ran on claude-sonnet-5-5",
+  "“Parser fix” ran on claude-sonnet-5-5",
   "Claude personal's sign-in ends soon",
   "The sweep that started at 03:10 UTC",
   "The work account has stopped sharing skills",
@@ -206,7 +199,7 @@ async function main() {
             button: box.querySelector(".warn-peek-actions button")?.textContent || "", more: box.querySelector(".warn-peek-more")?.textContent || "",
             text: box.textContent.length, left: rect.left, right: rect.right };
         });
-        check(peek.shown && peek.words === ROWS[0] && peek.button === "Sign in to work" && peek.more === "+5 more",
+        check(peek.shown && peek.words === ROWS[0] && peek.button === "Sign in to work" && peek.more === `+${ROWS.length - 1} more`,
           `${at}: hovering the arrows shows the next warning's few words and its button ${JSON.stringify(peek)}`);
         check(peek.text < 60, `${at}: the small card holds no explanation (${peek.text} characters)`);
         check(peek.left >= 0 && peek.right <= width, `${at}: the small card fits the window (${Math.round(peek.left)}–${Math.round(peek.right)} px)`);
@@ -269,14 +262,14 @@ async function main() {
       }
 
       // A warning's row opens it.
-      if (phone) await page.evaluate(() => openWarning("gcloud"));
-      else await page.locator("#sidebar li.warn-row", { hasText: "gcloud is signed out" }).locator(".side-row").click();
-      await page.waitForFunction(() => document.querySelector("#next > .warn-step")?.dataset.warning === "gcloud", null, { timeout: 15e3 });
-      check(await page.locator("#next > .warn-step .answers button", { hasText: "Sign in to gcloud" }).count() === 1, `${at}: a row opens its warning, with its fix`);
-      check((await page.locator("#sidebar li.warn-row.sel").textContent()).startsWith("gcloud"), `${at}: the opened warning's row is picked`);
+      if (phone) await page.evaluate(() => openWarning("claude:work"));
+      else await page.locator("#sidebar li.warn-row", { hasText: "Claude work is signed out" }).locator(".side-row").click();
+      await page.waitForFunction(() => document.querySelector("#next > .warn-step")?.dataset.warning === "claude:work", null, { timeout: 15e3 });
+      check(await page.locator("#next > .warn-step .answers button", { hasText: "Sign in to work" }).count() === 1, `${at}: a row opens its warning, with its fix`);
+      check((await page.locator("#sidebar li.warn-row.sel").textContent()).startsWith("Claude work"), `${at}: the opened warning's row is picked`);
       // The wrong-model warning keeps its close; the account problem its details.
       if (phone) await page.evaluate(() => openWarning("wrong-model:33333333-3333-4333-8333-333333333333:claude-sonnet-5-5"));
-      else await page.locator("#sidebar li.warn-row", { hasText: "Scorer fix" }).locator(".side-row").click();
+      else await page.locator("#sidebar li.warn-row", { hasText: "Parser fix" }).locator(".side-row").click();
       await page.waitForSelector("#next > .warn-step .answers button", { timeout: 15e3 });
       check(await page.locator("#next > .warn-step .answers button", { hasText: "Close this warning" }).count() === 1, `${at}: the wrong-model warning keeps its close`);
       // The step picked earlier still holds its place; closing this warning goes on to the next warning.

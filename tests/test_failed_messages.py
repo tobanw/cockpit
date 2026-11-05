@@ -12,7 +12,7 @@ from tests.test_api import agent_client, run_sql
 from tests.test_cli import route_cli_to
 
 UNTRUSTED = (
-    "Workspace not trusted. Run `claude` in /home/sam/dev/keeper/algo once and accept the trust prompt, then retry."
+    "Workspace not trusted. Run `claude` in /home/sam/dev/app once and accept the trust prompt, then retry."
 )
 
 
@@ -31,7 +31,7 @@ def fail_two(world: World) -> tuple[dict, dict]:
     gone_once_queued(world)
     note = agent_client(world).post(
         "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
-        headers=world.agent("algo-pr"),
+        headers=world.agent("app-pr"),
     ).json()
     return launch, note
 
@@ -52,7 +52,7 @@ def test_an_agent_s_message_to_a_session_not_on_this_machine_is_refused_and_name
     agent = agent_client(world)
     made_up = SESSION_A[:8] + "-d4b8-4a18-98c3-0c69b5bb8c8a"
     refused = agent.post(
-        "/api/messages", json={"text": "CI is green", "target": {"session_id": made_up}}, headers=world.agent("algo-pr")
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": made_up}}, headers=world.agent("app-pr")
     )
     assert refused.status_code == 400
     assert refused.json()["detail"] == (
@@ -61,7 +61,7 @@ def test_an_agent_s_message_to_a_session_not_on_this_machine_is_refused_and_name
     )
     other = "22222222-0000-4000-8000-000000000000"
     refused = agent.post(
-        "/api/messages", json={"text": "CI is green", "target": {"session_id": other}}, headers=world.agent("algo-pr")
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": other}}, headers=world.agent("app-pr")
     )
     assert refused.json()["detail"] == (
         f"no session {other} on this machine. Copy the full id from `cockpit get` or the item's sessions."
@@ -69,7 +69,7 @@ def test_an_agent_s_message_to_a_session_not_on_this_machine_is_refused_and_name
     assert world.client.get("/api/state").json()["messages"] == []
     assert failed_count(world) == 0
     sent = agent.post(
-        "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}}, headers=world.agent("algo-pr")
+        "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}}, headers=world.agent("app-pr")
     )
     assert sent.status_code == 200
 
@@ -79,7 +79,7 @@ def test_each_failed_message_says_what_failed_in_plain_words(world: World) -> No
     launch, note = fail_two(world)
     messages = shown(world)
     assert messages[launch["id"]]["detail"] == f"claude --bg exited 1: {UNTRUSTED}"
-    assert messages[launch["id"]]["failure"] == "The new session in algo could not start: the workspace was not trusted"
+    assert messages[launch["id"]]["failure"] == "The new session in app could not start: the workspace was not trusted"
     assert messages[note["id"]]["failure"] == (
         'The message to session "session 1111" was not delivered: Claude has no session with that id on this machine'
     )
@@ -118,11 +118,11 @@ def test_the_failure_reasons_delivery_records_map_to_plain_words(detail: str, fa
 
 def test_a_new_session_that_may_have_started_says_so() -> None:
     message = {
-        "new_cwd": "/home/sam/dev/keeper/admin-portal", "session_id": None,
+        "new_cwd": "/home/sam/dev/dashboard", "session_id": None,
         "detail": "Delivery uncertain: claude --bg did not finish within 60 s. Check the session before retrying.",
     }
     assert store.failure_sentence(message, {}) == (
-        "The new session in admin-portal: Cockpit could not tell whether it started; check the session before retrying"
+        "The new session in dashboard: Cockpit could not tell whether it started; check the session before retrying"
     )
 
 
@@ -245,7 +245,7 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
     gone_once_queued(world)
     note = agent_client(world).post(
         "/api/messages", json={"text": "CI is green", "target": {"session_id": SESSION_A}},
-        headers=world.agent("algo-pr"),
+        headers=world.agent("app-pr"),
     ).json()
     run_sql(world, "UPDATE messages SET created_at = '2026-10-05T06:02:09Z' WHERE id = ?", (launch["id"],))
 
@@ -261,7 +261,7 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
         ),
         f"    claude --bg exited 1: {UNTRUSTED}",
         (
-            f"  message {note['id']} by agent:algo-pr, no item, to session {SESSION_A},"
+            f"  message {note['id']} by agent:app-pr, no item, to session {SESSION_A},"
             f" {note['created_at'][:16].replace('T', ' ')} UTC:"
         ),
         f"    No Claude session {SESSION_A} on this machine",
@@ -272,14 +272,14 @@ def test_cockpit_get_lists_failed_messages_for_the_sweeper_to_dismiss_or_retry(
                      "--as", "sweep"]) == 0
     assert capsys.readouterr().out == f"dismissed message {launch['id']}; it no longer counts as failed\n"
     text = cli.summary(world.client.get("/api/state").json())
-    assert f"message {launch['id']} " not in text and f"message {note['id']} by agent:algo-pr" in text
+    assert f"message {launch['id']} " not in text and f"message {note['id']} by agent:app-pr" in text
     assert cli.main(["message", "dismiss", str(launch["id"]), "--reason", "again", "--as", "sweep"]) == 1
     assert "HTTP 409" in capsys.readouterr().err
 
     # A retry goes out again and waits for the outcome; an agent retries only its own.
     assert cli.main(["message", "retry", str(launch["id"]), "--as", "sweep"]) == 1
     assert "HTTP 403" in capsys.readouterr().err
-    assert cli.main(["message", "retry", str(note["id"]), "--as", "algo-pr"]) == 1
+    assert cli.main(["message", "retry", str(note["id"]), "--as", "app-pr"]) == 1
     assert capsys.readouterr().err == f"cockpit: message {note['id']} failed: No Claude session {SESSION_A} on this machine\n"
     world.client.post(f"/api/messages/{note['id']}/dismiss", json={"reason": None}, headers=world.user())
     assert cli.FAILED_HEAD not in cli.summary(world.client.get("/api/state").json())

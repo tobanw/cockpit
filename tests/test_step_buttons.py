@@ -18,8 +18,8 @@ from tests.test_permission_answers import events
 
 
 def step_put(world: World, **fields: Any):
-    body = {"item_key": "gh:Keeper-Dating/algo#1", "need": "run:readback"} | fields
-    return agent_client(world).post("/api/steps", json=body, headers=world.agent("algo"))
+    body = {"item_key": "gh:example-org/app#1", "need": "run:readback"} | fields
+    return agent_client(world).post("/api/steps", json=body, headers=world.agent("app"))
 
 
 def state_step(world: World, step_id: int) -> dict[str, Any]:
@@ -134,7 +134,7 @@ def test_run_needs_an_open_step_with_a_command_a_folder_and_a_session(world: Wor
     bare = put_step(world)["step"]
     assert world.client.post(f"/api/steps/{bare['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user()).status_code == 409
     assert step_put(world, ask="Run it", command={"run": "true", "cwd": "relative/folder", "explain": "Does nothing."}).status_code == 400
-    # A command comes with what it does in plain words (NEXT-40, feedback 348).
+    # A command comes with what it does in plain words (NEXT-40
     unexplained = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path)})
     assert unexplained.status_code == 400 and "explain" in unexplained.text
     for blank in ("", " \n\t "):
@@ -445,8 +445,6 @@ def test_allow_adds_the_step_s_rule_and_hands_the_step_to_its_session(world: Wor
 
 
 def test_allow_is_final_once_the_session_returns_the_step(world: World) -> None:
-    # NEXT-41: on 29 Oct step 775 came back from its session still showing Allow, and two more presses each handed
-    # it back again.
     put_item(world, sessions=[SESSION_A])
     wanted = {"list": "allow", "rule": "Bash(kubectl get pods *)"}
     step = step_put(world, ask="Let the session read pods", permission=wanted).json()["step"]
@@ -454,7 +452,7 @@ def test_allow_is_final_once_the_session_returns_the_step(world: World) -> None:
     seen = wanted | {"session_id": SESSION_A}
     assert world.client.post(allow_url, json=seen, headers=world.user()).status_code == 200
     returned = agent_client(world).post(
-        f"/api/steps/{step['id']}/return", json={"note": "Done: the rule is in"}, headers=world.agent("algo")
+        f"/api/steps/{step['id']}/return", json={"note": "Done: the rule is in"}, headers=world.agent("app")
     )
     assert returned.status_code == 200, returned.text
 
@@ -485,13 +483,13 @@ def test_allow_is_final_once_the_session_returns_the_step(world: World) -> None:
     assert world.client.post(allow_url, json=other | {"session_id": SESSION_A}, headers=world.user()).status_code == 200
 
     # A withdrawn step put back with its old rule asks again.
-    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("algo"))
+    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app"))
     back = step_put(world, ask="Let the session read nodes", permission=other).json()["step"]
     assert back["permission_allowed_at"] is None
 
 
 def test_an_agent_cannot_change_the_step_while_allow_hands_it_off(world: World, monkeypatch) -> None:
-    # CODEX-90: an agent's write between the checks and the hand-off would hand over an ask the user never saw.
+    # an agent's write between the checks and the hand-off would hand over an ask the user never saw.
     put_item(world, sessions=[SESSION_A])
     wanted = {"list": "allow", "rule": "Bash(kubectl get pods *)"}
     step = step_put(world, ask="Let the session read pods", permission=wanted).json()["step"]
@@ -519,6 +517,6 @@ def test_an_agent_cannot_change_the_step_while_allow_hands_it_off(world: World, 
 def test_a_withdrawn_step_put_again_starts_without_buttons(world: World, tmp_path: Path) -> None:
     put_item(world, sessions=[SESSION_A])
     step = step_put(world, ask="Run it", answers=["Yes"], command={"run": "true", "cwd": str(tmp_path), "explain": "Does nothing."}).json()["step"]
-    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("algo"))
+    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app"))
     again = step_put(world, ask="Run it again").json()["step"]
     assert (again["answers"], again["command"], again["permission"]) == ([], None, None)

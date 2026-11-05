@@ -509,7 +509,7 @@ def test_an_unknown_account_is_refused(world: World, fake_claude: Path) -> None:
 
 def test_the_page_lists_each_account_and_whether_it_is_signed_in(world: World, fake_claude: Path) -> None:
     view = world.client.get("/api/emergency", headers=world.user()).json()
-    assert [(account["name"], account["letter"]) for account in view["accounts"]] == [("personal", "N"), ("work", "K")]
+    assert [(account["name"], account["letter"]) for account in view["accounts"]] == [("personal", "P"), ("work", "W")]
     assert view["session_id"] is None
     page = world.client.get("/emergency")
     assert page.status_code == 200

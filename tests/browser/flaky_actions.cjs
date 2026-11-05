@@ -1,24 +1,4 @@
-// The user's actions go through a connection that drops (SPEC CODE-5, to-do 207, 19 Oct: hand-offs made on
-// a bad connection failed with "Failed to fetch" and were lost).
-// Checks, on the main page at phone width:
-// - an answer pressed offline shows at once, the header says it waits to send, and nothing reaches Cockpit;
-// - back online, it reaches Cockpit once, the header note goes, and no failure shows;
-// - an answer whose first answer from Cockpit is lost on the way back is sent again and still makes one message;
-// - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after
-//   its try time and sent again;
-// - presses on one step or item made offline reach Cockpit in the order made: Done, Undo, Done leaves the
-//   step done, and of two priorities the later one holds;
-// - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the
-//   reloaded page sends it once Cockpit is reachable, once;
-// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, with the
-//   "To" choice it was sent with, and the page says so;
-// - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about three minutes.
-//
-// Usage, from the checkout: node tests/browser/flaky_actions.cjs
+// The user's actions go through a connection that drops (SPEC CODE-5
 
 "use strict";
 
@@ -28,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -241,7 +221,7 @@ async function main() {
       && (await page.locator(`textarea[data-key="msg:step:${steps.refused}"]`).inputValue()) === "Words that come back", 10e3);
     check("the step's reply box shows the words", shown, "no reply box with the words");
     // The reply was sent with a new session picked, but a step with a session shows no To picker and its box
-    // writes to that session (feedback 353): the words come back addressed to it.
+    // writes to that session: the words come back addressed to it.
     const to = await page.evaluate((key) => ui.choices.get(key), `msg:step:${steps.refused}`);
     check("its words come back addressed to the step's session", to === `session:${SESSION_B}`, `the box writes to "${to}"`);
     check("nothing is left kept", (await kept()) === 0, `${await kept()} kept`);

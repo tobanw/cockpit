@@ -134,7 +134,7 @@
 
   const picking = () => document.body.classList.contains("picking");
 
-  // A key that presses a control (Enter on a focused one, a shortcut calling .click()) sends an untrusted click.
+  // A key that presses a control (Enter on a focused one, a shortcut calling.click()) sends an untrusted click.
   let keyAt = -Infinity;
   const editing = (el) => el instanceof Element && el.closest("input, textarea, select, [contenteditable]");
   // Keys count by name; in a text field only a key held with Ctrl or Cmd is a shortcut (Ctrl+Enter sends).

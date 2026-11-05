@@ -1,17 +1,4 @@
-// Signing a signed-out Claude account in again from the page (SPEC UI-37, UI-40), at 1280 px in the light look and
-// 390 px in the dark: the banner at the top says the work account is signed out and what that does to its sessions;
-// "Sign in to work" opens Claude's page in a new tab, and the banner itself takes the code (SPEC UI-53), with no
-// dialog over the page: its code field has the focus, has it again when the user comes back to the tab, and keeps it
-// through the page's refreshes; a wrong code is refused with what Claude said and the form goes; the right one signs
-// the account in, says so, and the banner goes. Nothing is wider than the window. gcloud_sign_in.cjs checks gcloud's
-// sign-in on the main page.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs),
-// whose `claude` is tests/fake_claude.py, empties the work account's sign-in the way Claude Code does, and drives a
-// headless Chromium. Prints one line per check, saves the banner at each width as claude-sign-in-<width>.png in the
-// work folder, the banner with its code field as claude-code-<width>.png, and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/claude_sign_in.cjs
+// Signing a signed-out Claude account in again
 
 "use strict";
 
@@ -21,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const ROOT = path.resolve(__dirname, "..", "..");

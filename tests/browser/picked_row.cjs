@@ -1,19 +1,4 @@
-// The picked row in the list at the left of / stands out in the accent's family (SPEC UI-58, to-do 418): a deep burnt
-// amber with light text on the light page, a light amber with dark text on the dark one. Checks, at desktop width, in
-// both schemes:
-// - the row picked when the page opens takes the --picked-bg ground and --picked-text words, and the ground is
-//   neither the page's text colour nor its plain grey (the user, 1 Nov: "black is not a color that quite fits");
-// - another item picked from the list has the same, and the other rows go back to a clear ground;
-// - the picked row's age keeps at least 4.5:1 contrast on that ground, and its words at least 7:1;
-// - an urgent title's red and the unsent-draft pencil keep at least 4.5:1 on it;
-// - a just-added row (it pulses at the top of Busy for half an hour) keeps the picked colours when picked;
-// - no page errors.
-// Screenshots of the list in each scheme go to the work folder.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
-// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/picked_row.cjs
+// The picked row in the list at the left of / stands out in the accent's family (SPEC UI-58
 
 "use strict";
 

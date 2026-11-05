@@ -61,12 +61,10 @@ try {
 // While held, what would write for the user waits here: a choice the page's own script makes as it starts
 // (page-choices.js) runs once the page is shown, and the controls it shows count as seen only then (uses.js).
 window.cockpitHold = held ? [] : null;
-// Beside the step (to-do 452): the layer shows this view next to the step's card on Cockpit's page, whose reply box
-// lists the comments and sends them with the answer. The view leaves out its own reply box, the step's ask and the
-// comment list: commenting is always on, Pick a part takes Comment's place in the head, and the words the user
-// selects or the part they pick go into the card's reply box as a quote, with the cursor under it for the comment
-// (to-do 452: "it may as well focus the answer box on the left instead of crating a new one"). It tells the card when
-// the user's comments here change.
+// Beside the step: the layer shows this view next to the step's card on Cockpit's page, whose reply box lists the
+// comments and sends them with the answer. The view leaves out its own reply box, the step's ask and the comment
+// list: commenting is always on, Pick a part takes Comment's place in the head, and the words the user selects or the
+// part they pick go into the card's reply box as a quote, with the cursor under it for the comment
 const beside = overlay && new URLSearchParams(location.search).get("beside") === "1";
 if (beside) document.body.classList.add("pages-beside-mode");
 let toldComments = "";
@@ -81,7 +79,7 @@ function tellCard(comments) {
 }
 // In the layer, a comment being written outlives the layer, which goes with its frame on the X, Escape or Back:
 // the layer asks this view to keep it as it closes, Cockpit's page holds it (`cockpitUnfinished`, page-overlay.js),
-// and the next layer on that page opens with the comments shown and the comment back in its box (CODEX-178).
+// and the next layer on that page opens with the comments shown and the comment back in its box.
 if (overlay) {
   const kept = parent.cockpitUnfinished;
   // A view loading ahead leaves a kept comment where it is; Cockpit's page shows a fresh layer while one waits.
@@ -348,7 +346,7 @@ function renderPreview() {
     if (loaded) overlayReady();
     return;
   }
-  // A kept comment opens the column only in the layer, which brings it back as it opens (CODEX-178); in the Pages
+  // A kept comment opens the column only in the layer, which brings it back as it opens; in the Pages
   // tab the page shows without comments, and the comment waits in its box for Comment.
   if (page.id !== framedPage?.id) commenting = beside || page.id === commentOn || stepCommentsHere(page) || (overlay && unfinished.has(page.id));
   // The frame stays in place while the page is the same version, since moving a frame reloads it and
@@ -467,7 +465,7 @@ function detachColumn() {
 // that goes with the comments on the page shown; each has its own draft, so an answer never goes to another session.
 // The page's own copy is the draft; localStorage carries it across a reload, and to a tab that opens the box later,
 // where the browser allows it. A draft read once stays the page's: another tab writing the same box leaves the words
-// here as they are (CODEX-186).
+// here as they are.
 const replies = new Map();
 
 function replyKey(toStep) {
@@ -534,7 +532,7 @@ function renderReply() {
   const elsewhere = takes && state ? state.page_comments.filter((entry) => entry.step_id === step.id && entry.page_id !== shown) : [];
   const choices = takes && state ? state.page_choices.filter((entry) => entry.step_id === step.id).length : 0;
   const count = here.length + elsewhere.length;
-  // A redraw (a comment refresh) puts the box the user types in back with its caret, selection and scroll (CODEX-193).
+  // A redraw (a comment refresh) puts the box the user types in back with its caret, selection and scroll.
   const typing = document.activeElement && document.activeElement.id === "pages-reply-text" ? document.activeElement : null;
   // A box taken out of the page scrolls back to its top, so its scroll is read now.
   const scrolled = typing ? typing.scrollTop : 0;
@@ -871,7 +869,7 @@ addEventListener("cockpit:choice", (event) => {
 });
 document.getElementById("pages-find").addEventListener("input", renderList);
 addEventListener("popstate", showChosen);
-// The page itself first: Cockpit's state (the step, where comments go) can take seconds on a busy devbox, and the
+// The page itself first: Cockpit's state (the step, where comments go) can take seconds on a busy host, and the
 // page waits for nothing in it.
 refresh();
 function readState() {

@@ -1,4 +1,4 @@
-// A page opened from a step's card sits beside the card (to-do 452, SPEC NEXT-47). It checks, on `/` at 1440 px in
+// A page opened from a step's card sits beside the card. It checks, on `/` at 1440 px in
 // light and on `/classic` at 1280 px in dark:
 // - the page slides in from the right, and the card slides to a column at the left;
 // - only the card shows at the left (no rail, list, queue or header), with its reply box on screen, and the page
@@ -388,7 +388,7 @@ async function main() {
 }
 
 // Pages swapped beside one card, Back while a swap loads, three quick clicks, and a redraw of the card while a page
-// shows beside it (Codex review of to-do 452).
+// shows beside it (Codex review of
 async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) {
   const ids = await makeStep("swaps", true);
   const card = await goTo(ids);
@@ -506,7 +506,7 @@ async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) 
   void card;
 }
 
-// A page linked from the step's ask opens beside the card like one in its body (to-do 473); and while the user picks
+// A page linked from the step's ask opens beside the card like one in its body; and while the user picks
 // a part of Cockpit's page for a to-do, a click on that link picks the link and opens no page.
 async function askLinkAndPick({ page, at, agent, run, goTo, layerShown, check, clearQueue, shot }) {
   await clearQueue();

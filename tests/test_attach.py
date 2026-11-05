@@ -48,7 +48,7 @@ def wait_for(window: str, program: str) -> None:
 
 
 def test_starts_a_tmux_session_only_when_no_server_runs(tmp_path):
-    folder = tmp_path / "keeper"
+    folder = tmp_path / "example"
     folder.mkdir()
     target, window = attach.open_window("abc123", "Cockpit work", folder, COMMAND)
     assert target == "main"
@@ -57,7 +57,7 @@ def test_starts_a_tmux_session_only_when_no_server_runs(tmp_path):
 
 
 def test_opens_a_window_in_the_tmux_session_attached_last_and_reuses_it(tmp_path):
-    folder = tmp_path / "keeper"
+    folder = tmp_path / "example"
     folder.mkdir()
     tmux("new-session", "-d", "-s", "work", "-c", str(tmp_path))
     target, window = attach.open_window("abc123", "Cockpit work", folder, COMMAND)
@@ -67,7 +67,7 @@ def test_opens_a_window_in_the_tmux_session_attached_last_and_reuses_it(tmp_path
 
     assert attach.open_window("abc123", "Cockpit work", folder, COMMAND) == ("work", window)
     assert len(windows()) == 2
-    other = attach.open_window("def456", "Final Judge", folder, COMMAND)[1]
+    other = attach.open_window("def456", "benchmark", folder, COMMAND)[1]
     assert other != window
     assert len(windows()) == 3
 

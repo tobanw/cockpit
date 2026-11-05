@@ -151,7 +151,7 @@ CALL = {"type": "tool_use", "id": "t", "name": "Bash", "input": {}}
     ("entries", "over"),
     [
         # Claude Code's note of the turn's length ends every turn, after the last reply.
-        ([ended("m1", text("Watcher started; IG-11 reviews.")), {"type": "system", "subtype": "turn_duration"}], True),
+        ([ended("m1", text("Watcher started; review-bot reviews.")), {"type": "system", "subtype": "turn_duration"}], True),
         ([ended("m1", text("Done.")), {"type": "attachment"}], True),
         ([ended("m1", CALL, stop_reason="tool_use")], False),  # a tool runs, or a dialog asks about it
         ([ended("m1", CALL, stop_reason="tool_use"), TOOL_RESULT, {"type": "attachment"}], False),
@@ -240,7 +240,7 @@ def queued(stamp: str, value: str) -> dict:
 def test_last_instruction_is_the_latest_prompt_without_cockpits_header_and_context(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sessions, "PROJECTS_DIR", tmp_path)
     write_transcript(tmp_path, [
-        typed("2026-10-09T13:00:01.000Z", "Look at Cody's PR."),
+        typed("2026-10-09T13:00:01.000Z", "Look at Alex's PR."),
         from_peer(STAMP, (
             "Message from agent sweep via Cockpit (another agent, not Sam):\n\nMerge dev into the branch.\n\n"
             "---\nCockpit context:\nThis is about item 117."

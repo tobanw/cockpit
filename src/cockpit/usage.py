@@ -2,7 +2,7 @@
 
 Claude Code hands its status line the account's rate limits after each API response.
 The user's status line script (`~/.claude/statusline-command.sh`) saves the latest ones per
-account to `~/.claude/rate-limits.json`, shared by every Claude instance on the devbox:
+account to `~/.claude/rate-limits.json`, shared by every Claude instance on the host:
 
     {"accounts": {"sam@example.com": {
         "account": {"emailAddress", "displayName", "organizationName", "organizationType",
@@ -17,17 +17,7 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the same way.
-
-An account the user can use up before its week resets (`last_use` in the setup file) has its 7-day window counted up to that time instead
-of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
-numbers, stay as Claude and Codex report them.
-Each banked usage-limit reset that clears the week adds a week of room to the estimate (week_counted); the new-session pick does not count them as room (Room.banked).
-
-Each record is labelled with the account folder signed in with its address (accounts.py), and carries
-the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
-(they use more of the week yet), whether the 5-hour window is way over, and until when a used-up window holds the account. Accounts come in the picker's order, the one new work goes to first.
-"""
+used up (SPEC UI-21, dropped"""
 
 from __future__ import annotations
 
@@ -52,18 +42,14 @@ WINDOWS = {"five_hour": ("5h", "5-hour", 5 * 3600), "seven_day": ("7d", "7-day",
 FIVE_HOUR_NEAR = 90
 FILLS_BY = 0.8
 # New work goes to the account at no limit with the highest score (pick_score): the product of four parts, each
-# between 0 and 1 and smooth in its numbers, so a small change in use or time moves the pick only a little.
-# How soon the week resets: exp(-hours / WEEK_HOURS); a week ending a day sooner weighs 1.6 times, six days 20 times.
+# between 0 and 1 and smooth in its numbers, so a small change in use or time moves the pick only a little. How soon
+# the week resets: exp(-hours / WEEK_HOURS); a week ending a day sooner weighs 1.6 times, six days 20 times.
 WEEK_HOURS = 48
-# The week's room for a session: 1 / (1 + exp((WEEK_LEFT_MIDPOINT - left) / WEEK_LEFT_SPREAD)), left in percent; a
-# session used 1.5 % of a week on average (0.4 % median) over the 7 days to 2026-10-23, so 3 % left gives 0.99, 2 %
-# 0.5, 1 % 0.007 and 0.5 % 0.0006. That steep a fall keeps a week with no room for a session below a week with room
-# that runs out early (WEEK_EARLY_FLOOR), even when it resets six days sooner (Codex sol 6.1, 2026-10-25).
 WEEK_LEFT_MIDPOINT = 2
 WEEK_LEFT_SPREAD = 0.2
 # What each session already running on the account is expected to use yet, in percent of its week: the average
 # session's use above. The week left counts net of it (Room.week_left), so an account near its limit with sessions
-# running takes no new one (SPEC SESSION-17: work at 98 % with six sessions running still won the pick on 2026-10-24).
+# running takes no new one (SPEC SESSION-17: work at 98 % with six sessions running still won the pick
 RUNNING_SESSION_USE = 1.5
 # The 5-hour window lasting: 1 / (1 + exp((projected - FIVE_HOUR_MIDPOINT) / FIVE_HOUR_SPREAD)), where projected is
 # its use at its end at its rate so far; 80 % projected gives 0.95, 95 % 0.5, 110 % 0.05.
@@ -74,12 +60,7 @@ FIVE_HOUR_MIN_SPAN = 0.5
 # The week lasting: WEEK_EARLY_FLOOR + (1 - WEEK_EARLY_FLOOR) / (1 + exp((early - WEEK_EARLY_MIDPOINT) /
 # WEEK_EARLY_SPREAD)), where early is how many hours before its reset the week runs out at its rate so far
 # (Room.week_runs_out_early); lasting to its reset gives 0.98, running out 12 hours early 0.89, a day early 0.53, two
-# days or more about the floor. The floor keeps a week with room ahead of one with none (SPEC SESSION-17: on
-# 2026-10-24 personal, 43 % used a day into its week, still had to win over work at 98 % with six sessions running on
-# it). A week that resets first but is on course to run
-# out days before then gives new work to an account with room (SPEC SESSION-17: on 2026-10-25 personal, 43 % used
-# 26 % into its week, out-scored work at 6 % because its week reset 30 hours sooner), while one nearly finished a day
-# before its reset still wins (work at 96 % with 28 hours to go on 2026-10-23 ran out about 23 hours early).
+# days or more about the floor. The floor keeps a week with room ahead of one with none (SPEC SESSION-17
 WEEK_EARLY_MIDPOINT = 24
 WEEK_EARLY_SPREAD = 6
 WEEK_EARLY_FLOOR = 0.05

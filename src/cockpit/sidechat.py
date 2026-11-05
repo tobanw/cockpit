@@ -52,8 +52,7 @@ SECRET_FILES = [
 
 def denied_reads(home: Path) -> list[str]:
     """SECRET_FILES, and where the credential places lead, as absolute paths (`//`): each place as it resolves and
-    every link target inside one, so a credential linked into the session's folder stays closed too (from the fix
-    review of CODEX-88)."""
+    every link target inside one, so a credential linked into the session's folder stays closed too."""
     places = [home / place for place in permissions.SECRET_PLACES]
     targets = {place.resolve() for place in places}
     targets |= {target for place in places for target in permissions.place_contents(place, home)[0]}
@@ -105,7 +104,7 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
     RECENT_DAYS, until the answer is in or the ask failed and the user sent from the same box to the same session
     since (a message newer than `after_message_id`): that Send takes the question and answer along
     (`delivery._ask_answering`). A Send set
-    aside by Take back counts for nothing. An answer from before Ask sent answers on (2026-10-30) has no message and
+    aside by Take back counts for nothing. An answer from before Ask sent answers on  has no message and
     shows no more."""
     since = (now - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     chats = db.rows(

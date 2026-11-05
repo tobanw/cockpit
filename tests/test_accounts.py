@@ -252,7 +252,7 @@ def score(five: tuple[float, float] | None, week: tuple[float, float]) -> float:
 
 
 def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
-    """To-do 262 (2026-10-23, step 572): an account with half the hours left and half the usage left should come
+    """an account with half the hours left and half the usage left should come
     before one with double both, as use comes unevenly; finish the account about to run out."""
     personal, work = claude_accounts
     found = {
@@ -274,7 +274,7 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
 
 
 def test_the_score_has_no_steps() -> None:
-    """To-do 262 (2026-10-23, step 572): "Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
+    """"Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
     better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
     session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
     stays below a week with room that runs out early."""
@@ -297,7 +297,7 @@ def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
 
 
 def test_a_week_ending_much_sooner_counts_for_more() -> None:
-    """To-do 262 (2026-10-23, step 572): "if it only experes one day before the other it matters less than if 6
+    """"if it only experes one day before the other it matters less than if 6
     days like now"."""
     soon = score(None, (50, 24))
     one_day, six_days = soon / score(None, (50, 48)), soon / score(None, (50, 168))
@@ -309,8 +309,8 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
 
 
 def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
-    """To-do 262 (2026-10-23, step 572): "at 96 it should still be very favoried if we use it normally". To-do 257
-    (2026-10-23 01:32): personal was 91 % used with its week resetting in 4.4 hours, and new work went to work."""
+    """"at 96 it should still be very favoried if we use it normally". To-do 257
+    : personal was 91 % used with its week resetting in 4.4 hours, and new work went to work."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
@@ -327,7 +327,7 @@ def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, 
 
 
 def test_the_sessions_running_on_an_account_count_against_its_week(claude_accounts: tuple[Account, Account]) -> None:
-    """Feedback 323 (2026-10-24 05:48): "with the account htis close and so many sessions running should use the first
+    """ : "with the account htis close and so many sessions running should use the first
     one instead". Work's week was 98 % used, resetting in 6 hours, with six sessions running on it; personal's was
     43 % used, six days from its reset, and new work still went to work."""
     personal, work = claude_accounts
@@ -356,7 +356,7 @@ def test_the_sessions_running_on_an_account_count_against_its_week(claude_accoun
 def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_elsewhere(
     claude_accounts: tuple[Account, Account],
 ) -> None:
-    """Feedback 325 (2026-10-25 00:57, on "personal: 5 hours 2%, 7 days 43%; work: 5 hours 4%, 7 days 6%"): "now very
+    """ : "now very
     obviously we should be choosing the second account". Personal's week reset 30 hours before work's, so it won,
     although at its rate so far it would run out days before its reset."""
     personal, work = claude_accounts
@@ -375,7 +375,7 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
     found["personal"] = record(NOW, (2, 4), (28, 125.15), NOW.timestamp())
     assert pick(found, claude_accounts)[0] == personal
     # A week running out early still beats one whose running sessions already use what is left, resetting in 6 hours
-    # against 156 (Codex sol 6.1, 2026-10-25).
+    # against 156.
     found = {"personal": record(NOW, None, (43, 156), NOW.timestamp()), "work": record(NOW, None, (98, 6), NOW.timestamp())}
     assert accounts.pick([personal, work], found, NOW, None, {"work": 2})[0] == personal
     # With nothing left, an unused week and a barely used one score alike.
@@ -384,8 +384,8 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
 
 
 def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
-    """Feedback 258 (2026-10-19 14:12): the work account's 5-hour window was 78 % used with 15 % of it gone, and
-    new sessions still went there for its weekly room. Feedback 307 (2026-10-23 07:20): "we should keep doing that
+    """ : the work account's 5-hour window was 78 % used with 15 % of it gone, and
+    new sessions still went there for its weekly room. : "we should keep doing that
     unless we are very close to the 5h limit and likely to run out"."""
     personal, work = claude_accounts
     found = {
@@ -441,7 +441,7 @@ def test_an_account_without_a_record_counts_as_a_fresh_week(claude_accounts: tup
 def test_an_account_holding_a_reset_that_expires_gets_new_work_until_its_5_hour_window_is_near(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """To-do 219 (2026-10-20): the work account held a reset that expired in two days while new work went to
+    """the work account held a reset that expired in two days while new work went to
     personal for its weekly room per hour."""
     personal, work = claude_accounts
     sign_in(personal, "sam@home.test")
@@ -530,7 +530,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
 def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     claude_accounts: tuple[Account, Account], tmp_path: Path,
 ) -> None:
-    """Feedback 307 (2026-10-23 07:20): "maybe it should be possible to prioritize it manually for like 30 min or 2h
+    """ : "maybe it should be possible to prioritize it manually for like 30 min or 2h
     or 1day"."""
     personal, work = claude_accounts
     found = {

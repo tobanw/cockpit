@@ -23,9 +23,23 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from cockpit import (
     accounts,
@@ -34,6 +48,7 @@ from cockpit import (
     briefing,
     codex,
     codex_agent,
+    codex_login,
     commands,
     config,
     control_uses,
@@ -41,8 +56,6 @@ from cockpit import (
     delivery,
     emergency,
     flashes,
-    gcloud,
-    codex_login,
     history,
     inbox_settings,
     logins,
@@ -66,7 +79,14 @@ from cockpit import (
 )
 from cockpit.codex_agent import CodexError, ProviderSessions
 from cockpit.config import Account, user_name
-from cockpit.sessions import Session, SessionCache, calls_before, last_instruction, running, session_log
+from cockpit.sessions import (
+    Session,
+    SessionCache,
+    calls_before,
+    last_instruction,
+    running,
+    session_log,
+)
 
 log = logging.getLogger(__name__)
 
@@ -83,9 +103,6 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_PATHS = frozenset({"/healthz", auth.SIGN_IN_PATH, auth.CALLBACK_PATH})
 # touched_at and pinged_at may run this far ahead of the server's clock.
 CLOCK_SKEW_MINUTES = 5
-# The user leaves Keeper on 6 Nov 2026. Agent work resting until then or later would rest past the user's time,
-# so an agent's `until` from this moment on is refused and the session asks the user instead (SPEC SWEEP-22).
-USER_LEAVES_AT = "2026-11-06T00:00:00Z"
 # The spec and skills pages show read comments this long after the user wrote them; unread ones always.
 SPEC_COMMENT_DAYS = 14
 SECURITY_HEADERS = {
@@ -200,8 +217,6 @@ class Settings:
     claude_rate_limits: Path
     # The Claude accounts sessions run on (config.ACCOUNTS, accounts.py); usage.read labels records by them.
     claude_accounts: tuple[Account, ...]
-    # The gcloud command the page signs in with (gcloud.py).
-    gcloud: list[str]
     # The command that runs Claude Code, which the page signs an account in again with (logins.py).
     claude: list[str]
     # The command that runs Codex, which the page signs an account in with (codex_login.py).
@@ -290,10 +305,10 @@ class Waiting(Body):
     # before the name (SPEC VIEW-27).
     what: Annotated[str, StringConstraints(max_length=20)] | None = None
     # With `until` on an agent: why the work rests until then, in a few words ("recount the misread questions"); the
-    # row's hover line in Waiting says it (to-do 513).
+    # row's hover line in Waiting says it.
     why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=store.WHY_CHARS, pattern=r"^[^\n]*$")] | None = None
     # With `until` on an agent: the user chose the time, such as a reminder they asked for, so the work sits in
-    # Waiting's Snoozed by you rather than under Agent resumes later (to-do 513).
+    # Waiting's Snoozed by you rather than under Agent resumes later.
     by_user: bool | None = None
 
     _until = field_validator("until")(_utc_time)
@@ -310,11 +325,6 @@ class Waiting(Body):
                 f"an agent entry with until needs why: in a few words, why the work rests until then, such as"
                 f' "recount the misread questions" or "reminder you asked for". {user_name()} reads it on the row\'s'
                 " hover in Waiting")
-        if self.until is not None and self.until >= USER_LEAVES_AT:
-            raise ValueError(
-                f"{user_name()} leaves Keeper on 6 Nov 2026, so work cannot rest until {self.until}. Put a step asking "
-                f"{user_name()} how it finishes before then: another account, paid credits, a smaller run, or handing it "
-                "to its next owner")
         return self
 
 
@@ -759,11 +769,9 @@ class ForkIn(Body):
     text: Text
 
 
-class SignInCode(Body):
+class ClaudeCode(Body):
     code: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\S+$", max_length=512)]
 
-
-class ClaudeCode(SignInCode):
     # The sign-in the code belongs to, as its start named it.
     attempt: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
@@ -1069,7 +1077,6 @@ def create_app(
     # The build version alone would not do: a deploy installs the new files before it restarts Cockpit, so the old
     # process can serve them under its own version, and a rollback to that build would then use them.
     static_tag = f"{version}-{secrets.token_hex(4)}"
-    gcloud_sign_in = gcloud.SignIn(settings.gcloud)
     claude_sign_in = logins.SignIn(settings.claude)
     codex_sign_in = codex_login.SignIn(settings.codex)
     local = settings.auth_mode == "local"
@@ -1522,7 +1529,6 @@ def create_app(
             row | {"name": names.get(row["session_id"]) or row["title"] or row["first_prompt"]}
             for row in store.not_dismissed(conn, spend_index.wrong_models(now, store.started_models(conn)))
         ]
-        result["gcloud"] = gcloud.status(conn) if settings.gcloud else None
         result["snoozed_warnings"] = store.snoozed_warnings(conn, now)
         waiting = claude_sign_in.waiting()
         result["claude_sign_ins"] = [
@@ -1775,12 +1781,11 @@ def create_app(
     # Time on a step (SPEC TRACK-2): the user starts and pauses a step's timer.
     @app.post("/api/steps/{step_id}/timer/start", dependencies=[Depends(user_only)])
     def start_timer(step_id: int, conn: Conn, body: TimerStart | None = None) -> dict[str, Any]:
-        # No body: a page loaded before 26 Oct, a test.
+        # Older pages and callers may omit the press id.
         return store.start_timer(conn, step_id, body.press if body else None)
 
     @app.post("/api/steps/{step_id}/timer/pause", dependencies=[Depends(user_only)])
     def pause_timer(step_id: int, request: Request, conn: Conn, body: TimerPause | None = None) -> dict[str, Any]:
-        # No body (a page loaded before 26 Oct, a test): the running timer stops now.
         if body is None:
             return store.pause_timer(conn, step_id)
         pressed = request.state.arrived - timedelta(milliseconds=body.ago_ms)
@@ -2098,8 +2103,7 @@ def create_app(
         if body.from_session is not None and request.state.me == "user":
             raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
         # An agent types the session id, and a mistyped one would only fail on delivery, as a failed message on the
-        # user's page (SPEC MSG-5, 20 Oct: an id with the right first 8 characters and the rest made up). The page
-        # offers only sessions that exist.
+        # user's page
         session_id = body.target.session_id
         if request.state.me != "user" and session_id is not None and not deliverer.has_session(session_id):
             alike = sorted({each.session_id for each in session_cache.get() if each.session_id[:8] == session_id[:8]})
@@ -2227,11 +2231,10 @@ def create_app(
         background.add_task(deliverer.restart, message["id"])
         return message
 
-    # The sweeper closes a live session it judged done (SPEC SESSION-13; the user on step 258 of item 130).
-    # A session's conversation as the sidebar page's session view shows it (SPEC VIEW-26).
+    # The session's conversation, as shown in the sidebar (SPEC VIEW-26).
     @app.get("/api/sessions/{session_id}/log", dependencies=[Depends(user_only)])
     def read_session_log(session_id: SessionId, conn: Conn) -> Any:
-        # A Codex thread's conversation is Codex's to give (CODEX-141); a Claude session's is its transcript.
+        # A Codex thread's conversation is Codex's to give; a Claude session's is its transcript.
         if deliverer.codex is not None and deliverer.codex.owns(session_id):
             try:
                 log = deliverer.codex.log(session_id)
@@ -2308,17 +2311,6 @@ def create_app(
         if found is None:
             raise store.NotFound(f"no Codex folder {folder!r}")
         return found
-
-    # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.
-    @app.post("/api/gcloud/sign-in", dependencies=[Depends(user_only)])
-    def gcloud_start() -> dict[str, str]:
-        return {"url": gcloud_sign_in.start()}
-
-    @app.post("/api/gcloud/code", dependencies=[Depends(user_only)])
-    def gcloud_code(body: SignInCode, conn: Conn) -> dict[str, Any]:
-        account = gcloud_sign_in.finish(body.code)
-        gcloud.record_sign_in(conn, datetime.now(UTC))
-        return {"account": account, "gcloud": gcloud.status(conn)}
 
     @app.get("/api/feedback")
     def get_feedback(conn: Conn, unread: bool = True) -> list[dict[str, Any]]:

@@ -27,7 +27,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 // serve_slow.py's working session, and the harness's agent token (tests/conftest.py).
@@ -79,7 +79,7 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie });
       const page = await context.newPage();
-      // Generous: the devbox often runs model fits beside this test.
+      // Generous: the host often runs model fits beside this test.
       page.setDefaultTimeout(90000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -146,7 +146,7 @@ async function main() {
       check(`${width}: the words stay in the box`, kept === question, JSON.stringify(kept));
 
       // The user goes on writing; the answer shows while the box holds the cursor. The fake copy answers in about
-      // 2 s; the page sees it with its next state, every 5 s and slow on a loaded devbox.
+      // 2 s; the page sees it with its next state, every 5 s and slow on a loaded host.
       const box = row.locator(`textarea[data-key="${key}"]`);
       await box.focus();
       await box.press("End");
@@ -182,7 +182,7 @@ async function main() {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(`${width}: no sideways scroll`, overflow <= 0, `${overflow} px`);
 
-      // A refused Fork puts the words back, and the box's To where the user left it (CODEX-161). Fork forks the
+      // A refused Fork puts the words back, and the box's To where the user left it (regression check). Fork forks the
       // session the box writes to, so To stays on it; an item row's box shows its To, a step card's box shows none
       // but records one all the same.
       const refusedWords = `Fork refused (${width})`;

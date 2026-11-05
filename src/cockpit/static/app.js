@@ -46,8 +46,8 @@ function messageDelivery(message) {
   if (message.state === "queued" && message.waits_since) return "waiting";
   return message.behind_dialog ? "held" : message.state;
 }
-// Interrupt and send on a message that waits (MSG-3): its label says that it stops the session's turn, so it needs
-// no hover (item 350).
+// Interrupt and send on a message that waits (MSG-3): its label says that it stops the session's turn, so it needs no
+// hover.
 function interruptButton(message) {
   return h("button", { class: "button small ghost interrupt", type: "button", onclick: () => sendNow(message) },
     icon("send"), h("span", { class: "label", text: "Interrupt and send" }));
@@ -95,8 +95,7 @@ const BALLS = [
 ];
 // The groups below the queue (SPEC VIEW-27), in the order of store.GROUPS: Busy, the agents' work while it moves, and
 // Waiting, the rest of the open work, each row with a short hover line (`workTip`). Work that waits for the user has
-// no group there: it shows as its steps in the queue (feedback 275). All start folded (the user on step 864: "busy
-// and waiting should also be collapsed by default"), Finished this week as history.
+// no group there: it shows as its steps in the queue. All start folded (the user
 const GROUPS = [
   ["you", "Waiting for you"],
   ["busy", "Busy"],
@@ -105,8 +104,8 @@ const GROUPS = [
 ];
 const GROUPS_COLLAPSED = new Set(["busy", "waiting", "done"]);
 
-// A row's hover line in Busy or Waiting (SPEC VIEW-27): what the agent works on, or what the item waits for, with
-// its time in the user's own zone, the hour today and the date on another day: "its session resumes 3 Nov".
+// A row's hover line in Busy or Waiting (SPEC VIEW-27): what the agent works on, or what the item waits for, with its
+// time in the user's own zone, the hour today and the date on another day: "its session resumes 3 Nov".
 function workTip(item) {
   if (!item.tip) return "";
   if (!item.tip_at) return item.tip;
@@ -122,9 +121,8 @@ const STAGE_LABELS = {
 };
 const SEEN_KEY = "cockpit.seenBefore";
 const DRAFTS_KEY = "cockpit.drafts";
-// Whether the user folded Priorities away in this browser (UI-41).
-// In the rail the priorities start folded to their count (feedback on step 758), under a key of their own.
-// The target each draft was written to (a composer's choice), kept with the drafts.
+// Whether the user folded Priorities away in this browser (UI-41). In the rail the priorities start folded to their
+// count, under a key of their own. The target each draft was written to (a composer's choice), kept with the drafts.
 const TARGETS_KEY = "cockpit.draft-targets";
 const STARTS_KEY = "cockpit.draft-starts";
 // The rule each rule draft changes in place (PERM-11), kept with the drafts.
@@ -655,8 +653,7 @@ function ago(iso) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-// How fresh a moment is (VIEW-19, feedback 318): 1 up to two minutes (also a moment the server's clock puts
-// ahead of the browser's), falling on a log scale to 0 at an hour; null from an hour on and for no time.
+// How fresh a moment is (VIEW-19
 function freshness(iso) {
   const minutes = (Date.now() - new Date(iso).getTime()) / 60000;
   if (Number.isNaN(minutes) || minutes >= 60) return null;
@@ -708,8 +705,7 @@ function isoUtc(date) {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-// The snooze choices in a step's menu (VIEW-29, the user's words of 1 Nov: "the snooze options should be 5m 2h 12h
-// 3d"); "Other time…" takes the user's own words (`openSnoozeWords`). Z snoozes Next up for SNOOZE_KEY_HOURS.
+// The snooze choices in a step's menu
 const SNOOZE_KEY_HOURS = 2;
 function snoozeTimes() {
   const now = Date.now();
@@ -746,7 +742,7 @@ async function apiWritten(method, path, body, words) {
     { store: DRAFTS_KEY, targets: TARGETS_KEY, starts: STARTS_KEY, ...words }));
 }
 
-// A sign-in code (gcloud's, a Claude account's): a credential that works once, so it is sent once from this page
+// A Claude account's sign-in code: a credential that works once, so it is sent once from this page
 // and never kept in the browser's storage for a later try the way other actions are (CODE-5).
 async function apiCredential(path, body) {
   const response = await fetch(path, jsonRequest("POST", body));
@@ -976,7 +972,7 @@ function drawn(state) {
 
 // After a change that took steps from the user's queue (Done, Dismiss, Snooze, a hand-off, Task done, Close item),
 // each waiting step scored above a queued step the user has not worked on in its place takes that place, whatever
-// the gap, as store._resort_after_close does with the press: the queue moves once, with the close (to-do 477).
+// the gap, as store._resort_after_close does with the press: the queue moves once, with the close.
 // The highest waiting step meets the lowest movable step first; an early look takes only an early look's place.
 function resorted(before, after, order) {
   const still = new Set([...after.queue, ...after.ready_next].map((step) => step.id));
@@ -1016,8 +1012,7 @@ function givenBack(before, after) {
 
 // The places the user's pending changes freed, given to the strongest ready-next steps, early looks last, as the
 // server fills them (store.fill_queue). Next up then shows after a close the step the server's answer leads with,
-// and holds that one (to-do 477, 2 Nov: "when a step is done sometimes it seems like after it doesn't go to the one
-// with the highest priority"). The server's own state never has a free place while a step waits in Ready next.
+// and holds that one. The server's own state never has a free place while a step waits in Ready next.
 // `order`: the pending change's place among the user's pending changes. Of two places given in the same second, one
 // this page gave counts as later than one Cockpit gave, and one it gave for a later change as later than one it gave
 // before (`givenBack`).
@@ -1052,7 +1047,7 @@ function recount(state) {
 // The state with the timer stopped when it runs on one of `ids`, for a press that takes those steps from the user:
 // Cockpit stops it then. Until the press's answer comes, the page would otherwise still count the timer as running,
 // and the step Next up shows next would get no start, so no hold, and the answer could put another step over it
-// (NEXT-16; to-do 445, where a close's slow answer let a newer step replace the one shown after 7 s).
+// (NEXT-16
 function timerStopped(state, ids) {
   const ran = state.timer;
   return ran && ids.includes(ran.step_id) ? timedState(state, ran.step_id, false, Date.now()) : state;
@@ -1217,9 +1212,7 @@ function backKey(step, takenMark) {
   return (takenMark && takenMark.key) || `msg:step:${step.id}`;
 }
 
-// Take back (MSG-8, feedback 244) says what became of the message. One it stopped was not sent: the user's words,
-// and any in an open Add more box (`following`), go back into the step's reply box, open, to add to and send
-// again, and the sent mark of the failed send goes. One that had already gone stays with the session.
+// Take back (MSG-8
 function tookBack(step, answer, following, takenMark) {
   if (!answer) return;
   const key = backKey(step, takenMark);
@@ -1233,7 +1226,7 @@ function tookBack(step, answer, following, takenMark) {
     ui.expanded.add(key);
     ui.expanded.add(`step:${step.id}`);
   }
-  // A Send made while this Take back was on its way (`handOffStep`, CODEX-190) has its own receipt and its own notice
+  // A Send made while this Take back was on its way (`handOffStep`) has its own receipt and its own notice
   // with Take back; this notice would take that one's place, and so let the newer message go at once.
   const later = ui.sent.get(step.id);
   const sentSince = Boolean(later) && later !== takenMark && !later.refused;
@@ -1304,12 +1297,11 @@ function afterSentence(step) {
   return clip(sentence, 90);
 }
 
-// Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step,
-// Task done completes it in one press (feedback 265), with what the reply box holds as the user's last message
-// (item 393); a closing answer completes it with that reply; Close task…, in the step's ⋯ menu, asks
-// why and archives the item. Every open step of the item
-// closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp
-// leaves the status lights. Undo puts all of it back.
+// Finishing an item (CONTROL-15): the user's one action that ends an item. On the item's last open step, Task done
+// completes it in one press, with what the reply box holds as the user's last message; a closing answer completes
+// it with that reply; Close task…, in the step's ⋯ menu, asks why and archives the item. Every open step of the item
+// closes, its session hears it and is archived on its last open step (SESSION-4), and the item's lamp leaves the
+// status lights. Undo puts all of it back.
 
 // How many other steps of the step's item are open on the page.
 function itemOthers(step, state) {
@@ -1327,9 +1319,7 @@ function finishesItem(step, state) {
 }
 
 // A result to read that offers answers: they name what comes next, and the step has no key of its own. A result
-// either ends the task, with Task done, or asks about the next action (CONTROL-15). The user, 2026-10-23
-// (feedback 313), on its square key "Done: you read it. Closes only this step; the work goes on.": "mmh this is
-// unclear what it does should not exist either it's a purple close or some next action question or so".
+// either ends the task, with Task done, or asks about the next action (CONTROL-15).
 function readAsksNext(step) {
   return /^read:/.test(step.need) && step.answers.length > 0;
 }
@@ -1511,8 +1501,7 @@ const UNDO_CLOSE_MS = TOAST_MS;
 // The notice after a close, and its Undo. On the page with the list at the left, the closed tasks go to Finished this
 // week and the Undo sits there for UNDO_CLOSE_MS: on the group's heading while it is folded, as each task's row once it
 // is open (`closeHeld` in sidebar.js), and no notice shows at the foot, as Finished this week's count rolls up with the
-// close (to-do 468, 2 Nov: "Task done should move it to finished this week, and there can be an undo there, no need
-// for the undo at the very bottom"; to-do 481: "closed is not needed we have the animation in the finished"); it
+// close; it
 // returns null then. The classic page draws no list, and a phone's item screen hides it: there the notice shows and
 // offers Undo, and it returns the notice's number. `itemIds`: the tasks the close ended. `gone`, when set, runs once
 // the Undo time ends without it, as the notice's would (MSG-8).
@@ -1570,11 +1559,7 @@ function reopenItem(step, finishing, before) {
   });
 }
 
-// Close these tasks (CONTROL-23, the user on item 381, 31 Oct: "I want a session to close other sessions if I
-// confirm with a visually clear button showing I am closing multiple tasks, but the session decides which and
-// why"): a session lists the tasks it judges done on a step of its own, each with why. The step's card shows them
-// all ticked; the user unticks any to keep open, and one plum key with the stack icon closes the rest, each as its
-// Task done would, with the close animation and one notice whose Undo brings them back with the step.
+// Close these tasks
 function closesBlock(step, state) {
   const skips = ui.closesSkip || (ui.closesSkip = new Map());
   const skip = skips.get(step.id) || new Set();
@@ -1842,16 +1827,7 @@ function sendSecret(step, replyKey, key, name, value, target) {
   return giving;
 }
 
-// The close (CONTROL-15, CONTROL-17, feedback 242): every close of a task plays one of twelve animations from the
-// close lab, picked at random and never the same twice in a row. The key that closed it springs back from its
-// press while light floods it, and a ring leaves it, with sparks when the task is done (`sparks`); then the card,
-// or the All work row, goes its way: torn into paper pieces, stamped DONE, slung into the notice, burst into
-// confetti, turned into coins, poured into a portal, or, on the GPU (close-gpu.js), burnt from
-// the key, burnt by flames climbing from the bottom, blown away as dust, drained into the key or blasted apart.
-// Copies do the moving, so the page redraws underneath at once, and the CSS ones mostly move only transform and
-// opacity, so the compositor runs them. The key
-// goes down as the pointer does (its `:active` look), so the press shows before the page redraws. `torn`: the
-// step's card or the row, or null; `pressed`: the key in it, or null. With reduced motion, a copy fades.
+// The close (CONTROL-15, CONTROL-17
 const GPU_CLOSES = ["burn", "ignite", "snap", "vortex", "blast"];
 const CLOSES = {
   tear: closeTear, stamp: closeStamp, slingshot: closeSlingshot, confetti: closeConfetti, coin: closeCoin, portal: closePortal,
@@ -1897,8 +1873,8 @@ function closeAnimation(torn, pressed, sparks) {
     return;
   }
   // On Next up the step after this one is drawn under the copy at once, so the card burns, tears or flies off
-  // the page with the next step already there (to-do 406). That step starts a shade darker and lightens as the
-  // card leaves (to-do 455).
+  // the page with the next step already there. That step starts a shade darker and lightens as the
+  // card leaves.
   const onNext = Boolean(torn.closest("#next"));
   if (onNext) Motion.coverNext();
   const had = new Set(document.querySelectorAll(".close-fx, .tear-piece"));
@@ -2698,7 +2674,7 @@ function sendMessage(key, context, where, label, step) {
   if (!text) return null;
   // A to-do the user added has no session until its first message started one. Words sent meanwhile to the box's
   // default, a new session, go as Add more's do: they join that first message while it waits, rather than start a
-  // second session without the to-do's text (to-do 504). Another checkout, or picks for the new session, start one.
+  // second session without the to-do's text. Another checkout, or picks for the new session, start one.
   const todo = where.new_cwd && !step && !ui.starts.has(key) && drawn(ui.state).items.find((one) => one.id === context.item_id);
   if (todo && todo.stage !== "done" && !todo.archived && todo.todo && todo.key.startsWith("todo-") && !todo.sessions.length
     && where.new_cwd === defaultCheckout(todo.project || null, ui.state.checkouts)) {
@@ -2729,7 +2705,7 @@ function sendMessage(key, context, where, label, step) {
   if (step) { ui.sent.set(step.id, mark); saveSent(); }
   let back = true;
   // The hand-offs to the same session still on their way, such as one waiting for its step's page choices to save,
-  // go first: this message comes after them in the session (CODEX-234).
+  // go first: this message comes after them in the session.
   const going = where.session_id ? ui.handingOff.get(where.session_id) : null;
   const handing = going ? Promise.all(going) : null;
   if (handing) holdLeave(handing);
@@ -2875,7 +2851,7 @@ function askQuestion(key, itemId, stepId, sessionId, label) {
 
 // Fork (MSG-11): the words start a new item, whose session starts from this session's conversation and works on
 // its own; nothing goes back, and the step stays as it was. The box empties at once, and if the server refuses,
-// the words and the box's To and start picks go back into it, as Send's do (`putBack`, CODEX-161).
+// the words and the box's To and start picks go back into it, as Send's do (`putBack`).
 function forkSession(key, itemId, sessionId, label) {
   const sent = ui.drafts.get(key) || "";
   const text = sent.trim();
@@ -2944,8 +2920,7 @@ function handedOff(state, step, handoff) {
 }
 
 // Where the user acts on a step: the card or row that holds the key they pressed; else Next up's card, then the
-// step's row in the queue, and the list on the left only when the step shows nowhere else (to-do 406: the close
-// played on the left list's row while Next up's card only changed).
+// step's row in the queue, and the list on the left only when the step shows nowhere else
 function stepCard(stepId, pressed) {
   const own = pressed && pressed.closest(`[data-step="${stepId}"]`);
   if (own) return own;
@@ -2975,7 +2950,7 @@ function handOffDraft(key, step, where, label) {
 }
 
 // Choices still saving from a page go with the user's answer to the step (SPEC NEXT-48): every answer waits for
-// them, Send, Task done and a secret alike (CODEX-176), and refuses with the reason while one made for this step
+// them, Send, Task done and a secret alike, and refuses with the reason while one made for this step
 // failed to save. Leaving asks first while they save, as the answer is not on its way yet.
 async function choicesSaved(step) {
   const choices = (async () => {
@@ -3019,7 +2994,7 @@ function handOffStep(step, text, where, label, fromRect, words, undo) {
   // Settles with whether Cockpit took the hand-off, before the redraw that follows it: Take back waits for this.
   let answered;
   const sent = new Promise((resolve) => { answered = resolve; });
-  // A Take back still on its way goes first, as a press after it waits for it (`act`, CODEX-190).
+  // A Take back still on its way goes first, as a press after it waits for it (`act`).
   const before = ui.inFlight.get(step.id);
   let back = true;
   const reopens = reopening(step.item_id);
@@ -3077,8 +3052,7 @@ const UNDO_HAND_MS = TOAST_MS;
 
 // Where a sent step goes to wait for its Undo time (MSG-8). On the page with the list at the left, the step goes to
 // Busy, and its Undo sits there for UNDO_HAND_MS: on Busy's heading while Busy is folded, as the step's row once it is
-// open (`handHeld` in sidebar.js); no notice shows at the foot (to-do 482, 2 Nov: "we don't need black undo take back
-// at the bottom it's enough to have an undo in the busy where it should be going"). The message waits on the server
+// open (`handHeld` in sidebar.js); no notice shows at the foot. The message waits on the server
 // until the Undo time ends (`gone`), and Undo takes the step back as Take back does. The classic page draws no list,
 // and a phone's item screen hides it: there the notice with Take back and Add more (MSG-10) shows, and its number
 // comes back; on the list page this returns null. So it does when another step of the item stays in Inbox or
@@ -3297,15 +3271,12 @@ function outputTail(run) {
 
 // A copy of the step's ask flies from where the step was to its row under Busy in All work, or to that group's
 // heading when the group is closed; the count there bumps.
-// Send on Next up (to-do 406, the user on 31 Oct: "similarly when clicking send, a simpler animation should
-// happen"): the card lifts off the page and flies into Busy in the list on the left, shrinking as it goes, while the
+// Send on Next up: the card lifts off the page and flies into Busy in the list on the left, shrinking as it goes, while the
 // step after it already stands where it was. Simpler than a close: one glide of transform and opacity. Called before
 // the redraw, it copies the card and asks motion.js to draw the next card in place (Motion.coverNext); the function
 // it returns starts the flight once the redraw drew Busy with the step in it. Null when the step is not on Next up.
 // The copy narrows to the card's top, the ask, and lands as a strip on the step's row in Busy, or on Busy's heading
-// while Busy is folded, which then lights up (to-do 475, 2 Nov: "anymation when sending still seems to go here, send
-// to busy instead", on the notice at the bottom left: the whole card shrank towards the empty list under Busy and faded
-// before it got there).
+// while Busy is folded, which then lights up.
 function sendAway(step) {
   const card = document.querySelector(`#next > [data-step="${step.id}"]:not(.motion-ghost)`);
   const from = card && card.getBoundingClientRect();
@@ -3486,7 +3457,7 @@ function sendFeedback(key, body, reopen) {
 // What a pick lands on: the nearest of these around the element under the pointer (pick.js finds it). A line
 // of a step's history is a part of its own, so a session's reply there keeps that session (FEEDBACK-8). The
 // Add box and the header are parts too, so Wider from the Add box's text steps out to the box, then the
-// header, before the whole page (feedback 231).
+// header, before the whole page.
 const PICKABLE = "input, textarea, select, button, a, summary, iframe, .answers, .step-keys, .actions, .chip, .count, .rank, .row-age, h1, h2, h3, p, li, .hist-line, .hint, .row, .card, .side-row, .draft, details, section, .counts, .usage, .sweep-status, .add-inner, #header, .banner, .banner-area, aside, .rail-top, .rail-search, .rail-foot, .key-tray, [data-tip], [data-time]";
 const PICK_KEY = "fb:pick";
 let hovered = null;
@@ -3740,11 +3711,7 @@ function markWriting(body, words, reopen) {
   });
 }
 
-// Good writing or Hard to understand pressed on a step card (FEEDBACK-8, feedback 358): the key shows pressed at once,
-// settles once Cockpit keeps the mark (the step's `writing_verdict` in the next state), and comes back up with a
-// short error when it refuses. A mark replaces the one the step's text had. The other key pressed while the first is
-// on its way shows at once too, and is sent once the first has its answer. The settled key is the whole confirmation:
-// no notice, since pressing again changes the mark (feedback 366).
+// Good writing or Hard to understand pressed on a step card (FEEDBACK-8
 function markStepWriting(step, verdict) {
   const name = WRITING_WORDS[verdict];
   const body = { verdict, kind: "step", target: "", quote: "", note: "", step_id: step.id, item_id: null, page_id: null, session_id: null };
@@ -3758,7 +3725,7 @@ function markStepWriting(step, verdict) {
   });
 }
 
-// The pressed key pressed again clears the step's mark (feedback 366): the key comes up at once, in press order with
+// The pressed key pressed again clears the step's mark: the key comes up at once, in press order with
 // the step's other marks, and shows pressed again with a short error when Cockpit refuses.
 function clearStepWriting(step) {
   return run(`writing:step:${step.id}:${++ui.sendCount}`, async () => {
@@ -3772,8 +3739,7 @@ function clearStepWriting(step) {
 }
 
 // Whole-step marks on one step, from its card or the pick box, go to Cockpit one at a time in press order, so the
-// last press is the one kept (FEEDBACK-8, feedback 358). `send` starts once the step's mark before it has its
-// answer; held back meanwhile, the mark is not yet kept in the browser, so leaving the page asks first.
+// last press is the one kept (FEEDBACK-8
 async function inStepWritingOrder(stepId, send) {
   const before = ui.writingSent.get(stepId);
   let answered;
@@ -4064,7 +4030,7 @@ function doneSession(step, state) {
 }
 
 // "step 1 of 2" beside the item's title when the item has other open steps, so steps of one task read as one
-// (SESSION-4, feedback 274); the tooltip lists them. Null when the step is its item's only open step.
+// (SESSION-4
 function stepOf(step, state) {
   const steps = STEP_LISTS.flatMap((name) => state[name]).filter((other) => other.item_id === step.item_id);
   const place = steps.findIndex((other) => other.id === step.id) + 1;
@@ -4163,7 +4129,7 @@ function waitingWho(entry, sessions) {
 }
 
 // An item in review names its review (STATE-1): "your review" when a step of it that asks the user to act
-// waits in the user's queue (the item's ball is the user's; a result to read leaves it with the others), else by the first entry of `waiting_on`: a bot ("IG-11 review"), a person ("review · Cody"),
+// waits in the user's queue (the item's ball is the user's; a result to read leaves it with the others), else by the first entry of `waiting_on`: a bot ("review-bot review"), a person ("review · Alex"),
 // an agent ("agent review"). Stage words are lower case like the other stages; names keep theirs.
 // The tooltip lists everyone it waits on.
 function reviewChip(item, sessions) {
@@ -4319,10 +4285,8 @@ function stepPageChoices(step, state) {
   return (state.page_choices || []).filter((choice) => choice.step_id === step.id);
 }
 
-// Links as a row of source icon and words, and past four the rest behind "+N". A link the text above
-// already holds is left out, except the item's pages, which are always listed (API-3, feedback 220).
-// `html`: the rendered text the links go with, or "".
-// The links worth listing beside a text: a page always, any other link only when the text does not already hold it.
+// Links as a row of source icon and words, and past four the rest behind "+N". A link the text above already holds is
+// left out, except the item's pages, which are always listed (API-3
 function shownLinks(links, html) {
   const inText = (link) => html.includes(`href="${link.url}"`) || html.includes(`href="${link.url.replace(/&/g, "&amp;")}"`);
   return links.filter((link) => link.page || !inText(link));
@@ -4459,8 +4423,7 @@ function menu(key, label, entries, cls) {
     if (!el.open || !el.closest(".next-card > .actions")) return;
     const list = el.querySelector(".menu-list");
     list.style.maxHeight = "";
-    // A redraw can replace the card before the toggle event arrives (page error 12 on 31 Oct): the menu is then off
-    // the page, has nothing to sit on and needs no cut.
+    // A redraw can replace the card before the toggle event arrives (page error 12
     if (!list.offsetParent) return;
     const header = document.getElementById("header");
     const ceiling = header && /sticky|fixed/.test(getComputedStyle(header).position) ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
@@ -4478,7 +4441,7 @@ function sessionStatus(session) {
     : `${session.state}, Cockpit resumes it`;
 }
 
-// A new session for an item starts in the checkout named after its project, else the first one (~/dev/keeper).
+// A new session for an item starts in the checkout named after its project, else the first one (~/dev).
 function defaultCheckout(project, checkouts) {
   return checkouts.find((checkout) => project && checkout.split("/").pop() === project) || checkouts[0];
 }
@@ -4506,7 +4469,7 @@ function startPicks(key, saved) {
 // The efforts in rising order: an effort's place is how many of its icon's five bars are lit (icons.js).
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-// An account's letter, as its button shows it: K for Keeper (work), N for personal (config.ACCOUNTS).
+// An account's letter, as its button shows it: W for work, P for personal (config.ACCOUNTS).
 function accountLetter(account) {
   return h("span", { class: "account-letter", "aria-hidden": "true", text: account.letter });
 }
@@ -4595,21 +4558,7 @@ function startOptions(key, saved) {
 }
 
 // The composer: one text box, the target shown and changeable (a step with a session has none: it goes to that
-// session, feedback 353). Option values
-// name the target itself ("session:<id>", "new:<checkout>"), and typing binds
-// the draft to the target shown, so a redraw that changes the default target
-// keeps an unsent draft addressed where the user wrote it.
-// `session`: the default target ({session_id, name, state, alive, working_now}) or null.
-// `context`: {item_id, step_id} sent with the message ({} for a bare session).
-// `project`: picks the checkout for a new session (null: the first checkout).
-// `step`: the step this composer answers, or null.
-// `handOff`: whether Send hands that step to the session (CONTROL-5): the step leaves the user's queue
-// and waits under You handed these until the session closes it or gives it back. Otherwise Send only sends.
-// When the box writes to the item's Claude session, the menu of the arrow attached to Send has Ask and Fork (MSG-11,
-// step 793): Ask puts the words to a read-only copy of the session, which answers above the box while the words stay
-// in it; Fork starts a new item whose session starts from this one's conversation. Neither hands off the step.
-// Empty and not in use, the composer is one line; the target (when shown) and Send show once the user writes.
-// `toSession`: the box writes only to `session` when there is one, and shows no picker, as a step's reply box does.
+// session
 function composer(key, { session, context, project, step, handOff, toSession }) {
   const state = ui.state;
   const sessions = sessionMap(state);
@@ -4638,9 +4587,9 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   }
   if (!options.length) return h("p", { class: "note", text: "Add a checkout to start a session" });
   const fallback = session ? `session:${session.session_id}` : `new:${defaultCheckout(project, state.checkouts)}`;
-  // A step's reply goes to the step's own session, so that box shows no picker (feedback 353); so do the item card's
-  // and the session view's boxes on the sidebar page (feedback on step 758). A box without a session, and every other
-  // box, picks where the words go or which checkout a new session starts in.
+  // A step's reply goes to the step's own session, so that box shows no picker; so do the item card's and the
+  // session view's boxes on the sidebar page. A box without a session, and every other box, picks where the words go
+  // or which checkout a new session starts in.
   const fixed = Boolean(toSession && session);
   // A choice kept from before (a picked new session) gives way to the step's session, also in what Send records.
   if (fixed && stored && stored !== fallback) ui.choices.set(key, fallback);
@@ -4657,7 +4606,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   const hint = step ? step.reply_hint || "Reply…" : "Message…";
   const area = draftArea(key, finishedTask(state, step ? step.item_id : context.item_id) ? `${hint} Sending reopens this task` : hint, 1, "");
   area.setAttribute("aria-label", step ? "Reply" : "Message");
-  // `drafted`: the box holds words not sent (feedback 345, 346); other boxes styled as composers stay `filled` while open.
+  // `drafted`: the box holds words not sent; other boxes styled as composers stay `filled` while open.
   const box = h("div", { class: "composer inline-send" });
   const where = () => {
     const picked = select.value;
@@ -4675,7 +4624,7 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
   box.classList.toggle("filled", Boolean(area.value.trim()) || carried > 0);
   box.classList.toggle("drafted", Boolean(area.value.trim()));
   const sendButton = iconButton("send", "Send", { class: "button send", "data-key": "Ctrl+Enter", disabled: !area.value.trim() && !carried, onclick: send });
-  // The arrow attached to Send opens the other ways to send (feedback 360): Ask and Fork.
+  // The arrow attached to Send opens the other ways to send: Ask and Fork.
   const ways = h("details", { class: "menu send-ways" });
   const waysKey = `menu:send:${key}`;
   ways.open = ui.open.has(waysKey);
@@ -4736,13 +4685,11 @@ function composer(key, { session, context, project, step, handOff, toSession }) 
     window.CockpitEditor ? window.CockpitEditor.create(area, { submit: send }) : area,
     h("div", { class: "composer-foot" }, h("div", { class: "send-split" }, sendButton, ways)));
   // Nothing shows under the box about a message sent from it: Messages and the handed row say how it is doing, and
-  // the sweeper resends one that failed (to-do 453: "this whole line below the reply box seems pointless, I won't
-  // read it remove it").
+  // the sweeper resends one that failed
   return box;
 }
 
-// While a page shows beside the step's card (page-overlay.js, to-do 452), the comments and choices the user leaves on
-// it show open above the card's reply box, which sends them.
+// While a page shows beside the step's card (page-overlay.js
 const besidePage = (step) => window.PageOverlay?.besideStep() === step.id;
 
 // Above a step's reply box: the user's page comments that go with the answer (NEXT-38), each with what it is on
@@ -4892,7 +4839,7 @@ function aboutStep(step, group, checked, ready) {
 // in place to its text, the way a Markdown <details> block in the body does. Several can be open at
 // once, and a redraw keeps each as the user left it.
 // `step`: the step the details belong to, whose page links open the page for it (NEXT-38). `otherImages`:
-// the closed section of the item's other images (feedback 343), last, or null.
+// the closed section of the item's other images, last, or null.
 function detailList(key, details, step, otherImages) {
   if (!details.length && !otherImages) return null;
   return h("div", { class: "details" }, details.map((detail, index) => {
@@ -4950,12 +4897,12 @@ function stepBody(step, state, group) {
     blocksChip(item),
   ].filter(Boolean);
   // The header keeps the title, with the Cockpit mark at its end for Cockpit's own work, and the timer; the priority,
-  // when the step was checked and why it ranks where it does are in the ⋯ menu (item 350, to-do 474).
+  // when the step was checked and why it ranks where it does are in the ⋯ menu.
   const about = aboutStep(step, group, isNext && isTop(step, state) ? checkWords(step, state) : null, ready);
   // A snoozed step the user picked in the sidebar is the card, with no queue row above it to show its ask.
   // The card heads with the task's name and the ask as its short line under it (NEXT-49, UI-68).
   const headed = isNext || (SIDEBAR && group === "snoozed");
-  // The task's title ends in its marks, each a small picture (to-do 474): Cockpit's key on Cockpit's own work, the
+  // The task's title ends in its marks, each a small picture: Cockpit's key on Cockpit's own work, the
   // pencil while the reply box holds an unsent draft. The title is the card's heading, or the head's line on a row.
   const titleMarks = [cockpitChip(item.project), !step.left && draftMark(step, isNext)];
   const ask = headed && [
@@ -4977,9 +4924,7 @@ function stepBody(step, state, group) {
   // Archive is the main button only when the step's session reports its work done and this is its
   // last open step (SESSION-4); Run or Allow, when the step has one, stays the main button.
   const archiveFirst = ends && ending.finished && !step.command && !(step.permission && !step.permission_allowed_at);
-  // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15,
-  // feedback 265), in place of Done and Archive; what the user typed in the reply box goes with it as their last
-  // message (`taskDone`). Close task, for work not needed, sits in the step menu (`stepMenu`).
+  // On the item's last open step the key is Task done, which completes the task in one press (CONTROL-15
   const completes = finishesItem(step, state);
   // A step shows all of its content at once; opening it starts its timer (UI-19, TRACK-2, `startOpened`).
   const [strip, otherImages] = full ? stepImages(key, full, isNext ? "large" : "small", step) : [null, null];
@@ -5001,8 +4946,7 @@ function stepBody(step, state, group) {
     onclick: (event) => taskDone(step, replyKey, event.currentTarget),
   }, icon("done"), h("span", { class: "answer-words label", text: taskDoneWords(replyKey) }));
   const doneKey = readAsksNext(step) || completes ? null
-    // A square check closes only this step; a key that ends more says so in words (SESSION-4, feedback 274):
-    // Task done above, Archive session here.
+    // A square check closes only this step; a key that ends more says so in words (SESSION-4
     : ends
       ? h("button", {
         class: archiveFirst ? "button primary archive-key" : "button archive-key", type: "button",
@@ -5049,14 +4993,7 @@ function stepBody(step, state, group) {
   ];
 }
 
-// The step's one menu, the ⋯ at the right of its head (VIEW-29, design A of page 135; the user, 1 Nov: "A is fine").
-// The head keeps the item's title, its tags and the time; the menu holds the rest in four groups: the step's sessions,
-// each opening its conversation, and Snooze; the two writing marks (FEEDBACK-8); the task's details and links; what
-// the step was checked against, then Dismiss, Close task and Give a secret. Snooze opens its choices inside the menu
-// and turns its chevron, so pressing it only shows more choices (the user: "it should be clear that clicking it just
-// opens more options"); every other entry acts and closes the menu. `about`: the lines from `aboutStep`; `links`:
-// the links the step's text does not already hold; `full`: the step's item as `stepItem` finds it, or null.
-// Where each open step menu's list was scrolled, so a redraw keeps a phone's sheet where the user left it.
+// The step's one menu, the ⋯ at the right of its head
 const stepMenuScroll = new Map();
 
 function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey, secretOpen }) {
@@ -5149,8 +5086,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
     snooze = [opener, choices];
   }
 
-  // The item's priority (CONTROL-7), moved here from the head (to-do 474: "let's move it to the menu for now"):
-  // it opens its four levels inside the menu, as Snooze does, the current one checked.
+  // The item's priority (CONTROL-7), moved here from the head
   const item = step.item;
   const priorityKey = `${key}:priority`;
   let priority = [];
@@ -5177,8 +5113,8 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
     priority = [opener, levels];
   }
 
-  // The verdict the step's text holds shows checked; the other replaces it (feedback 358), and choosing it again
-  // clears it (feedback 366).
+  // The verdict the step's text holds shows checked; the other replaces it, and choosing it again
+  // clears it.
   const mark = (verdict, iconName, words, tip) => {
     const on = step.writing_verdict === verdict;
     return h("button", {
@@ -5225,12 +5161,7 @@ function stepMenu(step, state, { group, about, links, full, closeOpen, secretKey
   return el;
 }
 
-// "Other time…" under Snooze (VIEW-29; the user, 1 Nov: "manual box (asks in a modal and the agent will parse it..)"):
-// the user types when the step should come back in their own words, "friday morning" or "after lunch tomorrow".
-// Cockpit reads them with Claude (/api/snooze/read, snooze_words.py), which changes nothing, and the page then
-// snoozes the step until that time as the fixed choices do, its toast naming the time with Undo. Words that name no
-// time keep the dialog open with the reason.
-// `title` names what snoozes; `note`, or null, says more under it; `snooze` takes the time read.
+// "Other time…" under Snooze
 function openSnoozeWords(title, note, snooze) {
   const field = h("input", { class: "field time-field snooze-words", type: "text", autocomplete: "off", spellcheck: "true",
     maxlength: "200", "data-key": "snooze:words", "aria-label": "When it comes back", "aria-describedby": "time-hint",
@@ -5278,10 +5209,10 @@ function openSnoozeWords(title, note, snooze) {
   showTimeDialog("snooze", form, field);
 }
 
-// Task done on an item's last open step (CONTROL-15, item 393): one press completes the task, and what the user
-// typed in the step's reply box goes with it to the session as their last message. With no session to tell, the
-// text stays in the box and nothing closes; Undo or a refused finish puts it back (`finishItem`), ahead of anything
-// typed since. While a finish of the item is on its way, a second press does nothing.
+// Task done on an item's last open step: one press completes the task, and what the user typed in the step's reply
+// box goes with it to the session as their last message. With no session to tell, the text stays in the box and
+// nothing closes; Undo or a refused finish puts it back (`finishItem`), ahead of anything typed since. While a finish
+// of the item is on its way, a second press does nothing.
 function taskDone(step, replyKey, pressed) {
   const note = (ui.drafts.get(replyKey) || "").trim();
   if (!note) return finishItem(step, "complete", null, "", "", null, pressed);
@@ -5299,13 +5230,11 @@ function taskDoneWords(replyKey) {
   return (ui.drafts.get(replyKey) || "").trim() ? "Task done + send" : "Task done";
 }
 
-// One-click answers (NEXT-21): each hands the step to its session with that reply.
-// An answer shows its whole words, over two lines at most, with no hover: the card moving away and the notice with
-// Undo show what it did (item 350). A closing answer (CONTROL-15) wears the completion colour and its mark: it sends the
-// reply and completes the task, as Task done does.
-// An answer Cockpit wrote with an `action` (a move step's, SESSION-18) does that action on the page itself and
-// goes to no session.
-// `taskDone`: the Task done key, last among the answers, or null.
+// One-click answers (NEXT-21): each hands the step to its session with that reply. An answer shows its whole words,
+// over two lines at most, with no hover: the card moving away and the notice with Undo show what it did. A closing
+// answer (CONTROL-15) wears the completion colour and its mark: it sends the reply and completes the task, as Task
+// done does. An answer Cockpit wrote with an `action` (a move step's, SESSION-18) does that action on the page itself
+// and goes to no session. `taskDone`: the Task done key, last among the answers, or null.
 function answerButtons(step, target, taskDone) {
   return h("div", { class: "answers", role: "group", "aria-label": "Answers" },
     step.answers.map(({ text, closes, action }) => h("button", {
@@ -5334,9 +5263,8 @@ function answerAction(step, action) {
   });
 }
 
-// A command only the user may run (NEXT-18), in full: Run sends the server the command shown here,
-// and the server runs only that. What it does, part by part, comes first in the session's words (NEXT-40,
-// feedback 348), and the command below it one part per line, its words coloured (PERM-22).
+// A command only the user may run (NEXT-18), in full: Run sends the server the command shown here, and the server
+// runs only that. What it does, part by part, comes first in the session's words (NEXT-40
 function commandBlock(step, target) {
   const { run: command, cwd, explain_html: explained } = step.command;
   return h("div", { class: "step-run", role: "group", "aria-label": "Command" },
@@ -5646,7 +5574,7 @@ function hasDraft(stepId) {
   return (ui.drafts.get(`msg:step:${stepId}`) || "").trim() !== "";
 }
 
-// A step that holds words the user wrote and did not send (feedback 345): a plain mark on its card and its row.
+// A step that holds words the user wrote and did not send: a plain mark on its card and its row.
 // It is drawn on every step, hidden while there is no draft, so typing shows and hides it without a redraw.
 function draftMark(step, isNext) {
   return h("span", {
@@ -5654,7 +5582,7 @@ function draftMark(step, isNext) {
   }, icon("pencil"), h("span", { class: "label", text: isNext ? "Unsent draft" : "Draft" }));
 }
 
-// The same, as a small blue triangle in the top right corner of the step's whole card or row (feedback 351), so
+// The same, as a small blue triangle in the top right corner of the step's whole card or row, so
 // a partial answer shows while the reply box is scrolled away or folded. The chip says it in words.
 function draftCorner(step) {
   return h("span", { class: "draft-corner", "aria-hidden": "true", "data-draft-step": step.id, hidden: !hasDraft(step.id) });
@@ -5717,7 +5645,7 @@ function setTimer(stepId, running) {
   return sendTimer(stepId, running);
 }
 
-// Play on a snoozed step (feedback 248, 249): it wakes into its place, as Unsnooze does, and its timer starts
+// Play on a snoozed step: it wakes into its place, as Unsnooze does, and its timer starts
 // once Cockpit has it awake, since Cockpit starts no timer on a snoozed step.
 function wakeAndStart(step) {
   return act(step, "snooze", { until: null }).then((woken) => woken && setTimer(step.id, true));
@@ -5730,18 +5658,7 @@ function clockClass(step) {
   return step.timer.started_at ? " on-clock" : " paused-clock";
 }
 
-// A press on a phone that just woke often comes before its connection is back (error 4, 17 Oct): the
-// press shows at once and is sent again until Cockpit has it. Presses reach Cockpit in the order the
-// user made them, each as its own action, so a later press is neither dropped nor overtaken by an
-// earlier one still waiting for the connection. Cockpit starts a timer when the start arrives, so a start
-// it has not started sending within TIMER_PRESS_MS of being made is given up: it goes back on the page, and
-// the user sees that it failed. A try already on its way when that time is up runs to its end. A pause is
-// never given up (error 8, 26 Oct: a pause pressed as the browser lost its connection was given up when it
-// came back): it tells Cockpit how long ago it was pressed, and Cockpit stops the span that ran at the press, and
-// no timer started since on another page. Behind this page's start of the step it names that start, whose
-// span then stops too when the start landed after the press, also when its answer was lost. A pause that fails all the same (Cockpit
-// refused it) offers to pause again, as the timer may still run. Leaving the page asks first while any press is
-// on its way.
+// A press on a phone that just woke often comes before its connection is back
 const TIMER_PRESS_MS = 60e3;
 
 function sendTimer(stepId, running) {
@@ -5812,12 +5729,7 @@ function tickTimers() {
   }
 }
 
-// The step's time in its ⋯ menu (VIEW-29, TRACK-2; the user, 1 Nov: "In cockpit Time spend on a task can move in
-// the menu"): the item's time, ticking while this step's timer runs, opens its correction (TRACK-4); a step whose
-// timer stands has Start the timer. The card's orange stripe shows a running timer (TRACK-6). The running timer has
-// no Pause (the user, 1 Nov: "remove pause timer we don't need that"): it stops when the user hands the step off,
-// closes or snoozes it, or goes idle (TRACK-2, TRACK-5). On a snoozed step Start wakes it first, as Unsnooze does,
-// since a snoozed step's timer does not run (feedback 248, 249). `close` closes the menu.
+// The step's time in its ⋯ menu
 function timeEntries(step, item, snoozed, close) {
   if (step.left || step.handoff_message_id) return [];
   const timer = step.timer;
@@ -6003,19 +5915,9 @@ function timeCorrected(state, itemId, seconds, at) {
 }
 
 // Activity and the timer (TRACK-5, UI-19). Activity is the user's input on a page with focus (presence.js), and the
-// mouse moving or the wheel over Cockpit on screen, in front or behind another window, a Cockpit page open beside
-// the step included (page-overlay.js passes on what the page's frame reports). Cockpit in front with the mouse
-// still is no activity: the user may be doing something else. The user, 2026-11-02 (to-do 469), on "whether it is
-// the window you're using and whether the mouse moves over it": "yes that should keep it awake, but if the mouse is
-// not moving anymore or another app being used assume something else is being done".
-// Activity counts from this page, from another Cockpit tab (ACTIVITY_KEY) and from another device (the state's
-// `input.last`, which pages report at most once a minute). While a timer runs and FADE_AFTER_MS pass without
-// activity, a veil fades in slowly over the whole page through FADE_MS, gentle at first, and a move of the mouse
-// clears it with nothing lost. Once it covers the page, the timer stops at the last activity and every page asks in
-// an ordinary dialog, the veil gone (the state's `away`, which Cockpit keeps until the user answers): Return runs
-// the timer on from now, and Add also counts the time without activity. The user, 2026-11-02 (to-do 469): "It
-// should just pause when the mouse is inactive 1m is enough just start slowly so one can move the mouse if doing so
-// fast". A step opens with its timer running once the user's input came in the last START_INPUT_MS (`startOpened`).
+// mouse moving or the wheel over Cockpit on screen, in front or behind another window, a Cockpit page open beside the
+// step included (page-overlay.js passes on what the page's frame reports). Cockpit in front with the mouse still is
+// no activity: the user may be doing something else.
 const FADE_AFTER_MS = 60 * 1000;
 const FADE_MS = 60 * 1000;
 const AWAY_MS = FADE_AFTER_MS + FADE_MS;
@@ -6218,11 +6120,9 @@ function showIdle(away) {
   const shownAway = ui.idle;
   ui.idle = away;
   if (shownAway && shownAway.step_id === away.step_id && shownAway.since === away.since) return;
-  // The question is an ordinary dialog over the dimmed page: the veil that warned of it goes. The user,
-  // 2026-11-01 (item 413): "it can be just a normal modal, doesn't need to hide what is below".
+  // The question is an ordinary dialog over the dimmed page: the veil that warned of it goes.
   clearIdleVeil();
-  // Only the time away and the two answers. The user, 2026-11-01 (item 413): "it should just say "Back after
-  // <time>" and the buttons".
+  // Only the time away and the two answers.
   const { since } = away;
   const dialog = document.getElementById("idle");
   dialog.replaceChildren(h("div", { class: "time-panel", tabindex: "-1" },
@@ -6346,8 +6246,7 @@ function noteMoved() {
 addEventListener("pointermove", noteAside, { capture: true, passive: true });
 addEventListener("wheel", noteAside, { capture: true, passive: true });
 // The same over a Cockpit page open beside the step or over the window: it counts as the step that opened it, or as
-// Cockpit's page when no step did, and not for another step's timer. The user, 2026-11-02 (to-do 469): "when a page
-// is open it should not behave differently it counts as the step that opened it".
+// Cockpit's page when no step did, and not for another step's timer.
 addEventListener("cockpit:page-activity", (event) => {
   const timer = ui.state && drawn(ui.state).timer;
   if (event.detail === null || (timer && timer.step_id === event.detail)) noteMoved();
@@ -6418,9 +6317,10 @@ function leftNote(step) {
     }));
 }
 
-// Resorted (NEXT-16, item 318), on a placed step: the queue's order changed while the user had this step open,
-// or a step in Ready next scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its ranked place and Next up shows the highest-ranked step (pausing this
-// step's timer if it runs); with a step waiting, the press takes that step to the top instead (Take it).
+// Resorted, on a placed step: the queue's order changed while the user had this step open, or a step in Ready next
+// scores clearly above a step the user opened, so it would have taken that place. A press puts this step in its
+// ranked place and Next up shows the highest-ranked step (pausing this step's timer if it runs); with a step waiting,
+// the press takes that step to the top instead (Take it).
 function reorderButton(step, state, isNext) {
   if (step.left) return null;
   // On the sidebar page a waiting warning comes next, so the arrows on Next up turn red for it (SPEC UI-52).
@@ -6684,10 +6584,8 @@ function showMessages() {
   render(false);
 }
 
-// The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and
-// who works. A failed message or a blocked call goes to the sweeper first, and what needs the user comes
-// as a step (MSG-5, feedback 367), so the header has no alert either. What it marks: a step waiting for the
-// user, an unread briefing and feedback no sweep has picked up.
+// The header shows no counts (UI-26): the queue, the status strip and Blocked already say what waits and who works. A
+// failed message or a blocked call goes to the sweeper first, and what needs the user comes as a step (MSG-5
 function renderCounts(state) {
   const counts = state.counts;
   // The Briefing tab's light: a morning briefing the user has not opened yet (SPEC VIEW-8). A phone
@@ -6731,15 +6629,14 @@ function fitHeader() {
   }
 }
 
-// Claude usage (SPEC UI-12, UI-37): one line per signed-in Claude account, in the same order on every
-// poll, with no words. A short bar in a column of its own is the account's 5-hour window, a long bar
-// its 7-day window; both are the same height. Each fills to the share used in its pace's colour, as in
-// the terminal's status line (green behind the window's clock, orange a little ahead, red well ahead),
-// with a tick where the clock is; a window at its limit fills red. The line new sessions start on
-// (SPEC SESSION-17) is tinted, and an amber key ends the line of an account whose sign-in ends within
-// SIGN_IN_WARN_MS. One hover card for the whole display draws the same bars larger and names them, with
-// each account's address, when each window resets (how long until, and the local time), when its
-// sign-in ends and the usage-limit resets it has banked.
+// Claude usage (SPEC UI-12, UI-37): one line per signed-in Claude account, in the same order on every poll, with no
+// words. A short bar in a column of its own is the account's 5-hour window, a long bar its 7-day window; both are the
+// same height. Each fills to the share used in its pace's colour, as in the terminal's status line (green behind the
+// window's clock, orange a little ahead, red well ahead), with a tick where the clock is; a window at its limit fills
+// red. The line new sessions start on (SPEC SESSION-17) is tinted, and an amber key ends the line of an account whose
+// sign-in ends within SIGN_IN_WARN_MS. One hover card for the whole display draws the same bars larger and names
+// them, with each account's address, when each window resets (how long until, and the local time), when its sign-in
+// ends and the usage-limit resets it has banked.
 const USAGE_STALE_MS = 30 * 60 * 1000;
 const SIGN_IN_WARN_MS = 3 * 86400e3;
 
@@ -6751,7 +6648,7 @@ function countdown(date) {
   return small ? `${big} ${small} ${minutes < 1440 ? "min" : "h"}` : big;
 }
 
-// A day in the user's local time: "today", "tomorrow", else the weekday and date ("Thursday 9 Oct").
+// A day in the user's local time: "today", "tomorrow", else the weekday and date
 function dayWords(date) {
   const day = new Date(date);
   day.setHours(0, 0, 0, 0);
@@ -6803,10 +6700,10 @@ function weekOf(account) {
 // The weekly limits' lanes (SPEC UI-57, UI-73). Every lane uses one scale, LANE_PX pixels per percent of a week, and
 // ends half a week after now, so the now line stands at the same place in each. An account's week is a bar placed by
 // how much of it has passed, outlined in its pace colour: use up to now is striped, use beyond now (ahead of an even
-// pace) solid. A lane starts where its earliest week starts, so each family's mark sits right beside its bars. A
-// week with no use since it reset is its outline alone, a week no session has read the whole lane's outline. The
-// scale is set so the whole foot (lanes, rack, gcloud, the light and Reload) fits the rail's one line; while the
-// sign-in key shows (UI-37) the lanes narrow to make room for it.
+// pace) solid. A lane starts where its earliest week starts, so each family's mark sits right beside its bars. A week
+// with no use since it reset is its outline alone, a week no session has read the whole lane's outline. The scale is
+// set so the whole foot (lanes, rack, the light and Reload) fits the rail's one line; while the sign-in
+// key shows (UI-37) the lanes narrow to make room for it.
 function weekLane(family, weeks, scale) {
   const startOf = (week) => (week && Number.isFinite(week.elapsed) ? Math.max(0, 50 - weekGone(week)) : 0);
   const from = Math.min(...weeks.map(({ week }) => startOf(week)));
@@ -6870,7 +6767,7 @@ function drawing(markup, cls) {
   return svg;
 }
 
-// Claude's mark: its rays filled solid in Claude's orange (style.css .fam-mark.claude).
+// Claude's mark: its rays filled solid in Claude's orange (style.css.fam-mark.claude).
 function claudeMark() {
   let rays = "";
   for (let k = 0; k < 8; k++) {
@@ -6882,9 +6779,10 @@ function claudeMark() {
 
 const codexMark = () => drawing(`<rect x="1.8" y="2.3" width="12.4" height="11.4" rx="3" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1"/><path d="M4.9 5.9 7 7.8 4.9 9.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><rect x="8.1" y="9.2" width="3.5" height="1.6" rx=".8" fill="currentColor"/>`, "fam-mark codex");
 
-// The devbox and gcloud colours (SPEC UI-69, UI-17, UI-73): one smooth scale from green at 0 to orange at 1. A straight
-// blend passes through a greenish yellow, so the colour's strength dips in the middle while its hue turns: the scale
-// fades through a muted warm grey. Both themes' colours go on the element and the stylesheet picks one (.ramp).
+// The machine load colours (SPEC UI-69, UI-73): one smooth scale from green at 0 to orange at 1. A
+// straight blend passes through a greenish yellow, so the colour's strength dips in the middle while its hue turns:
+// the scale fades through a muted warm grey. Both themes' colours go on the element and the stylesheet picks one
+// (.ramp).
 function rampColour(t, dark) {
   const [g, o] = dark ? [[0.76, 0.14, 150], [0.74, 0.18, 54]] : [[0.53, 0.13, 150], [0.62, 0.19, 48]];
   const mix = (a, b, x) => a + (b - a) * x;
@@ -6916,8 +6814,8 @@ function usageWindowLine(limit, reported) {
   ];
 }
 
-// The account's banked usage-limit resets (resets.py): how many, and from when and until when each can be
-// used. Claude Code offers to spend one when a session reaches a limit.
+// The account's banked usage-limit resets (resets.py): how many, and from when and until when each can be used.
+// Claude Code offers to spend one when a session reaches a limit.
 function bankedLines(resets) {
   if (!resets) return [];
   const grants = resets.grants.filter((grant) => grant.left > 0 && (!grant.ends_at || new Date(grant.ends_at).getTime() > Date.now()));
@@ -7041,7 +6939,7 @@ function preferAccount(account, minutes, words) {
 }
 
 function renderUsage(state) {
-  fill("usage", usagePill(state.usage), gcloudChip(state.gcloud));
+  fill("usage", usagePill(state.usage));
 }
 
 // The weekly limits (SPEC UI-57, UI-73): Claude's mark and lane, its accounts personal above work, then a hairline
@@ -7065,8 +6963,8 @@ function usageCaps(accounts, codex, machine) {
   // no folder signed in with any reported address, the latest report alone.
   const signed = accounts.filter((account) => account.folder).sort((a, b) => a.folder.localeCompare(b.folder));
   const lines = signed.length ? signed : accounts.slice(0, 1);
-  // The server puts the account new sessions go to first (SPEC SESSION-17), and a signed-out one last: one
-  // signed out first means every one is, and new sessions start nowhere.
+  // The server puts the account new sessions go to first (SPEC SESSION-17), and a signed-out one last: one signed out
+  // first means every one is, and new sessions start nowhere.
   const starting = lines.length > 1 && accounts[0].folder && !signedOut(accounts[0]) ? accounts[0] : null;
   const ending = lines.some(signInEnding);
   const scale = ending ? 0.38 : 0.46;
@@ -7076,7 +6974,7 @@ function usageCaps(accounts, codex, machine) {
     lines.length && `Claude: ${lines.map((account) => `${account.folder || account.email} ${share(weekOf(account))}${signInEnding(account) ? ", sign-in ends soon" : ""}`).join(", ")}`,
     codex.length && `Codex: ${codex.map(({ email, folder, week }) => `${email || folder} ${share(week)}`).join(", ")}`,
   ].filter(Boolean).join("; ");
-  // A group, not an image, so a screen reader reaches the devbox's lamp inside it with its own words.
+  // A group, not an image, so a screen reader reaches the host's lamp inside it with its own words.
   const pill = h("span", { class: "usage caps", role: "group", tabindex: "0", "aria-label": `Weekly usage. ${said}`, "data-tip-card": "usage" },
     lines.length > 0 && family("claude", claudeMark(), weekLane("claude", lines.map((account) => ({ week: weekOf(account), stale: usageStale(account) })), scale)),
     ending && h("span", { class: "acct-key" }, icon("key")),
@@ -7088,7 +6986,7 @@ function usageCaps(accounts, codex, machine) {
   return pill;
 }
 
-// The devbox's load (SPEC UI-69, UI-73, machine.py): a rack of three slots after the lanes, filled as far as the
+// The host's load (SPEC UI-69, UI-73, machine.py): a rack of three slots after the lanes, filled as far as the
 // processor, memory and disk are used, in one colour on the smooth scale for the busiest of them (machineStrain). Its
 // own hover card, which the tooltip picks over the lanes' as the innermost, holds the numbers. A reading that failed
 // shows the rack empty and grey.
@@ -7097,11 +6995,11 @@ function machineLamp(machine) {
   const rows = machine.error ? [] : machineRows(machine);
   const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
   const shares = machine.error ? null : machineShares(machine);
-  const lamp = h("span", { class: shares ? "machine-lamp" : "machine-lamp fail", role: "img", tabindex: "0", "aria-label": `Devbox: ${said}`, "data-tip-card": "machine" },
+  const lamp = h("span", { class: shares ? "machine-lamp" : "machine-lamp fail", role: "img", tabindex: "0", "aria-label": `Host: ${said}`, "data-tip-card": "machine" },
     machineRack(shares || [0, 0, 0]));
   if (shares) ramped(lamp, machineStrain(machine, shares));
   lamp.tipCard = () => h("div", { class: "usage-card machine-card" },
-    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Devbox" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
+    h("div", { class: "uc-who" }, h("span", { class: "uc-email", text: "Host" }), h("span", { class: "uc-folder", text: "the machine all sessions run on" })),
     machine.error
       ? h("span", { class: "uc-warn", text: `Its load could not be read: ${machine.error}` })
       : h("div", { class: "mc-rows" }, rows.map(([kind, words]) => h("span", { class: `mc-row ${kind}`, text: words }))));
@@ -7117,7 +7015,7 @@ function machineShares(machine) {
   return [Math.min(1, load / cores), used / total, 1 - free / disk];
 }
 
-// How busy the devbox is, 0 (green) to 1 (orange): the busiest of the processor (from half a job per core to three),
+// How busy the host is, 0 (green) to 1 (orange): the busiest of the processor (from half a job per core to three),
 // memory (from half full to 95 %) and disk (from three-quarters full to 95 %).
 function machineStrain(machine, [, memory, disk]) {
   return Math.max((machine.load / machine.cores - 0.5) / 2.5, (memory - 0.5) / 0.45, (disk - 0.75) / 0.2, 0);
@@ -7148,105 +7046,9 @@ function machineRows(machine) {
   ];
 }
 
-// gcloud's sign-in on the devbox (SPEC UI-17, UI-73), the usage's last part: always a cloud, striped up to the time
-// left. Full and green just after a sign-in, it empties from the top as the hours pass, turning towards orange on the
-// devbox's smooth scale (rampColour); red and slowly blinking in the last two hours. Past the expected lapse, or once gcloud cannot refresh
-// its token, the cloud holds a red exclamation mark and blinks. A sign-in Cockpit did not see start has
-// no known end, so its gauge shows full. The cloud stands alone, at every width and on phones; the time left heads
-// its hover card. Pressing it signs in again; a new sign-in starts a new count.
-const GCLOUD_WARN_MS = 2 * 60 * 60 * 1000;
-
-function gcloudChip(status) {
-  if (!status) return null;
-  const left = status.ok && status.lapses_at ? new Date(status.lapses_at).getTime() - Date.now() : null;
-  const share = left === null ? 1 : Math.min(1, Math.max(0, left / (status.lapse_after_hours * 3600e3)));
-  const kind = !status.ok ? "fail" : left !== null && left <= 0 ? "near empty" : left !== null && left < GCLOUD_WARN_MS ? "near" : share < 0.5 ? "ok low" : "ok";
-  let words = "signed in";
-  if (!status.ok) words = "signed out";
-  else if (left !== null) words = left <= 0 ? "due to lapse" : left >= 3600e3 ? `${Math.round(left / 3600e3)} h left` : `${Math.max(1, Math.round(left / 60e3))} min left`;
-  const sign = h("span", { class: "gcloud-sign", "aria-hidden": "true" }, gcloudCloud(share, !status.ok || (left !== null && left <= 0)));
-  if (status.ok && !(left !== null && left < GCLOUD_WARN_MS)) ramped(sign, 1 - share);
-  return h("button", {
-    class: `gcloud-chip ${kind}`, type: "button", title: gcloudTip(status, left, words),
-    "aria-label": `gcloud: ${words}`, disabled: ui.busy.has("gcloud"), onclick: startGcloudSignIn,
-  }, sign);
-}
-
-// The cloud, filled with fine stripes like the bars up to the share of the sign-in left, so it drains from the top;
-// lapsed or signed out, an exclamation mark in place of the stripes.
-const CLOUD = "M4.6 12.6H11.6A2.9 2.9 0 0 0 12.2 6.86A4.1 4.1 0 0 0 4.3 7.4A2.6 2.6 0 0 0 4.6 12.6Z";
-let cloudIds = 0;
-function gcloudCloud(share, alert) {
-  const id = `gcloud-cloud-${cloudIds++}`;
-  const fill = alert
-    ? '<path d="M8.6 6.4V9.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8.6" cy="11.1" r=".75" fill="currentColor"/>'
-    : `<defs><clipPath id="${id}"><path d="${CLOUD}"/></clipPath><pattern id="${id}-s" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-50)"><rect width="1.1" height="2.4" fill="currentColor"/></pattern></defs>`
-      + `<rect clip-path="url(#${id})" x="0" y="${(12.6 - 8.6 * share).toFixed(2)}" width="16" height="${(8.6 * share).toFixed(2)}" fill="url(#${id}-s)"/>`;
-  return drawing(`<path d="${CLOUD}" fill="currentColor" fill-opacity=".14"/>${fill}<path d="${CLOUD}" fill="none" stroke="currentColor" stroke-width="1.05" stroke-linejoin="round"/>`, "gcloud-cloud");
-}
-
-// A header and one line (SPEC UI-46): when the sign-in lapses, and that a press signs in again.
-function gcloudTip(status, left, words) {
-  if (!status.ok) return `${signedOutFor(status.since)}\nPress to sign in again`;
-  const when = left === null ? "Lapse time unknown" : left > 0 ? `Lapses ${dayWords(new Date(status.lapses_at))} at ${clock(status.lapses_at)}` : "May lapse at any check";
-  return `gcloud: ${words}\n${when}; press to sign in again`;
-}
-
-// The tab opens inside the user's click, so the browser allows it; Google's page loads in it once gcloud
-// prints its link. The gcloud warning on the card then takes the code Google shows (signInForm).
-function startGcloudSignIn() {
-  if (ui.busy.has("gcloud")) return;
-  const tab = window.open("", "_blank");
-  const started = startSignIn("gcloud");
-  return run("gcloud", async () => {
-    let url;
-    try {
-      ({ url } = await api("POST", "/api/gcloud/sign-in"));
-      if (tab) { tab.opener = null; tab.location.href = url; }
-    } catch (error) {
-      if (tab) tab.close();
-      throw refused("gcloud sign-in did not start", error);
-    }
-    if (started !== signInStarts) return;
-    waitForCode({
-      key: "gcloud", url, page: "Google's page",
-      send: async (code) => {
-        const { account } = await apiCredential("/api/gcloud/code", { code });
-        return account ? `Signed in to gcloud as ${account}` : "Signed in to gcloud";
-      },
-    });
-  });
-}
-
-// How long gcloud has been signed out, as a row's age says it ("32m", "3h"): the clock time read as a moment
-// the user had to place (to-do 434, 1 Nov: "instead of since time say since 32m or something like that").
-function signedOutFor(since) {
-  const how = age(since);
-  return !how ? "gcloud is signed out." : how === "now" ? "gcloud just signed out." : `gcloud has been signed out for ${how}.`;
-}
-
-// gcloud's warning: signed out, or a sign-in the user started from the gcloud light while it still works, which
-// waits on the card for its code.
-function gcloudWarning(status) {
-  if (status && !status.ok) {
-    return {
-      key: "gcloud", tone: "fail", mark: "alert", tip: status.error,
-      short: "gcloud is signed out",
-      title: signedOutFor(status.since),
-      more: "gcloud calls in your sessions fail until you sign in again.",
-      fix: { words: "Sign in to gcloud", primary: true, busy: ui.busy.has("gcloud"), onclick: startGcloudSignIn },
-      close: null, extra: null,
-    };
-  }
-  return {
-    key: "gcloud", tone: "soon", mark: "cloud", tip: null, short: "Sign in to gcloud again", title: "Sign in to gcloud again",
-    more: null, fix: null, close: null, extra: null,
-  };
-}
-
-// A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button
-// that signs it in again (SPEC UI-37, UI-40). As for gcloud, the tab opens inside the user's click, and Claude's
-// page loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
+// A Claude account that is signed out, or whose sign-in ends soon, shows at the top of the page with a button that
+// signs it in again (SPEC UI-37, UI-40). The tab opens inside the user's click, and Claude's page
+// loads in it once `claude auth login` prints its link; the warning then takes the code Claude's page shows.
 function claudeSignInWarning(entry) {
   const key = `claude:${entry.account}`;
   return {
@@ -7403,15 +7205,14 @@ function startClaudeSignIn(account) {
   });
 }
 
-// Signing in on the page (SPEC UI-17, UI-40, UI-53): once the sign-in page's link is known, the warning it belongs
-// to takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner),
-// with no dialog over the page (to-do 434, 1 Nov: "sign in to gcloud doesn't need a modal anymore one could do all
-// on the main content"). `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
-// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw
-// puts back and which never goes to the browser's storage, being a credential that works once. Only the sign-in
-// pressed last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes
-// back to Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over
-// from the warning or the gcloud light.
+// Signing in on the page (SPEC UI-40, UI-53): once the sign-in page's link is known, the warning it belongs to
+// takes the code itself, on the card where it opens (the sidebar page's Next up, the classic page's banner), with no
+// dialog over the page. `ui.signIn` is the one sign-in waiting: its warning's `key`, the page's `url` and name,
+// `send(code)`, which resolves to the words that say it signed in, and the `code` typed so far, which a redraw puts
+// back and which never goes to the browser's storage, being a credential that works once. Only the sign-in pressed
+// last waits (`signInStarts`). The field has the focus as the card shows, and again when the user comes back to
+// Cockpit's tab. One code per sign-in: signed in or refused, the form goes, and the next try starts over from the
+// warning.
 let signInStarts = 0;
 // The warning key of the sign-in pressed last, which a snooze of that warning drops while it starts (`snoozeWarning`).
 let signInStarting = null;
@@ -7677,10 +7478,9 @@ function warningSnoozedUntil(state, key) {
 
 // Every warning that holds now, snoozed or not.
 function allWarnings(state) {
-  // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
+  // Signed-out Claude accounts appear first because their sessions need sign-in to continue.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
   list.push(...state.codex_sign_ins.map(codexSignInWarning).filter(Boolean));
-  if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
   list.push(...blockedWarnings(state));
@@ -7699,12 +7499,7 @@ function allWarnings(state) {
   return list.map(withSignIn).sort((a, b) => WARN_TONES.indexOf(a.tone) - WARN_TONES.indexOf(b.tone));
 }
 
-// A warning's ⋯ menu on its card (SPEC UI-72; to-do 493, 3 Nov: "There is no way to snooze this, maybe it should have
-// a menu with some of the same options as well, just maybe snoozing might require an extra confirmation"; then "it
-// should have the same options as the normal snooze, and behave basically the same, but it in waiting -> snoozed").
-// It holds Snooze with a step's times and "Other time…"; a time asks once more in the menu, saying what stays broken
-// meanwhile, before the warning moves to Waiting's Snoozed by you. A snoozed warning's menu holds Unsnooze, as a
-// snoozed step's does. A blocked call's card has its own controls and no menu.
+// A warning's ⋯ menu on its card (SPEC UI-72
 function warningMenu(warning) {
   const key = `menu:warning:${warning.key}`;
   const snoozeKey = `${key}:snooze`;
@@ -7990,9 +7785,7 @@ function renderNext(step, state) {
     !step.left && draftCorner(step)));
 }
 
-// One line on top of Next up for the items an agent closed with no finish step: their PR merged (CONTROL-15,
-// feedback 312), or the session finished a fire-and-forget to-do (CONTROL-24, `pull` null), with its note. It goes
-// once you act on a step. Null when there are none.
+// One line on top of Next up for the items an agent closed with no finish step: their PR merged (CONTROL-15
 function mergedNote(state) {
   const closes = state.merged_closes;
   if (closes.length === 0) return null;
@@ -8004,10 +7797,10 @@ function mergedNote(state) {
     icon("done"), h("span", { text: `Closed: ${names.join("; ")}` }));
 }
 
-// group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed".
-// Line 1: the priority, the item's short title, the ask, and marks; line 2 (closed rows only): the Cockpit tag (UI-43)
-// and, on a phone, the priority. The side holds the size, the check and the age. A closed row leaves the image count
-// and the sweeper's reasons to the open step (item 350).
+// group: "queue" (The user's places), "ready" (ready next, waiting for a place) or "snoozed". Line 1: the priority,
+// the item's short title, the ask, and marks; line 2 (closed rows only): the Cockpit tag (UI-43) and, on a phone, the
+// priority. The side holds the size, the check and the age. A closed row leaves the image count and the sweeper's
+// reasons to the open step.
 function queueRow(step, state, group) {
   const key = `step:${step.id}`;
   const snoozed = group === "snoozed";
@@ -8171,7 +7964,7 @@ function capitalize(words) {
   return `${words[0].toUpperCase()}${words.slice(1)}`;
 }
 
-// Steps the user handed to an agent, at the top of All work's With agents (feedback 266): who has each, what
+// Steps the user handed to an agent, at the top of All work's With agents: who has each, what
 // that session is doing now, and since when; what the user wrote is in the tooltip. One that did not arrive
 // says so in red, with Retry. Its item keeps its own row in All work, which the arrow key opens; an item that
 // left All work (done more than a week ago) has no row and no key.
@@ -8249,10 +8042,8 @@ function renderQueue(rest, readySteps, snoozedSteps, state) {
 // from, and the user's pick or own rule is kept per request and list as a draft.
 
 // Why a session in auto mode still asks (PERM-27): Claude Code's own checks ask before some calls, such as deleting
-// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of its
-// kind: the tool rule `EnterWorktree` (request 4) did not stop dialog 17 that day, the `rm` sentence of request 301 did
-// not stop dialogs 342 and 343, the memory-folder Edit rule of 222 did not stop 223, 232, 233 and 251. So a dialog's
-// card offers Run and Deny only.
+// files or entering a worktree, outside auto mode's judgement. No rule saved from a dialog stopped the next one of
+// its kind: the tool rule `EnterWorktree`
 const DIALOG_WHY = "Claude Code itself asks before some calls, such as deleting files, even in auto mode; no rule"
   + " stops it asking. Run lets this one call go ahead and saves nothing.";
 
@@ -8290,7 +8081,7 @@ function requestWhy(request) {
   return `${stopped} It judges a call with what the session did before it, so a harmless command can be stopped too. If the call is fine, allow it.`;
 }
 
-// A blocked call's editor opens on Sentence (PERM-11, the user's choice of 2026-10-30). A dialog has no editor (PERM-27).
+// A blocked call's editor opens on Sentence. A dialog has no editor (PERM-27).
 function ruleListOf(request) {
   return ui.choices.get(`perm:req:${request.id}`) || "auto";
 }
@@ -8305,8 +8096,7 @@ function ruleDraft(request, list) {
   if (ui.drafts.has(key)) return ui.drafts.get(key);
   const rules = request.suggested_rules;
   if (list === "allow") return rules.length ? rules[Math.min(1, rules.length - 1)].rule : "";
-  // A sentence already allowed did not stop auto mode from blocking the call, so the first one that is not starts
-  // the box; the user can still pick one that is (from the review of the 2026-10-30 change).
+  // A sentence already allowed did not stop auto mode
   const sentences = request.suggested_sentences;
   return sentences.find((sentence) => !alreadyAllowed("auto", sentence)) || sentences[0] || "";
 }
@@ -8623,8 +8413,8 @@ function ruleEditor(request, sessions, close) {
       if (field) field.focus();
     },
   }, icon("pencil"), "Write my own");
-  // A tool rule matches one command of the call; auto mode still judges the others, listed one per line and each
-  // cut to its first line, so a long commit message folds away (PERM-22, feedback 316).
+  // A tool rule matches one command of the call; auto mode still judges the others, listed one per line and each cut
+  // to its first line, so a long commit message folds away (PERM-22
   const others = allow && request.other_commands.length > 0 && h("div", { class: "rule-others" },
     h("p", { text: `Auto mode still judges the call's other ${request.other_commands.length > 1 ? "commands" : "command"}:` }),
     h("ul", {}, request.other_commands.map((command) => {
@@ -8647,7 +8437,7 @@ function clampedText(key, content, title) {
   }, content);
 }
 
-// PERM-22 (feedback 314): a shell command one part per line, its words coloured by kind (shell.js). The text is
+// PERM-22: a shell command one part per line, its words coloured by kind (shell.js). The text is
 // the command's own, so a copy of it still runs.
 function shellCall(command) {
   return CockpitShell.lines(command).map((line, index) => [
@@ -8667,11 +8457,9 @@ function callExplanation(request) {
     return request.state === "open" && h("p", { class: "explain-note" }, h("span", { text: "Reading the call…" }));
   }
   if (explanation.error) {
-    // An error stored before 2026-10-23 has no failed_at and may be Claude's raw output; Cockpit retries it at once.
     const text = explanation.failed_at ? explanation.error : "Retrying the explanation…";
     return h("p", { class: "explain-note failed" }, icon("alert"), h("span", { text }));
   }
-  // An answer stored before 2026-10-12 has six fields; its one-sentence `short` stands in.
   const reading = h("p", { class: "explain" },
     codeSpans(explanation.plain ?? explanation.short));
   // A refusal the session got past without the user says how (PERM-18).
@@ -8747,7 +8535,7 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
-// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm.venv` means
 // something only with it. The user's home folder shows as `~`.
 function callFolder(cwd) {
   if (!cwd) return null;
@@ -8833,7 +8621,7 @@ function blockedCard(request, sessions, top) {
   // Allow lets the whole call run, so the card shows the call whole, as the summary stops at 2,000 characters and
   // leaves parts of the input out (a Write's content, an Edit's `replace_all`, a NotebookEdit's `edit_mode`): a shell
   // command with its options other than its description under it as JSON (`dangerouslyDisableSandbox`), and another
-  // tool's input as JSON (from the fix reviews of CODEX-87). A long one stays clamped until opened. It shows also when
+  // tool's input as JSON. A long one stays clamped until opened. It shows also when
   // the heading is the call itself, which a phone clamps to two lines.
   const options = request.tool_name === "Bash" && request.tool_input
     && Object.fromEntries(Object.entries(request.tool_input).filter(([key]) => key !== "command" && key !== "description"));
@@ -8844,8 +8632,7 @@ function blockedCard(request, sessions, top) {
   const call = clampedText(`call:${request.id}`,
     request.tool_name === "Bash" ? [shellCall(whole), shown] : whole, request.summary);
   const error = ui.requestErrors.get(request.id);
-  // Claude's plain heading once its reading is in (PERM-3, feedback 317): the session's own line can carry spec ids,
-  // feedback numbers and times. The session's line stays in the tooltip.
+  // Claude's plain heading once its reading is in (PERM-3
   const heading = request.explanation?.heading || request.description;
   // A heading in words is set in the serif; the call itself, when it is the heading, stays in the sans (look.css).
   const what = h("b", { class: `what${heading ? " words" : ""}`, title: request.description || request.summary, text: heading || request.summary });
@@ -8866,7 +8653,6 @@ function blockedCard(request, sessions, top) {
     // what the user expects, so the card needs no explanation (PERM-27).
     !asked && coveredNote(request),
     ended && h("p", { class: "request-note dialog-ended" }, icon("retry"), h("span", { text: dialogEndedText(request) })),
-    !asked && request.ask_refused && h("p", { class: "request-note" }, h("span", { text: request.ask_refused })),
     tell && tellBox(request),
     ruleOpen && ruleEditor(request, sessions, closeRule),
     noting && noteBox(request),
@@ -8958,7 +8744,7 @@ function restartSession(session) {
       ui.restarts.set(session.session_id, message.id);
     } catch (error) {
       ui.restarts.delete(session.session_id);
-      // The dialog closed after the page last looked (feedback 157): nothing waits, and the card leaves.
+      // The dialog closed after the page last looked: nothing waits, and the card leaves.
       if (error.status === 409 && error.message.includes("no longer waits at a dialog")) {
         gone = true;
         ui.dialogsGone.set(session.session_id, Date.now());
@@ -9041,9 +8827,9 @@ function codexRequestCard(request) {
   return content;
 }
 
-// The sessions as a blocked call's card names them: by their item's short title when they work on one, the item
-// that names them first before any other. A background session's own name is the start of the message that began
-// it, which can carry feedback numbers and times (PERM-3, feedback 317).
+// The sessions as a blocked call's card names them: by their item's short title when they work on one, the item that
+// names them first before any other. A background session's own name is the start of the message that began it, which
+// can carry feedback numbers and times (PERM-3
 function cardSessions(state) {
   const sessions = sessionMap(state);
   // The first item that names a session first among its sessions wins; else the first item that lists it.
@@ -9081,9 +8867,9 @@ function openOnSentence(request) {
 }
 
 // On the page with the rail, each blocked call, dialog, Codex question and session at a terminal dialog is a warning,
-// as a signed-out gcloud is (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user is on, which
-// opens its card on Next up. A dialog that closed in its session stays only while its card is open there (PERM-23).
-// The classic page keeps the Blocked and waiting panel above Next up.
+// like other sign-in warnings (SPEC PERM-25, UI-52): a dark red row at the top of Inbox, above the step the user
+// is on, which opens its card on Next up. A dialog that closed in its session stays only while its card is open there
+// (PERM-23). The classic page keeps the Blocked and waiting panel above Next up.
 function blockedWarnings(state) {
   if (!SIDEBAR) return [];
   const sessions = cardSessions(state);
@@ -9133,7 +8919,7 @@ function renderBlocked(state) {
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session));
   const codex = state.codex_requests || [];
   // Refusals the sessions got past without the user fold under one line at the end (PERM-18). The page with the rail
-  // leaves them to the classic page: nothing in them waits on the user (feedback on step 758).
+  // leaves them to the classic page: nothing in them waits on the user.
   const past = SIDEBAR ? [] : state.moved_past || [];
   const settled = state.settled_requests || [];
   if (!requests.length && !waiting.length && !codex.length && !past.length && !settled.length) { fill("blocked"); return; }
@@ -9144,7 +8930,7 @@ function renderBlocked(state) {
   if (top) openOnSentence(top);
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
-  // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
+  // One panel; its heading, "Blocked and waiting", is the panel's::after (marks.css).
   fill("blocked",
     h("div", { class: "blocked-list" },
       codex.map(codexRequestCard),
@@ -9228,7 +9014,7 @@ function sessionList(linked, item, step, state) {
     const name = sessionName(session, sessionId, "", "name");
     if (talks) { opens(name, key); name.addEventListener("click", () => toggle(key)); }
     // The page with the list of items opens any session's conversation by its id, also one no longer listed in
-    // the state's sessions, as the list at the left did before its sessions moved to the card (feedback 369).
+    // the state's sessions, as the list at the left did before its sessions moved to the card.
     else if (session || SIDEBAR) {
       name.setAttribute("role", "button");
       name.tabIndex = 0;
@@ -9258,7 +9044,7 @@ function taskFold(item, step, state) {
   const sessions = sessionMap(state);
   const key = `task:${step.id}`;
   return h("div", { class: "details task-details" }, disclosure(key, "detail", "Task details",
-    // The task's project shows in More, so the fold leaves it out (item 350).
+    // The task's project shows in More, so the fold leaves it out.
     h("div", { class: "task-body" },
       h("p", { class: "task-stands" }, itemStageChip(item, sessions), item.stage === "review" ? [] : waitingChips(item)),
       item.summary && item.summary !== item.title && h("p", { class: "item-note" }, summaryWords(item, "summary")),
@@ -9271,7 +9057,7 @@ function taskFold(item, step, state) {
 // between went. The server pairs them (GET /api/items/{id}/history); the page fetches an item's history
 // when it draws it and again once the item or its steps change, or after HISTORY_STALE_MS, also while nothing
 // redraws the page (`refreshShownHistories`).
-// Short, so a session's reply shows soon after Cockpit read it (feedback 251).
+// Short, so a session's reply shows soon after Cockpit read it.
 const HISTORY_STALE_MS = 15000;
 // A text this long shows whole; a longer one shows its summary, or its first words until Claude wrote one.
 const HISTORY_SHORT = 140;
@@ -9292,7 +9078,7 @@ function historyVersion(itemId, state) {
     .sort((a, b) => a.id - b.id)
     .map((step) => `${step.id}:${step.updated_at}:${step.handoff_message_id}`);
   // The user's messages on the item, so one they just sent shows at once, again with the words Add more joins to
-  // it, and again when it reaches the session (to-do 529).
+  // it, and again when it reaches the session.
   const said = state.messages.filter((message) => message.author === "user" && message.item_id === itemId)
     .map((message) => `${message.id}:${message.state}:${message.text}`);
   return [item ? item.updated_at : "", ...steps, ...said].join("|");
@@ -9341,7 +9127,7 @@ function loadHistory(itemId, known, version, quiet) {
 }
 
 // A history on the page refetches once HISTORY_STALE_MS old, also while nothing else redraws the page: a
-// session's reply can come in with no other change to the page's state (feedback 251).
+// session's reply can come in with no other change to the page's state.
 function refreshShownHistories() {
   for (const section of document.querySelectorAll("section:is(.history, .hist-fold-card)[data-item]")) {
     const itemId = Number(section.dataset.item);
@@ -9384,7 +9170,6 @@ const ANSWER_WORDS = {
 };
 
 // `whole`: the answer to the step card's current exchange, whose reply shows whole, since the user waits for it
-// (feedback 251: a summary left out what they had asked for).
 function answerLine(key, entry, data, whole) {
   const answer = entry.answer;
   let who = "Step";
@@ -9407,7 +9192,7 @@ function answerLine(key, entry, data, whole) {
 }
 
 // `latest`: this is the user's latest message on the item, which stands out in the user's colour (VIEW-15).
-// The user's message shows in their own words: its first words with Show all, never a summary (to-do 512).
+// The user's message shows in their own words: its first words with Show all, never a summary.
 function youLine(key, entry, latest) {
   return h("div", { class: `hist-line hist-you${latest ? " latest" : ""}` },
     h("span", { class: "hist-who", text: "You" }),
@@ -9468,7 +9253,7 @@ function timeTotals(seconds) {
     .map((kind) => h("span", { class: "time-total" }, h("i", { class: `time-swatch ${kind}`, "aria-hidden": "true" }), `${TIME_KIND_WORDS[kind]} ${longest(seconds[kind])}`));
 }
 
-// The folded Earlier line's bar (feedback 286): all the time of the exchanges it holds in one bar, a part per kind
+// The folded Earlier line's bar: all the time of the exchanges it holds in one bar, a part per kind
 // as wide as its share, with the totals on hover as on the bars between exchanges.
 function earlierTime(entries) {
   const seconds = Object.fromEntries(TIME_KINDS.map((kind) => [kind, 0]));
@@ -9496,9 +9281,6 @@ function startEntry(start) {
 }
 
 // The story so far on a step card: Claude's short line per turn of the work, from how it started to where it stands
-// (feedback 287: one paragraph had too little structure to scan), each with its age as the rest of the history has
-// (feedback 289), written in the background from the whole history. While a newer one is on its way the last one
-// shows.
 function storyEntry(story) {
   if (!story) return null;
   let note = null;
@@ -9635,7 +9417,7 @@ function historyDrawn(item, data, stepId, key, quoted) {
   const now = entries[current];
   rows.push(h("li", { class: "hist-entry current" },
     histWhen(now.at),
-    // On the step card the ask stands above, so the entry does not tag it with the step again (item 350).
+    // On the step card the ask stands above, so the entry does not tag it with the step again.
     h("div", { class: "hist-body" }, now.step_id === stepId ? null : stepTag(now, data),
       now.step_id === stepId && now.you.kind === "message" && quoted === now.you.text.split(/\s+/).join(" ").trim() ? null : youLine(`${key}:${current}`, now, current === latest),
       now.answer.kind === "step" && now.answer.step_id === stepId && now.answer.is_current ? null : answerLine(`${key}:${current}`, now, data, true),
@@ -9652,8 +9434,8 @@ function itemRow(item, state, sessions, line) {
   const primary = linked[0];
   const phoneRow = PHONE.matches && !open;
   // A closed row keeps the Cockpit tag (UI-43), whom the item waits on and the user's own marks (goal, what it
-  // blocks); Fire and forget and the stage show once it opens (item 350). An open review names whom it waits
-  // on in its stage chip.
+  // blocks); Fire and forget and the stage show once it opens. An open review names whom it waits on in its stage
+  // chip.
   const tags = [cockpitChip(item.project), stalledChip(item), open && fireAndForgetChip(item), goalChip(item, state), blocksChip(item), item.stage === "review" && open ? [] : waitingChips(item)].flat().filter(Boolean);
   // A closed row's line 2 keeps one line: the first tags, then "+N" with the rest in its tooltip. An
   // open row, and a closed one on a phone, shows them all.
@@ -9746,21 +9528,10 @@ function renderPinned(state) {
     pinKey(item, "button small ghost reveal")))));
 }
 
-// The one list of work and sessions (VIEW-3, VIEW-18, feedback 263, 266, 275, 332), the board the Sessions tab
-// scrolls to. It continues the queue's list under no heading of its own; its head holds Sort, Group and New session
-// (VIEW-21). Each session shows once: in the row of the item that lists it, or in a row of its own when no item does.
-// Grouped by who moves next, as it was before Sessions joined it, each item shows once on the page: an item with a
-// step on Next up, in the queue, Ready next or Snoozed shows as that step, so no group here repeats it, also when
-// its session works on and its step is a result to read. Matters most comes first: the sweep's pick of the 3–5 that
-// matter most among what waits on someone else (VIEW-17), each with the sweep's line. Then the groups by who has
-// the next move. With agents starts with the steps the user handed an agent, the asks themselves; each one's item
-// keeps its own row in its group. Each group says in a line what it holds. Sessions on no item come next, the first
-// ten until Show all. Finished this week ends the list: the tasks done or closed as not needed in the last week,
-// with the last day's closed steps folded at its end (VIEW-20). Every other grouping shows all the open work and
-// the sessions on no item, with nothing left out for showing above.
+// The one list of work and sessions (VIEW-3, VIEW-18
 function renderWork(state) {
   // On the page with the list of items, the list lives in the sidebar; below the card stay only a search's matches
-  // and the new session's composer. The steps closed in the last day stay on the classic page (feedback on step 758).
+  // and the new session's composer. The steps closed in the last day stay on the classic page.
   if (SIDEBAR && !ui.find) {
     const newKey = "msg:new-session";
     fill("work", ui.expanded.has(newKey) && h("div", { class: "new-session-box" },
@@ -9816,7 +9587,7 @@ function renderWork(state) {
   fill("work", head, mattersMost, groups);
 }
 
-// Search's filter on the page (VIEW-21). Feedback 332: "Search should also just jump there and filter those imo.
+// Search's filter on the page (VIEW-21).: "Search should also just jump there and filter those imo.
 // Filtering for closed as well should be an option of search". The command menu's "Show matches on the page"
 // (keyboard.js) sets `ui.find` to {text, closed, target, found, error}, also through #find/<words> and
 // #find-closed/<words> from another page. The list of work then shows every task holding all the words or with a
@@ -10058,7 +9829,7 @@ function figureImages(step) {
   return new Set([...html.matchAll(/class="figure-image" src="\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
 }
 
-// The item images a step's card shows besides the figures its text places (feedback 343): the user's own
+// The item images a step's card shows besides the figures its text places: the user's own
 // images and those on their way up stay in the strip; the agents' other images, often from earlier rounds,
 // wait under a closed "Other images".
 function stepImages(key, item, size, step) {
@@ -10151,7 +9922,7 @@ const ADD_KEY = "add:new";
 const ADD_MAX = 1_000_000;
 
 // Whether the user's last press was a click or tap rather than a key: the Add box notes it as it opens, and closing
-// it gives the focus back to Add only for a box opened from the keyboard (feedback 372).
+// it gives the focus back to Add only for a box opened from the keyboard.
 let pointerLast = false;
 addEventListener("pointerdown", () => { pointerLast = true; }, true);
 addEventListener("keydown", () => { pointerLast = false; }, true);
@@ -10174,9 +9945,9 @@ function openAddMore(item) {
 // The to-do whose Add more words came back unsent (a refusal, then a reload): the Add box offers it, so the words
 // still reach their item (CONTROL-18). A to-do just added shows in Busy in the list at the left instead. Null when none.
 const JUST_ADDED_MS = 30 * 60 * 1000;
-// How long a row that came into Busy stays lit at its top (to-do 479).
+// How long a row that came into Busy stays lit at its top.
 const ARRIVED_MS = 60 * 1000;
-// How long an Add waits before it goes to the server, while its row in Busy is an Undo button (to-do 425).
+// How long an Add waits before it goes to the server, while its row in Busy is an Undo button.
 const UNDO_ADD_MS = 6000;
 function unsentAddMore(state) {
   return state.items.find((item) => (ui.drafts.get(addMoreKey(item.id)) || "").trim()) || null;
@@ -10207,13 +9978,13 @@ function closeAddBox() {
   if (ui.picking === "add") stopPicking();
   renderAddBox();
   // Focus goes back to Add for a dialog opened with a key. One opened with a click or tap only lets go of the focus:
-  // focus moved from the text box shows the focus ring, and + would stay outlined (feedback 372).
+  // focus moved from the text box shows the focus ring, and + would stay outlined.
   // The flag stays, so a box that comes back after a refused Add closes the same way.
   if (inside && ui.addByPointer) document.activeElement.blur();
   else if (inside) (SIDEBAR ? document.querySelector(".sidebar-add") : document.getElementById("add"))?.focus();
 }
 
-// Feedback (to-do 422): what + does, with the part picked first. The pick bar shows while the user points at the
+// Feedback: what + does, with the part picked first. The pick bar shows while the user points at the
 // part; once picked, the Add box opens with it attached, over any words already waiting there. Stopping the pick
 // before a part is picked closes it again (stopPicking). Pressed while picking, it stops the pick.
 function openAddWithPart() {
@@ -10309,8 +10080,8 @@ function renderAddBox() {
     entry.url && h("button", { class: "thumb-open", type: "button", title: "Open image", "aria-label": "Open image full size", onclick: () => openLightbox(entry.url) }, h("img", { src: entry.url, alt: "" })),
     h("button", { class: "thumb-remove", type: "button", title: "Remove image", "aria-label": "Remove this image",
       onclick: () => { ui.addImages = ui.addImages.filter((other) => other !== entry); renderAddBox(); } }, icon("x")))));
-  // Nothing above the text box but what changes (to-do 412): Add more names its to-do; a new item shows a line only
-  // for Add more words that came back unsent, not the to-do added last (to-do 416). Escape or a press beside the
+  // Nothing above the text box but what changes: Add more names its to-do; a new item shows a line only
+  // for Add more words that came back unsent, not the to-do added last. Escape or a press beside the
   // panel closes it; Leave feedback instead is in Add's arrow menu.
   box.setAttribute("aria-label", target ? `Add more to ${target.title}` : "Add to your work");
   const head = target
@@ -10323,7 +10094,7 @@ function renderAddBox() {
           h("span", { class: "add-recent-title", title: unsent.summary, text: unsent.title })),
         h("button", { class: "button small ghost", type: "button", onclick: () => openAdded(unsent.id) }, "Open"),
         h("button", { class: "button small ghost", type: "button", onclick: () => openAddMore(unsent) }, "Add more"))];
-  // The image key opens the browser's file picker (feedback 344); its images wait like pasted ones.
+  // The image key opens the browser's file picker; its images wait like pasted ones.
   const picker = h("input", { type: "file", accept: [...IMAGE_TYPES].join(","), multiple: true, hidden: true, tabindex: "-1",
     onchange: () => stageImages(imageFiles(picker)) });
   const panel = h("div", { class: `add-panel${target ? " more" : ""}` },
@@ -10428,7 +10199,7 @@ function addedItemIn(state, sent) {
 }
 
 // The new to-do shows at once under Busy: on the page with the list at the left, the Add box flies into its row,
-// which is an Undo button for UNDO_ADD_MS, its bar running down (to-do 425); on the classic page, and on a phone's
+// which is an Undo button for UNDO_ADD_MS, its bar running down; on the classic page, and on a phone's
 // item screen, which hides the list, the notice offers Undo. Only then does the Add go to the server, so Undo leaves nothing behind: the words, images and part go back
 // into the box, as they do when the server refuses the Add. The server's item replaces the local one. Once the images
 // are up, a new session starts on it with the user's words (CONTROL-8), so its first message lists them; it starts
@@ -10473,7 +10244,7 @@ function addItem(fireAndForget) {
   ui.addsSent = [...ui.addsSent.filter((one) => onItsWay || Date.now() - one.at < JUST_ADDED_MS), outgoing];
   // A state that already holds the new item, also one that came before the server's answer, draws it in place of the
   // local one. Once the server answered, its item shows until a state holds it, so the row opens at once rather than
-  // after the next poll, which a busy server can take seconds to bring (to-do 504).
+  // after the next poll, which a busy server can take seconds to bring.
   const withLocal = (state) => (addedItemIn(state, outgoing) ? state : { ...state, items: [...state.items, added.item || local] });
   // Undo, or a refusal: the words, images and part go back into the Add box, which opens.
   const putBack = () => {
@@ -10587,7 +10358,7 @@ function whenAdded(added, then) {
 }
 
 // A row whose Add is on its way to the server has no item to open yet: a click on it opens the item as soon as the
-// server made it, unless the user went to an item or a session meanwhile, or clicked another such row (to-do 504).
+// server made it, unless the user went to an item or a session meanwhile, or clicked another such row.
 function openWhenMade(localId) {
   const sent = ui.addsSent.find((one) => one.added.localId === localId);
   if (!sent) return;
@@ -10718,15 +10489,9 @@ function openGoalsEditor() {
 }
 
 // Inbox settings (SPEC UI-70): how the sweeper ranks the user's work, and what it checks for new work. The key on
-// Inbox's heading opens them. How the inbox is ranked is a list of factors, most important first, that the user drags into order,
-// edits, adds to and removes; what to check is one text box. Each starts as Cockpit's own until the user changes it.
-// Save writes both at once and wakes the sweeper. The user, 2026-11-02 (to-do 480): "inbox should also have a setting
-// witch will open a modal with two sections one rules on how to generally prioritize (should have some default
-// sections that most users don't want to change often) and also what to regularly check for new items (messages on
-// slack PRs PR comments linear etc)"; on 3 Nov: "I was more thinking those could be free text, just two text boxes?";
-// and later that day: "each of those are competing judge them youself but from highest to lowest [...] it should also
-// be possible to reload the default, and to move some up and down easy, maybe each point should be draggable changing
-// importance to some degree".
+// Inbox's heading opens them. How the inbox is ranked is a list of factors, most important first, that the user drags
+// into order, edits, adds to and removes; what to check is one text box. Each starts as Cockpit's own until the user
+// changes it. Save writes both at once and wakes the sweeper.
 function inboxSettingsDialog() {
   return document.getElementById("inbox-settings-dialog");
 }
@@ -11002,15 +10767,11 @@ function sessionOrder(session) {
   return { blocked: 0, working: 1, idle: 2, failed: 3, done: 4, stopped: 5 }[sessionState(session)] ?? 6;
 }
 
-// How the one list of work sorts and groups (VIEW-3, VIEW-21), as the user last picked in this browser. Feedback 332:
-// "we should also have some options to resort the sessions in different way and split them in different way for
-// example we might want to have the most recent ones"; on its first build, 27 Oct: "It's all very duplicate it should
-// be different views of the same all sessions really". Who moves next is the list as it was, its groups by who
-// has the next move; every other grouping shows all the open work, also the work whose steps show above.
+// How the one list of work sorts and groups (VIEW-3, VIEW-21), as the user last picked in this browser.
 const WORK_SORTS = { recent: "Most recent", messages: "Your latest message", active: "Active first", use: "Most Claude use", name: "Name" };
 const WORK_GROUPS = { next: "Who moves next", state: "By session state", stage: "By stage", priority: "By priority",
   repo: "By repo", account: "By account", none: "No groups" };
-// Claude Code can list a session with no state (page errors 10 and 11 on 30 Oct); it groups and shows as not known.
+// Claude Code can list a session with no state (page errors 10 and 11
 const SESSION_STATE_GROUPS = { blocked: "Waiting for a permission", working: "Working", idle: "Waiting on a background task",
   failed: "Failed", done: "Finished their turn", stopped: "Stopped", "": "State not known" };
 const PRIORITY_GROUPS = [["urgent", "Urgent"], ["high", "High priority"], ["normal", "Normal priority"], ["low", "Low priority"]];
@@ -11166,7 +10927,7 @@ function sessionSpend(session) {
 }
 
 // Where a session on no item came from and what is left to do with it, in one line, so the user sees whether to
-// close it or give it an item (feedback 337): Cockpit's own sweep and briefing need no item made for them; a session
+// close it or give it an item: Cockpit's own sweep and briefing need no item made for them; a session
 // waiting on a dialog or request is answered under Blocked and waiting; a stopped session needs no closing; a running
 // background Claude session Cockpit stops once idle (delivery.idle_stop_after).
 function sessionOrigin(session, ended) {
@@ -11195,7 +10956,7 @@ function sessionRow(session, state) {
   const carded = state.waiting_sessions.some((one) => one.session_id === session.session_id);
   const detail = !carded && (session.needs || session.detail);
   // Cockpit's own sweep and briefing go by what they are. A session whose task is done or closed goes by the task's
-  // title, marked so (feedback 336). Either way the session's own name shows on hover.
+  // title, marked so. Either way the session's own name shows on hover.
   const own = session.is_sweep ? "Cockpit sweep" : session.is_briefing ? "Cockpit briefing" : null;
   const ended = !own && endedItem(state, session.session_id);
   const name = sessionLabel(session, session.cwd);
@@ -11328,14 +11089,7 @@ function needsUser(message) {
   return (message.state === "failed" && !message.dismissed_at) || messageDelivery(message) === "waiting";
 }
 
-// The work list sorted by Your latest message (step 718, 27 Oct): "one of the views of the sessions should be by
-// recent messages and then it should be possible to see the messages I have sent recently there". The work and
-// sessions the user wrote to in the last day come first, open or closed, the latest message first, each with its
-// messages under it: the newest ROW_MESSAGES until More, and any older one that failed or waits. The rest of the
-// open work follows as Most recent sorts it, so opening any task or session still finds its row. A message belongs
-// to the task it names, else to the first row that holds its session: open tasks, then closed ones, then sessions
-// on no task. Messages no row holds (to an archived task, or a session that never started) end the list. Who moves next means nothing here,
-// so the view offers the other groupings.
+// The work list sorted by Your latest message
 const ROW_MESSAGES = 3;
 
 function renderMessageWork(state, sessions, group) {
@@ -11529,7 +11283,7 @@ function progressWords(report) {
     ? `The bars take that gap off each estimate.`
     : `The bars show the estimates as given until ${TIME_CORRECTION_FROM} are checked.`);
   const before = report.progress_before;
-  if (before) words.push(`Until 20 Oct, estimates were of how far the task's work was; against your timer, ${plural(before.estimates, "estimate", "estimates")} of that kind on ${plural(before.items, "finished task", "finished tasks")} were typically ${ahead(before)} it.`);
+  if (before) words.push(`Earlier estimates measured how far the task's work was; against your timer, ${plural(before.estimates, "estimate", "estimates")} of that kind on ${plural(before.items, "finished task", "finished tasks")} were typically ${ahead(before)} it.`);
   return words.join(" ");
 }
 
@@ -11610,7 +11364,7 @@ function loadPermissions() {
 
 const RULE_LISTS = {
   allow: { name: "tool rule", placeholder: "Bash(npm test *)" },
-  auto: { name: "auto-mode sentence", placeholder: "Running the test suites in ~/dev/keeper checkouts is fine." },
+  auto: { name: "auto-mode sentence", placeholder: "Running the test suites in ~/dev checkouts is fine." },
 };
 
 // Rule changes show in the lists at once; if the settings file refuses one, the
@@ -11874,7 +11628,7 @@ const SECTIONS = [
   ...(SIDEBAR ? [[["sidebar"], renderSidebar]] : []),
   [["work"], renderWork],
   [["goals"], renderGoals],
-  // The sidebar page leaves out the panels below the card: Patterns, Your time and Permissions (feedback on step 758).
+  // The sidebar page leaves out the panels below the card: Patterns, Your time and Permissions.
   ...(SIDEBAR ? [] : [
     [["patterns"], renderPatterns],
     [["time"], renderTime],
@@ -11898,8 +11652,7 @@ function renderSteps(state) {
 // up the places they held on this page and Next up shows the queue's first step by rank, which `holdFollowing` then
 // holds. A step whose timer runs in `state` (the state as drawn, with the user's pending pauses) or that holds the
 // user's unsent draft keeps its place. Without this, a step the user once opened lower down climbed as the steps
-// above it closed and took Next up over a higher one (to-do 477: on 2 Nov at 14:17, after a hand-off, Next up showed
-// a step scored 78, opened at 13:56, while the list's first step scored 84).
+// above it closed and took Next up over a higher one
 function releasePlaces(state) {
   const steps = new Map(STEP_LISTS.flatMap((name) => state[name]).map((step) => [step.id, step]));
   for (const id of ui.placed.keys()) if (!timerRuns(steps.get(id)) && !hasDraft(id)) ui.placed.delete(id);
@@ -11916,7 +11669,7 @@ function askLaterHolds() {
 
 // When the user's press took Next up's step away (a close, Done, a hand-off, a snooze, an archive), the step shown
 // in its place holds its place at once (NEXT-16). The timer's start would hold it too, but that waits for the page's
-// focus and the next second's tick, and the press's answer may meanwhile put a newer, higher step over it (to-do 445).
+// focus and the next second's tick, and the press's answer may meanwhile put a newer, higher step over it.
 function holdFollowing(took, after) {
   if (!took || !after || after.id === took.id || ui.placed.has(after.id)) return;
   holdPlace(after.id);
@@ -12071,7 +11824,7 @@ function nextStepAction(key) {
     toast("Keys paused: click the page", true);
     return;
   }
-  // A reason typed in Close item's box counts too: E would otherwise finish the task past it (feedback 265). On the
+  // A reason typed in Close item's box counts too: E would otherwise finish the task past it. On the
   // item's last step E is Task done, which sends the reply box's text as the last message, as its key says.
   const finishing = key === "e" && finishesItem(step, drawn(ui.state));
   const reply = `msg:step:${step.id}`;
@@ -12160,10 +11913,7 @@ for (const type of ["pointerdown", "focusin"]) {
     if (news) { ui.actionRender = true; ui.pendingRender = true; }
   });
 }
-// Showing another item takes the timer along (TRACK-8, to-do 485): the step left stops without a notice, so no
-// timer runs on a step out of sight, and it is not the user's pause, so the step starts again on its own when it
-// shows once more (startOpened), as the shown item's step starts on its own card. A press elsewhere on the page
-// leaves the timer running (TRACK-6).
+// Showing another item takes the timer along (TRACK-8
 function leaveTimedStep(timer) {
   if (ui.autoStarted === timer.step_id) ui.autoStarted = null;
   ui.leftStepId = timer.step_id;
@@ -12375,7 +12125,7 @@ function clearCatchUpMarks() {
 document.addEventListener("cockpit:redraw", () => { if (ui.catchUpFrom !== null) markCatchUp(); });
 
 // The quick answer to "is all this still there?": the ids the page lists, without the rest of the state, which takes
-// seconds on a busy devbox. When nothing the page shows has gone and Next up shows the same step, the cards show again
+// seconds on a busy host. When nothing the page shows has gone and Next up shows the same step, the cards show again
 // at once; the state follows and draws what is new. Otherwise they stay veiled until the state came.
 async function checkListed(from, shown) {
   let listed;
@@ -12413,12 +12163,13 @@ async function checkHidden() {
   }
 }
 
-// Whether every card the page draws in the parts that wait still stands as drawn, by the quick answer
-// `listed`: a step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state
-// says), a blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All
-// work or off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning the quick
-// answer does not cover (a sign-in, gcloud, a wrong model, an account problem), a redraw the page put off, or a
-// refusal the classic page counts under "got past without you" that went, keeps the wait for the whole state.
+// Whether every card the page draws in the parts that wait still stands as drawn, by the quick answer `listed`: a
+// step in the same group (a row the user kept after its step left, in ui.left, stays whatever the state says), a
+// blocked call in the same list, a session still at its dialog, a Codex question still open, an item on All work or
+// off it as before; the handed step Next up shows still with its agent; and Next up's queue top the same. A warning
+// the quick answer does not cover (a sign-in, a wrong model, an account problem), a redraw the page put
+// off, or a refusal the classic page counts under "got past without you" that went, keeps the wait for the whole
+// state.
 const REQUEST_LISTS = ["permission_requests", "settled_requests", "moved_past", "held_requests"];
 
 function stillListed(shown, listed) {
@@ -12863,10 +12614,10 @@ window.addEventListener("hashchange", followFind);
 window.addEventListener("hashchange", followItem);
 // A page closed over this one (NEXT-47): what the user sent, commented or chose there shows at once.
 window.addEventListener("cockpit:page-closed", () => refresh());
-// A comment left on a page shown beside its step's card shows above the card's reply box at once (to-do 452).
+// A comment left on a page shown beside its step's card shows above the card's reply box at once.
 window.addEventListener("cockpit:page-changed", () => refresh());
 // Words selected or a part picked on a page beside its step's card go into the card's reply box as a quote, with the
-// cursor under it, as words selected in the card's own text do (to-do 452).
+// cursor under it, as words selected in the card's own text do.
 window.addEventListener("cockpit:page-quote", (event) => quoteIntoReply({ text: event.detail.text, key: `msg:step:${event.detail.stepId}` }));
 // A choice saved from a page shows on its step's card: once the user stops choosing, and the layer, if one is
 // open, redraws the page when it closes.

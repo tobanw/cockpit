@@ -1,15 +1,4 @@
-// A session's reply reaches a step card without any other change to the page (feedback 251: "why does it keep
-// not answering me?"). Checks, on a step the user handed off and its session gave back:
-// - an idle page refetches the shown history within 20 s, and an unchanged history does not redraw the card;
-// - a reply Cockpit reads meanwhile (a row in session_turns, as the turn reader writes it) shows on the card
-//   within 20 s, whole, not as a summary;
-// - at phone width the whole reply wraps with no sideways scroll.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/history_refresh.cjs [screenshot folder]
+// A session's reply reaches a step card without any other change to the page
 
 "use strict";
 
@@ -19,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

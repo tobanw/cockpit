@@ -3,8 +3,8 @@
 // - a session's step that lists tasks to close shows each with the session's why, all ticked;
 // - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
 // - one press on the plum key with the stack icon closes the ticked tasks and the step, with no notice at the foot
-//   (to-do 481);
-// - the Undo sits on Finished this week's heading (to-do 468), and reopens the tasks and the step, also when pressed
+//;
+// - the Undo sits on Finished this week's heading, and reopens the tasks and the step, also when pressed
 //   before the close answered;
 // - no page errors.
 // Saves screenshots of the step at 1440 and 390 px in the work dir.

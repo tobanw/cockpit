@@ -191,7 +191,7 @@ def handed_step(world: World, fields: dict, to: str) -> dict:
 
 
 def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(world: World) -> None:
-    """CODEX-48, CODEX-49: the step asks the session's question, of the session that asked it, and nothing else."""
+    """regression check, the step asks the session's question, of the session that asked it, and nothing else."""
     put_item(world, "note:a", [SESSION_A])
     fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp", "explain": "Does nothing."}}
     step = handed_step(world, fields, SESSION_B)
@@ -207,7 +207,7 @@ def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(wo
 
 
 def test_the_session_s_question_drops_the_handed_step_s_tasks_to_close(world: World) -> None:
-    """CODEX-180: a question closes no tasks, so the list the earlier ask offered goes with its answers."""
+    """a question closes no tasks, so the list the earlier ask offered goes with its answers."""
     put_item(world, "note:a", [SESSION_A])
     put_item(world, "note:b", [])
     other = agent(world).get("/api/items", params={"key": "note:b"}, headers=world.agent()).json()["id"]
@@ -231,7 +231,7 @@ def test_the_session_s_question_drops_the_handed_step_s_reply_hint(world: World)
 
 
 def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_it(world: World) -> None:
-    """CODEX-50: a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
+    """a second open step on the session's item covers the session, yet its answer comes back (NEXT-37)."""
     put_item(world, "note:a", [SESSION_A])
     agent(world).post("/api/steps", json={"item_key": "note:a", "need": "other", "ask": "Read the notes"},
                       headers=world.agent())
@@ -242,7 +242,7 @@ def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_
 
 
 def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: World) -> None:
-    """From the fix review of CODEX-48: "Merge it" answered the earlier ask, not the session's question."""
+    """From the fix review of "Merge it" answered the earlier ask, not the session's question."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
     sync(world)
@@ -252,7 +252,7 @@ def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: W
 
 @pytest.mark.parametrize("need", ["check", "decide:export", "complete"])
 def test_a_handed_step_back_with_the_question_asks_the_session_s_next_question(world: World, need: str) -> None:
-    """CODEX-57: a handed step that kept its own need under the session's question was weighed by no poll and covered
+    """a handed step that kept its own need under the session's question was weighed by no poll and covered
     the session, so its next question never showed."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": need, "ask": "Run the readback?"}, SESSION_A)
@@ -266,7 +266,7 @@ def test_a_handed_step_back_with_the_question_asks_the_session_s_next_question(w
 
 
 def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: World) -> None:
-    """From the fix review of CODEX-50: the second poll put the same question on the older step too."""
+    """From the fix review of the second poll put the same question on the older step too."""
     put_item(world, "note:a", [SESSION_A])
     ids = []
     for need in ("check:1", "check:2"):
@@ -338,7 +338,7 @@ def holding(world: World, step_id: int) -> tuple:
 
 
 def test_a_question_step_the_session_gave_back_itself_asks_its_new_question(world: World) -> None:
-    """From the fix review of CODEX-31: the session rewrote its handed question step and returned it before it stopped
+    """From the fix review of the session rewrote its handed question step and returned it before it stopped
     to ask; the step went as an old question and a bare one took its place. The step asks the new question now."""
     step = given_back(world)
     sync(world)
@@ -350,7 +350,7 @@ def test_a_question_step_the_session_gave_back_itself_asks_its_new_question(worl
 
 
 def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_step(world: World) -> None:
-    """From the fix review of CODEX-31: on an item on prod, closing the answered question closed the item's last step,
+    """From the fix review of on an item on prod, closing the answered question closed the item's last step,
     and the finish step that followed covered the session, so its new question never showed."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
@@ -377,7 +377,7 @@ def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_ste
 def test_a_refused_new_question_leaves_the_other_sessions_their_steps(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of CODEX-31: a question the store refused (a figure of another item, say) raised out of the
+    """From the fix review of a question the store refused (a figure of another item, say) raised out of the
     poll every time, and no other session got its step."""
     sync(world)
     upsert_step = store.upsert_step
@@ -397,7 +397,7 @@ def test_a_refused_new_question_leaves_the_other_sessions_their_steps(
 
 
 def test_a_new_question_waits_while_the_user_is_on_the_step(world: World) -> None:
-    """From the fix review of CODEX-31: the step took each new need at once while its text waited for the timer, so
+    """From the fix review of the step took each new need at once while its text waited for the timer, so
     two questions during it left the earlier one as a second step."""
     sync(world)
     [step] = state(world)["queue"]
@@ -414,7 +414,7 @@ def test_a_new_question_waits_while_the_user_is_on_the_step(world: World) -> Non
 
 
 def test_a_question_back_on_a_handed_step_covers_the_other_sessions_of_its_item(world: World) -> None:
-    """From the fix review of CODEX-31: the poll read which sessions a step covers before it put a question back on a
+    """From the fix review of the poll read which sessions a step covers before it put a question back on a
     handed step, so another session of that item got a second step in the same poll."""
     put_item(world, "note:a", [SESSION_A, SESSION_B])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
@@ -424,7 +424,7 @@ def test_a_question_back_on_a_handed_step_covers_the_other_sessions_of_its_item(
 
 
 def test_a_handed_result_to_read_takes_the_question_s_need(world: World) -> None:
-    """From the fix review of CODEX-31: a result to read came back with the session's question under its read need,
+    """From the fix review of a result to read came back with the session's question under its read need,
     which covers no session, so the next poll put the same question as a second step."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
@@ -438,7 +438,7 @@ def test_a_handed_result_to_read_takes_the_question_s_need(world: World) -> None
 
 
 def test_a_session_a_step_names_gets_no_item_of_its_own(world: World) -> None:
-    """From the fix review of CODEX-31: the poll chose the question's item, making a `session:` item when no item listed
+    """From the fix review of the poll chose the question's item, making a `session:` item when no item listed
     the session, before it saw that a step already covered the session."""
     put_item(world, "note:b", [])
     response = agent(world).post("/api/steps", json={"item_key": "note:b", "need": "decide", "ask": "Pick the export",
@@ -453,7 +453,7 @@ def test_a_session_a_step_names_gets_no_item_of_its_own(world: World) -> None:
 
 
 def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world: World) -> None:
-    """From the fix review of CODEX-31: the user wrote to the session after it gave the step back, and the step kept the
+    """From the fix review of the user wrote to the session after it gave the step back, and the step kept the
     old question under the new one's need although the new question answers that message."""
     given_back(world)
     sent = world.client.post("/api/messages", json={"text": "Also check the export", "target": {"session_id": SESSION_A}},
@@ -472,7 +472,7 @@ def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world
 def test_a_given_back_step_the_user_hands_on_while_the_poll_reads_it_keeps_what_it_holds(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of CODEX-31: the step was renewed after the user handed it to another session, and the
+    """From the fix review of the step was renewed after the user handed it to another session, and the
     session's question then overwrote it there."""
     step = given_back(world)
     open_questions = questions._open_questions
@@ -490,7 +490,7 @@ def test_a_given_back_step_the_user_hands_on_while_the_poll_reads_it_keeps_what_
 
 
 def test_a_question_step_the_user_hands_on_keeps_what_that_agent_wrote(world: World) -> None:
-    """From the fix review of CODEX-31: once the step was with another session, the asking session's question was put
+    """From the fix review of once the step was with another session, the asking session's question was put
     on its need again and overwrote what the other session had written there."""
     step = given_back(world)
     sync(world)
@@ -504,7 +504,7 @@ def test_a_question_step_the_user_hands_on_keeps_what_that_agent_wrote(world: Wo
 
 @pytest.mark.parametrize("back", ["user takes it back", "agent returns it as it was", "agent wrote it before"])
 def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_question(world: World, back: str) -> None:
-    """From the fix review of CODEX-31: a hand-off that reached the session was taken as the session's own rewrite,
+    """From the fix review of a hand-off that reached the session was taken as the session's own rewrite,
     so the step kept the old question under the new one's need and the new question never showed."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
@@ -533,7 +533,7 @@ def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_q
 
 
 def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world: World) -> None:
-    """From the fix review of CODEX-31: the session rewrote the step after the first of two hand-offs and returned the
+    """From the fix review of the session rewrote the step after the first of two hand-offs and returned the
     second as it was; the step kept the rewrite under the new question's need and the new question never showed."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
@@ -566,7 +566,7 @@ def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world:
 
 
 def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(world: World) -> None:
-    """From the fix review of CODEX-31: the session rewrote and returned its question step, the user then handed it a
+    """From the fix review of the session rewrote and returned its question step, the user then handed it a
     merge step, and the session's next question renewed the older step and was refused on the merge step every poll."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
@@ -599,7 +599,7 @@ def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(
 def test_a_step_the_user_hands_on_while_the_poll_reads_it_stays_with_the_new_session(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of CODEX-48: the question went on a step the user had meanwhile taken back and handed to
+    """From the fix review of the question went on a step the user had meanwhile taken back and handed to
     another session, which then named the session that asked and lost its new hand-off."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
@@ -631,7 +631,7 @@ def test_a_step_the_user_hands_on_while_the_poll_reads_it_stays_with_the_new_ses
 def test_a_refused_question_leaves_the_handed_step_as_it_was_and_comes_next_poll(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of CODEX-48: a refused write left the step under the question's need, and every later poll
+    """From the fix review of a refused write left the step under the question's need, and every later poll
     refused it as a second step for the same question."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
@@ -651,7 +651,7 @@ def test_a_refused_question_leaves_the_handed_step_as_it_was_and_comes_next_poll
 
 @pytest.mark.parametrize("author", ["user", "cockpit"])
 def test_a_question_back_on_its_handed_step_stays_while_another_step_names_the_session(world: World, author: str) -> None:
-    """From the fix review of CODEX-50: the hand-off before the question is not an answer to it, and the step the user
+    """From the fix review of the hand-off before the question is not an answer to it, and the step the user
     asked on keeps the question although another step names the session. Run and Allow hand off in Cockpit's name."""
     sync(world)
     [step] = state(world)["queue"]
@@ -737,7 +737,7 @@ def test_a_question_the_session_dropped_is_withdrawn_and_its_next_one_comes_back
 
 
 def test_a_session_that_stopped_again_to_ask_gets_its_new_question(world: World) -> None:
-    """CODEX-31: a message from elsewhere moved the session from question A to question B between two polls. The
+    """a message from elsewhere moved the session from question A to question B between two polls. The
     step asks B in its place."""
     sync(world)
     [old] = state(world)["queue"]
@@ -748,7 +748,7 @@ def test_a_session_that_stopped_again_to_ask_gets_its_new_question(world: World)
 
 
 def test_a_question_step_handed_to_the_session_keeps_its_next_question(world: World) -> None:
-    """SPEC NEXT-37 with CODEX-31: the question the session asks on its handed step is the step's question now."""
+    """SPEC NEXT-37 with the question the session asks on its handed step is the step's question now."""
     sync(world)
     [step] = state(world)["queue"]
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())

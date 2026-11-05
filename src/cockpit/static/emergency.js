@@ -305,7 +305,7 @@ stopButton.addEventListener("click",() => act("POST", "/api/emergency/stop", see
 closeButton.addEventListener("click", () => {
   const agent = AGENT_NAMES[lastView && lastView.provider] || "The agent";
   const answering = !stopButton.hidden ? ` ${agent} stops answering,` : "";
-  if (window.confirm(`Close this session?${answering} ${agent} forgets the conversation and it leaves Cockpit's list; its transcript stays on the devbox. Your next message starts a new session.`)) {
+  if (window.confirm(`Close this session?${answering} ${agent} forgets the conversation and it leaves Cockpit's list; its transcript stays on the host. Your next message starts a new session.`)) {
     act("POST", "/api/emergency/close", { ...seen, end_answer: true }, "Closing…");
   }
 });

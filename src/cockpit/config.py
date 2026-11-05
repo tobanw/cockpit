@@ -83,12 +83,12 @@ class Account:
 
     # What the page and the logs call it.
     name: str
-    # The one letter a new session's account button shows (SPEC SESSION-22): K for Keeper (work), N for personal.
+    # The one letter a new session's account button shows (SPEC SESSION-22): W for work, P for personal.
     letter: str
     folder: Path
     state: Path
-    # Claude's own default folder: `claude` runs there with CLAUDE_CONFIG_DIR unset. Set to ~/.claude, Claude
-    # reads ~/.claude/.claude.json instead of ~/.claude.json, which holds no trust (seen 2026-10-19).
+    # Claude's own default folder: `claude` runs there with CLAUDE_CONFIG_DIR unset. Set to ~/.claude, Claude reads
+    # ~/.claude/.claude.json instead of ~/.claude.json, which holds no trust.
     default: bool
 
     @property
@@ -99,8 +99,8 @@ class Account:
 # Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
 # folder holds a sign-in; scripts/second-account.sh sets the work folder up.
 ACCOUNTS = (
-    Account(name="personal", letter="N", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
-    Account(name="work", letter="K", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+    Account(name="personal", letter="P", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
+    Account(name="work", letter="W", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
 )
 # What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the
@@ -149,8 +149,6 @@ class Setup:
     skills_folder: str
     # The branch of skills_repo an edit on the skills page pulls first and pushes to.
     skills_branch: str
-    # The gcloud whose sign-in the page checks and renews (gcloud.py); the user's sessions use the same.
-    gcloud: Path | str
     # The command a terminal on the user's computer runs to open a session; {session} stands for its id.
     attach: str
     # The user's timezone: the morning briefing is ready at BRIEFING_HOUR there.
@@ -166,7 +164,7 @@ class Setup:
     last_use: dict[str, float] = field(default_factory=dict)
 
 
-PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
+PATH_KEYS = {"checkouts", "spec_repo", "skills_repo"}
 
 
 def read_setup(path: Path) -> Setup:
@@ -179,7 +177,6 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path} is not valid TOML: {exc}") from exc
     keys = [field.name for field in fields(Setup)]
     if "team" in values:
-        # Setups from before 2026-10-18 named the briefing's team here; the page holds it now.
         raise SetupError(
             f"{path}: the team is set on Cockpit's page now: copy your [[team]] tables somewhere, remove them "
             "from this file, and paste the people into the question Cockpit asks on its first page"
@@ -192,7 +189,7 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
               "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", "last_use": {}, **values}
-    may_be_empty = {"gcloud", "claude_sockets_dir", "deploy_branch"}
+    may_be_empty = {"claude_sockets_dir", "deploy_branch"}
     wrong = [key for key in keys if key not in {"providers", "last_use"}
              and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:

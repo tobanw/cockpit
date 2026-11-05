@@ -1,12 +1,9 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/flashes.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-24 (item 379, cards that went before the user could read them): on the classic page and the sidebar page,
-// - a refusal that shows and is withdrawn by its session within a minute is noted, with what took it away;
-// - so is one already there when the page loaded: it came into view then;
-// - one the user pressed in before it went is not;
-// - a step that takes a place in the queue and is withdrawn by an agent within a minute is noted;
-// - the page logs no error.
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/flashes.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-24: on the classic page and the sidebar
+// page, - a refusal that shows and is withdrawn by its session within a minute is noted, with what took it away; - so
+// is one already there when the page loaded: it came into view then; - one the user pressed in before it went is not;
+// - a step that takes a place in the queue and is withdrawn by an agent within a minute is noted; - the page logs no
+// error.
 "use strict";
 
 const assert = require("node:assert/strict");

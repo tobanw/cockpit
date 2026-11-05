@@ -52,7 +52,7 @@ def send(world: World, target: dict, text: str = "Go with A") -> dict:
 
 def send_as_agent(world: World, target: dict, text: str = "Rebased; checks run") -> dict:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    response = agent.post("/api/messages", json={"text": text, "target": target}, headers=world.agent("algo-fix"))
+    response = agent.post("/api/messages", json={"text": text, "target": target}, headers=world.agent("app-fix"))
     assert response.status_code == 200, response.text
     return message(world, response.json()["id"])
 
@@ -87,14 +87,14 @@ def test_agent_message_reaches_a_live_session_on_its_socket(world: World, tmp_pa
     assert sent["state"] == "sent" and sent["via"] == "socket" and sent["as_prompt"] == 0
     line = json.loads(received[0].decode())
     assert line["type"] == "user"
-    assert line["message"]["content"].startswith("Message from agent algo-fix via Cockpit (another agent, not Sam):")
+    assert line["message"]["content"].startswith("Message from agent app-fix via Cockpit (another agent, not Sam):")
     assert line["message"]["content"].endswith("Rebased; checks run")
     assert world.runner.calls == []
 
 
 def test_agent_message_names_how_to_reply_to_its_session(world: World, tmp_path: Path) -> None:
     # SendMessage reaches only the sender's own account, and the --as name is no session (SPEC MSG-12).
-    sender = "fe884328-cdb7-4620-a309-f852872a7eca"
+    sender = "a0a0a006-0000-4000-8000-000000000006"
     world.cache.sessions = [live("working", "busy")]
     agent = TestClient(world.client.app, base_url=ORIGIN)
     server, received = listen(tmp_path / "socks" / "4242.sock")
@@ -144,7 +144,7 @@ def test_user_message_after_the_turn_stops_and_resumes_the_session(world: World,
     stop, resume = world.runner.calls
     assert stop == (["claude", "stop", SESSION_A[:8]], tmp_path)
     assert resume[0][:4] == ["claude", "--bg", "--resume", SESSION_A]
-    # The whole command: any other flag (--effort did, 2026-10-11) makes Claude start a copy instead.
+    # The whole command: any other flag  makes Claude start a copy instead.
     assert resume[0] == ["claude", "--bg", "--resume", SESSION_A, "Message from Sam via Cockpit:\n\nGo with A"]
 
 
@@ -180,7 +180,7 @@ WHILE_THE_TURN_RUNS = [
 
 def test_user_message_waits_while_the_turn_runs(world: World) -> None:
     assert live("done", "idle").turn_over and live("blocked", "idle").turn_over
-    # A turn that ended as "working" with nothing in flight (the AutoQuant session, 2026-10-19): nothing can wake it.
+    # A turn that ended as "working" with nothing in flight: nothing can wake it.
     assert live("working", "idle", tempo="idle", job_state="working").turn_over
     for session in WHILE_THE_TURN_RUNS:
         assert not session.turn_over, session
@@ -510,8 +510,7 @@ def end_turn(transcripts: Path, *, ended: bool) -> None:
 def test_a_session_whose_turn_ended_gets_the_message_at_once_while_a_command_runs(
     world: World, tmp_path: Path, monkeypatch, transcripts: Path
 ) -> None:
-    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7). The user, 2026-10-11:
-    # "If it's not busy I don't see the issue I can send it a message immediately".
+    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7).
     watching = replace(live("done", "busy", str(tmp_path), tempo="idle", job_state="working"), in_flight=["local_bash"])
     end_turn(transcripts, ended=True)
     stops_and_resumes(world, watching, monkeypatch)
@@ -679,7 +678,7 @@ def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
 
 
 def test_stopping_waits_for_the_deliveries_under_way(world: World, monkeypatch) -> None:
-    """30 Oct (feedback 367, SPEC MSG-5): `cockpit deploy` restarts Cockpit 3 s after it ends, and the result of the
+    """30 Oct : `cockpit deploy` restarts Cockpit 3 s after it ends, and the result of the
     Run that started it, still on its way to the session, was marked failed at the next start. The app's shutdown
     waits for a counted thread also before it reaches its send, as a Run's does while its command runs."""
     world.cache.sessions = [live("working", "busy")]
@@ -731,7 +730,7 @@ def test_stopped_session_is_resumed_in_its_directory(world: World, tmp_path: Pat
     assert cwd == tmp_path
 
 
-# Sessions started at extra-high effort move to high before Cockpit gives them a turn (step 258 of item 130).
+# Sessions started at extra-high effort move to high before Cockpit gives them a turn.
 
 
 def effort_claude(world: World, session: Session, monkeypatch) -> None:
@@ -1149,7 +1148,7 @@ def test_trust_removes_the_temporary_file_when_writing_fails(tmp_path, monkeypat
 
 
 def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_folder(tmp_path: Path) -> None:
-    """The work account's state had no entry for ~/dev/keeper on 2026-10-19, so starts there failed (feedback 254)."""
+    """The work account's state had no entry for ~/dev"""
     checkouts = tmp_path / "checkouts"
     (checkouts / "notes").mkdir(parents=True)
     for cwd, before in ((checkouts, {}), (checkouts / "notes", {str(checkouts): {"hasTrustDialogAccepted": False}})):
@@ -1160,9 +1159,9 @@ def test_the_checkouts_directory_is_trusted_for_a_session_there_or_in_a_plain_fo
 
 
 def test_two_starts_at_once_trust_both_their_checkouts(tmp_path: Path, monkeypatch) -> None:
-    """CODEX-55: deliveries to two sessions run at once, and each start reads the account's state, then replaces it."""
+    """deliveries to two sessions run at once, and each start reads the account's state, then replaces it."""
     checkouts = tmp_path / "checkouts"
-    for name in ("algo", "matchmaking"):
+    for name in ("app", "scheduling"):
         (checkouts / name / ".git").mkdir(parents=True)
     claude_state = tmp_path / "claude.json"
     claude_state.write_text(json.dumps({"projects": {}}))
@@ -1185,34 +1184,34 @@ def test_two_starts_at_once_trust_both_their_checkouts(tmp_path: Path, monkeypat
         except Exception as exc:  # noqa: BLE001 - the assertion below names it
             errors.append(exc)
 
-    threads = [threading.Thread(target=trust, args=(name,)) for name in ("algo", "matchmaking")]
+    threads = [threading.Thread(target=trust, args=(name,)) for name in ("app", "scheduling")]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     assert errors == []
     projects = loads(claude_state.read_text())["projects"]
-    assert set(projects) == {str(checkouts / "algo"), str(checkouts / "matchmaking")}
+    assert set(projects) == {str(checkouts / "app"), str(checkouts / "scheduling")}
 
 
 def test_trust_leaves_other_directories_and_entries_alone(tmp_path: Path) -> None:
     checkouts = tmp_path / "checkouts"
-    for name in ("algo", "matchmaking", "admin-portal"):
+    for name in ("app", "scheduling", "dashboard"):
         (checkouts / name).mkdir(parents=True)
-    (checkouts / "algo" / ".git").mkdir()  # matchmaking is a plain folder: the directory's trust covers it
+    (checkouts / "app" / ".git").mkdir()  # scheduling is a plain folder: the directory's trust covers it
     claude_state = tmp_path / "claude.json"
     text = json.dumps(
         {
             "projects": {
                 str(tmp_path / "elsewhere"): {"hasTrustDialogAccepted": False},
                 str(checkouts): {"hasTrustDialogAccepted": True},
-                str(checkouts / "algo"): {"hasTrustDialogAccepted": True},
+                str(checkouts / "app"): {"hasTrustDialogAccepted": True},
             }
         }
     )
     claude_state.write_text(text)
     (tmp_path / "elsewhere").mkdir()
-    for cwd in (tmp_path / "elsewhere", checkouts, checkouts / "algo", checkouts / "matchmaking"):
+    for cwd in (tmp_path / "elsewhere", checkouts, checkouts / "app", checkouts / "scheduling"):
         delivery.trust_checkout(checkouts, claude_state, cwd)
     assert claude_state.read_text() == text
 
@@ -1404,14 +1403,14 @@ def test_message_on_a_step_carries_the_step(world: World, tmp_path: Path, monkey
 
 
 
-FORKED = "5f0e4d3c-2b1a-4c9d-8e7f-6a5b4c3d2e1f"
+FORKED = "a0a0a004-0000-4000-8000-000000000004"
 
 
 def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_path: Path) -> None:
     # SPEC MSG-11: a writable fork of the session's conversation, on a new item of its own; nothing goes back.
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    assert agent.put("/api/projects", json={"name": "algo"}, headers=world.agent()).status_code == 200
-    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "algo", "sessions": [SESSION_A]},
+    assert agent.put("/api/projects", json={"name": "app"}, headers=world.agent()).status_code == 200
+    item = agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "project": "app", "sessions": [SESSION_A]},
                      headers=world.agent()).json()
     step = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "ask": "Pick A or B"},
                       headers=world.agent()).json()["step"]
@@ -1427,7 +1426,7 @@ def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_p
     assert response.status_code == 200, response.text
     forked = response.json()
     new_item = forked["item"]
-    assert new_item["key"].startswith("todo-") and new_item["project"] == "algo"
+    assert new_item["key"].startswith("todo-") and new_item["project"] == "app"
     sent = message(world, forked["message"]["id"])
     assert (sent["state"], sent["via"], sent["session_id"], sent["fork_of"]) == ("sent", "new", FORKED, SESSION_A)
     [(args, cwd)] = world.runner.calls
@@ -1445,7 +1444,7 @@ def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_p
 
 
 def test_a_fork_counts_as_started_on_its_first_sessions_model_and_effort(world: World, tmp_path: Path, transcripts) -> None:
-    # CODEX-162: the fork runs on the first session's model and effort; recorded with no options, it showed a false
+    # the fork runs on the first session's model and effort; recorded with no options, it showed a false
     # wrong-model warning, and an xhigh effort counted as retired, so a resume lowered it to high. The first session
     # here started outside Cockpit, so Cockpit has no pick of its own to copy: the fork's message records what the
     # fork started on.
@@ -1491,7 +1490,7 @@ def test_the_sweep_prompt_on_update_is_not_user_s_prompt(world: World) -> None:
 def test_a_later_message_whose_worker_runs_first_takes_the_older_ones_along_in_order(world: World, monkeypatch) -> None:
     # Three of the user's messages queued while another send held the session's lock: the newest one's worker took the
     # lock first, before the older ones' workers ran. It takes them along, oldest first, and their workers then find
-    # them gone (CODEX-237).
+    # them gone (regression check).
     session = replace(make_session(SESSION_A, pid=None, state="done"), status="")
     stops_and_resumes(world, session, monkeypatch)
     conn = db.connect(world.db_path)
@@ -1552,7 +1551,7 @@ def test_an_ask_asked_before_cockpit_s_queued_prompt_goes_with_the_message_befor
 def test_a_message_takes_no_later_one_past_cockpit_s_prompt_whose_worker_has_not_run(world: World, monkeypatch) -> None:
     # The user's message, then Cockpit's prompt, then the user's next message, which waits. Cockpit's prompt goes
     # alone and its worker has not run yet: the first message goes without the third, so the third does not
-    # overtake Cockpit's prompt (CODEX-237).
+    # overtake Cockpit's prompt (regression check).
     session = replace(make_session(SESSION_A, pid=None, state="done"), status="")
     stops_and_resumes(world, session, monkeypatch)
     conn = db.connect(world.db_path)

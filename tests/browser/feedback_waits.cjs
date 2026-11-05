@@ -1,4 +1,4 @@
-// Refused feedback keeps its own part (CODEX-120), on the Cockpit page (app.js) and on Usage (feedback.js): feedback
+// Refused feedback keeps its own part (regression check), on the Cockpit page (app.js) and on Usage (feedback.js): feedback
 // sent on one part and refused while the user writes on another part waits; the open box keeps its own words and
 // part, and the refused words come back on their own part once that box is sent. Kept words of a closed box hold
 // the refused ones back too, and a Good writing note refused the same way waits as well. Words a page the user left

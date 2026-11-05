@@ -1,16 +1,4 @@
-// Bare web addresses in a step's text are links (SPEC UI-38; feedback 260 on step 415). Puts its own step, whose body
-// is like step 415's was then, into the user's queue and checks its body at 1440 and 390 px:
-// - every web address in the body is a link: the bare dev link, the Markdown links, and the screenshot,
-//   which is not loaded and whose words open it;
-// - the dev link stops before the full stop that ends its sentence;
-// - pressing each link opens its address in a new tab (outside addresses get an empty stand-in page);
-// - no page errors.
-// Saves a screenshot of the card per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/bare_links.cjs
+// Bare web addresses in a step's text are links (SPEC UI-38
 
 "use strict";
 
@@ -18,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { startPreview, screenshotRedrawn } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -27,13 +15,13 @@ const { chromium } = require(PLAYWRIGHT);
 // The harness's agent token and second fake session (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "bare-links-test", "content-type": "application/json" };
-const DEV_LINK = "https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393";
-const SCREENSHOT = "https://github.com/Keeper-Dating/admin-portal/blob/175fcab6fc35cd11888fc971c3c700446d1f5567/14-pair-no-rated-photos.png?raw=true";
+const DEV_LINK = "https://app.example.test/reports?user=123&compare=456";
+const SCREENSHOT = "https://github.com/example-org/dashboard/blob/175fcab6fc35cd11888fc971c3c700446d1f5567/14-pair-no-rated-photos.png?raw=true";
 const SCREENSHOT_WORDS = "Pair view: Alice rated none of Bob's photos";
-// Markdown links, a screenshot, and a bare address that ends its sentence, as step 415 had on 21 Oct.
+// Markdown links, a screenshot, and a bare address that ends its sentence, as step 415 had
 const BODY = [
-  "**The scatter** ([admin-portal#2093](https://github.com/Keeper-Dating/admin-portal/pull/2093)) plots the two percentiles;"
-    + " [algo#1805](https://github.com/Keeper-Dating/algo/pull/1805) sends them.",
+  "**The scatter** ([dashboard#2093](https://github.com/example-org/dashboard/pull/2093)) plots the two percentiles;"
+    + " [app#1805](https://github.com/example-org/app/pull/1805) sends them.",
   `![${SCREENSHOT_WORDS}](${SCREENSHOT})`,
   `**Dev test, after both are on dev:** ${DEV_LINK}. Staging is then the place to compare.`,
 ].join("\n\n");

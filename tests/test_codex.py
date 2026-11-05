@@ -14,15 +14,15 @@ import pytest
 from cockpit import codex, config, usage
 
 NOW = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
-SESSION = "01a12f79-df9d-79e3-ad34-6b3671db75bf"
-CHILD = "01a11b5f-b5a5-7ec2-85af-491cd172ea5c"
+SESSION = "a0a0a001-0000-4000-8000-000000000001"
+CHILD = "a0a0a002-0000-4000-8000-000000000002"
 
 
 def at(hours: float) -> str:
     return (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def meta(hours: float, source: Any, cwd: str = "/home/sam/dev/keeper/algo") -> dict[str, Any]:
+def meta(hours: float, source: Any, cwd: str = "/home/sam/dev/app") -> dict[str, Any]:
     return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": SESSION, "cwd": cwd, "source": source}}
 
 
@@ -84,7 +84,7 @@ def test_each_count_adds_what_grew_since_the_last(tmp_path: Path) -> None:
     summary = indexed(tmp_path).summary(NOW - timedelta(days=1), NOW)
     assert summary["total"] == {"fresh": 700, "cached": 1800, "output": 90, "reasoning": 30}
     [row] = summary["sessions"]
-    assert (row["session_id"], row["source"], row["cwd"], row["calls"]) == (SESSION, "exec", "/home/sam/dev/keeper/algo", 2)
+    assert (row["session_id"], row["source"], row["cwd"], row["calls"]) == (SESSION, "exec", "/home/sam/dev/app", 2)
 
 
 def test_the_period_counts_what_grew_in_it(tmp_path: Path) -> None:
@@ -178,7 +178,7 @@ def test_the_index_reads_only_what_was_appended(tmp_path: Path) -> None:
 
 
 def child_meta(hours: float) -> dict[str, Any]:
-    return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": CHILD, "cwd": "/home/sam/dev/keeper/desk", "source": "exec"}}
+    return {"timestamp": at(hours), "type": "session_meta", "payload": {"id": CHILD, "cwd": "/home/sam/dev/desk", "source": "exec"}}
 
 
 def test_each_rise_of_the_meter_is_shared_out_over_the_calls_since_the_last_by_tokens(tmp_path: Path) -> None:

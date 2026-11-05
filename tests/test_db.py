@@ -10,7 +10,7 @@ import pytest
 
 from cockpit import db, store
 
-GUIDANCE = "my priority is getting attraction combinator and getting most of my final judge PRs in"
+GUIDANCE = "my priority is finishing the release and reviewing the pending changes"
 
 
 def database_at(path: Path, version: int) -> sqlite3.Connection:
@@ -32,7 +32,7 @@ def fill_version_8(conn: sqlite3.Connection, guidance: str) -> None:
     )
     conn.execute(
         "INSERT INTO items (id, key, title, priority, archived, created_at, updated_at, updated_by)"
-        " VALUES (7, 'gh:Keeper-Dating/algo#1', 'PR 1', 'low', 1, ?, ?, 'agent:x')",
+        " VALUES (7, 'gh:example-org/app#1', 'PR 1', 'low', 1, ?, ?, 'agent:x')",
         (at, at),
     )
     conn.execute(
@@ -469,7 +469,7 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
         " VALUES (3, 'note:a', 'A', 5, 'x', 'x', 'user')"
     )
     old.execute(
-        "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Groom first', '2026-10-05T08:00:00Z', NULL),"
+        "INSERT INTO guidance (id, text, created_at, dropped_at) VALUES (1, 'Service first', '2026-10-05T08:00:00Z', NULL),"
         " (2, 'Gone', '2026-10-05T09:00:00Z', '2026-10-05T10:00:00Z'), (3, 'Reviews', '2026-10-06T13:28:00Z', NULL)"
     )
     old.execute(
@@ -494,10 +494,10 @@ def test_migration_20_makes_goals_and_priority_messages_one_ordered_list(tmp_pat
     # This week's goals first in their order, then older weeks', then the messages that hold, newest first;
     # a message keeps its time and gets an id after the goals'.
     assert [(goal["id"], goal["text"], goal["position"]) for goal in state_goals] == [
-        (6, "Support C", 1), (5, "Ship B", 2), (2, "Old A", 3), (9, "Reviews", 4), (7, "Groom first", 5),
+        (6, "Support C", 1), (5, "Ship B", 2), (2, "Old A", 3), (9, "Reviews", 4), (7, "Service first", 5),
     ]
     assert after.pop("goals")[3:] == [
-        (7, "Groom first", 5, "2026-10-05T08:00:00Z", None, None),
+        (7, "Service first", 5, "2026-10-05T08:00:00Z", None, None),
         (8, "Gone", 6, "2026-10-05T09:00:00Z", None, "2026-10-05T10:00:00Z"),
         (9, "Reviews", 4, "2026-10-06T13:28:00Z", None, None),
     ]
@@ -620,9 +620,9 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
         " (4, 'step_put', 's', '{\"item_id\": 3, \"need\": \"a\", \"why\": \"W\", \"progress\": 85}', 'x'),"
         " (4, 'step_action', 's', '{\"action\": \"done\", \"body\": {}}', 'x')"
     )
-    # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00,
-    # when it was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its
-    # stage, the last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
+    # Item 7 was completed at 10:00, undone, moved to done by an agent at 12:00 and completed again at 15:00, when it
+    # was already done. Item 8 was moved to done by an agent at 10:00, then by the user's edits of its stage, the
+    # last at 16:00. Item 9 has none of these. Item 11 had no stage when it was completed at 10:00.
     old.execute(
         "INSERT INTO items (id, key, title, stage, created_at, updated_at, updated_by) VALUES"
         " (7, 'note:b', 'B', 'done', 'x', '2026-10-13T09:00:00Z', 'user'),"
@@ -660,7 +660,7 @@ def test_the_progress_marks_migration_starts_each_step_with_its_progress_at_its_
         held = conn.execute("SELECT data FROM held_changes ORDER BY id").fetchall()
     finally:
         conn.close()
-    # The estimates of how far the work was stay as marks of that kind, and leave the steps (feedback 259).
+    # The estimates of how far the work was stay as marks of that kind, and leave the steps.
     assert [tuple(mark) for mark in marks] == [(4, 3, "2026-10-10T09:00:00Z", 40, 0), (5, 3, "2026-10-12T09:00:00Z", 70, 0)]
     assert [row[0] for row in progress] == [None, None, None]
     assert [json.loads(row[0]) for row in held] == [{"item_id": 3, "need": "a", "why": "W"}, {"action": "done", "body": {}}]
@@ -767,7 +767,7 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
     version = next(n for n, script in enumerate(db.MIGRATIONS) if "UPDATE items SET project = 'cockpit'" in script)
     conn = database_at(tmp_path / "old.db", version)
     at = "2026-10-27T09:00:00Z"
-    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "algo", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
+    projects = {1: "cockpit", 2: "Cockpit", 3: "desk", 4: "\tdesk\n", 5: "app", 6: "", 7: "desktop", 8: "\u00a0Cockpit\u3000"}
     for item_id, project in projects.items():
         conn.execute(
             "INSERT INTO items (id, key, title, project, created_at, updated_at, updated_by) VALUES (?, ?, 'T', ?, ?, ?, 'agent:x')",
@@ -780,7 +780,7 @@ def test_the_migration_files_cockpit_work_under_one_project(tmp_path: Path) -> N
         moved = {row["id"]: row["project"] for row in conn.execute("SELECT id, project FROM items")}
     finally:
         conn.close()
-    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "algo", 6: "", 7: "desktop", 8: "cockpit"}
+    assert moved == {1: "cockpit", 2: "cockpit", 3: "cockpit", 4: "cockpit", 5: "app", 6: "", 7: "desktop", 8: "cockpit"}
     # It trims what a put's str.strip() trims.
     trimmed = re.search(r"trim\(project, char\(([\d,\s]+)\)\)", db.MIGRATIONS[version]).group(1)
     assert {chr(int(code)) for code in trimmed.split(",")} == {chr(code) for code in range(0x110000) if chr(code).isspace()}
@@ -805,7 +805,7 @@ def test_the_migration_gives_a_saved_account_choice_the_shortest_length_that_cov
 
 
 def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_it_holds(tmp_path: Path) -> None:
-    """A rewrite can land between the copy of a step's text and the example's insert (SPEC FEEDBACK-8, feedback 358):
+    """A rewrite can land between the copy of a step's text and the example's insert :
     the example is on the version its text is, not the last one before it."""
     migration = next(n for n, script in enumerate(db.MIGRATIONS) if "ADD COLUMN step_version_id" in script)
     old = database_at(tmp_path / "old.db", migration)
@@ -846,7 +846,7 @@ def test_the_writing_migration_puts_each_step_example_on_the_version_whose_text_
 
 
 def test_the_closes_migration_gives_each_steps_latest_version_its_list(tmp_path: Path) -> None:
-    """CODEX-172: a step's list of tasks to close became part of its text; the latest version takes the step's list,
+    """a step's list of tasks to close became part of its text; the latest version takes the step's list,
     so the next put that leaves it as it is adds no version."""
     migration = next(n for n, script in enumerate(db.MIGRATIONS) if "step_versions ADD COLUMN closes" in script)
     old = database_at(tmp_path / "old.db", migration)

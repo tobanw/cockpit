@@ -1,5 +1,5 @@
 // On the page with the list at the left, the list follows the queue's ranked order while the card holds the step the
-// user opened (to-do 427, SPEC NEXT-16): a newer, stronger step moves to the top of Inbox at once, the rows glide to
+// user opened: a newer, stronger step moves to the top of Inbox at once, the rows glide to
 // their new places, and the card stays on the user's step with Resorted. A press on Resorted shows the queue's first
 // step on the card, also when the user had picked another item in the list.
 //
@@ -57,8 +57,8 @@ async function main() {
       return (await call(AGENT, "POST", "/api/steps", { item_key: key, need: "n", ask, session_id: SESSION_B, score })).step;
     };
     const steps = [
-      await putStep("Debug 99% attractiveness", "Change the scoring job order?", 60),
-      await putStep("Photo fix", "Merge the photo fix?", 50),
+      await putStep("Debug 99% performance", "Change the batch job order?", 60),
+      await putStep("Photo fix", "Merge the export fix?", 50),
       await putStep("Holdout result", "Read the holdout result", 40),
     ];
 

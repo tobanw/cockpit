@@ -6,9 +6,9 @@ Each test makes its work folder with `workFolder(prefix)` from `work.cjs`, under
 test ends, after a pass, a failure, Ctrl-C or SIGTERM, everything in it goes except the screenshots (`*.png`), and the
 folder goes too when it held none. The servers (`serve_slow.py`, `serve_preview.py`, `serve_keyboard.py`) stop
 within a second of the process that started them ending (`parent_watch.py`), and clear what they wrote after it.
-`serve_slow.py` removes its copy of the live database (about 200 MB) whenever it stops. A server needs its work
+`serve_slow.py` removes its copy of the live database whenever it stops. A server needs its work
 folder to exist when it starts, and a preview started by hand runs as long as the command that started it. A new
-test uses `workFolder` too: folders kept by runs filled the devbox disk on 2026-10-29 (item 366).
+test uses `workFolder` too, so repeated runs leave only their screenshots.
 
 ## Reopening a finished task by message
 
@@ -85,7 +85,7 @@ server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit 
 the change it should make is on the page within 1000 ms of the click: the step leaves the queue, Next
 up changes, the toast appears, Update shows busy, and so on. A change that waits for the server comes
 after about 2000 ms and fails. A change after 300 ms passes and its line says slow: the page's redraw on
-the copy of the live data takes about that long on a loaded devbox.
+the copy of the live data takes about that long on a loaded host.
 
 Run it from the checkout:
 
@@ -107,7 +107,7 @@ about 2000 ms whatever the load.
 - The checkout's virtualenv (`uv sync`), which `serve_slow.py` runs in as `.venv/bin/python`.
 - Node 18 or later, for `fetch`.
 - Playwright and its Chromium, at the two paths at the top of `instant_update.cjs`. These are where
-  `npx playwright install chromium` put them on the devbox. The repo gains no dependency.
+  `npx playwright install chromium` put them on the host. The repo gains no dependency.
 - Read access to the live database, `~/.local/share/cockpit/cockpit.db`, and to
   `~/.claude/settings.json` and `~/.claude/rate-limits.json`. The harness copies all three into a
   fresh work dir (the database through SQLite's backup, with the live file opened read-only) and
@@ -261,7 +261,7 @@ It prints one line per check and exits 0 when all passed. A run takes about half
 
 ## Step images: the step's own inline, the rest closed
 
-`step_images.cjs` checks a step card's images (SPEC NEXT-17, feedback 343) against `serve_preview.py`, at
+`step_images.cjs` checks a step card's images (SPEC NEXT-17) against `serve_preview.py`, at
 phone and desktop width, for the step in Next up. The image the body places shows in the body and not in the
 strip, and the user's own image shows in the strip. The two agent images the text does not place sit under a
 closed "Other images on this task (2)", after the step's details. Opened, it shows them, and it stays open
@@ -275,7 +275,7 @@ It prints one line per check and exits 0 when all passed. A run takes about half
 
 ## Add: images from files
 
-`add_image_key.cjs` checks the Add dialog's image key (SPEC CONTROL-8, feedback 344) against `serve_preview.py`,
+`add_image_key.cjs` checks the Add dialog's image key (SPEC CONTROL-8) against `serve_preview.py`,
 at phone and desktop width. The key shows in the dialog's foot and opens a file picker that takes several
 files. Two images picked through it wait in the dialog as thumbnails, and focus stays on the key. Add makes the
 item with both images on it. It saves a screenshot of the dialog per width.
@@ -330,7 +330,7 @@ It prints one line per check and exits 0 when all passed. A run takes about a mi
 `add_time.cjs` checks adding time to a running timer by hand (TRACK-7), at laptop and phone width, against
 `serve_preview.py`:
 
-- the running header chip shows Pause and no + (feedback 246), and the header fits the page;
+- the running header chip shows Pause and no + , and the header fits the page;
 - in the clock's "Correct the time", "+20m" offers "Add 20m" and adds 20 minutes on Cockpit while the timer
   runs on, with no question about time counted while away;
 - "Correct the time" takes a higher total as well as a lower one.
@@ -344,7 +344,7 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 ## Writing in the step's reply box keeps its timer running
 
 `reply_keeps_timer.cjs` checks that working inside the step on the clock, or elsewhere on the page, keeps its
-timer running (TRACK-6, feedback 333, to-do 469), at laptop width, against `serve_preview.py`:
+timer running (TRACK-6, ), at laptop width, against `serve_preview.py`:
 
 - typing in the step's reply box leaves the timer running, with no "Paused: you left the step" toast;
 - selecting words in the step and pressing Comment, which floats outside the card and quotes them into
@@ -362,7 +362,7 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 ## Take back after Send
 
-`take_back.cjs` checks Take back on the notice after Send (MSG-8, feedback 244), at laptop and phone width,
+`take_back.cjs` checks Take back on the notice after Send (MSG-8), at laptop and phone width,
 against `serve_preview.py`:
 
 - Send on Next up hands the step off, and the notice offers Take back;
@@ -379,7 +379,7 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 ## Play on a snoozed step
 
-`snooze_play.cjs` checks play on a snoozed step (feedback 248, 249), at laptop and phone width, against
+`snooze_play.cjs` checks play on a snoozed step , at laptop and phone width, against
 `serve_preview.py`:
 
 - a snoozed step's row opens under Snoozed with its content covered and a play reading "Unsnooze and start";
@@ -395,7 +395,7 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 ## A session's reply on the step card
 
 `history_refresh.cjs` checks that a reply reaches a returned step's card with no other change to the page
-(feedback 251), against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
+, against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
 test writes the sent message and the turn into the copied database itself:
 
 - an idle page refetches the shown history within 20 s, and an unchanged history asks for no redraw;

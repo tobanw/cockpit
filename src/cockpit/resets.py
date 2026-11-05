@@ -10,9 +10,7 @@ endpoint, under the `cedar_ember` key:
 
 Cockpit asks the same endpoint with the access token the account's folder holds, as Claude Code does, and
 sends the headers Claude Code sends, with the installed release in the User-Agent (headers): without them the
-endpoint answers `"eligible": false, "ineligible_reason": "surface"`, which Cockpit logs as an error. Since
-2026-10-19 a User-Agent without the release gets that answer. Cockpit never
-renews that token; Claude Code does whenever a session runs on the account. While it is expired the
+endpoint answers `"eligible": false, "ineligible_reason": "surface"`, which Cockpit logs as an error. Cockpit leaves token renewal to Claude Code; Claude Code does whenever a session runs on the account. While it is expired the
 account keeps its last answer. Answers are kept by the address the folder is signed in with, so a folder
 signed in with another address starts with none. Only the token is read from the sign-in file, and it is
 neither logged nor shown.

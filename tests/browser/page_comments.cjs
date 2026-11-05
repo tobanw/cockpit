@@ -3,10 +3,10 @@
 // - the page shows without comments until Comment is pressed;
 // - selected words get a Comment button; the saved comment shows in the column and its words are marked;
 // - Pick a part (the P key) and a click on the chart comments on the chart, outlined on the page; a comment read
-//   that answers after the save leaves the saved comment shown (CODEX-192); Enter or Space on a focused button picks
-//   it (CODEX-184);
+//   that answers after the save leaves the saved comment shown (regression check); Enter or Space on a focused button picks
+//   it (regression check);
 // - the reply box keeps its words, caret and selection when another tab writes the same reply and the page redraws
-//   (CODEX-186, CODEX-193);
+//   (regression check, regression check);
 // - the reply box counts the comments; Send hands the step off with the words and the comments, and Take back
 //   brings both back;
 // - a reload keeps the comments and their marks; a new version of the page keeps the marks whose words stay, and
@@ -126,8 +126,8 @@ async function main() {
       await sleep(300);
       const writing = await page.locator(".pc-draft textarea").inputValue().catch(() => "");
       check(`${at}: the page's own messages leave the comment being written`, writing === "Say which month it compares with", writing);
-      // A poll while the user writes keeps the comment's focus and caret (CODEX-106), and shows the step's ask as
-      // the session put it since (CODEX-109).
+      // A poll while the user writes keeps the comment's focus and caret (regression check), and shows the step's ask as
+      // the session put it since (regression check).
       await agent("POST", "/api/steps", { item_key: key, need: `comments-${label}`, ask: "Ship the signups report today?" });
       await page.locator(".pc-draft textarea").evaluate((area) => { area.focus(); area.setSelectionRange(4, 9); });
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -157,7 +157,7 @@ async function main() {
       else await page.mouse.click(box.x + chart.x, box.y + chart.y);
       await page.locator(".pc-draft textarea").fill("Start the axis at zero");
       // A read of the comments that starts before this save and answers after it leaves the saved comment shown
-      // (CODEX-192): the first read from here on answers with the list from before, 1.5 s late.
+      // (regression check): the first read from here on answers with the list from before, 1.5 s late.
       let late = false;
       await page.route("**/api/item-pages/*/comments", async (route) => {
         if (late || route.request().method() !== "GET") return route.fallback();
@@ -181,7 +181,7 @@ async function main() {
       const pending = await page.locator(".pages-pending").textContent();
       check(`${at}: the reply box counts the comments`, pending.startsWith("2 comments with this answer"), pending);
       // A focused button whose own Enter and Space handlers act: either key picks it while picking, and its handlers
-      // never see the key (CODEX-184).
+      // never see the key (regression check).
       if (!touch) {
         for (const key of ["Enter", " "]) {
           await page.locator(".pages-step-ask").click();
@@ -211,7 +211,7 @@ async function main() {
       check(`${at}: the step card's page link opens the page for the step`, link === `${info.origin}/pages?id=${report.id}&step=${stepId}`, link);
       await home.close();
 
-      // With the browser's storage blocked, the reply's words stay through a redraw (CODEX-116).
+      // With the browser's storage blocked, the reply's words stay through a redraw (regression check).
       await page.evaluate(() => {
         window.storageMethods = { get: Storage.prototype.getItem, set: Storage.prototype.setItem };
         Storage.prototype.getItem = () => { throw new Error("storage blocked"); };
@@ -225,7 +225,7 @@ async function main() {
       await page.evaluate(() => { Storage.prototype.getItem = window.storageMethods.get; Storage.prototype.setItem = window.storageMethods.set; });
 
       // Another tab writing the same reply leaves this tab's words as they are, and a redraw keeps the caret where
-      // the user put it (CODEX-186, CODEX-193).
+      // the user put it (regression check, regression check).
       // Long words, scrolled down in a short box, keep their scroll through the redraw too.
       await page.locator("#pages-reply-text").fill(`Yes, after these fixes${"\nand one line more".repeat(40)}`);
       const typed = await page.evaluate(() => {
@@ -411,7 +411,7 @@ async function main() {
         await tab.locator(".pc-draft textarea").waitFor();
         check(`${at}: a comment hidden during a failed save comes back`, (await tab.locator(".pc-draft textarea").inputValue()) === "Look at February again",
           await tab.locator(".pc-draft textarea").inputValue());
-        // Refused as stale after the user went on to another page, it stays with its own page (CODEX-123).
+        // Refused as stale after the user went on to another page, it stays with its own page (regression check).
         await tab.route("**/api/item-pages/*/comments", async (route) => {
           if (route.request().method() !== "POST") return route.continue();
           await sleep(1000);

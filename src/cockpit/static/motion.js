@@ -416,7 +416,7 @@
   }, { capture: true, passive: true });
   window.addEventListener("resize", hideTip);
   window.addEventListener("blur", hideTip);
-  // A page opening beside its step moves the card, and the link's tip would stay where the link was (to-do 452).
+  // A page opening beside its step moves the card, and the link's tip would stay where the link was.
   window.addEventListener("cockpit:layout-moved", hideTip);
 
   new MutationObserver((records) => {
@@ -1627,7 +1627,7 @@
   }
 
   // A close or a Send on Next up plays its own animation over a copy of the card (app.js's closeAnimation and
-  // sendAway), so the step after it is drawn under that copy at once (to-do 406): the next redraw the user's action
+  // sendAway), so the step after it is drawn under that copy at once: the next redraw the user's action
   // brings shows the new card in place, with no fade out of the old card and no fade in of the new one.
   function coverNext() {
     coveredAt = performance.now();
@@ -1635,8 +1635,8 @@
   }
 
   // The page starts a shade darker under the leaving card and lightens into place as the next step comes in, so the
-  // close or the Send stands out against it (to-do 455). The shade covers the whole window, margins and header
-  // included (to-do 495): a fixed layer on the body (.arrive-shade in motion.css) under the leaving card's copies. It
+  // close or the Send stands out against it. The shade covers the whole window, margins and header
+  // included: a fixed layer on the body (.arrive-shade in motion.css) under the leaving card's copies. It
   // holds while the leaving card covers most of the step, starts to lift ARRIVE_LEAD_MS before the card is out of
   // sight and is gone ARRIVE_TAIL_MS after. The card is taken to be out of sight ARRIVE_GONE_MS after the press (a
   // Send, the GPU closes), unless the close says how to measure it (arrive): then every frame until the shade starts

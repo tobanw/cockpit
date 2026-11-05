@@ -2,7 +2,7 @@
 // is drawn in its pace's colour (green under, orange near, red over), every colour meets 3:1 on the ground behind
 // the lane, the orange stands apart from the amber and the red, old numbers keep their colours with the bars
 // dimmed, no bar changes width (UI-16), Claude's mark is in Claude's orange, and each family's mark sits right beside its lane
-// with a hairline between Claude and Codex and another between Codex and the devbox.
+// with a hairline between Claude and Codex and another between Codex and the host.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -198,7 +198,7 @@ async function main() {
         check(`usage ${where}: Claude's mark orange (hue ${markHue.toFixed(0)}, ${markRatio.toFixed(2)}:1)`,
           markHue >= 30 && markHue <= 60 && Math.hypot(ma, mb) >= 0.1 && markRatio >= 2.5, JSON.stringify(usage.claudeMark));
         check(`usage ${where}: a hairline between Claude and Codex`, usage.divided, "no .fam-sep before Codex");
-        check(`usage ${where}: a hairline between Codex and the devbox`, usage.dividedAfter, "no .fam-sep after Codex");
+        check(`usage ${where}: a hairline between Codex and the host`, usage.dividedAfter, "no .fam-sep after Codex");
         check(`usage ${where}: orange bar apart from amber (${distance(near, amber).toFixed(3)}) and red (${distance(near, over).toFixed(3)})`,
           distance(near, amber) >= 0.085 && distance(near, over) >= 0.085, `OKLab distance to amber ${distance(near, amber)}, to red ${distance(near, over)}`);
         const stale = !round.name.startsWith("fresh");

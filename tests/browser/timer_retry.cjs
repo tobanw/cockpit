@@ -1,24 +1,4 @@
-// A timer press goes through a connection that is not back yet (error 4, 17 Oct: a phone that just woke).
-// Checks, on the main page:
-// - a play whose first two requests fail to connect shows at once, reaches Cockpit, and shows no failure;
-// A pause is the page's own (idle, or another step taken up; the card has no Pause since VIEW-29).
-// - presses made offline (pause one step, play another) show at once and reach Cockpit in the order made,
-//   each counted from when it was made;
-// - play, pause and play made offline leave the step running; pause, play and pause leave none running;
-// - a play still offline a minute after it was made is given up unsent once online, shows "Timer not
-//   started", and goes back;
-// - a play Cockpit never receives shows "Timer not started" after about 30 s of tries, and the play goes back;
-// - a pause still offline a minute after it was made shows as waiting, reaches Cockpit once online, and stops
-//   the timer when it was pressed (error 8, 26 Oct);
-// - a pause Cockpit refuses shows "Timer not paused" with a Pause button, which pauses it;
-// - a pause held offline while another page paused and started the step again moves the other page's pause back
-//   to its press and leaves the new timer running.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about three minutes.
-//
-// Usage, from the checkout: node tests/browser/timer_retry.cjs
+// A timer press goes through a connection that is not back yet
 
 "use strict";
 
@@ -28,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

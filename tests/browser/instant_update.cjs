@@ -3,10 +3,10 @@
 // Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/
 // request held 2 s), seeds fresh items, steps and permission requests through the agent API, signs
 // in with the harness's cookie, and presses each control. A control passes when the change it should
-// make (the step leaves, Next up changes, a toast says what happened, Update shows busy, ...) is on
+// make (the step leaves, Next up changes, a toast says what happened, Update shows busy,...) is on
 // the page within LIMIT_MS of the click. With the server held for 2 s, a change that waits for the
 // server shows up after about 2000 ms and fails. A change after SLOW_MS passes and is marked slow: the page's
-// redraw on the copy of the live data takes about 300 ms on a loaded devbox.
+// redraw on the copy of the live data takes about 300 ms on a loaded host.
 //
 // Usage, from the checkout: node tests/browser/instant_update.cjs
 // See tests/browser/README.md for what it needs.
@@ -18,7 +18,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = require("path").join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = require("path").join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -410,7 +410,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   await page.evaluate((id) => setTimer(id, false), steps.timer);
   await settle();
 
-  // The priority sits in the step's ⋯ menu (to-do 474).
+  // The priority sits in the step's ⋯ menu.
   await control("Priority (menu)", async () => {
     const el = await card(steps.timer);
     await el.locator(".step-menu > summary").first().click();
@@ -487,7 +487,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Task done on the item's last step completes the item in one press (CONTROL-15, feedback 265).
+  // Task done on the item's last step completes the item in one press (CONTROL-15
   await control("Task done", async () => {
     const el = await card(steps.complete);
     await press("Task done", el.locator(".actions button.task-done").first(), `${gone(steps.complete)} && window.__toast()`, {});
@@ -501,8 +501,8 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
   await serverHasBack("Undo of Task done reaches the server", steps.redo);
-  // Task done takes what the reply box holds as the user's last message (item 393): its key says so, one press
-  // completes the task, and the server takes the close.
+  // Task done takes what the reply box holds as the user's last message: its key says so, one press completes the
+  // task, and the server takes the close.
   await control("Task done + send (last message)", async () => {
     const el = await card(steps.redo);
     await el.locator(`textarea[data-key="msg:step:${steps.redo}"]`).first().fill("Instant test: one last message");

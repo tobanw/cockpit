@@ -3,7 +3,7 @@
 The browser signs in with Google (OpenID Connect authorization-code flow with
 PKCE) and then holds a signed session cookie. Only one account is admitted:
 the setup's email (config.py).
-Agents on the devbox use a bearer token from a file only the devbox user can
+Agents on the host use a bearer token from a file only the host user can
 read.
 """
 
@@ -39,8 +39,8 @@ LOCAL_COOKIE_ATTRIBUTES = "Path=/; HttpOnly; SameSite=Strict"
 LOCAL_SIGN_IN_PATH = "/auth/local"
 # SameSite=Lax, not Strict: the browser reaches "/" through a redirect from
 # Google right after signing in, and a Strict cookie is withheld on that
-# navigation. SameSite does not protect writes here: sslip.io is not a public
-# suffix, so every *.sslip.io host counts as the same site. The exact Origin
+# navigation. A host under a shared domain that is not a public suffix
+# shares its site with other hosts under that domain. The exact Origin
 # check on every cookie-authenticated write is the guard.
 COOKIE_ATTRIBUTES = "Path=/; Secure; HttpOnly; SameSite=Lax"
 _SESSION_PATTERN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{64})")

@@ -1,16 +1,4 @@
-// Add more (SPEC CONTROL-18; to-do 330, feedbacks 336 and 337). On 27 Oct the user sent an Add before they finished writing
-// and could not find the item again. Checks, on the main page at 1280 and 390 px:
-// - the notice after Add names the item and offers Undo and Add more;
-// - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
-// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came
-//   back unsent shows there, with Open and Add more; Open shows its row, opened;
-// - under Sessions on no item, a session whose task is done or closed goes by the task's title, marked so.
-// Saves screenshots in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
-// says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/add_more.cjs
+// Add more (SPEC CONTROL-18
 
 "use strict";
 
@@ -20,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -108,7 +96,7 @@ async function main() {
       check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith summarized profiles and\n\na cheaper model than Luna`,
         joined && JSON.stringify(joined.summary));
 
-      // Later: the Add box opens bare; the to-do just added is not repeated above the text box (to-do 416).
+      // Later: the Add box opens bare; the to-do just added is not repeated above the text box.
       await page.locator("#add").click();
       await page.locator('#add-box textarea[data-key="add:new"]').waitFor();
       check(`${width} px: the Add box does not repeat the to-do just added`, (await page.locator("#add-box .add-recent").count()) === 0, "line shown");
@@ -136,7 +124,7 @@ async function main() {
       }, made.id), (value) => value && value.open && value.inView);
       check(`${width} px: Open shows the item's row, opened, on screen`, shown && shown.open && shown.inView, JSON.stringify(shown));
 
-      // Feedback 336: a session whose task ended goes by the task's title, marked done or closed.
+      //: a session whose task ended goes by the task's title, marked done or closed.
       // The stopped fake session is the closed task's; the page gets it as one the user started today, and the
       // sweep's and the briefing's.
       const ended = await page.evaluate(({ sessionId, endedTitle }) => {
@@ -155,7 +143,7 @@ async function main() {
       }, { sessionId: SESSION_A, endedTitle: ENDED_TITLE });
       check(`${width} px: sessions of ended tasks show the task's title and a done or closed mark`,
         ended.count > 0 && ended.named && ended.chips.every((chip) => chip === "Task done" || chip === "Task closed"), JSON.stringify(ended));
-      // Feedback 337: each session on no item says who started it and what is left to do; the sweep and the briefing
+      //: each session on no item says who started it and what is left to do; the sweep and the briefing
       // go by what they are.
       const origins = await page.evaluate(() => [...document.querySelectorAll("#work .group.loose .session-row")].map((row) => ({
         title: row.querySelector(".row-title").textContent, origin: (row.querySelector(".session-origin") || {}).textContent || "" })));

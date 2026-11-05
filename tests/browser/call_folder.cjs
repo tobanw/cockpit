@@ -1,7 +1,7 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/call_folder.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// PERM-26 (to-do 421, on a card asking to allow `rm .venv`): at desktop and phone width, in light and dark,
+// PERM-26: at desktop and phone width, in light and dark,
 // - a blocked call's card says under the call which folder it runs in, the home folder shown as `~`, the whole
 //   path in its tooltip;
 // - a folder outside the user's home folder, such as another user's, shows whole;
@@ -31,7 +31,7 @@ const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "permission-hook", "content-type": "application/json" };
 // The fixture server runs as this user, so its home folder is this one.
-const WORKTREE = path.join(require("node:os").homedir(), "dev/keeper/desk/.claude/worktrees/fb-416");
+const WORKTREE = path.join(require("node:os").homedir(), "dev/example/desk/.claude/worktrees/fb-416");
 // Another user's home folder shows whole, not as `~`.
 const OTHER = "/home/someone-else/project";
 let browser;
@@ -75,7 +75,7 @@ let browser;
       const card = page.locator(`#blocked .blocked-card[data-request="${inHome}"]`);
       await card.waitFor();
       const folder = card.locator(".call-folder");
-      assert.equal((await folder.textContent()).trim(), "Runs in ~/dev/keeper/desk/.claude/worktrees/fb-416");
+      assert.equal((await folder.textContent()).trim(), "Runs in ~/dev/desk/.claude/worktrees/fb-416");
       // Cockpit's tooltips move a title into data-tip once shown.
       assert.equal(await folder.getAttribute("title") ?? await folder.getAttribute("data-tip"), WORKTREE);
       // The line sits right under the call, its left edge on the call's.

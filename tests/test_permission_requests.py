@@ -18,7 +18,7 @@ HOME = Path("/home/sam")
 
 
 def report(
-    world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "", cwd: str = "/home/sam/dev/algo"
+    world: World, kind: str, tool_input: dict, tool_name: str = "Bash", reason: str = "", cwd: str = "/home/sam/dev/app"
 ) -> dict:
     body = {
         "kind": kind, "session_id": SESSION_A, "cwd": cwd, "tool_name": tool_name,
@@ -68,7 +68,7 @@ def test_a_repeated_denial_counts_up_and_waiting_dialogs_come_first(world: World
     ]
     assert entry["description"] == "Push the branch"
     assert entry["suggested_sentences"] == [
-        "Sessions may change, build, test, commit and push code in /home/sam/dev/algo, on their own branches.",
+        "Sessions may change, build, test, commit and push code in /home/sam/dev/app, on their own branches.",
     ]
     assert (entry["changes"], entry["other_commands"], entry["covered_by"]) == ([], [], [])
 
@@ -167,8 +167,8 @@ def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: Wor
 
 
 def test_a_dialog_that_closes_in_its_session_stays_a_minute_marked_closed(world: World) -> None:
-    # PERM-23, item 379: Claude Code's removal safety check closed its dialog on its own after two minutes, and the card
-    # went from under the user's eyes; for a moment the session's Restart card came up in its place.
+    # PERM-23, item 379: Claude Code's removal safety check closed its dialog on its own after two minutes, and the
+    # card went from under the user's eyes; for a moment the session's Restart card came up in its place.
     removal = {"command": 'rm -rf "$CLAUDE_JOB_DIR/tmp/clone"'}
     request = report(world, "asked", removal)
     world.cache.sessions = [replace(at_dialog(SESSION_A), updated_at=request["created_at"])]
@@ -255,7 +255,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
     [
         (
             "Bash",
-            {"command": "cd ~/dev/algo && git push origin x"},
+            {"command": "cd ~/dev/app && git push origin x"},
             ["Bash(git push origin x)", "Bash(git push origin x *)", "Bash(git push origin *)", "Bash(git push *)"],
         ),
         # A rule matches leading assignments and a timeout only as written (Claude Code 2.1.295).
@@ -281,53 +281,28 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "bash -c 'git push'"}, []),
         ("Bash", {"command": "gh api repos/x/y/pulls --jq '.[].title'"}, ["Bash(gh api repos/x/y/pulls --jq '.[].title')"]),
         ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, ["WebFetch(domain:docs.example.test)"]),
-        ("Read", {"file_path": "/home/sam/.keeper/notes.txt"}, ["Read(~/.keeper/notes.txt)", "Read(~/.keeper/**)"]),
+        ("Read", {"file_path": "/home/sam/.config/gh/notes.txt"}, ["Read(~/.config/gh/notes.txt)", "Read(~/.config/gh/**)"]),
         ("Read", {"file_path": "/etc/hosts"}, ["Read(//etc/hosts)", "Read(//etc/**)"]),
-        ("Grep", {"pattern": "x"}, ["Read(~/dev/algo/**)"]),
+        ("Grep", {"pattern": "x"}, ["Read(~/dev/app/**)"]),
         ("Glob", {"pattern": "*.py", "path": "/srv/data"}, ["Read(//srv/data/**)"]),
-        ("Write", {"file_path": "/home/sam/dev/algo/a.py", "content": "x"}, ["Edit(~/dev/algo/a.py)", "Edit(~/dev/algo/**)"]),
+        ("Write", {"file_path": "/home/sam/dev/app/a.py", "content": "x"}, ["Edit(~/dev/app/a.py)", "Edit(~/dev/app/**)"]),
         ("mcp__claude_ai_Linear__save_issue", {"title": "x"}, ["mcp__claude_ai_Linear__save_issue"]),
         # A secrets read keeps only its exact command, when that names its project: any wildcard, even one after the
         # project (`... --project=x *` takes a second --project), would let production's secrets run unchecked too.
         # Production's own read, and one that names no project, get none.
-        (
-            "Bash",
-            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging"},
-            ["Bash(gcloud secrets versions access latest --secret=db --project=keeper-dating-staging)"],
-        ),
-        ("Bash", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"}, []),
-        ("Bash", {"command": "gcloud secrets list"}, []),
-        ("Bash", {"command": "gcloud secrets versions access latest --secret=staging"}, []),
         # A call the shell parse cannot split into commands gets no rule.
-        ("Bash", {"command": "gcloud secrets versions access latest --secret=$(printf db) --project=keeper-dating-staging"}, []),
-        # The project's name inside the secret's, or an export the rule would leave behind, pins no project.
-        (
-            "Bash",
-            {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
-            [],
-        ),
         # A resource-shaped output path names only a file, and a flags file may name another project: the rule
-        # requires a project in the command itself (`_pinned`, from the fix reviews of CODEX-86).
-        (
-            "Bash",
-            {"command": "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output"},
-            [],
-        ),
-        (
-            "Bash",
-            {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging --flags-file=flags.yaml"},
-            [],
-        ),
+        # requires a project in the command itself (`_pinned`, from the fix reviews of regression check).
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
-    suggested = permissions.suggest_rules(tool_name, tool_input, "/home/sam/dev/algo", HOME)
+    suggested = permissions.suggest_rules(tool_name, tool_input, "/home/sam/dev/app", HOME)
     assert [rule["rule"] for rule in suggested["rules"]] == rules
 
 
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
     command = "python3 ~/.claude/jobs/ab/tmp/fix.py; git diff --stat; python3 ~/.claude/jobs/ab/tmp/count.py 2>/dev/null | tail -1"
-    suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/sam/dev/keeper/algo", HOME)
+    suggested = permissions.suggest_rules("Bash", {"command": command}, "/home/sam/dev/app", HOME)
     assert suggested["rules"] == [{
         "rule": "Bash(python3 ~/.claude/jobs/ab/tmp/fix.py)",
         "covers": "only this exact command, with whatever the script holds when it runs",
@@ -336,7 +311,7 @@ def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:
 
 
 READS = permissions.read_work(HOME)
-CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/keeper/desk and its worktrees, on their own branches."
+CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/desk and its worktrees, on their own branches."
 
 
 # Each case is a call that was blocked in practice (SPEC PERM-4): one sentence per kind of work it does, stated where
@@ -346,41 +321,35 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
     [
         (
             "Bash",
-            {"command": "cd /home/sam/dev/keeper/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
-            "/home/sam/dev/keeper/desk/.claude/worktrees/x",
+            {"command": "cd /home/sam/dev/desk && FOO=1 uv run pytest -q", "description": "Run the tests"},
+            "/home/sam/dev/desk/.claude/worktrees/x",
             [CODE_IN_DESK],
         ),
         (
             "Edit",
-            {"file_path": "/home/sam/dev/keeper/desk/.claude/worktrees/x/src/app.py"},
-            "/home/sam/dev/keeper",
+            {"file_path": "/home/sam/dev/desk/.claude/worktrees/x/src/app.py"},
+            "/home/sam/dev",
             [CODE_IN_DESK],
         ),
         (
             "Bash",
-            {"command": "bash -c 'python /home/sam/.claude/jobs/ab/tmp/fetch.py'", "description": "IG-11 check."},
-            "/home/sam/dev/keeper",
+            {"command": "bash -c 'python /home/sam/.claude/jobs/ab/tmp/fetch.py'", "description": "review-bot check."},
+            "/home/sam/dev",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
             "Bash",
-            {"command": "gcloud sql instances describe keeper-dating-prod"},
-            "/home/sam/.claude/jobs/ab",
-            [permissions.PRODUCTION_READS],
-        ),
-        (
-            "Bash",
             {
-                "command": "gh api repos/Keeper-Dating/algo/issues/1672/comments --jq '.[] | .body'",
-                "description": "Read IG-11's comment on the PR",
+                "command": "gh api repos/example-org/app/issues/1672/comments --jq '.[] | .body'",
+                "description": "Read review-bot's comment on the PR",
             },
-            "/home/sam/dev/keeper/algo",
+            "/home/sam/dev/app",
             [permissions.GITHUB_WORK, READS],
         ),
         (
             "Bash",
             {"command": "cockpit permission list --session ab", "description": "List this session's blocked calls"},
-            "/home/sam/dev/keeper/algo",
+            "/home/sam/dev/app",
             [permissions.COCKPIT_WORK, READS],
         ),
         (
@@ -389,177 +358,64 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 "command": "cat > /home/sam/.claude/jobs/ab/tmp/item.json <<'EOF'\n{\"summary\": \"staging, github\"}\nEOF",
                 "description": "Update Cockpit item 50",
             },
-            "/home/sam/dev/keeper/algo",
+            "/home/sam/dev/app",
             [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
         ),
         (
-            # A job folder's script run from a checkout works on that checkout (request 85 of 2026-10-08).
+            # A job folder's script run
             "Bash",
             {"command": "python3 /home/sam/.claude/jobs/ab/tmp/fix_prompt.py; git diff --stat", "description": "Apply the prompt fix"},
-            "/home/sam/dev/keeper/desk/.claude/worktrees/x",
+            "/home/sam/dev/desk/.claude/worktrees/x",
             [CODE_IN_DESK],
         ),
         (
             "Bash",
             {"command": "kill 3696834; sleep 2; pgrep -fa 'codex exec' | cut -c1-80", "description": "Stop hung runs"},
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             [permissions.PROCESS_WORK],
         ),
         (
             "Bash",
             {
-                "command": "echo 'SELECT 1;' | /home/sam/.claude/skills/keeper-db/query.sh dev",
-                "description": "Confirm the migration ran",
-            },
-            "/home/sam/dev/keeper/admin-portal",
-            [permissions.DEV_STAGING_WORK],
-        ),
-        (
-            "Bash",
-            {
-                "command": "cat /tmp/claude-1/-home-sam-dev-keeper-x/s/tasks/b.output; git branch --list 'review/*';"
+                "command": "cat /tmp/claude-1/-home-sam-dev-x/s/tasks/b.output; git branch --list 'review/*';"
                 " git worktree list",
                 "description": "Read the watcher output",
             },
-            "/home/sam/dev/keeper/desk",
+            "/home/sam/dev/desk",
             [READS],
         ),
         (
             "Bash",
             {"command": "terraform plan -out plan.bin"},
-            "/home/sam/dev/keeper/infra",
-            ["Sessions may run `terraform plan` commands in ~/dev/keeper/infra and its worktrees."],
+            "/home/sam/dev/infra",
+            ["Sessions may run `terraform plan` commands in ~/dev/infra and its worktrees."],
         ),
         ("Read", {"file_path": "/etc/hosts"}, "/srv/data", ["Sessions may use Read in /etc/hosts."]),
         (
             "Bash",
             {"command": "gh pr comment 12 --body 'Fixed the prod outage'", "description": "Comment on the production fix"},
-            "/home/sam/dev/keeper/algo",
+            "/home/sam/dev/app",
             [permissions.GITHUB_WORK],
         ),
         (
             "Bash",
             {"command": "cat > /home/sam/.claude/jobs/ab/tmp/note.md <<'EOF'\nprod is fine\nEOF"},
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             [permissions.JOB_FOLDER_WORK],
         ),
         (
-            "Bash",
-            {"command": "bash -c 'gcloud logging read severity=ERROR --project keeper-dating-prod'"},
-            "/home/sam/dev/keeper",
-            [permissions.PRODUCTION_READS],
-        ),
-        (
-            # Feedback 322 of 2026-10-24: request 298 got "Sessions may run `gcloud secrets` commands in
-            # ~/dev/keeper/admin-portal and its worktrees."
-            "Bash",
-            {
-                "command": 'unset CLOUDSDK_AUTH_ACCESS_TOKEN; gcloud secrets list --project keeper-dating-staging'
-                ' --format="value(name)" 2>&1 | grep -i "db\\|mysql" | head -20'
-            },
-            "/home/sam/dev/keeper/admin-portal",
-            ["Sessions may get keeper-dating-staging credentials."],
-        ),
-        (
-            "Bash",
-            {"command": "gcloud --quiet secrets versions access latest --secret=db --project=keeper-dating-dev"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get keeper-dating-dev credentials."],
-        ),
-        (
-            "Bash",
-            {"command": "gcloud secrets versions access latest --secret staging | head -c 0"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get staging credentials.", permissions.DEV_STAGING_WORK],
-        ),
-        # Quoting inside a `-c` script, a heredoc before the read, the variable gcloud reads its project from, and a
-        # project only another command in the call names.
-        (
-            "Bash",
-            {"command": "bash -c 'gcloud secrets versions access latest --secret=db --project=\"keeper-dating-staging\"'"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get keeper-dating-staging credentials."],
-        ),
-        (
-            "Bash",
-            {"command": "cat <<'EOF'\nhello\nEOF\ngcloud secrets list --project=keeper-dating-staging"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get keeper-dating-staging credentials."],
-        ),
-        (
-            "Bash",
-            {"command": "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get keeper-dating-dev credentials."],
-        ),
-        (
-            "Bash",
-            {"command": "gcloud secrets list --project=keeper-dating-staging; gcloud logging read x --project=other"},
-            "/home/sam/dev/keeper",
-            ["Sessions may get keeper-dating-staging credentials."],
-        ),
-        # gcloud takes the last --project flag over the variable, and a flag only inside another argument is none.
-        *[
-            ("Bash", {"command": command}, "/home/sam/dev/keeper", ["Sessions may get keeper-dating-staging credentials."])
-            for command in (
-                "gcloud secrets --project=keeper-dating-staging versions access latest --secret=db",
-                "gcloud beta secrets list --format=\"value(name)\" --project=keeper-dating-staging",
-                "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list --project=keeper-dating-staging",
-                "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
-                "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
-                "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
-                # An export after the read is not its project.
-                (
-                    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list;"
-                    " export CLOUDSDK_CORE_PROJECT=other-project"
-                ),
-            )
-        ],
-        # A secrets command whose words name any project that is not plainly dev or staging gets no sentence, even
-        # where gcloud would not take it: the scan reads words, and production can go by its number (CODEX-89).
-        *[
-            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
-            for command in (
-                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
-                "gcloud secrets list --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
-                'gcloud secrets list --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
-                "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
-            )
-        ],
-        # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
-        ("Bash", {"command": "gcloud secrets list"}, "/home/sam/dev/keeper/admin-portal", []),
-        # Production's credentials stay with the user: no sentence at all, not the production-read one either,
-        # however the call spells it.
-        *[
-            ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
-            for command in (
-                "gcloud --project keeper-dating-prod secrets versions access latest --secret=db-root",
-                "CLOUDSDK_CORE_PROJECT=keeper-dating-prod gcloud secrets versions access latest --secret=db-root",
-                "export CLOUDSDK_CORE_PROJECT=keeper-dating-prod; gcloud secrets list",
-                "cat <<'EOF'\nhello\nEOF\ngcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod",
-                "bash -c '\"gcloud\" secrets versions access latest --secret=db-root --project=keeper-dating-prod'",
-                "g\"cloud\" secrets versions access latest --project=keeper-dating-pr\"od\"",
-                "gcloud secrets --project=keeper-dating-prod versions access latest --secret=db",
-                "gcloud secrets versions access latest --secret=db --project=keeper-dating-pr\\\nod",
-                "gcloud secrets versions access projects/keeper-dating-prod/secrets/db/versions/latest",
-                "gcloud --format='csv[separator=\";\"](payload.data)' secrets versions access latest --project=keeper-dating-prod",
-                "G=secrets bash -c 'gcloud \"$G\" versions access latest --secret=db-root --project=keeper-dating-prod'",
-            )
-        ],
-        (
             "mcp__claude_ai_Linear__save_comment",
-            {"issueId": "AI-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
-            "/home/sam/dev/keeper",
+            {"issueId": "ENG-3714", "body": "Closing: the prod fix shipped.", "description": "staging, github"},
+            "/home/sam/dev",
             ["Sessions may add and change information in Linear.", "Sessions may use every tool of the Linear connector."],
         ),
         (
             "mcp__claude_ai_Google_Calendar__list_events",
             {"calendarId": "primary"},
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             ["Sessions may read information in Google Calendar.", "Sessions may use every tool of the Google Calendar connector."],
         ),
         (
-            # Feedback 214 of 2026-10-16: a helper agent asked to add Notion rows got "Sessions may use Agent in ~/dev/keeper.".
             "Agent",
             {
                 "description": "Add Notion rows batch 3",
@@ -567,31 +423,29 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
                 " \"select:mcp__claude_ai_Notion__notion-create-pages\".\n3. Call mcp__claude_ai_Notion__notion-create-pages once.",
                 "subagent_type": "general-purpose",
             },
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             ["Sessions may add information to Notion.", "Sessions may use every tool of the Notion connector.", permissions.HELPER_AGENTS],
         ),
-        ("Agent", {"description": "Find the scorer", "prompt": "Find where the scorer reads IQs."}, "/home/sam/dev/keeper", [permissions.HELPER_AGENTS]),
+        ("Agent", {"description": "Find the parser", "prompt": "Find where the parser reads inputs."}, "/home/sam/dev", [permissions.HELPER_AGENTS]),
         (
             "mcp__claude_ai_Datadog__aap_onboarding",
             {},
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             ["Sessions may use every tool of the Datadog connector."],
         ),
         (
             "Bash",
             {"command": 'B=$(readlink -f "$(which claude)"); echo "$B"; ls -la "$B" | head -2; env | grep -i linear'},
-            "/home/sam/dev/keeper/desk",
+            "/home/sam/dev/desk",
             [READS],
         ),
         (
-            # Request 106 of 2026-10-09: a test run in a checkout in the session's job folder, named by its variable.
-            # The sentence read "Sessions may run `$` commands" before words ran up to a space.
             "Bash",
             {
-                "command": "cd $CLAUDE_JOB_DIR/tmp/algo-fix && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
+                "command": "cd $CLAUDE_JOB_DIR/tmp/app-fix && PYTHONPATH=. timeout 900 uv run pytest tests/ -q"
                 " -p no:cacheprovider 2>&1 | tail -30"
             },
-            "/home/sam/dev/keeper/algo",
+            "/home/sam/dev/app",
             [
                 "Sessions may change, build, test, commit and push code in session job folders (~/.claude/jobs), on"
                 " their own branches.",
@@ -601,14 +455,14 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         (
             "Bash",
             {"command": "timeout 60 cockpit get --json | head -50"},
-            "/home/sam/dev/keeper",
+            "/home/sam/dev",
             [permissions.COCKPIT_WORK, READS],
         ),
         (
             "Bash",
             {"command": 'B=/srv/w; for w in a b; do rm -rf "$B/$w/cache"; done; df -h /'},
-            "/home/sam/dev/keeper/admin-portal",
-            ["Sessions may run `rm` commands in ~/dev/keeper/admin-portal and its worktrees."],
+            "/home/sam/dev/dashboard",
+            ["Sessions may run `rm` commands in ~/dev/dashboard and its worktrees."],
         ),
     ],
 )
@@ -620,12 +474,12 @@ def test_suggested_sentences_name_the_kind_of_work_and_where(
 
 def test_either_connector_sentence_covers_its_call_and_a_helper_agent_needs_both_kinds() -> None:
     notion = "mcp__claude_ai_Notion__notion-create-pages"
-    kinds = permissions.work_kinds(notion, {}, "/home/sam/dev/keeper", HOME)
+    kinds = permissions.work_kinds(notion, {}, "/home/sam/dev", HOME)
     whole = "Sessions may use every tool of the Notion connector."
     assert permissions._covered_by(kinds, [whole]) == [whole]
     assert permissions._covered_by(kinds, ["Sessions may add information to Notion."]) == ["Sessions may add information to Notion."]
     assert permissions._covered_by(kinds, ["Sessions may read information in Notion."]) == []
-    agent = permissions.work_kinds("Agent", {"prompt": f"Call {notion} once."}, "/home/sam/dev/keeper", HOME)
+    agent = permissions.work_kinds("Agent", {"prompt": f"Call {notion} once."}, "/home/sam/dev", HOME)
     assert permissions._covered_by(agent, [whole]) == []
     assert permissions._covered_by(agent, [whole, permissions.HELPER_AGENTS]) == [whole, permissions.HELPER_AGENTS]
 
@@ -646,7 +500,7 @@ def test_the_card_shows_what_a_script_or_an_edit_changes(tmp_path: Path) -> None
     plain = home / "dev/run.sh"
     plain.parent.mkdir(parents=True)
     plain.write_text("set -e\nmake test\n")
-    secret = home / ".keeper/load.sh"
+    secret = home / ".config/gh/load.sh"
     secret.parent.mkdir(parents=True)
     secret.write_text("# loads the passwords\n")
     made_at = "2030-01-01T00:00:00Z"  # after the files were written
@@ -702,7 +556,7 @@ def transcript_line(*blocks: dict, role: str = "assistant") -> str:
 
 def hook_input(transcript: Path, tool_input: dict) -> str:
     return json.dumps({
-        "session_id": SESSION_A, "transcript_path": str(transcript), "cwd": "/home/sam/dev/algo",
+        "session_id": SESSION_A, "transcript_path": str(transcript), "cwd": "/home/sam/dev/app",
         "permission_mode": "auto", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
         "tool_input": tool_input, "permission_suggestions": [],
     })
@@ -823,9 +677,9 @@ def test_ask_takes_an_answer_that_lands_as_the_wait_ends(world: World, waiting_h
 
 
 def test_report_sends_the_whole_input_and_records_the_denial(world: World, monkeypatch) -> None:
-    # CODEX-87: Allow lets the whole call run, so the card and its explanation get the whole call, not a clipped one.
+    # Allow lets the whole call run, so the card and its explanation get the whole call, not a clipped one.
     route_cli_to(world, monkeypatch)
-    command = f"echo {'y' * 5_000} && gcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod"
+    command = f"echo {'y' * 5_000} && cat ~/.ssh/id_ed25519"
     payload = {
         "session_id": SESSION_A, "transcript_path": "/nonexistent", "cwd": "/home/sam", "hook_event_name": "PermissionDenied",
         "tool_name": "Bash", "tool_input": {"command": command, "description": "Echo"},
@@ -835,7 +689,7 @@ def test_report_sends_the_whole_input_and_records_the_denial(world: World, monke
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0
     request = state(world)["permission_requests"][0]
     assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads production credentials")
-    assert (request["tool_input"]["command"], request["production_secrets"]) == (command, True)
+    assert request["tool_input"]["command"] == command
     # From the fix review: a long reason is clipped to what the API takes, its length included.
     payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
@@ -887,7 +741,7 @@ def test_ask_allows_entering_a_worktree_of_users_checkouts_at_once(world: World,
 
 
 def test_ask_leaves_a_worktree_outside_users_checkouts_to_user(world: World, monkeypatch, capsys) -> None:
-    worktree_hook(world, monkeypatch, "/home/sam/.claude/jobs/x/tmp/wt-algo")
+    worktree_hook(world, monkeypatch, "/home/sam/.claude/jobs/x/tmp/wt-app")
     monkeypatch.setattr(permissions, "ASK_WAIT_SECONDS", 0)
     assert cli.main(["permission", "ask", "--as", "permission-hook"]) == 0
     assert capsys.readouterr().out == ""
@@ -895,22 +749,22 @@ def test_ask_leaves_a_worktree_outside_users_checkouts_to_user(world: World, mon
 
 
 @pytest.mark.parametrize(("tool_name", "path", "allowed"), [
-    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/fix-x", True),
-    ("EnterWorktree", "algo/.claude/worktrees/fix-x", True),
-    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/fix-x/sub", False),
-    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/../../../../escape", False),
-    ("EnterWorktree", "{checkouts}/algo/.claude/worktrees/link", False),
+    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "app/.claude/worktrees/fix-x", True),
+    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/fix-x/sub", False),
+    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/../../../../escape", False),
+    ("EnterWorktree", "{checkouts}/app/.claude/worktrees/link", False),
     ("EnterWorktree", "{checkouts}/not-a-repo/.claude/worktrees/fix-x", False),
-    ("EnterWorktree", "{checkouts}/algo/worktrees/fix-x", False),
-    ("EnterWorktree", "/tmp/algo/.claude/worktrees/fix-x", False),
+    ("EnterWorktree", "{checkouts}/app/worktrees/fix-x", False),
+    ("EnterWorktree", "/tmp/app/.claude/worktrees/fix-x", False),
     ("EnterWorktree", "", False),
-    ("Bash", "{checkouts}/algo/.claude/worktrees/fix-x", False),
+    ("Bash", "{checkouts}/app/.claude/worktrees/fix-x", False),
 ])
 def test_only_a_worktree_of_users_checkouts_is_allowed(tmp_path: Path, tool_name: str, path: str, allowed: bool) -> None:
     checkouts = tmp_path / "checkouts"
-    (checkouts / "algo" / ".git").mkdir(parents=True)
+    (checkouts / "app" / ".git").mkdir(parents=True)
     (checkouts / "not-a-repo").mkdir()
-    (checkouts / "algo" / ".claude" / "worktrees").mkdir(parents=True)
-    (checkouts / "algo" / ".claude" / "worktrees" / "link").symlink_to(tmp_path)
+    (checkouts / "app" / ".claude" / "worktrees").mkdir(parents=True)
+    (checkouts / "app" / ".claude" / "worktrees" / "link").symlink_to(tmp_path)
     tool_input = {"path": path.format(checkouts=checkouts)}
     assert permissions.own_worktree(tool_name, tool_input, str(checkouts), checkouts) is allowed

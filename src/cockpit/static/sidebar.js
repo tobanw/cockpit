@@ -1,15 +1,7 @@
 "use strict";
 
-// The page with the list of items at its left (VIEW-26), served at /; /classic serves the page without it. Feedback on step
-// 758 (29 Oct): "I would start with adding the sidebar to the current design substituting what is above and below
-// the card, the whole page can become the card ... and then the button that currently tries to link to the original
-// session will instead open the session view". The step card stays as it is; the sidebar replaces the status lights
-// above it and the queue and the list of work below it. A click on an item shows its step on the card, or, for an
-// item with no step for the user, its open row from the list of work. A session's key shows its conversation in
-// place of the card.
-//
-// These functions use app.js's globals (`ui`, `h`, `render`, ...) and run only after app.js has loaded: app.js draws
-// the sidebar as one of its sections, and calls followQueue when the user acts on a step.
+// The item list sits beside the step card (SPEC VIEW-26). Selecting an item shows its step or work row;
+// selecting a session shows its conversation. These functions share app.js globals and load after app.js.
 
 const SIDEBAR_SELECTED_KEY = "cockpit.sidebar.item";
 const SESSION_LOG_MS = 4000;
@@ -17,16 +9,9 @@ const SESSION_LOG_IDLE_MS = 15000;
 
 const sidebar = { restored: false };
 
-// One rail at the left holds what the top bar held, so the card has the page's whole height (feedback on step 758,
-// 29 Oct: "Use 2 as a basis"). From the top: the brand menu, which holds every page, with Add and Feedback beside
-// it; Priorities as one box (to-do 430, 1 Nov: "move the priorities above the search bar"), Search, Pinned, the list
-// of items, and a foot
-// with both accounts' use, gcloud and the light (to-do 417, 1 Nov: "all itmes here should move to the menu, + and
-// feedback instead move to the top + bar ... sweeper active and restart can be deleted"). Above that line, the foot
-// says when sweeps are paused and holds their Restart key (step 1093, 4 Nov: "a notification above the current
-// bottom left indicators, that sweeping was paused"), so the line stays as it was. The parts move here whole,
-// so every script that fills or reads them by id keeps working; keyboard.js has put Search into the top bar before
-// this runs. The page tabs stay in the hidden header, where views.js still marks them.
+// The rail holds the brand menu, Add, Feedback, priorities, Search, pinned work and item list.
+// Its foot shows account usage, connection status and paused sweeps with a Restart key. Existing element ids
+// keep their behavior when moved here, and the hidden header keeps page navigation state.
 function buildRail() {
   const byId = (id) => document.getElementById(id);
   const div = (cls, ...parts) => {
@@ -44,9 +29,9 @@ function buildRail() {
   label.append(Icons.icon("terminal"), "Sessions");
   sessions.append(label);
   brand.querySelector(".menu-list").prepend(sessions);
-  // Feedback, then Add (to-do 422): both make a tracked item, Feedback with a part of the page picked first, and
-  // Feedback is styled as the + (feedback on item 369, 30 Oct: "no reason to have two different plusses"). A session on no item starts from Search; while its message box is open, an x beside them
-  // closes it (renderSidebar).
+  // Feedback, then Add: both make a tracked item, Feedback with a part of the page picked first, and Feedback is
+  // styled as the +. A session on no item starts from Search; while its message box is open, an x beside them closes
+  // it (renderSidebar).
   const add = document.createElement("button");
   add.className = "button small ghost icon-only sidebar-add";
   add.type = "button";
@@ -104,8 +89,7 @@ function keepSelected(itemId) {
   try { sessionStorage.setItem(SIDEBAR_SELECTED_KEY, JSON.stringify(itemId)); } catch { /* blocked storage: this tab keeps it */ }
 }
 
-// On a phone the list of items and the item it shows are two screens (to-do 394, 31 Oct: "current item and item lists
-// should be two separate things"). The page opens on the item screen, which shows Next up; the bar at its top goes to
+// On a phone the list of items and the item it shows are two screens. The page opens on the item screen, which shows Next up; the bar at its top goes to
 // the list, and picking a row there comes back to the item screen. Each screen is a step in the browser's history, so
 // the phone's own back gesture goes from an item to the list. `body.phone-list` marks the list screen, which
 // sidebar.css draws only at phone width, so a window widened past it shows both again.
@@ -115,7 +99,7 @@ const onPhone = () => document.body.dataset.layout === "sidebar" && ONE_COLUMN.m
 
 // The screen last asked for, true for the list; null until the first ask, when the page's class says which shows. A
 // slide changes the screen a frame or more after the ask, so a second ask within that time compares with this and
-// the first one's change, superseded, does nothing (CODEX-173). An ask without a slide, whose caller focuses
+// the first one's change, superseded, does nothing. An ask without a slide, whose caller focuses
 // something on the screen at once, shows it at once, also while a slide to it is on its way.
 let phoneScreenAsked = null;
 const phoneListShown = () => document.body.classList.contains("phone-list");
@@ -142,7 +126,7 @@ function setPhoneScreen(list, slide) {
 }
 
 // The list hides the item's card, so a timer on it stops as showing another item does (TRACK-8): when the list
-// shows, also by the browser's back gesture, which presses nothing on the page (CODEX-171), and when narrowing the
+// shows, also by the browser's back gesture, which presses nothing on the page, and when narrowing the
 // window to phone width hides the card under a list shown before. A step that waits for the feedback being written
 // stays paused when the feedback ends.
 function pauseHiddenTimer() {
@@ -293,11 +277,7 @@ function followQueue(step) {
   keepSelected(null);
 }
 
-// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list (to-do
-// 427, 1 Nov: "when clicking the button indicating there is something new it should go to the top priority right
-// now"). The card then follows the queue again, as after the user answers a step (followQueue). A step kept as "Left
-// your queue" at the top of that order moves below the first live step, keeping its draft, so it does not take the
-// card. Both keys sit on the card, so the card is already on screen.
+// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list
 function showQueueTop() {
   if (!SIDEBAR) return;
   ui.navigations++;
@@ -429,11 +409,10 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// Busy, Waiting and Finished this week start folded: the user does nothing with them (layout 4 on step 758; the user
-// on step 864: "busy and waiting should also be collapsed by default").
+// Busy, Waiting and Finished this week start folded: the user does nothing with them (layout 4
 const RAIL_FOLDED = new Set(["busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
-// (to-do 390): amber for the user's own, blue for agents, green for finished, grey for the rest.
+//: amber for the user's own, blue for agents, green for finished, grey for the rest.
 const GROUP_ICONS = {
   emergency: "alert", queue: "stack",
   busy: "terminal", waiting: "hourglass", done: "done",
@@ -461,16 +440,14 @@ function renderSidebar(state) {
     });
   // Inbox lists the queue in its ranked order, also while the card holds the step the user opened in its place
   // (NEXT-16): a newer step that ranks above it moves up here at once, and the rows glide to their new places
-  // (motion.js), while the card stays on the user's step and shows Resorted (to-do 427, 1 Nov: "when the current task
-  // is not top priority anymore, do move things around already with an animation in the bar on the left").
+  // (motion.js), while the card stays on the user's step and shows Resorted.
   const queue = state.queue;
   // The warnings head Inbox, above the step the user is on (SPEC UI-52).
   const queueRows = [...warningList(state).map(warningRow), ...stepRows(queue, "queue")];
   // Every item shows once, in its first group: Inbox (the queue, then the ready-next steps), the steps handed to agents
   // (first in Busy), the snoozed steps (in Waiting, after its handed steps, the soonest to wake first), then Busy and
-  // Waiting by the item's group. A snoozed step takes its item before Busy and Waiting do (to-do 460, 2 Nov: "snoozed
-  // ones should go in waiting but have a special icon").
-  // Inbox shows also with nothing in it, as one row the card's empty Inbox picks (to-do 433).
+  // Waiting by the item's group. A snoozed step takes its item before Busy and Waiting do.
+  // Inbox shows also with nothing in it, as one row the card's empty Inbox picks.
   // Inbox counts its own rows and the ready-next steps folded under them.
   const readyRows = stepRows(state.ready_next, "ready");
   const mine = [["queue", "Inbox", [...(queueRows.length ? queueRows : [inboxEmptyRow()]), ...moreRows(readyRows)],
@@ -489,7 +466,7 @@ function renderSidebar(state) {
   ].sort((a, b) => a.until.localeCompare(b.until)).map((entry) => entry.row);
   snoozed.forEach((row) => { row.dataset.wait = "snoozed"; });
   // To-dos the user added in the last half hour that have no step for them yet, newest first, stay at the top of Busy
-  // (to-do 425). Only rows that came into Busy in the last minute pulse (leadArrivals).
+  //. Only rows that came into Busy in the last minute pulse (leadArrivals).
   const fresh = freshTodos(state).filter((item) => take(item.id)).map((item) => sidebarRow(item, "busy", sessions));
   // The tasks Finished this week lists, for its heading's Undo.
   const doneIds = new Set();
@@ -503,7 +480,7 @@ function renderSidebar(state) {
       rows.sort((a, b) => b.at.localeCompare(a.at));
       for (const entry of rows) doneIds.add(entry.id);
     }
-    // A rest the user chose, such as a reminder they asked an agent for, shows as their snooze (to-do 513).
+    // A rest the user chose, such as a reminder they asked an agent for, shows as their snooze.
     if (group === "waiting") {
       for (const row of [...handed.waiting, ...rows.map((entry) => entry.row)]) {
         const item = items.get(Number(row.dataset.item));
@@ -561,11 +538,9 @@ function renderSidebar(state) {
 }
 
 // The ready-next steps: ranked work that waits for one of the user's four places. They show under Inbox's own rows,
-// folded into one "Show N more" row that shows them all; the same row at their end folds them again. While folded, the
-// picked item's row stays, so search and links still find it. The page opens with them folded, also after its Reload
-// (reloadKeepingPlace). The user, 3 Nov (step 1018): "I would also call waiting next as 5 more that can be clicked to
-// show all; and inbox logo should be what currently is waiting next logo; those two sections should not really be
-// different"; 4 Nov (to-do 538): "the default should be show more and it should indicate how many".
+// folded into one "Show N more" row that shows them all; the same row at their end folds them again. While folded,
+// the picked item's row stays, so search and links still find it. The page opens with them folded, also after its
+// Reload (reloadKeepingPlace).
 function moreRows(rows) {
   if (!rows.length) return [];
   const open = ui.open.has("sidebar:more");
@@ -583,13 +558,12 @@ function moreRows(rows) {
   return shown.length === rows.length && !open ? shown : [...shown, more];
 }
 
-// The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things
-// are waiting for"), in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
+// The parts of Waiting, by what the work waits for, in store.WAIT_KINDS's order, the user's own snoozed steps last. Each heading's hover says more.
 const WAIT_PARTS = [
   ["nobody", "No next move", "No one has the next move; the sweeper gives it one"],
   ["stopped", "Agent idle, no step", "The next move is its agent's, but the agent has done nothing for over an hour and left you no step or reason to wait. The sweeper wakes it unless the item is low priority"],
   ["person", "A person", "Another person's review, answer or work"],
-  ["bot", "A bot", "A review bot such as IG-11"],
+  ["bot", "A bot", "A review bot such as review-bot"],
   ["staging", "On staging", "Shipped to staging; waits for the prod release"],
   ["dev", "On dev", "Shipped to dev; waits for the staging release"],
   ["release", "A release", "A release of another kind"],
@@ -612,9 +586,7 @@ function waitParts(rows, items) {
   });
 }
 
-// The item's group in the list. A to-do the user added on this page goes to Busy (to-do 425: "things need to go in
-// busy"), also in the moment between the server making it and its session starting, when the server still counts it
-// as Waiting. A poll can bring the server's item before the answer to the Add, which `addedItemIn` matches.
+// The item's group in the list. A to-do the user added on this page goes to Busy
 function sidebarGroup(item, state) {
   if (item.group !== "waiting" || item.sessions.length || item.open_steps) return item.group;
   const added = ui.addsSent.some((one) => one.added.id === item.id
@@ -623,10 +595,7 @@ function sidebarGroup(item, state) {
 }
 
 // When each row in Busy came into it, by item id, as this browser saw it: the rows that came in the last ARRIVED_MS
-// lead Busy, newest first, with a pulsing background (`li.fresh`), and every other row keeps its place (to-do 479,
-// 2 Nov: "the highlighted ones in this section should be ones that recently moved here (again) like within hte last
-// 1 minute max"). A row that leaves Busy and comes back counts as arriving again. The times are kept in the browser
-// (BUSY_SEEN_KEY), so a reload keeps a row lit for the rest of its minute.
+// lead Busy, newest first, with a pulsing background (`li.fresh`), and every other row keeps its place
 const BUSY_SEEN_KEY = "cockpit.busy.seen";
 let busySeen = readBusySeen();
 let arrivalTimer = null;
@@ -684,7 +653,7 @@ function leadArrivals(rows, items) {
 
 // The to-dos the user added with Add in the last JUST_ADDED_MS, open, newest first; the one still on its way to the
 // server shows under its local id. Those without a step for the user lead Busy after the rows that just came in
-// (to-do 425, leadArrivals).
+//.
 function freshTodos(state) {
   const since = new Date(Date.now() - JUST_ADDED_MS).toISOString();
   return state.items
@@ -693,10 +662,7 @@ function freshTodos(state) {
 }
 
 // After the redraw that first shows the to-do just added, its place scrolls into view, once: its row while Busy is
-// open, else Busy's heading, which carries the Undo then. Busy stays as the user left it, folded by default (to-do 440,
-// 1 Nov: "the undo should be on the busy title itself unless it's not collapsed but by default it should stay
-// collapsed and stay so"). motion.js puts the page back where the reader was once the list is drawn, and a scroll of
-// the page's own stops that, so the place is looked up in the next frame.
+// open, else Busy's heading, which carries the Undo then. Busy stays as the user left it, folded by default
 function showArrived() {
   const arrived = ui.arrived;
   if (!arrived || arrived.scrolled) return;
@@ -772,9 +738,8 @@ function handsHeading(stepIds) {
   };
 }
 
-// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to
-// its own page, where it goes on working when this page does not, and Close. Feedback on step 782 (29 Oct): "I
-// created one but can't clearly see it in the list on the left here", then "there seem to be no way to close it".
+// The emergency session (SESSION-21) once it has a message, first in the list: the user's last message, a link to its
+// own page, where it goes on working when this page does not, and Close
 function emergencyRow(session) {
   // A Codex session runs on no Claude account (SESSION-22).
   const agent = session.provider === "codex" ? "Codex" : "Claude";
@@ -782,7 +747,7 @@ function emergencyRow(session) {
   const sub = session.running ? `${agent} is answering${session.account ? `, on the ${on}` : ""}`
     : `${capitalize(on)}, ${ago(session.at)}`;
   return h("li", { class: "emergency-row" },
-    // Like the items' rows, it shows only its name; where it stands is in its title (feedback 355).
+    // Like the items' rows, it shows only its name; where it stands is in its title.
     h("a", { class: "side-row", href: "/emergency", title: `Open the emergency session\n${sub}` },
       h("span", { class: "sidebar-lead" }),
       h("span", { class: "sidebar-title", text: session.text }),
@@ -834,8 +799,7 @@ function warningRow(warning) {
     h("span", { class: "sidebar-title", text: warning.short })));
 }
 
-// The empty Inbox's one row (to-do 433, 1 Nov: "when the inbox is empty after the last task it should still select
-// the inbox"): picked while the card shows the empty Inbox, which it does with nothing else picked.
+// The empty Inbox's one row: picked while the card shows the empty Inbox, which it does with nothing else picked.
 function inboxEmptyRow() {
   const selected = ui.shownItem === null && ui.shownWarning === null;
   return h("li", { class: `side-item inbox-empty${selected ? " sel" : ""}`, "data-glide": "inbox-empty" },
@@ -845,15 +809,14 @@ function inboxEmptyRow() {
     h("span", { class: "sidebar-title", text: "Nothing waiting" })));
 }
 
-// The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has (to-do 390).
+// The pulsing dot at the end of a row while one of its sessions works (UI-49), the only dot a row has.
 function workingMark() {
   return h("span", { class: "sidebar-working", role: "img", "aria-label": "A session is working on this", title: "A session is working on this" });
 }
 
 // An item's line: the Cockpit key on Cockpit's own work, its title, a pulsing dot while a session works on it, and
-// how long ago it last changed, which keeps the list clean (feedback 355, the compact list the user liked on step
-// 758, and to-do 390: "Logo should maybe be at the start"). Whose move it is shows in the group's heading. The item's
-// sessions open from the menu on the step's card (`stepMenu`), not from the row (feedback 369, VIEW-29).
+// how long ago it last changed, which keeps the list clean. Whose move it is shows in the group's heading. The item's
+// sessions open from the menu on the step's card (`stepMenu`), not from the row.
 function sidebarRow(item, group, sessions) {
   const hold = ui.addsHeld.get(item.id);
   if (hold && hold.row) return heldRow(item, hold);
@@ -870,7 +833,7 @@ function sidebarRow(item, group, sessions) {
     h("button", { class: "side-row", type: "button", "aria-current": selected && !sessionView.id ? "true" : null,
       // In Busy and Waiting the hover line under the title says what the agent works on or what the item waits for.
       // The title in full up to 100 characters: a to-do's title can be the user's whole message (SPEC UI-46).
-      // A resting agent's row also says why its work picks up only then (to-do 513).
+      // A resting agent's row also says why its work picks up only then.
       title: (group === "busy" || group === "waiting") && workTip(item)
         ? [clip(item.title, 100), item.why, clip(workTip(item), 60)].filter(Boolean).join("\n") : clip(item.title, 100),
       onclick: () => { if (typeof item.id === "number") selectItem(item.id); else openWhenMade(item.id); } },
@@ -883,7 +846,7 @@ function sidebarRow(item, group, sessions) {
   return row;
 }
 
-// A snoozed step's row in Waiting (to-do 460): the item's line with a clock before its time, and the time is how long
+// A snoozed step's row in Waiting: the item's line with a clock before its time, and the time is how long
 // until the step wakes back into the queue; hovering it says when.
 function snoozedRow(step, item, sessions) {
   const row = sidebarRow(item, "snoozed", sessions);
@@ -898,7 +861,7 @@ function snoozedRow(step, item, sessions) {
   return row;
 }
 
-// The row of an item whose agent rests until a time the user chose (to-do 513), in Snoozed by you: like a snoozed
+// The row of an item whose agent rests until a time the user chose, in Snoozed by you: like a snoozed
 // step's, a clock before how long until the agent picks it up again.
 function markReminder(row, item) {
   const time = row.querySelector(".sidebar-age");
@@ -931,25 +894,20 @@ function untilWords(iso) {
   return `${Math.floor(minutes / 1440)}d`;
 }
 
-// The row of a to-do whose Add waits for its Undo time (to-do 425): the whole row is an Undo button, which takes the
+// The row of a to-do whose Add waits for its Undo time: the whole row is an Undo button, which takes the
 // to-do back into the Add box.
 function heldRow(item, hold) {
   return h("li", { "data-item": item.id, class: "side-item held" }, undoAddButton(item, hold, "side-row undo-add", hold.undo));
 }
 
-// While Busy is folded, the newest held to-do lights up Busy's heading (to-do 440, to-do 454), and while Finished
-// this week is folded, the newest close with its Undo on offer lights up that heading in the close's plum (to-do 468).
-// For Busy: the whole line takes
-// the accent's tint; Busy's name stays; its count rolls slowly from
-// the number before the Add to the new one, which then stays bold in the accent and pulses; and a small Undo with
-// the seconds left sits at the heading's right, the bar that runs down over the Undo time inside it, not across the
-// line (to-do 464, 2 Nov: "the timer thing should be on the undo part only"). The roll, the light and the bar are timed from the Add (`hold.at`, `--since` on the heading), so a redraw
-// picks them up where they were rather than playing them again. A press on Undo undoes and leaves Busy folded. Once
-// the user opens Busy, the heading is plain again (sidebar.css) and the row in the list is the Undo.
-// 2 Nov (to-do 454): "the undo text should be on the right of the current busy witch should stay … it should have a
-// slow obvious animation to 5, then 5 should be hold and bright and colored and maybe pulse and there should be an
-// ondo on it's right".
-// `held`: {at, ms, added, undo, title, label} from `busyHeld` or `doneHeld`; `added` is how far the count rolls up.
+// While Busy is folded, the newest held to-do lights up Busy's heading, and while Finished this week is folded, the
+// newest close with its Undo on offer lights up that heading in the close's plum. For Busy: the whole line takes the
+// accent's tint; Busy's name stays; its count rolls slowly from the number before the Add to the new one, which then
+// stays bold in the accent and pulses; and a small Undo with the seconds left sits at the heading's right, the bar
+// that runs down over the Undo time inside it, not across the line. The roll, the light and the bar are timed from
+// the Add (`hold.at`, `--since` on the heading), so a redraw picks them up where they were rather than playing them
+// again. A press on Undo undoes and leaves Busy folded. Once the user opens Busy, the heading is plain again
+// (sidebar.css) and the row in the list is the Undo
 function headingUndo(held, count) {
   const roll = h("span", { class: "group-count count-roll" },
     h("span", { class: "count-was", "aria-hidden": "true", text: Math.max(0, count - held.added) }),
@@ -978,7 +936,7 @@ function reopenedHeading(count) {
   ];
 }
 
-// The row of a task in Finished this week while its close's Undo is on offer (to-do 468): the whole row is an Undo
+// The row of a task in Finished this week while its close's Undo is on offer: the whole row is an Undo
 // button in the close's plum, its bar running down over the Undo time, which reopens the task.
 function closedHeldRow(item, hold) {
   const left = Math.max(0, hold.at + UNDO_CLOSE_MS - Date.now());
@@ -995,7 +953,7 @@ function closedHeldRow(item, hold) {
   return h("li", { "data-item": item.id, class: "side-item held-close" }, button);
 }
 
-// The row of a step the user just sent while its hand-off's Undo is on offer (to-do 482): the whole row is an Undo
+// The row of a step the user just sent while its hand-off's Undo is on offer: the whole row is an Undo
 // button, its bar running down over the time the message waits, which takes the step back as Take back does.
 function handHeldRow(item, hold) {
   const left = Math.max(0, hold.at + UNDO_HAND_MS - Date.now());
@@ -1045,9 +1003,7 @@ function tickUndo() {
 }
 
 // The Add box flies into the new to-do's place in Busy: a panel the size of the box shrinks and moves onto its row,
-// or onto Busy's heading while Busy is folded, then fades, so the eye follows the to-do to where it went (to-do 425,
-// to-do 440). It runs after showArrived scrolled that place into view. No flight with reduced motion, or when the
-// place is out of sight (the item screen on a phone).
+// or onto Busy's heading while Busy is folded, then fades, so the eye follows the to-do to where it went
 function flyToRow(from, id, title) {
   if (!from || !from.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   requestAnimationFrame(() => {
@@ -1071,9 +1027,9 @@ function flyToRow(from, id, title) {
   });
 }
 
-// Whether the user left words unsent on an item (to-do 389): in its own message box, in Add more, in a reply,
+// Whether the user left words unsent on an item: in its own message box, in Add more, in a reply,
 // feedback or close reason on one of its open steps, or in a session's conversation view opened for it. A view's
-// words kept under the key from before CODEX-233, one per session (`msg:view:<session>`), mark the item the session
+// words kept under the key from before one per session (`msg:view:<session>`), mark the item the session
 // leads, as they did then, until the view opened for that item takes them over (`openSessionView`). Its row then
 // shows a pencil in the user's amber.
 function itemHasDraft(itemId) {
@@ -1135,10 +1091,9 @@ function viewedItem() {
 }
 
 // Opening a session slides its view in from the right as the card moves off to the left, and Back slides the card
-// back in (feedback on step 758: "6 is a nice design but I think it should just have a nice animation and
-// transition into the new one"). sidebar.css draws the slide; with reduced motion the two cross-fade, and a browser
-// without view transitions changes at once. The browser runs `change` a moment later, after it has pictured the old
-// page; the promise resolves once it has run. A second slide started meanwhile replaces the first.
+// back in. sidebar.css draws the slide; with reduced motion the two cross-fade, and a browser without view
+// transitions changes at once. The browser runs `change` a moment later, after it has pictured the old page; the
+// promise resolves once it has run. A second slide started meanwhile replaces the first.
 let sliding = null;
 
 function slideView(direction, change) {
@@ -1183,7 +1138,7 @@ function openSessionView(sessionId, itemId) {
   });
 }
 
-// Words left in a conversation view before its box was per item (CODEX-233) sit under the session's key alone. The
+// Words left in a conversation view before its box was per item  sit under the session's key alone. The
 // view opened for the item the session leads, the one those words marked, takes them over while its own box is
 // empty; otherwise they stay where they are, and still mark that item.
 function adoptOldViewDraft(sessionId, itemId) {
@@ -1237,10 +1192,7 @@ function drawSessionView() {
 }
 
 // The step a message from the conversation answers: the viewed item's step that waits for the user and goes to this
-// session. Send hands it off as the step's own reply box does (CONTROL-5), so it leaves the user's queue (to-do 518,
-// 3 Nov: "I send a message when I was in the "classic/conversation" view then I have no way to take it out of the inbox").
-// Of several such steps it is the one the card showed when the conversation opened, else the first in the order the
-// queue shows, then Waiting next, then Snoozed.
+// session. Send hands it off as the step's own reply box does (CONTROL-5), so it leaves the user's queue
 function viewedStep() {
   const item = viewedItem();
   if (!item) return null;
@@ -1252,7 +1204,7 @@ function viewedStep() {
 }
 
 // One box per session and item the view was opened for: a session that works on two items keeps each item's words
-// with that item, so Take back and Send stay with the step the view shows (CODEX-233).
+// with that item, so Take back and Send stay with the step the view shows.
 const sessionKey = () => (sessionView.item === null ? `msg:view:${sessionView.id}` : `msg:view:${sessionView.id}:${sessionView.item}`);
 
 // What the box shows besides its words: the step it answers and the page comments and choices that go with it.
@@ -1303,7 +1255,7 @@ async function loadSessionLog() {
   const { id, turn } = sessionView;
   if (!id) return;
   const session = viewedSession();
-  // A Codex session's conversation comes from Codex, a Claude session's from its transcript (CODEX-141).
+  // A Codex session's conversation comes from Codex, a Claude session's from its transcript.
   try {
     const log = await api("GET", `/api/sessions/${encodeURIComponent(id)}/log`);
     if (sessionView.turn !== turn) return;

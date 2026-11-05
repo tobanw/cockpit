@@ -1,18 +1,4 @@
-// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37; feedback 329 on finish
-// step 676, whose reply sat only in its check note: "the answer is totally in the wrong place"). On a copy of the
-// live data, per width (1440 and 390 px), on a new item:
-// - the user hands its finish step to the agent with a message, and the agent's done with a note returns it;
-// - the returned card leads the queue, its ask is the reply's first sentence, and its text shows the user's
-//   message and the reply before the task, with where it stands as the agent's summary now and without the stale
-//   last step;
-// - an agent's return of another handed step it left as it was, without a note, is refused;
-// - no page errors.
-// Saves a screenshot of the returned card per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/finish_answer.cjs
+// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37
 
 "use strict";
 
@@ -22,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -65,16 +51,16 @@ async function main() {
     for (const width of [1440, 390]) {
       const key = `note:check-329-${width}`;
       await must("PUT", "/api/items", agent, { key, title: `Hand tickets on ${width}`, stage: "review", sessions: [SESSION] });
-      const owners = (await must("POST", "/api/steps", agent, { item_key: key, need: "decide:owners", ask: "Hand four tickets to Dawid, Jake and Nameer?" })).step;
-      await must("POST", `/api/steps/${owners.id}/done`, agent, { note: "handed to Dawid, Jake and Nameer" });
+      const owners = (await must("POST", "/api/steps", agent, { item_key: key, need: "decide:owners", ask: "Hand four tickets to Alex, Alex and Alex?" })).step;
+      await must("POST", `/api/steps/${owners.id}/done`, agent, { note: "handed to Alex, Alex and Alex" });
       // The agent's finish step (CONTROL-19: an agent's close needs the finish step its session wrote).
       const finish = (await must("POST", "/api/steps", agent, {
         item_key: key, need: "complete", ask: "Is this task done?", body: "Tickets handed over.", session_id: SESSION,
       })).step.id;
       await must("PUT", "/api/items", agent, { key, summary: "Tickets handed over" });
-      await must("POST", `/api/steps/${finish}/hand-off`, user, { text: "Don't hand them to Jake, he is not technical" });
-      await must("PUT", "/api/items", agent, { key, summary: "Every ticket is with Dawid, Michał or Nameer" });
-      const reply = "Nothing sits with Jake now. His two tickets went to Michał, each with a comment.";
+      await must("POST", `/api/steps/${finish}/hand-off`, user, { text: "Don't hand them to Alex, he is not technical" });
+      await must("PUT", "/api/items", agent, { key, summary: "Every ticket is with Alex, Alex or Alex" });
+      const reply = "Nothing sits with Alex now. His two tickets went to Alex, each with a comment.";
       const returned = await must("POST", `/api/steps/${finish}/done`, agent, { note: reply });
       check(`${width} px: the agent's done returns the handed finish step`, returned.status === "open" && Boolean(returned.returned), JSON.stringify(returned.status));
       // The returned step takes a place by its score (SPEC RANK-18): the sweep's score for it.
@@ -99,7 +85,7 @@ async function main() {
       await card.waitFor({ timeout: 20000 });
       const queue = await page.locator("[data-step]:visible").evaluateAll((cards) => cards.map((el) => Number(el.dataset.step)));
       check(`${width} px: the returned finish step, scored 100, has a place in the queue`, queue.slice(0, 4).includes(finish), JSON.stringify(queue.slice(0, 4)));
-      check(`${width} px: its ask is the reply's first sentence`, (await card.innerText()).includes("Nothing sits with Jake now"), await card.innerText());
+      check(`${width} px: its ask is the reply's first sentence`, (await card.innerText()).includes("Nothing sits with Alex now"), await card.innerText());
       // A step the user took may lead the queue, which shows the returned one as a row: open it.
       if (await card.locator(".row-head .row-title").count()) {
         if (!(await card.evaluate((el) => el.classList.contains("open")))) await card.locator(".row-head .row-title").click();
@@ -107,11 +93,11 @@ async function main() {
       await sleep(500);
       const text = await card.innerText();
       const body = text.slice(text.indexOf("You wrote on"));
-      const wrote = body.indexOf("Don't hand them to Jake, he is not technical");
-      const stands = body.indexOf("Where it stands: Every ticket is with Dawid, Michał or Nameer");
+      const wrote = body.indexOf("Don't hand them to Alex, he is not technical");
+      const stands = body.indexOf("Where it stands: Every ticket is with Alex, Alex or Alex");
       check(`${width} px: the user's message comes before where it stands`,
         text.includes("You wrote on") && wrote >= 0 && stands > wrote, JSON.stringify({ wrote, stands, text }));
-      // The reply fits in the ask and why, so the body does not say it again, nor the task's title (item 350).
+      // The reply fits in the ask and why, so the body does not say it again, nor the task's title.
       check(`${width} px: the body leaves out the reply, the title and the stale last step`,
         !body.includes(`${AGENT}'s reply:`) && !body.includes("The task:") && !body.includes("Hand four tickets"), body);
       const shot = path.join(work, `finish-answer-${width}.png`);

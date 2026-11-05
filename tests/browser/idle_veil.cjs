@@ -1,35 +1,5 @@
 // A step's timer starts when it opens, runs while Cockpit is in front, and stops when the user is away (UI-19,
-// TRACK-5; item 364, the user on 2026-10-30: "it should autodetect inactivity and just hide the whole site with an
-// overlay asking two options one to return and one to add the time"; to-do 469, the user on 2026-11-02: "It should
-// just pause when the mouse is inactive 1m is enough just start slowly so one can move the mouse if doing so fast,
-// if the page is fully visible it should definitely not be paused"). Checks, at laptop and phone width:
-// - Next up shows the step's whole content, and the first move of the mouse on the page starts its timer;
-// - five minutes in front (on screen, with focus) without input leave the timer running, with no veil, and ask
-//   nothing;
-// - on screen behind another window, a minute without the mouse starts the veil, a move of the mouse clears it with
-//   the timer running on, and two minutes without the mouse ask "Back after …"; Return runs the timer on;
-// - two minutes out of sight stop the timer, and a box asks "Back after …" with Return and Add, and nothing else,
-//   as an ordinary dialog (item 413, the user on 2026-11-01: "it can be just a normal modal, doesn't need to hide
-//   what is below");
-// - Add runs the stopped timer on, so the time without activity counts;
-// - a page that slept and wakes to an input asks about the gap before the input counts;
-// - a reload asks the same question again;
-// - a Cockpit page opened from the step (beside the card at laptop width, over the whole window at phone width)
-//   counts as the step: a click in it leaves the timer running, and five minutes with focus in it leave it running
-//   with no veil; behind another window the veil comes over the page after a minute, and a move over the page
-//   clears it; back to the window by the keyboard, the veil goes at once;
-// - with two tabs, both ask; Add pressed in both counts the time once and closes both;
-// - Return pressed while the stop is on its way waits for it, then runs the timer on from now.
-//
-// The page's clock is Playwright's fake one, moved forward; the server's runs as usual, so the page's clock runs
-// ahead of it after a jump, which the server takes as now. So the time without activity is a few real seconds on
-// the server, and Add is checked by the span it runs on.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/idle_veil.cjs [screenshot folder]
+// TRACK-5; item 364, the user
 
 "use strict";
 
@@ -39,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

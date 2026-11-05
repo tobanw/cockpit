@@ -7,8 +7,8 @@
 // - a point dragged by its grip, a point moved with the arrow keys, an edited point and one added with Enter, and words
 //   added to the text box, all reach the server on Save in that order; the dialog shows them when it opens again,
 //   and the default key puts Cockpit's points back;
-// - two presses on the key while the settings load open one editor, which keeps the words typed in it (CODEX-183);
-// - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (CODEX-182);
+// - two presses on the key while the settings load open one editor, which keeps the words typed in it (regression check);
+// - a Save made while the last is on its way makes leaving the page ask, and goes once that one is done (regression check);
 // - the page does not scroll sideways, and has no page errors.
 // Saves screenshots of the page and the dialog per width and theme in the work dir.
 //
@@ -126,7 +126,7 @@ async function main() {
           return { last: list.at(-1).classList.contains("sidebar-more"), ready: list.filter((li) => li.dataset.step).length };
         });
         check(`${at}: pressing it shows them in Inbox, with Show fewer at their end`, shown.last && shown.ready > 0, JSON.stringify(shown));
-        // Folded is the default: the page's Reload keeps other open rows but folds these again (to-do 538).
+        // Folded is the default: the page's Reload keeps other open rows but folds these again.
         await page.evaluate(() => reloadKeepingPlace());
         await page.waitForFunction(() => /^Show \d+ more$/.test(document.querySelector("#sidebar li.sidebar-more")?.textContent.trim() || ""));
         check(`${at}: the page's Reload folds them again`, true);

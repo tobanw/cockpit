@@ -3,7 +3,7 @@ name: cockpit
 description: Keep the user's Cockpit board current and prepare actionable steps for their work.
 ---
 
-Cockpit is a personal control plane. Use its CLI from this machine. Run `cockpit --help`,
+Cockpit is a personal work page. Use its CLI from this machine. Run `cockpit --help`,
 `cockpit item put --help`, `cockpit step put --help`, and `cockpit send --help` for the
 current JSON contracts. Use `--as NAME` on every write; use `--as sweep` only as sweeper.
 
@@ -27,8 +27,9 @@ that wake-up, look at where the work stands and give the item its next move in t
 a step for the user, or a new wait with a new `until`.
 
 As sweeper, read `references/sweep.md` beside this file. The user's feedback on Cockpit
-itself is handled there (section "Feedback"): change, test, have Codex on sol 6.1 review it, commit to `deploy_branch`,
-then `cockpit deploy`. Use only services and connectors
+itself is handled there (section "Feedback"): prepare and test the change, have it
+independently reviewed, and follow the user's update policy for the configured
+installation. Use only services and connectors
 actually available in your session. Report unavailable sources in the sweep result; do not
 claim to have checked them. Claude permission hooks and rules do not apply to Codex;
 Codex approval and question cards are answered directly on Cockpit.

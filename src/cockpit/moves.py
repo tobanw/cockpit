@@ -39,8 +39,6 @@ ROOM = {"seven_day": 70, "five_hour": 80}
 TURN = timedelta(minutes=30)
 # The step's one-press answers. The page carries out each one's `action` itself rather than hand the step to a
 # session: the stopped session cannot answer, and a message to it would resume it on the account at its limit.
-# The user, 2026-10-31, on step 844, which offered none: "I don't see premade answers here, weird, it seems yes
-# and mo would have been quite obvious choices".
 ANSWERS = [
     {"text": "Yes, move it", "closes": False, "action": "move"},
     {"text": "No, let it wait", "closes": False, "action": "dismiss"},
@@ -214,9 +212,7 @@ def _held(
     """The step's session no longer waits on the limit, as a message or Cockpit resumed it, but its last turn still
     ended on a limit that has not reset, so it stops again on its first call: the step stays while the move it asks
     still holds. A turn that ends without the limit ends the hold, as does the limit's reset. A session
-    that stopped or ended does not hold it, as one closed on purpose is done with its limit. Item 384, 2026-10-31
-    03:02: the user's message resumed a session on the work account at its weekly limit, Cockpit withdrew the move
-    step (the user saw it leave their queue), and 23 seconds later the new stop put the same step again."""
+    that stopped or ended does not hold it, as one closed on purpose is done with its limit."""
     if session is None or session.state not in ("working", "blocked") or not session.account:
         return False
     if account == session.account or account not in [other.name for other in in_use]:
@@ -261,8 +257,7 @@ def _body(
     readings: dict[str, dict[str, Any] | None],
     now: datetime,
 ) -> str:
-    """What waits on the stopped session, when it goes on by itself, and what Move costs, in words. Item 384,
-    2026-10-31, the user on the earlier text: "Not sure what to make of this"."""
+    """What waits on the stopped session, when it goes on by itself, and what Move costs, in words."""
     until = f" until {stop.resets:%a %H:%M} UTC" if stop.resets else ""
     first = f"The session working on this item is stopped: the {session.account} account is at its usage limit{until}."
     message = conn.execute(

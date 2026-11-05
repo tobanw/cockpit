@@ -54,7 +54,7 @@ let page;
     if (/\/timer\/start$/.test(request.url()) && new URL(request.frame().url()).pathname === "/") return;
     writes.push(request.url());
   });
-  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy devbox.
+  // The page's own writes (the timer's start on its one-second tick) can take seconds on a busy host.
   const wrote = async (pathname) => {
     for (let at = 0; !writes.some((url) => new URL(url).pathname === pathname); at++) {
       if (at > 150) throw new Error(`The page did not write ${pathname}: ${JSON.stringify(writes)}`);
@@ -89,7 +89,7 @@ let page;
   await palette.waitFor();
   assert.equal(await search.evaluate((node) => node === document.activeElement), true);
   await search.fill("alpha");
-  // The one item the words find, the session that works on it right under it (feedback 362), then showing the
+  // The one item the words find, the session that works on it right under it, then showing the
   // matches on the page (VIEW-21).
   assert.equal(await palette.getByRole("option").count(), 3);
   assert.match(await palette.getByRole("option").first().innerText(), /Alpha release review/);
@@ -101,13 +101,12 @@ let page;
   assert.equal(await palette.isVisible(), false);
   console.log("PASS Cmd+K searches live work and opens its step");
 
-  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3, feedback 280);
-  // the session stays after the item even when the session's own name matches too.
+  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3
   const options = async (words) => {
     await press(`${mod}+k`);
     await search.fill(words);
     await palette.getByRole("option").first().waitFor();
-    // Each result is one line (feedback 362): its class says what it is, so the text leads with that class.
+    // Each result is one line: its class says what it is, so the text leads with that class.
     const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
@@ -128,7 +127,7 @@ let page;
   console.log("PASS The to-do's words, its agent's summary and its open work find the item and its session");
 
   // Two found items, one with two sessions: every session lists indented under the best-ranked found item it is
-  // on (feedback 362), not after both items, and showing the matches on the page comes right after the Skills page
+  // on, not after both items, and showing the matches on the page comes right after the Skills page
   // the word names, as two tasks were found. The state gains a session on Beta, one more on Alpha, and words on Beta; with `many`, 60 more on Alpha,
   // which push Beta past the 60 results listed while the matches on the page keep their place.
   let many = false;
@@ -154,7 +153,7 @@ let page;
     "command-work Alpha release review", "command-session under session 1111", "command-session under session 3333",
     "command-work Beta model evaluation", "command-session under session 2222",
   ]);
-  // Found work looks as its row in the list at the left does (feedback 362, to-do 390): neither has a coloured dot;
+  // Found work looks as its row in the list at the left does: neither has a coloured dot;
   // other work than Cockpit's leads with a plain grey mark in the menu and nothing in the list, and urgent work
   // (Alpha) has a red title in the list.
   await page.goto(origin + "/");
@@ -201,8 +200,8 @@ let page;
   await page.waitForFunction(() => location.hash === "" && window.scrollY === 0);
   await press("j");
   assert.equal(await page.locator("#next .keyboard-current").count(), 1);
-  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or
-  // already on Home.
+  // The user is active on the page with step 1 open on Next up, so its timer starts (TRACK-2, UI-19), here or already
+  // on Home.
   await page.locator('#next [data-step="1"].on-clock').waitFor({ timeout: 15e3 });
   await press("j");
   assert.equal(await page.locator("#queue .keyboard-current").count(), 1);

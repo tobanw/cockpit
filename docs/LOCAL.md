@@ -1,74 +1,98 @@
 # Local hosting and Codex
 
-See the README for installation commands. These additions preserve Google/HTTPS mode
-and the existing Claude delivery path for setups without new configuration keys.
+Start with [the README](../README.md) to install from a fresh clone. A laptop uses
+local sign-in by default through `cockpit setup --local`. An HTTPS deployment can
+use Google OAuth. Provider selection and browser authentication are independent.
 
 ## Local authentication
 
-`auth_mode = "local"` accepts only `http://127.0.0.1:8790` or `http://localhost:8790`.
-The server still binds IPv4 loopback and disables proxy header handling. Each request
-checks the socket peer and the exact Host, including its port, before authentication.
-Browser writes require the configured Origin, including sign-in and sign-out. There
-is no CORS allowance for other origins. Do not put a forwarding proxy in front of
-local mode: use Google/HTTPS mode for remote access.
+`auth_mode = "local"` accepts only `http://127.0.0.1:8790` or
+`http://localhost:8790`. The server binds IPv4 loopback and disables proxy-header
+handling. Each request checks the socket peer and exact Host, including its port.
+Browser writes require the configured Origin, including sign-in and sign-out.
+Use Google authentication with HTTPS for access through a forwarding proxy.
 
-`cockpit login` sends the mode-0600 `local-login-token` to `/auth/local/code` in an
-Authorization header over a proxy-free loopback connection. The server returns an
-in-memory code that works once and expires after two minutes. The CLI opens
-`/auth/local#<code>`. A same-origin script removes the fragment from history and
-POSTs the code to `/auth/local`, which issues a signed `cockpit_local_session` cookie
-with HttpOnly, SameSite=Strict and Path=/. Local cookies cannot use the HTTPS-only
-`__Host-` prefix. Google mode continues to use its existing Secure cookies. Neither
-mode accepts the agents' bearer token as a browser sign-in credential.
+`cockpit login` sends the private mode-0600 `local-login-token` to
+`/auth/local/code` over loopback. The returned code works once and expires after
+two minutes. The CLI opens `/auth/local#<code>`. The page removes the fragment
+before exchanging it for a signed `cockpit_local_session` cookie with HttpOnly,
+SameSite=Strict and Path=/. Google mode uses Secure cookies. Neither mode accepts
+the agents' bearer token as browser sign-in.
 
-Delete the local login token and restart Cockpit to rotate it. Replacing `cookie-key`
-invalidates existing browser sessions. No credentials belong in the repository.
+Removing the local login token and restarting rotates it. Replacing `cookie-key`
+invalidates existing browser sessions. Keep all generated authentication files
+outside the repository.
 
-## Platform and providers
+## Running a service
 
-`local.py` generates a launchd plist whose program arguments are an absolute Python
-path and `-m cockpit.server`; the installed venv supplies the code. No shell parses
-those arguments. PATH is captured at installation so provider tools remain available
-after login. On Linux, Claude commands retain their separate systemd scope; on macOS
-they run directly. `claude_sockets_dir` can override the platform default.
+The README's `.venv/bin/cockpit-server` runs in the foreground on macOS or Linux.
+For a macOS service whose installed code is separate from checkout edits, run
+these commands from your checkout:
 
-`cockpit deploy` (`local.deploy`) builds from `git archive` of `deploy_branch`'s last
-commit, never the working tree. It installs that tree into a scratch venv and imports
-`cockpit.server` there first, then reinstalls it into the LaunchAgent's Python (read from
-the plist) and pushes the branch to `origin` (a failed push is reported, not fatal). The
-restart is `launchctl kickstart -k`, started in a new session after a short delay so it
-outlives the command, which may be run by a Codex agent inside the server being
-restarted. The new package changes `build_version`, so open pages show Reload (UI-13).
+```bash
+uv venv --python 3.12 ~/.local/share/cockpit/venv
+uv pip install --python ~/.local/share/cockpit/venv/bin/python .
+export PATH="$HOME/.local/share/cockpit/venv/bin:$PATH"
+cockpit setup --local --provider codex --name Sam --timezone UTC
+cockpit service install
+cockpit login
+```
 
-`providers` enables Claude, Codex, or both; `default_provider` chooses new sessions
-unless the request explicitly selects one. Existing sessions keep their provider.
-`messages.provider` persists explicit selection across retries. `codex_threads`
-records the identity, working directory, name, latest reply and outcome of conversations
-created by Cockpit. UUIDs remain compatible with the existing item/step contracts.
+If you already ran setup, keep the existing setup file and skip that command.
+Stop any foreground server before starting the service on the same port.
 
-`codex_agent.py` multiplexes newline-delimited JSON over a private stdio child process.
-It initializes once, correlates request IDs, handles notifications on a dedicated
-reader, and routes server requests to user-only HTTP endpoints. It does not open a
-network listener. Codex runs with workspace-write and on-request approvals, while
-retaining the CLI's model/login and managed restrictions. The child PATH includes
-the installed venv so its agents can find `cockpit`.
+`cockpit service install` writes a per-user LaunchAgent with an absolute Python
+path and `-m cockpit.server`. It starts at login and restarts on failure.
+PATH is captured at installation so provider tools remain available. Logs go to
+`~/.local/share/cockpit/logs/server.log`. `cockpit service status`, `start` and
+`stop` manage it. On Linux, run the server directly or configure a systemd user
+service using the installed executable and the PATH your provider tools need.
 
-Command/file approvals accept or decline only the current call; permission requests
-grant at most the exact requested permissions for the turn. Structured question
-answers return against their original request ID. Unknown interactive request types
-receive a protocol error rather than being auto-approved or left waiting silently.
-Turn completion, server resolution and disconnects clear stale prompts. Completed
-replies enter the existing `session_turns` history table, ended to the millisecond
-(`db.now_iso_ms`, as is a thread's `updated_at`), so two turns in one second both stay and a
-turn that ends in the second Cockpit's archive message went counts as ending after it; an item's history
-(`history.item_history`) reads a turn's times in whole seconds, as it compares every other time. Natural-language questions
-can become steps through the existing question synchronizer.
+The host must remain awake and online for Cockpit and its agents to work.
+On Linux, Claude commands run in their own systemd scope; on macOS they run
+directly. `claude_sockets_dir` overrides the platform socket directory if needed.
 
-Cockpit only resumes threads in its own registry. It does not attempt to steer active
-desktop/terminal threads, whose process ownership cannot be established by reading
-stored logs. Shutdown interrupts the app-server; persistent thread IDs survive for a
-later resume. Disconnects and timeouts are recorded as failures/uncertain delivery.
+## Updating a macOS service
 
-The provider tests use an isolated fake stdio process and fake app-server requests;
-they do not consume model usage. A live smoke check should use a disposable thread,
-send a tool-free short prompt, verify completion, then archive that thread.
+`deploy_branch` names the branch of `spec_repo` that `cockpit deploy` installs.
+Setup uses the checkout's current branch. Keep the deployment checkout clean and
+on that branch. Spec and skill edits use the configured repositories and branches;
+they can commit and push changes, so use repositories you intend to edit.
+
+`cockpit deploy` updates the branch from its remote, builds its committed tree in
+a scratch environment and checks that `cockpit.server` imports. It then reinstalls
+that tree into the LaunchAgent's Python environment and pushes the branch. A
+failed push is reported. Uncommitted changes are excluded; a divergent branch or
+a commit that fails to import is refused.
+
+The command schedules a service restart after it returns. Open pages offer Reload
+when the build version changes. For other service arrangements, reinstall into
+the service environment and restart it using your service manager.
+
+## Providers and threads
+
+`providers` enables Claude, Codex or both. `default_provider` chooses new sessions
+unless a request selects one. Existing sessions keep their provider. Explicit
+provider selection persists across message retries.
+
+`codex_agent.py` communicates with a private `codex app-server` subprocess using
+newline-delimited JSON over standard input and output. It correlates request IDs,
+reads notifications on a dedicated thread and routes interactive requests to
+user-only endpoints. It opens no network listener. The child inherits the CLI's
+login, model and managed restrictions, with the installed environment on PATH so
+agents can invoke `cockpit`.
+
+Command and file approvals apply to the current call. Permission grants cover at
+most the requested permissions for a turn. Structured answers return against
+their original request ID. Unknown interactive requests receive a protocol error.
+Completion, resolution and disconnects clear stale prompts. Replies enter item
+history with their turn timestamps.
+
+Cockpit resumes only threads in its registry. Other desktop and terminal threads
+can appear in usage views, but Cockpit does not control them. Shutdown interrupts
+the app-server; saved thread IDs remain available for later continuation.
+Disconnects and timeouts record failures or uncertain delivery.
+
+Provider tests use fake processes and protocol requests. A live smoke check, when
+wanted, should use a disposable thread: send a short prompt, verify completion
+and archive it.

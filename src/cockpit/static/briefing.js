@@ -43,7 +43,6 @@ async function api(method, path, body) {
   return data;
 }
 
-// "Thursday 8 October" for a day such as 2026-10-08; the day is a date, so no timezone applies.
 function dayWords(day, weekday) {
   const [year, month, date] = day.split("-").map(Number);
   return new Date(year, month - 1, date).toLocaleDateString(undefined, { weekday, day: "numeric", month: "long" });

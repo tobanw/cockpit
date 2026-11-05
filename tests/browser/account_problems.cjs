@@ -1,13 +1,11 @@
 // The account problems on the main page (SPEC SESSION-19), at 1280 px in the light look and 390 px in the dark: each
 // says in plain words what is wrong, what it breaks and what to do, with no paths in its words; the paths sit under a
 // closed Details that opens on a click and stays open through a poll's redraw; nothing is wider than the window.
-//
 // Makes the problems with accounts.link_problems on scratch account folders (work: its own transcripts folder and
-// settings file; lab: transcripts reached through a link), hands them to serve_preview.py in
-// <work>/account-problems.json, and drives a headless Chromium. Prints one line per check, saves each width's
-// banners as banners-<width>.png in the work folder, and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/account_problems.cjs
+// settings file; lab: transcripts reached through a link), hands them to serve_preview.py in <work>/account-
+// problems.json, and drives a headless Chromium. Prints one line per check, saves each width's banners as
+// banners-<width>.png in the work folder, and exits 1 when one failed.  Usage, from the checkout: node
+// tests/browser/account_problems.cjs
 
 "use strict";
 
@@ -17,7 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -36,13 +34,13 @@ base = Path(sys.argv[1])
 home = base / "claude"
 for name in SHARED_ENTRIES:
     (home / name).mkdir(parents=True)
-folders = [Account(name="personal", letter="N", folder=home, state=base / "p.json", default=True)]
+folders = [Account(name="personal", letter="P", folder=home, state=base / "p.json", default=True)]
 for name in ("work", "lab"):
     folder = base / f"claude-{name}"
     folder.mkdir()
     for entry in SHARED_ENTRIES:
         (folder / entry).symlink_to(home / entry)
-    folders.append(Account(name=name, letter={"work": "K", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
+    folders.append(Account(name=name, letter={"work": "W", "lab": "L"}[name], folder=folder, state=base / f"{name}.json", default=False))
 (base / "claude-work" / "projects").unlink()
 (base / "claude-work" / "projects").mkdir()
 (base / "claude-work" / "settings.json").unlink()

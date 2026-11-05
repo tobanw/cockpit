@@ -1,18 +1,9 @@
-"""Keep Codex's CLI up to date on the devbox, and notice when it or Claude Code falls behind (SPEC SESSION-15).
+"""Keep Codex's CLI up to date on the host, and notice when it or Claude Code falls behind (SPEC SESSION-15).
 
 Claude Code updates itself: its installer puts each release under ~/.local/share/claude/versions, and its daemon
 restarts on the new one and moves its idle sessions over. Codex's app-server updates itself too, under
 ~/.codex/packages. Codex's CLI comes from npm (`npm install -g @openai/codex`, into the prefix ~/.npmrc names) and
-stays on the version installed until someone updates it: on 2026-10-16 it was 0.159.2 from 30 Sep, with 0.163.0 out.
-
-Once a day Cockpit installs the newest release that has been out for MIN_AGE, the guard npm's min-release-age gives
-against a freshly published bad release (npm 10 on the devbox lacks that setting). A running Codex keeps its
-version; each new run starts on the new one.
-
-Either updater can stop without anyone seeing it, so once a day Cockpit also checks both against their newest releases
-and wakes the sweeper when one has stayed behind, or could not be checked, for a day (`behind`, `record_behind`):
-Claude Code against the release its channel serves, Codex's CLI against the newest release out for MIN_AGE.
-"""
+stays on the version installed until someone updates it:"""
 
 from __future__ import annotations
 

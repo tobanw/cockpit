@@ -5,16 +5,16 @@
 // - a radio button on the page is a choice: it is saved for the step, the layer says so, and the Comment button
 //   still opens the comment column;
 // - the X closes the layer, and the step card then lists the choice above its reply box; a comment being written
-//   when the X closed the layer is back in its box when the layer opens again (CODEX-178), also with the tab's
-//   sessionStorage blocked (CODEX-187);
+//   when the X closed the layer is back in its box when the layer opens again (regression check), also with the tab's
+//   sessionStorage blocked (regression check);
 // - opened again, the page shows the saved choice; a `cockpit.choose` call saves another; a checkbox the page
 //   checks to start with, and a text box it fills in to start with, once cleared, are saved as cleared and stay
 //   clear when the page opens again, as does a select with no empty option that `cockpit.choose` clears
-//   (CODEX-177);
+//   (regression check);
 //   Escape closes it;
 // - opened again, the browser's Back closes it and stays on the main page;
 // - Send with an empty reply box hands the step off with the choices, and they show as sent, while a choice saved
-//   for another step failed (CODEX-175);
+//   for another step failed (regression check);
 // - a click with Ctrl (a new tab) leaves the main page as it is;
 // - the page linked from the step's card loads ahead, hidden, and a click shows it with nothing left to load;
 // - a page not loaded ahead: the layer takes its place at once, with a loading sheet naming the page where the page
@@ -154,7 +154,7 @@ async function main() {
       // The layer slides in; it is measured where it lands.
       await page.waitForFunction(() => document.querySelector("dialog.page-overlay[open]").getAnimations().length === 0);
       const box = await page.locator("dialog.page-overlay[open] iframe.page-overlay-frame").boundingBox();
-      // At desktop width the page opens beside the step's card (to-do 452, page_beside.cjs): the window's right part.
+      // At desktop width the page opens beside the step's card: the window's right part.
       const besideW = await page.evaluate(() => document.querySelector("main.layout").getBoundingClientRect().width);
       if (beside) check(`${at}: the layer takes the window's right part, beside the card`, box && Math.abs(box.x - besideW) <= 2 && box.x + box.width >= width - 1 && box.height >= height - 1, JSON.stringify({ box, besideW }));
       else check(`${at}: the layer fills the window`, box && box.width >= width - 1 && box.height >= height - 1, JSON.stringify(box));

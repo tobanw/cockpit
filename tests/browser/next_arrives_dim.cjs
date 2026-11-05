@@ -1,23 +1,15 @@
 // After a close or a Send on Next up, the step that comes next starts a shade darker under the leaving card's
-// animation and lightens into place (to-do 455, 2 Nov 2026: "when something is done or send, I want the page below
-// it to be more markedly different, one way could be to darken it slightly and just smoothly lighten it as it comes
-// into play"). On a copy of the live database, each round snoozes the steps there, puts three queued steps and, in
-// light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late and keeps them in
-// sight longest), then a one-press answer on the second (a Send). Checks:
-// - the shade comes on at full strength over the whole window (to-do 495), with the leaving copy over it and the
-//   next step under it;
-// - clicks go through it;
-// - it only lightens, eased over at least 400 ms, and is off the page 500 ms after the leaving card is out of sight;
-// - it darkens the pixels of the card, the margin beside the column and the header, and a press anywhere lifts it
-//   at once;
-// - the page threw no errors.
-// Saves screenshots of the page about 100 ms and 500 ms into the shade, and after it, in the test's work folder.
-//
-// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held
-// 2 s; README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per
-// check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/next_arrives_dim.cjs
+// animation and lightens into place. On a copy of the live database, each round snoozes the steps there, puts three
+// queued steps and, in light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late
+// and keeps them in sight longest), then a one-press answer on the second (a Send). Checks: - the shade comes on at
+// full strength over the whole window, with the leaving copy over it and the   next step under it; - clicks go
+// through it; - it only lightens, eased over at least 400 ms, and is off the page 500 ms after the leaving card is
+// out of sight; - it darkens the pixels of the card, the margin beside the column and the header, and a press
+// anywhere lifts it   at once; - the page threw no errors. Saves screenshots of the page about 100 ms and 500 ms into
+// the shade, and after it, in the test's work folder.  Starts serve_slow.py (this checkout's Cockpit on a copy of the
+// live database, every non-GET /api/ request held 2 s; README.md says what it needs) and drives a headless Chromium
+// at 1280 px on the page at /. Prints one line per check and exits 1 when one failed.  Usage, from the checkout: node
+// tests/browser/next_arrives_dim.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -26,7 +18,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -116,7 +108,7 @@ async function round({ browser, info, user, call, check, work, scheme }) {
 }
 
 // Presses `key` on Next up. From the press, the page notes the shade over #next on every frame for 8 s, with the
-// shade animation's own clock: a loaded devbox draws the redraw after the press late, so the test's clock says little.
+// shade animation's own clock: a loaded host draws the redraw after the press late, so the test's clock says little.
 // Screenshots go at about 100 ms and 500 ms on the shade's clock, and after it ends.
 async function press(page, check, work, named, kind, key, next, force) {
   // A close picks one of its animations at random: `force` names the one to play (not a GPU one), by answering its
@@ -187,7 +179,7 @@ async function press(page, check, work, named, kind, key, next, force) {
   check(named(`${kind}: clicks go through the shade`), on.every((s) => s.events === "none"), shown(on.find((s) => s.events !== "none")));
   const rising = on.findIndex((s, i) => i > 0 && s.opacity > on[i - 1].opacity + 0.001);
   check(named(`${kind}: the shade only lightens`), rising === -1, shown(on[rising]));
-  // A loaded devbox can draw no frame for a second while a close builds its pieces, so the fade is read from the
+  // A loaded host can draw no frame for a second while a close builds its pieces, so the fade is read from the
   // shade's own keyframes: full strength, then an eased fall to nothing over at least 400 ms.
   const fade = on.at(-1) && on.at(-1).fade;
   check(named(`${kind}: it lightens smoothly, over at least 400 ms`), Boolean(fade) && fade.from === 1 && fade.to === 0 && fade.ms >= 400
@@ -207,7 +199,7 @@ async function press(page, check, work, named, kind, key, next, force) {
     on.every((s) => s.duration >= 650 && s.duration <= 2500 && s.time <= s.duration + 50), shown(on.at(-1)));
 }
 
-// The shade darkens the whole page (to-do 495): a pixel of the card's empty part, of the margins left and right of the
+// The shade darkens the whole page: a pixel of the card's empty part, of the margins left and right of the
 // card, and of the rail at the left (the page at / has no header; the rail holds what the header held), each with the
 // shade held at full strength over it and with the shade gone. Starts the shade on the card shown, with no close over
 // it.

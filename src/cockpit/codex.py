@@ -244,8 +244,7 @@ class AccountIndex:
 
     def _latest_week(self) -> None:
         """The latest weekly meter, from the end of the newest session files. The first full count reads every
-        file and runs after Claude's (spend.refresh_forever): on 2026-11-01 it ended five minutes after a restart,
-        with 6,807 files and 4.4 GB in ~/.codex, and until then the display said "not reported yet"."""
+        file and runs after Claude's (spend.refresh_forever):"""
         found = []
         for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
             try:
@@ -323,7 +322,7 @@ class AccountIndex:
         payload, stamp = entry["payload"], str(entry["timestamp"])
         if entry.get("type") == "session_meta":
             source = payload.get("source") or ""
-            # A subagent's session names its parent: {"subagent": {"thread_spawn": {"parent_thread_id": ...}}}.
+            # A subagent's session names its parent: {"subagent": {"thread_spawn": {"parent_thread_id":...}}}.
             known.cwd, known.source = str(payload.get("cwd") or ""), source if isinstance(source, str) else "subagent"
             return
         if payload.get("type") != "token_count":

@@ -1,15 +1,11 @@
-// Run with node tests/browser/blocked_warnings.cjs (PLAYWRIGHT_MODULE and BROWSER_EXECUTABLE override the devbox's).
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-25 (to-do 419, "this should use the warning same is gcloud login etc instead of popping at the top"): on the
-// page with the rail, at 1280 px and 390 px,
-// - no Blocked and waiting panel shows above Next up;
-// - each dialog is a red, pulsing row in Inbox (the picked one in the picked colours), named by its heading, as gcloud's warning is;
-// - with nothing picked, Next up shows the newest dialog's full card, with Run;
-// - on a step, the change-order arrows turn red and their small card names the next dialog; pressing them opens it;
-// - a row opens its dialog; Run answers it, its row goes, and Next up goes on to the next dialog;
-// - nothing is wider than the window, and the page logs no error.
-// The classic page keeps its Blocked and waiting panel.
+// Run with node tests/browser/blocked_warnings.cjs (PLAYWRIGHT_MODULE and BROWSER_EXECUTABLE override the host's).
+// Uses the keyboard fixture's isolated database; never touches live work or real agents.  PERM-25: on the page with
+// the rail, at 1280 px and 390 px, - no Blocked and waiting panel shows above Next up; - each dialog is a red,
+// pulsing row in Inbox (the picked one in the picked colours), named by its heading, as the account's warning is; -
+// with nothing picked, Next up shows the newest dialog's full card, with Run; - on a step, the change-order arrows
+// turn red and their small card names the next dialog; pressing them opens it; - a row opens its dialog; Run answers
+// it, its row goes, and Next up goes on to the next dialog; - nothing is wider than the window, and the page logs no
+// error. The classic page keeps its Blocked and waiting panel.
 "use strict";
 
 const assert = require("node:assert/strict");

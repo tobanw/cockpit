@@ -173,8 +173,7 @@ def readings(accounts: list[Account], records_path: Path) -> dict[str, dict[str,
     """Each account's newest usage by account name (usage.latest): its record from the status line's file
     (usage.py), or Cockpit's own reading of the usage endpoint where that is newer; None for an account with
     neither. The record is matched by the address the account's folder is signed in with, not by the record's
-    `config_dir`: records from before 2026-10-19 say ~/.claude for both accounts, since both were signed in there
-    in turn."""
+    `config_dir`, because a folder may have held several accounts over time."""
     try:
         records = json.loads(records_path.read_text())["accounts"]
         if not isinstance(records, dict):

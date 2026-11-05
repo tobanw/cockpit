@@ -1,21 +1,4 @@
-// The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4; feedback on to-do 308). Checks, on the main page at
-// four widths:
-// - Add opens a dialog over the page with its text box focused, with no text above the box (to-do 412) and no list
-//   of earlier to-dos; the panel fits the screen with no sideways scroll;
-// - Escape and a press beside the panel close it, and the draft is there when it opens again;
-// - Attach a part steps the dialog aside, and a click on the page brings it back with the part attached;
-// - in feedback mode, Wider from the dialog's text area reaches the whole page, Narrower comes back the same
-//   way, and the feedback box carries no explanation line;
-// - Leave feedback instead, in Add's arrow menu, moves the words into the feedback box, after any draft there, for the part picked next;
-// - focus stays in the dialog and goes back to Add when it closes;
-// - Enter adds the item and closes the dialog.
-// Saves a screenshot of the open dialog per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md
-// says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about a minute.
-//
-// Usage, from the checkout: node tests/browser/add_box.cjs
+// The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4; feedback on
 
 "use strict";
 
@@ -25,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -94,7 +77,7 @@ async function main() {
       await area.fill(`Dialog test ${width}`);
       await area.press("Escape");
       check(`${width} px: Escape closes it`, await dialog.isHidden(), "still open");
-      // Opened with a click, closing lets go of the focus, so Add shows no ring (feedback 372); opened with the A key,
+      // Opened with a click, closing lets go of the focus, so Add shows no ring; opened with the A key,
       // the focus goes back to Add.
       check(`${width} px: opened with a click, Escape leaves no key focused`, await page.evaluate(() => document.activeElement === document.body), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
       await page.keyboard.press("a");

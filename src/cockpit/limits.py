@@ -11,8 +11,7 @@ says nothing about it. Usage is back for an account when Claude's newest answer 
 first stop that waits on it went through (sessions.last_answer), or every window its latest record in
 `~/.claude/rate-limits.json` (usage.py, accounts.readings) reported used up has reset since. A record's time is no
 sign by itself: the status line writes the record again, at the time it runs, with the last numbers Claude Code
-handed it, also after the limit stopped the turn (on 2026-10-24 that told three stopped sessions to continue four
-times in eight minutes). A session is also free once the reset time its stop names has passed ("resets 3:40pm
+handed it, also after the limit stopped the turn . A session is also free once the reset time its stop names has passed ("resets 3:40pm
 (UTC)"), which frees it when no session on its account runs. Cockpit then sends each such session a message to
 continue, and resumes it on its account.
 """
@@ -137,8 +136,7 @@ def usage_back(
 
 def waiting(conn: sqlite3.Connection, sessions: list[Session], now: datetime) -> list[tuple[Session, Stop]]:
     """(session, its stop) for each session the limit stopped in the last week that no message reached since. The
-    session is `blocked`, or `stopped` once Cockpit closed it for being idle (2026-10-24: five sessions closed so
-    waited past their limit's reset until the sweeper woke them), but not one that ended on purpose."""
+    session is `blocked`, or `stopped` once Cockpit closed it for being idle , but not one that ended on purpose."""
     found = []
     for session in sessions:
         if session.state not in ("blocked", "stopped"):

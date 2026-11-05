@@ -38,7 +38,7 @@ def test_memory_and_disk_turn_orange_then_red() -> None:
     assert machine.level(0.9, 0.8, 0.9) == "over"
 
 
-def test_the_devbox_reads() -> None:
+def test_the_host_reads() -> None:
     reading = machine.read()
     assert reading["level"] in machine.LEVELS
 

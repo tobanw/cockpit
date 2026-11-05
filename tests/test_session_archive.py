@@ -15,7 +15,7 @@ from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
 from tests.test_api import run_sql
 from tests.test_delivery import live, message, stops_and_resumes
 
-ITEM = "gh:Keeper-Dating/algo#9"
+ITEM = "gh:example-org/app#9"
 
 
 def _step(world: World, need: str, session_id: str | None = SESSION_A) -> int:
@@ -99,7 +99,7 @@ def test_done_on_the_last_step_when_it_is_a_result_to_read_keeps_the_session(wor
 
 def test_a_step_that_targets_the_session_through_its_item_keeps_it(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    other = {"key": "gh:Keeper-Dating/algo#10", "title": "PR 10", "sessions": [SESSION_A]}
+    other = {"key": "gh:example-org/app#10", "title": "PR 10", "sessions": [SESSION_A]}
     agent.put("/api/items", json=other, headers=world.agent())
     agent.post("/api/steps", json={"item_key": other["key"], "need": "merge", "ask": "Merge", "answers": ["Merge it"]}, headers=world.agent())
     step = _done(world, _step(world, "review"))
@@ -151,7 +151,7 @@ def test_a_session_has_no_keep_after_an_archive(world: World, monkeypatch) -> No
     """SPEC SESSION-4: the sweep's check of each archive is the override; a session cannot keep itself running."""
     _told(world, monkeypatch)
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    kept = agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": "PR 9 waits"}, headers=world.agent("algo-9"))
+    kept = agent.post(f"/api/sessions/{SESSION_A}/keep", json={"reason": "PR 9 waits"}, headers=world.agent("app-9"))
     assert kept.status_code in (404, 405)
 
 
@@ -309,8 +309,8 @@ def test_archive_events_are_recorded(world: World, monkeypatch) -> None:
 
 
 def test_the_archive_is_claimed_before_the_stop(world: World, monkeypatch) -> None:
-    # A cancel that comes while `claude stop` runs finds the archive stopped, not still pending: the worker no
-    # longer checks and then stops while a cancel lands in between (review of 16 Oct).
+    # A cancel that comes while `claude stop` runs finds the archive stopped, not still pending: the worker no longer
+    # checks and then stops while a cancel lands in between
     archive = _told(world, monkeypatch)
     world.cache.sessions = [_turn_over(world.cache.sessions[0])]
     seen = []
@@ -338,7 +338,7 @@ def test_the_archive_is_claimed_before_the_stop(world: World, monkeypatch) -> No
 
 
 def test_a_lookup_that_fails_leaves_the_archive_for_the_next_poll(world: World, monkeypatch) -> None:
-    # The session listing timed out: nothing is claimed, so the next poll tries again (review of 16 Oct).
+    # The session listing timed out: nothing is claimed, so the next poll tries again
     archive = _told(world, monkeypatch)
     world.cache.sessions = [_turn_over(world.cache.sessions[0])]
     lookup = world.deliverer.lookup
@@ -375,7 +375,7 @@ def test_done_archives_only_the_session_the_page_showed(world: World) -> None:
 def test_a_put_that_moves_the_step_cannot_land_between_done_s_check_and_its_close(world: World, monkeypatch) -> None:
     # Done checked the step's session against the page's, then a put moved the step to B before the close: Done
     # would close B's step and archive A. The check and the close are one transaction, so the put cannot land
-    # between them (CODEX-236).
+    # between them (regression check).
     world.cache.sessions = [*world.cache.sessions, make_session(SESSION_B, pid=None)]
     step_id = _step(world, "review", SESSION_A)
     moved: list[str] = []

@@ -32,8 +32,6 @@ SESSION_NAME = "Cockpit projects"
 NAME_CHARS = 40
 ABOUT_CHARS = 200
 LOGO_BYTES = 6000
-# Projects are a few broad areas or big bodies of work, each with its own logo in the list at the left: past this many, a session
-# puts its task in the broad one it fits, or the tidy session merges two first (SPEC VIEW-34, 2026-11-03, to-do 527).
 MAX_PROJECTS = 10
 TIDY_HOURS = 24
 TIDY_SOON_MINUTES = 60
@@ -253,9 +251,7 @@ def tidy_prompt(setup: Setup, unsorted_items: list[dict[str, Any]], without_logo
 Projects are a few broad areas of {name}'s work, such as a product repository, research, infrastructure, the team or \
 Cockpit itself, and big bodies of work that span many tasks, such as autoresearch: at most {MAX_PROJECTS}, and fewer \
 is better. Each has its own logo before every task in the list at \
-the left, so every extra project is one more logo to tell apart. {name}, 2026-11-03 (to-do 527): "it creates too many \
-icons right now.. it should be fewer high level ones"; later that day: "autoresearch project can have another in \
-general bigger projects can have a new logo..".
+the left, so every extra project is one more logo to tell apart. Keep projects broad and few.
 
 Read them first: `cockpit project list` shows each project with what it covers and its open items, and \
 `cockpit get --json` shows every item's title, summary, links and project.

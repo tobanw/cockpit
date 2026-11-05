@@ -37,7 +37,7 @@ def _open_steps(world: World) -> list[str]:
 
 def test_an_agent_s_step_on_a_completed_item_is_refused(world: World) -> None:
     item_id = _complete(world)
-    status, detail = _put_step(world, "read:fj-comparison")
+    status, detail = _put_step(world, "read:bench-comparison")
     assert status == 409
     assert f"Item {item_id}" in detail and "is closed" in detail and "completed it" in detail
     assert "new item" in detail and "asked on" in detail
@@ -94,7 +94,7 @@ def test_the_user_s_own_writes_on_a_completed_item_go_through(world: World) -> N
     response = world.client.put("/api/items", json={"key": ITEM, "stage": "building"}, headers=world.user())
     assert response.status_code == 200, response.text
     # Reopened by the user, the task takes the agent's step again.
-    assert _put_step(world, "read:fj-comparison")[0] == 200
+    assert _put_step(world, "read:bench-comparison")[0] == 200
     assert _item_state(world, item_id)["stage"] == "building"
 
 

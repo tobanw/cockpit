@@ -2,8 +2,8 @@
 
 A repository that releases in stages has the branches `dev`, `staging` and `prod`; a pull request merged into one of
 them is on that stage. It is on a later stage when the branch holds its merge commit (a promotion such as "dev ->
-staging"), or when a pull request into that branch names it and merged (a cherry-pick such as "Attraction Scatter
-changes to staging (cherry-picks of #2209, #2210)"), or holds the merge commit of such a pull request.
+staging"), or when a pull request into that branch names it and merged (a cherry-pick such as "Logging
+changes to staging (cherry-picks of #87, #88)"), or holds the merge commit of such a pull request.
 """
 
 from __future__ import annotations

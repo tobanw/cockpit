@@ -29,7 +29,7 @@ def test_other_html_stays_escaped_and_unclosed_or_fenced_blocks_stay_text() -> N
 
 
 def test_a_longer_fence_holds_a_shorter_one_and_its_details_stay_text() -> None:
-    # CODEX-195: a four-backtick fence showing a three-backtick one ends only at four backticks.
+    # a four-backtick fence showing a three-backtick one ends only at four backticks.
     text = "````\n```\n<details>\nx\n</details>\n```\n````"
     html = markdown_html(text, NO_REFS)
     assert html == "<pre><code>```\n&lt;details&gt;\nx\n&lt;/details&gt;\n```\n</code></pre>\n"
@@ -45,7 +45,7 @@ def test_a_longer_fence_holds_a_shorter_one_and_its_details_stay_text() -> None:
 
 
 def test_a_quote_ends_at_its_last_quoted_line() -> None:
-    text = "**What changes.** Jake wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
+    text = "**What changes.** Alex wrote:\n> Did the labels help?\n> Anything else?\nThe draft says yes.\n**Ready.** Draft below."
     html = markdown_html(text, NO_REFS)
     assert "<blockquote>\n<p>Did the labels help?\nAnything else?</p>\n</blockquote>" in html
     assert html.index("</blockquote>") < html.index("The draft says yes.") < html.index("<strong>Ready.</strong>")
@@ -90,10 +90,10 @@ def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
 
 
 def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None:
-    # Step 415's dev link ended its sentence with a full stop and showed as plain text (feedback 260).
-    address = "https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&amp;match_user=2185393"
-    html = step_markdown_html("Dev link: https://dev-admin.keeper.ai/algo/attraction-scatter?selected_user=16222&match_user=2185393. (user 16222)", {}, NO_REFS)
-    assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 16222)' in html
+    # Step 415's dev link ended its sentence with a full stop and showed as plain text.
+    address = "https://app.example.test/reports?user=123&amp;compare=456"
+    html = step_markdown_html("Dev link: https://app.example.test/reports?user=123&compare=456. (user 123)", {}, NO_REFS)
+    assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 123)' in html
     html = markdown_html("See (https://x.example/a_b), https://github.com/a/b/pull/7! and https://x.example/q?a=1;", NO_REFS)
     assert '(<a href="https://x.example/a_b" target="_blank" rel="noopener noreferrer">https://x.example/a_b</a>),' in html
     assert ('<a href="https://github.com/a/b/pull/7" target="_blank" rel="noopener noreferrer" class="src-github">'
@@ -121,14 +121,14 @@ def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None
         assert html.count("<a ") == 1 and ">https://image.example/x.png</a>" in html
 
 
-REFS = Refs({253: ("AutoQuant research", "autoquant"), 404: ("Scatter QA", "admin-portal"), 405: ("Your type", ""),
+REFS = Refs({253: ("training research", "training"), 404: ("Scatter QA", "dashboard"), 405: ("Your type", ""),
              501: ("Staging QA <now>", "cockpit")}, {1028: 501, 5: 253})
 
 
 def test_a_mention_of_another_item_links_to_it_with_its_title_and_project() -> None:
     """SPEC UI-74: "item N", "to-do N", a key and a step's id link to the item; lists link each number."""
     html = markdown_html("Per step 1028, the coordinator (item 253) and items 404, 405 and 501 wait; todo-501.", REFS)
-    assert '(<a href="/#item/253" class="item-ref" title="AutoQuant research" data-project="autoquant">item 253</a>)' in html
+    assert '(<a href="/#item/253" class="item-ref" title="training research" data-project="training">item 253</a>)' in html
     assert 'Per <a href="/#item/501" class="item-ref" title="Staging QA &lt;now&gt;" data-project="cockpit">step 1028</a>' in html
     assert '>items 404</a>, <a href="/#item/405" class="item-ref" title="Your type">405</a> and <a href="/#item/501"' in html
     assert '>todo-501</a>.' in html
@@ -146,7 +146,7 @@ def test_unknown_numbers_ordinals_code_and_links_stay_as_they_are() -> None:
 
 def test_a_summary_and_a_short_line_link_their_mentions() -> None:
     assert mentions_html("waits on item 253 <b>", REFS) == (
-        'waits on <a href="/#item/253" class="item-ref" title="AutoQuant research" data-project="autoquant">item 253</a> &lt;b&gt;'
+        'waits on <a href="/#item/253" class="item-ref" title="training research" data-project="training">item 253</a> &lt;b&gt;'
     )
     assert 'class="item-ref"' in markdown_inline_html("answered on to-do 404; close", REFS)
 

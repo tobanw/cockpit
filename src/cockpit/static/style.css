@@ -12,7 +12,7 @@
    Light is warm paper with dark ink; dark is a warm near-black with light ink.
    Type: Source Serif 4 for the ask and the headings (look.css), Inter for everything else; readouts
    (counts, clocks, ages) take var(--readout).
-   Marks (UI-25, UI-34): icons.js draws each as a line icon on a 16 px grid and sets it on :root as a mask,
+   Marks (UI-25, UI-34): icons.js draws each as a line icon on a 16 px grid and sets it on:root as a mask,
    --mark-NAME; an element picks one through --glyph and paints it in a theme colour (marks.css).
    Motion: nothing moves on its own without end (UI-23), and in Next up nothing moves except in answer to
    the user's own click (UI-16). Lights are still; a change of state may play once, then rest.
@@ -71,7 +71,7 @@
   /* Text boxes (UI-32): a warm hairline at rest, a soft amber one while typing. */
   --field-line: oklch(0.895 0.012 78);
   --field-focus: oklch(0.79 0.08 66);
-  /* Words the user wrote and did not send (to-do 389): the amber of the user's own words, as their latest message
+  /* Words the user wrote and did not send: the amber of the user's own words, as their latest message
      on a step ("You") shows it, not the blue of agents at work. */
   --draft-bg: var(--accent-wash);
   --draft-line: var(--accent-line);
@@ -134,7 +134,7 @@
   --header-h: 56px;
   /* The sidebar's width and the gap before it; the Add box keeps clear of both, so it ends with the main column.
      The page's side margin is the same 16 px on every page and width, so a zoomed-in screen keeps its width for
-     the cards (UI-5, feedback 328). */
+     the cards (UI-5). */
   --side-width: 336px;
   --column-gap: 20px;
   --page-gutter: 16px;
@@ -448,7 +448,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .button.accent .icon { color: currentColor; }
 
 /* The weekly limits (UI-57, UI-73, app.js usageCaps): Claude's mark and its lane, a hairline, Codex's mark and its
-   lane, then the devbox's rack. A lane holds one 6-pixel bar per account, 2 pixels apart, centred on the
+   lane, then the host's rack. A lane holds one 6-pixel bar per account, 2 pixels apart, centred on the
    lane: the week placed by how much of it has passed, outlined in its pace colour (green behind an even pace, orange a
    little ahead, red well ahead or at the limit). Use up to now is striped, use beyond now solid. The now line stands
    at the same place in every lane, with a dot on top. The words are in the hover card. */
@@ -483,7 +483,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .lane-now::before { content: ""; position: absolute; top: -3px; left: -2px; width: 6px; height: 6px; border-radius: 50%; background: inherit; }
 /* Numbers older than half an hour: still drawn, faded; the card says when they were reported. */
 .wk.stale { opacity: .4; }
-/* The devbox and gcloud colour on the smooth green-to-orange scale (app.js rampColour), set per theme. */
+/* The machine load colour on the smooth green-to-orange scale (app.js rampColour), set per theme. */
 .ramp { color: var(--ramp-light); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .ramp { color: var(--ramp-dark); }
@@ -497,7 +497,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .acct-tick { position: absolute; top: -2px; bottom: -2px; left: var(--gone); width: 1px; margin-left: -1px; background: var(--text); }
 .acct-key { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--accent); }
 .acct-key .icon { width: 12px; height: 12px; }
-/* The devbox's rack (UI-69, UI-73), last in the usage's box: three slots filled as far as the processor, memory and
+/* The host's rack (UI-69, UI-73), last in the usage's box: three slots filled as far as the processor, memory and
    disk are used, in the scale's colour; empty and grey when they could not be read. */
 .machine-lamp { display: inline-flex; flex: none; cursor: default; }
 .machine-lamp.fail { color: var(--text-3); }
@@ -569,32 +569,6 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .uc-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--toast-bg) 28%, transparent); }
 .uc-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--toast-bg); }
 .uc-choice .uc-usual { justify-self: start; }
-/* gcloud's sign-in (UI-17, UI-73), the usage's last part: always a cloud, striped up to the time left. Its colour
-   moves on the devbox's smooth scale from green when full to orange when empty, red and slowly blinking in the
-   last two hours; lapsed or signed out, a red exclamation mark in it, blinking. Pressing it signs in again. */
-.gcloud-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--shield-label);
-  font: var(--readout);
-  font-variant-numeric: tabular-nums;
-  font-synthesis: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.gcloud-chip:hover { background: var(--shield-well-hover); }
-.gcloud-sign { display: inline-flex; }
-.gcloud-chip:is(.near, .fail) .gcloud-sign { color: var(--lamp-red); animation: lamp-pulse 2.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .gcloud-chip:is(.near, .fail) .gcloud-sign { animation: none; }
-}
-.gcloud-cloud { width: 18px; height: 18px; }
 /* A step's running clock (TRACK-2): the amber clock; the light stays still, as the ticking clock says it
    runs (UI-23). */
 .timer-clock { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; }
@@ -605,11 +579,10 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .time-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 2px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-3); font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; white-space: nowrap; cursor: pointer; }
 .time-chip:hover { background: var(--hover); color: var(--text); }
 .time-chip .icon { width: 12px; height: 12px; }
-/* The usage stands just left of the buttons, also when the header wraps: Claude's windows and gcloud's
-   light are one group (look.css sets them 4 px apart). */
+/* The usage stands just left of the buttons, also when the header wraps: Claude's usage windows are one group (look.css sets them 4 px apart). */
 #usage { display: inline-flex; align-items: center; gap: 0; flex-shrink: 0; margin-left: auto; background: var(--shield-well); box-shadow: var(--shield-well-in); }
 #usage:empty { display: none; }
-#usage ~ .top-right { margin-left: 0; }
+#usage ~.top-right { margin-left: 0; }
 /* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
    with the usage at the line's end. The empty flex item breaks the line. */
 @media (max-width: 1000px) {
@@ -618,14 +591,14 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   .top-inner > .counts:empty { display: none; }
   /* A margin, so the space stays outside the usage's box. */
   #usage { order: 3; margin: 0 0 8px; }
-  #usage ~ .top-right { margin-left: auto; }
+  #usage ~.top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
   .usage { height: 32px; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
      rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
-  #usage > .usage { flex: 1 1 0; min-width: 0; }
+  #usage >.usage { flex: 1 1 0; min-width: 0; }
   .usage.fail { width: auto; }
 }
 
@@ -654,7 +627,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 /* A button that is only an icon: square, its words in the tooltip. */
 .button.icon-only { width: 30px; padding: 0; }
 .button.icon-only .icon { width: 16px; height: 16px; margin: 0; color: var(--text-2); }
-/* Good writing is green and writing that is hard to understand red, wherever the two show (FEEDBACK-8, step 766). */
+/* Good writing is green and writing that is hard to understand red, wherever the two show. */
 .icon.icon-writing-good, .button .icon.icon-writing-good, .menu-label .icon.icon-writing-good { color: var(--ok); }
 .icon.icon-writing-bad, .button .icon.icon-writing-bad, .menu-label .icon.icon-writing-bad { color: var(--fail); }
 .button.small.icon-only { width: 24px; }
@@ -794,8 +767,8 @@ summary.button::-webkit-details-marker { display: none; }
 .button.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
 /* Add is its plus alone, on every screen; the words are for screen readers and the tooltip. */
 #add { justify-content: center; padding: 0; }
-#add .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#add .icon { margin: 0; color: currentColor; }
+#add.label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#add.icon { margin: 0; color: currentColor; }
 .button.small { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 /* A latched key: filled, in a hairline frame. */
 .button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line), inset 0 2px 0 0 var(--line-strong); }
@@ -973,7 +946,6 @@ summary.button::-webkit-details-marker { display: none; }
    The header's timer and usage keep their room; the details are in the tooltips. */
 @media (min-width: 1001px) and (max-width: 1279px) {
   :root { --side-width: 296px; }
-  .gcloud-chip.ok { display: none; }
   .top-inner { gap: 12px; }
   /* The usage's 7-day bars are shorter, so the counts keep their room. */
   .usage.fail { width: 132px; }
@@ -1151,7 +1123,7 @@ summary.button::-webkit-details-marker { display: none; }
 .step-context .item-title { color: var(--text); font-weight: 650; }
 /* "step 1 of 2": the step's place among its item's open steps (SESSION-4). */
 .step-of { flex: none; color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
-/* On the card the item's title is a quiet line above the ask, which is what the user reads (item 350). */
+/* On the card the item's title is a quiet line above the ask, which is what the user reads. */
 .next-card > .step-context .item-title { color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; line-height: 24px; }
 /* A light dot between the parts of a line; inline lines get its spacing from margins, flex lines from their gap. */
 .sep { color: var(--text-4); margin: 0 8px; }
@@ -1267,7 +1239,7 @@ summary.button::-webkit-details-marker { display: none; }
 }
 .row-line2 .chip.cockpit { display: inline-flex; padding: 0 6px 0 3px; min-width: 0; max-width: none; }
 .closed-list .chip.cockpit { flex: none; }
-/* At the end of the task's title, the card's heading or a row's head line, the tag is the key alone (to-do 474);
+/* At the end of the task's title, the card's heading or a row's head line, the tag is the key alone;
    its tooltip names it. On a wide screen the head line's title and marks are the line's own parts. */
 .step-context > .title-line { display: contents; }
 :is(.title-line, .task-heading) > .chip.cockpit { padding: 0; box-shadow: none; background: none; align-self: center; }
@@ -1686,7 +1658,7 @@ body.pulse-dim .paused-time { opacity: .5; }
   pointer-events: none;
 }
 /* A queue row on the clock: the same stripe, painted over the row's head so hover and an open row keep it,
-   and rounded with the list's corners on its first and last row (phone lists are square). It is the row's ::before, since ::after
+   and rounded with the list's corners on its first and last row (phone lists are square). It is the row's::before, since::after
    carries the change flash (motion.css). */
 .row.on-clock { position: relative; }
 .row.on-clock::before {
@@ -1897,13 +1869,13 @@ details.menu:not([open]) > .menu-list { display: none; }
 .composer:not(.filled) > .composer-target,
 .composer:not(.filled) > .composer-foot { display: none; }
 .composer:not(.filled) textarea { min-height: 0; margin-top: 0; }
-/* A message box reads as one plain field (to-do 389): once it has words, Send sits at the right end of the text
+/* A message box reads as one plain field: once it has words, Send sits at the right end of the text
    instead of on a row of its own, and the box grows with the text from one line. */
 .composer.inline-send.filled { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 8px; }
 .composer.inline-send > :not(textarea, .prompt-field, .composer-foot) { grid-column: 1 / -1; }
 .composer.inline-send > .composer-foot { margin: 0; }
 .composer.inline-send.filled textarea { min-height: 28px; }
-/* Words the user wrote and did not send (feedback 345, 349, 351, 354; to-do 389): the box takes the amber of the
+/* Words the user wrote and did not send: the box takes the amber of the
    user's own words, with its bar at the left like their latest message, its card carries an amber corner (look.css),
    its item's row in the list at the left a pencil, and the Unsent draft chip is the same amber, so all of a draft's
    marks read as one colour and a draft left for later is plain to see on return. */
@@ -2003,7 +1975,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 /* Session dots first, then the stage in a fixed slot, then the time: stages and their marks line up
    down the list. */
 .row-side .dot { order: -1; }
-/* The stage chip has one width, as wide as "review · Nameer", with its words from its left edge, so the
+/* The stage chip has one width, as wide as "review · Alex", with its words from its left edge, so the
    stages line up down the list; a longer review name ends in an ellipsis and the hover card has it all.
    Its words are a line of text so the ellipsis can show; its mark keeps the gap by a margin. */
 .row-side .chip.stage { display: block; width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
@@ -2255,7 +2227,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others { flex: 1 1 100%; min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others p { margin: 0; }
-/* One command per line, cut at the edge (PERM-22, feedback 316); the tooltip holds all of it. */
+/* One command per line, cut at the edge (PERM-22); the tooltip holds all of it. */
 .rule-others ul { margin: 2px 0 0; padding: 0; list-style: none; }
 .rule-others li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rule-others li code { white-space: pre; overflow-wrap: normal; }
@@ -2302,7 +2274,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .group-name[title] { cursor: help; }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
 /* The work beyond the queue sits a notch quieter than the queue. */
-#work .list { box-shadow: var(--shadow-flat); }
+#work.list { box-shadow: var(--shadow-flat); }
 
 /* An item's controls: priority, goal and stage menus, whose goal it blocks; on a row, Close at the end. */
 .item-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
@@ -2349,7 +2321,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 
 /* The user's priorities (UI-65): one row of Search's height, the word Priorities and then their short summary, or
    "[empty]"; a click opens the editor over the page. It has no white field: it takes the colour of what it sits on
-   and shades on hover, as a row of the list does (to-do 450). */
+   and shades on hover, as a row of the list does. */
 .goals-box {
   display: block;
   width: 100%;
@@ -2594,7 +2566,7 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 /* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
    and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
 @media (min-width: 641px) {
-  #queue .row-head::after, .step-row > .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
+  #queue.row-head::after,.step-row >.row-head::after,.closed-list > li:not(:has(>.reopen))::after { content: ""; flex: none; width: 24px; }
   .closed-list > li { padding-right: 16px; }
 }
 
@@ -2811,7 +2783,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.top-inner, .rail-foot) :is(.button, summary.button, .brand)::after { content: ""; position: absolute; inset: -8px -2px; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
-  #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
+  #feedback-mode,.live-dot.ok,.key-tray:has(> #feedback-mode:only-child) { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
   /* The tabs keep Cockpit, Board and the page the user is on; Briefing, Usage, Spec and Skills move into the brand
      menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since
@@ -3080,7 +3052,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
    colour away, fades in slowly over a minute, gentle at first, so a move of the mouse clears it while it barely
    shows. A popover in the top layer, it covers a page open over Cockpit's too, and it takes the pointer, so the move
    reaches Cockpit's page wherever it lands. Once the timer stops, the veil goes and the question opens as an ordinary
-   time dialog over the page, dimmed by the dialog's own backdrop (item 413). */
+   time dialog over the page, dimmed by the dialog's own backdrop. */
 .idle-veil {
   position: fixed;
   inset: 0;
@@ -3169,7 +3141,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
   min-height: 34px; field-sizing: content; resize: none;
 }
 .inbox-remove { color: var(--shield-label); }
-/* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
+/* Signing in to a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
 /* The Codex sign-in (UI-77): a code the user reads and types elsewhere, so the code is the largest thing on the card. */
 .codex-sign-in { display: grid; gap: 12px; margin-top: 4px; }
@@ -3327,7 +3299,7 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .ask-state .button { margin-left: 4px; }
 .ask-block:empty { display: none; }
 .ask-block:not(:empty) + .composer { margin-top: 8px; }
-/* Send with its arrow attached (feedback 360): the arrow opens Ask and Fork (MSG-11). The menu opens upward and to the left, since the box sits at the bottom right of its card. */
+/* Send with its arrow attached: the arrow opens Ask and Fork (MSG-11). The menu opens upward and to the left, since the box sits at the bottom right of its card. */
 .send-split { display: inline-flex; align-items: stretch; }
 .send-split > .button.send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .send-split > .send-ways > summary.send-more {
@@ -3393,7 +3365,7 @@ details.menu[open] > .start-button > .icon-chevron { transform: rotate(180deg); 
 .start-pick > .menu-list .when { display: inline-flex; align-items: center; gap: 6px; }
 .start-pick > .menu-list .when .icon { width: 12px; height: 12px; color: var(--text); }
 .start-pick > .menu-list button.picked { background: var(--hover); }
-/* An account's letter in a small square, the size of an icon: K for Keeper (work), N for personal. */
+/* An account's letter in a small square, the size of an icon: W for work, P for personal. */
 .account-letter {
   display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none;
   border: 1px solid currentColor; border-radius: 3px; font-size: 9px; font-weight: 650; line-height: 1;

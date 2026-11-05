@@ -42,11 +42,11 @@ LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SEND_WAIT_SECONDS = 150
 SEND_POLL_SECONDS = 1.0
 # `cockpit get` lists live sessions idle this long for the sweeper to judge (SPEC SESSION-13). Claude Code closes a
-# background session after about an hour idle, but not one that watches an artifact it published or has a queued
-# task (seen 2026-10-12, SESSION-9), so the ones still running past the hour are those.
+# background session after about an hour idle, but not one that watches an artifact it published or has a queued task
+#, so the ones still running past the hour are those.
 IDLE_LISTED_SECONDS = 60 * 60
 # How often a waiting permission hook checks Cockpit and the transcript, and how much of auto mode's reason it
-# sends. The tool input goes whole, since Allow lets the whole call run (CODEX-87). The transcript tail covers the
+# sends. The tool input goes whole, since Allow lets the whole call run. The transcript tail covers the
 # turn that made the call.
 ASK_POLL_SECONDS = 2.0
 REASON_MAX = 2000
@@ -81,9 +81,9 @@ class StepSkipped(CockpitError):
 
 ITEM_FIELDS = """\
 JSON fields (left-out fields keep their value; lists are replaced whole):
-  key         required: gh:Keeper-Dating/<repo>#<n>, linear:AI-1, slack:<channel>/<ts>, session:<uuid>, note:<slug>.
+  key         required: gh:example-org/app#87, linear:ENG-123, slack:<channel>/<ts>, session:<uuid>, note:<slug>.
               todo-<n> is an item $user added with Add. You may update it but not create one.
-  title       required for a new item: what the item is about in 3 to 4 words, such as "Debug 99% attractiveness".
+  title       required for a new item: what the item is about in 3 to 4 words, such as "Debug 99% performance".
               Refused past 5 words or 40 characters.
   summary     one line: where it stands. On an item $user added, ${user}'s text stays, and yours shows
               beside it as the session's latest status (agent_summary).
@@ -97,7 +97,7 @@ JSON fields (left-out fields keep their value; lists are replaced whole):
   waiting_on  [{"kind": "agent" | "bot" | "person" | "release", "who": "<session uuid, bot, name or release>"}].
               A person is someone other than $user. What $user does is a step, and a put naming $user is refused.
               Any entry takes "what": what they do, in a word or two, such as "review" or "answer"; the page
-              shows "review: Tony" when $user hovers the item in Waiting.
+              shows "review: Alex" when $user hovers the item in Waiting.
               An agent entry takes "until": "<ISO time>" when its work picks up again then (a timer, a handover).
               Until that time the work rests and does not count as stalled, also while the session is stopped.
               With until goes "why": why the work rests until then, in a few words (at most 60 characters),
@@ -135,7 +135,7 @@ JSON fields (left-out fields keep their value; a done or dismissed step stays cl
               (HTTP 409): put the result on the item $user asked on, or on a new item.
   need        required: a stable name for the ask, unique per item, such as merge, decide:fallback, review:<sha>
   ask         required for a new or withdrawn step. One line, at most 120 characters: the decision as a plain
-              question under the item's title, such as "Change the attractiveness scoring job order?"
+              question under the item's title, such as "Change the batch job order?"
   why         one line, at most 160 characters: why now
   body        Markdown context, at most 1,800 characters. Link URLs do not count.
               Commit hashes and session ids go in details, not in ask, why or body.
@@ -1051,7 +1051,7 @@ def main(argv: list[str] | None = None) -> int:
                 "--note",
                 help=f"your reply to {help_user}'s message, shown first on the step under it. A finish step needs it"
                 " once everything the message asked is done. Cockpit then writes the step again from it, with its"
-                ' first sentence as the ask, such as "algo-eval#87 is merged and on prod. Nameer knows."',
+                ' first sentence as the ask, such as "example-org/app#87 is merged and deployed. Alex knows."',
             )
     checked = step_commands.add_parser(
         "checked", parents=[agent], help="record that you checked the step against live state and it still holds"

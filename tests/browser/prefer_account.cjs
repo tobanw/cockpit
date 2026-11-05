@@ -1,14 +1,14 @@
 // The Usage page's choice of account for new sessions (SPEC SESSION-17), at 1280 and 390 px: the row under the Claude
 // meters says where new sessions start; pressing "2 h" for work makes it say work is the user's choice until a time,
 // and the hover card in the header says the same; "Back to the usual order" clears it. Nothing is wider than the
-// window, and the header's usage card has no line explaining the bars (feedback 297).
-// The header's hover card makes the same choice (feedback 323): the card stays open while the pointer moves from the
+// window, and the header's usage card has no line explaining the bars.
+// The header's hover card makes the same choice: the card stays open while the pointer moves from the
 // usage bars onto it, "30 min" for personal there makes personal the choice and shows pressed in another colour,
 // "2 h" changes it, pressing the chosen "2 h" again undoes it (todo 346), the chosen length carries a bar for how
 // much of it has passed, and the card closes once the pointer leaves it.
 // In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
-// for work, can be pressed (CODEX-73). Of two choices made in a row on the Usage page, the first slow to reach Cockpit,
-// the later one stays (CODEX-194).
+// for work, can be pressed (regression check). Of two choices made in a row on the Usage page, the first slow to reach Cockpit,
+// the later one stays (regression check).
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check, saves the row at each width as prefer-<width>.png in
@@ -24,7 +24,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const PYTHON = path.join(path.resolve(__dirname, "..", ".."), ".venv", "bin", "python");
@@ -95,7 +95,7 @@ async function main() {
       await page.waitForFunction(() => /usual order/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
       check(`${width} px: back to the usual order`, /by the usual order/.test(await status()), await status());
       if (width === 1280) {
-        // Two choices in a row, the first slow to reach Cockpit: the later one is what stays (CODEX-194).
+        // Two choices in a row, the first slow to reach Cockpit: the later one is what stays (regression check).
         let slowed = false;
         await page.route("**/api/accounts/prefer", async (route) => {
           if (slowed) return route.fallback();

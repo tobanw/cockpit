@@ -12,14 +12,12 @@ Cockpit's reading, above the command, with the facts Cockpit read itself (permis
 blocked call Claude also writes the auto-mode sentence that names the blocked action itself, which the card offers
 first (permissions.shown, SPEC PERM-13).
 
-A refusal waits permissions.HOLD_SECONDS before Claude reads it, so the reading also covers what the session did
-after the call: about a third of the refusals the user allowed between 15 and 23 Oct 2026 were ones the session had
-already got past, most within a minute (SPEC PERM-18). `moved_on` then says how, and the page folds the card away
-until the session makes the call again.
+A refusal waits permissions.HOLD_SECONDS before Claude reads it, so the explanation covers what the session did
+next (SPEC PERM-18). `moved_on` says when another call already achieved the result, and the page folds the card
+away until the session makes the call again.
 
-When the run fails, as when an account's sign-in ended on 23 Oct 2026, the same call goes to the other account; when
-that fails too, the card says why in one sentence and Cockpit asks again every RETRY_MINUTES while the card is open
-(SPEC PERM-17). Claude's own output goes to the log only: the card once showed it raw, a page of JSON.
+When a run fails, Cockpit tries the other account. If both fail, the card explains the failure and Cockpit retries
+every RETRY_MINUTES while it remains open (SPEC PERM-17). Model output stays in the log.
 """
 
 from __future__ import annotations
@@ -224,7 +222,7 @@ def _files(request: dict[str, Any], home: Path) -> str:
 def _removals(request: dict[str, Any], home: Path) -> str:
     """What each path the call deletes is, as Cockpit finds it when it reads the call: a link and where to, a folder
     and how many entries, a file and its size, or gone. Without it Claude guessed: "It first deletes .venv in its
-    worktree (likely a link, ...)" (feedback 317)."""
+    worktree (likely a link, ...)" ."""
     if request["tool_name"] != "Bash":
         return ""
     lines = []

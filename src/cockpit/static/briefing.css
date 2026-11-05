@@ -1,5 +1,5 @@
 /* The Briefing page (briefing.html, briefing.js). It loads after style.css and uses its tokens and
-   shared parts: the header, banners, notes and .prose for the briefing's Markdown. */
+   shared parts: the header, banners, notes and.prose for the briefing's Markdown. */
 
 .briefing-layout {
   max-width: 1080px;

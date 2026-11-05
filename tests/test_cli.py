@@ -75,7 +75,7 @@ def test_summary_and_lean_json(world: World) -> None:
     queued = lean["queue"][0]
     assert "item" not in queued and "body_html" not in queued and "ask_html" not in queued
     assert queued["details"] == [{"title": "More", "body": "x"}]
-    # The command as put, so a put can send it back unchanged (Sol's review of NEXT-40).
+    # The command as put, so a put can send it back unchanged.
     assert queued["command"] == {"run": "true", "cwd": "/tmp", "explain": "Does *nothing*."}
     resent = agent.post("/api/steps", json={"item_key": "note:a", "need": "decide", "command": queued["command"]}, headers=world.agent())
     assert resent.status_code == 200, resent.text
@@ -113,13 +113,13 @@ def test_get_lists_items_user_added_first_while_they_wait_for_the_sweeper(world:
 
 def test_item_by_key_lists_every_step(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"}, headers=world.agent())
+    agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"}, headers=world.agent())
     for need in ("merge", "review:abc"):
-        agent.post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#7", "need": need, "ask": need, "answers": ["Go ahead"]},
+        agent.post("/api/steps", json={"item_key": "gh:example-org/app#7", "need": need, "ask": need, "answers": ["Go ahead"]},
                    headers=world.agent())
-    first = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
+    first = agent.get("/api/items", params={"key": "gh:example-org/app#7"}, headers=world.agent()).json()
     world.client.post(f"/api/steps/{first['steps'][0]['id']}/dismiss", json={}, headers=world.user())
-    item = agent.get("/api/items", params={"key": "gh:Keeper-Dating/algo#7"}, headers=world.agent()).json()
+    item = agent.get("/api/items", params={"key": "gh:example-org/app#7"}, headers=world.agent()).json()
     assert [(step["need"], step["status"]) for step in item["steps"]] == [("merge", "dismissed"), ("review:abc", "open")]
     assert agent.get("/api/items", params={"key": "note:none"}, headers=world.agent()).status_code == 404
 
@@ -149,12 +149,12 @@ def test_feedback_mark_read_by_ids_leaves_the_rest_unread(world: World, monkeypa
         for text, target in (("general", ""), ("on a row", "spec:ONE-1"))
     ]
     route_cli_to(world, monkeypatch)
-    assert cli.main(["feedback", "--mark-read", "spec-keeper", "--ids", str(ids[1])]) == 0
+    assert cli.main(["feedback", "--mark-read", "spec-example", "--ids", str(ids[1])]) == 0
     unread = world.client.get("/api/feedback").json()
     assert [entry["id"] for entry in unread] == [ids[0]]
-    assert cli.main(["feedback", "--mark-read", "spec-keeper", "--ids", str(ids[1])]) == 1
+    assert cli.main(["feedback", "--mark-read", "spec-example", "--ids", str(ids[1])]) == 1
     assert "not unread feedback" in capsys.readouterr().err
-    assert cli.main(["feedback", "--mark-read", "spec-keeper"]) == 1
+    assert cli.main(["feedback", "--mark-read", "spec-example"]) == 1
 
 
 def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Path, monkeypatch) -> None:
@@ -164,10 +164,10 @@ def test_spec_get_edit_and_put_go_through_the_server(world: World, tmp_path: Pat
     row = next(line for line in out.read_text().splitlines() if line.startswith("| ONE-1"))
     (tmp_path / "old").write_text(row + "\n")
     (tmp_path / "new").write_text(row.replace("| Should |", "| Must |"))
-    assert cli.main(["spec", "edit", "--as", "spec-keeper", "--old-file", str(tmp_path / "old"),
+    assert cli.main(["spec", "edit", "--as", "spec-example", "--old-file", str(tmp_path / "old"),
                      "--new-file", str(tmp_path / "new")]) == 0
     assert "| Must |" in (world.spec_repo / "docs" / "SPEC.md").read_text()
-    assert cli.main(["spec", "put", "--as", "spec-keeper", "--version", version, str(out)]) == 1
+    assert cli.main(["spec", "put", "--as", "spec-example", "--version", version, str(out)]) == 1
 
 
 def test_spec_edit_says_pushed_only_when_it_pushed(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
@@ -175,7 +175,7 @@ def test_spec_edit_says_pushed_only_when_it_pushed(world: World, tmp_path: Path,
     row = next(line for line in (world.spec_repo / "docs" / "SPEC.md").read_text().splitlines() if line.startswith("| ONE-1"))
     (tmp_path / "old").write_text(row + "\n")
     (tmp_path / "new").write_text(row.replace("| Should |", "| Must |"))
-    edit = ["spec", "edit", "--as", "spec-keeper", "--old-file", str(tmp_path / "old"), "--new-file", str(tmp_path / "new")]
+    edit = ["spec", "edit", "--as", "spec-example", "--old-file", str(tmp_path / "old"), "--new-file", str(tmp_path / "new")]
     assert cli.main(edit) == 0
     assert "pushed to the deploy branch" in capsys.readouterr().out
     # With deploy turned off the commit stays in the checkout (spec.spec_doc), and the CLI says so.
@@ -192,14 +192,14 @@ def test_goals_prints_user_s_goals_most_important_first(world: World, monkeypatc
     route_cli_to(world, monkeypatch)
     assert cli.main(["goals"]) == 0
     assert capsys.readouterr().out == "(no goals from Sam)\n"
-    for text in ("Groom first", "Then the final judge PRs,\nmost of them"):
+    for text in ("Service first", "Then the benchmark PRs,\nmost of them"):
         world.client.post("/api/goals", json={"text": text}, headers=world.user())
     world.client.post("/api/goals/1/pause", headers=world.user())
     assert cli.main(["goals"]) == 0
     stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d UTC"
     expected = (
-        rf"1\. Goal 2, {stamp}:\nThen the final judge PRs,\nmost of them\n\n"
-        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nGroom first\n"
+        rf"1\. Goal 2, {stamp}:\nThen the benchmark PRs,\nmost of them\n\n"
+        rf"Goal 1 \(paused by Sam: leave it aside until they resume it\), {stamp}:\nService first\n"
     )
     assert re.fullmatch(expected, capsys.readouterr().out)
 
@@ -235,7 +235,7 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     world: World, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    item = agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"},
+    item = agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"},
                      headers=world.agent()).json()
     route_cli_to(world, monkeypatch)
     graph = tmp_path / "graph"  # no extension: the first bytes decide the type
@@ -243,13 +243,13 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 24)  # a JPEG, whatever its name says
 
-    assert cli.main(["image", "add", item["key"], "--file", str(graph), "--as", "algo-pr"]) == 0
+    assert cli.main(["image", "add", item["key"], "--file", str(graph), "--as", "app-pr"]) == 0
     by_key = int(capsys.readouterr().out)
-    assert cli.main(["image", "add", str(item["id"]), "--file", str(shot), "--as", "algo-pr"]) == 0
+    assert cli.main(["image", "add", str(item["id"]), "--file", str(shot), "--as", "app-pr"]) == 0
     by_id = int(capsys.readouterr().out)
     images = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"]
     assert [(image["id"], image["content_type"], image["added_by"]) for image in images] == [
-        (by_key, "image/webp", "agent:algo-pr"), (by_id, "image/jpeg", "agent:algo-pr"),
+        (by_key, "image/webp", "agent:app-pr"), (by_id, "image/jpeg", "agent:app-pr"),
     ]
 
     # Anything else is refused before it is sent.
@@ -258,7 +258,7 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     sent = []
     monkeypatch.setattr(cli, "fetch", lambda *args: sent.append(args))
     for path in (svg, tmp_path / "missing.png"):
-        assert cli.main(["image", "add", item["key"], "--file", str(path), "--as", "algo-pr"]) == 1
+        assert cli.main(["image", "add", item["key"], "--file", str(path), "--as", "app-pr"]) == 1
     assert capsys.readouterr().err == (
         f"cockpit: {svg} is not a PNG, JPEG, GIF or WebP file, the image types Cockpit keeps\n"
         f"cockpit: cannot read {tmp_path / 'missing.png'}: No such file or directory\n"
@@ -266,11 +266,11 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
     assert sent == []
 
     route_cli_to(world, monkeypatch)
-    assert cli.main(["image", "add", "note:none", "--file", str(graph), "--as", "algo-pr"]) == 1
+    assert cli.main(["image", "add", "note:none", "--file", str(graph), "--as", "app-pr"]) == 1
     assert "HTTP 404: no item with key note:none" in capsys.readouterr().err
     assert cli.main(["image", "remove", str(by_key), "--as", "sweep"]) == 1
     assert "HTTP 403" in capsys.readouterr().err
-    assert cli.main(["image", "remove", str(by_key), "--as", "algo-pr"]) == 0
+    assert cli.main(["image", "remove", str(by_key), "--as", "app-pr"]) == 0
     assert capsys.readouterr().out == f"removed image {by_key} from item {item['id']}\n"
     images = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["images"]
     assert [image["id"] for image in images] == [by_id]
@@ -278,30 +278,30 @@ def test_image_add_sends_a_file_by_its_signature_and_remove_takes_back_your_own(
 
 def test_page_add_update_get_and_remove(world: World, tmp_path: Path, monkeypatch, capsys) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    item = agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#7", "title": "PR 7"},
+    item = agent.put("/api/items", json={"key": "gh:example-org/app#7", "title": "PR 7"},
                      headers=world.agent()).json()
     route_cli_to(world, monkeypatch)
     report = tmp_path / "report.html"
     report.write_text("<!doctype html><title>R</title><p>Größe ✓</p>")
 
-    assert cli.main(["page", "add", item["key"], "--file", str(report), "--title", "Plain words", "--as", "algo-pr"]) == 0
+    assert cli.main(["page", "add", item["key"], "--file", str(report), "--title", "Plain words", "--as", "app-pr"]) == 0
     page_id = page_id_in(capsys.readouterr().out)
     report.write_text("<!doctype html><p>second version</p>")
     assert cli.main(["page", "update", str(page_id), "--file", str(report), "--title", "Plain words, v2",
-                     "--as", "algo-pr"]) == 0
+                     "--as", "app-pr"]) == 0
     assert capsys.readouterr().out == f"updated page {page_id}: {ORIGIN}/pages/{page_id}\n"
     out = tmp_path / "copy.html"
     assert cli.main(["page", "get", str(page_id), "--out", str(out)]) == 0
     assert out.read_text() == "<!doctype html><p>second version</p>"
     pages = agent.get("/api/items", params={"key": item["key"]}, headers=world.agent()).json()["pages"]
-    assert [(page["id"], page["title"], page["added_by"]) for page in pages] == [(page_id, "Plain words, v2", "agent:algo-pr")]
+    assert [(page["id"], page["title"], page["added_by"]) for page in pages] == [(page_id, "Plain words, v2", "agent:app-pr")]
 
-    assert cli.main(["page", "add", "note:none", "--file", str(report), "--title", "x", "--as", "algo-pr"]) == 1
+    assert cli.main(["page", "add", "note:none", "--file", str(report), "--title", "x", "--as", "app-pr"]) == 1
     assert "HTTP 404: no item with key note:none" in capsys.readouterr().err
     assert cli.main(["page", "add", item["key"], "--file", str(tmp_path / "missing.html"), "--title", "x",
-                     "--as", "algo-pr"]) == 1
+                     "--as", "app-pr"]) == 1
     assert "cannot read" in capsys.readouterr().err
-    assert cli.main(["page", "remove", str(page_id), "--as", "algo-pr"]) == 0
+    assert cli.main(["page", "remove", str(page_id), "--as", "app-pr"]) == 0
     assert capsys.readouterr().out == f"removed page {page_id} from item {item['id']}\n"
 
 

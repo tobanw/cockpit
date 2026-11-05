@@ -101,13 +101,12 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
         oauth = {"emailAddress": address, "refreshTokenExpiresAt": (time.time() + 30 * 86400) * 1000}
         (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
         (work / "accounts" / f"{name}.json").write_text(json.dumps({"oauthAccount": oauth}))
-        accounts.append(config.Account(name=name, letter={"personal": "N", "work": "K", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
+        accounts.append(config.Account(name=name, letter={"personal": "N", "work": "W", "lab": "L"}[name], folder=folder, state=work / "accounts" / f"{name}.json", default=not accounts))
     return tuple(accounts)
 
 
 # `git bisect run` and git hooks export these, and they outrank `git -C`: under them the spec repo's setup wrote the
-# test identity into the outer checkout's .git/config, so the checkout's commits were authored "Test" (2026-11-01
-# and 11-02). tests/conftest.py drops them for pytest the same way.
+# test identity into the outer checkout's.git/config, so the checkout's commits were authored "Test"
 OUTER_GIT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 
 
@@ -134,7 +133,7 @@ def spec_repo(work: Path) -> Path:
 
 
 def remove_copy(work: Path) -> None:
-    """Removes the database copy (about 200 MB): kept copies filled the devbox disk on 2026-10-29 (item 366)."""
+    """Removes the database copy (about 200 MB): kept copies filled the host disk"""
     for name in ("cockpit.db", "cockpit.db-wal", "cockpit.db-shm"):
         (work / name).unlink(missing_ok=True)
 
@@ -228,7 +227,7 @@ def serve(work: Path) -> None:
         claude_settings=work / "claude-settings.json",
         claude_rate_limits=work / "rate-limits.json",
         claude_accounts=accounts,
-        gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+
         codex=str(ROOT / "tests" / "fake_codex.py") if scratch_codex else "/bin/false",
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",

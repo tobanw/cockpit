@@ -1,7 +1,7 @@
 """Commands the user runs from a step with one press (SPEC NEXT-18).
 
 A step can carry a command that only the user may run, such as a production write.
-Run starts it on the devbox as the user's user, in the step's folder, through a
+Run starts it on the host as the user's user, in the step's folder, through a
 login shell, and hands the step to its session with a message that says so.
 When the command ends, its session gets the exit code and the output.
 """
@@ -69,7 +69,7 @@ def start(
             raise store.Conflict(f"step {step_id} has no session to send the output to")
         store.check_seen_target(step_id, session_id, seen_session)
         if not Path(command["cwd"]).is_dir():
-            raise store.Invalid(f"{command['cwd']} is not a folder on the devbox")
+            raise store.Invalid(f"{command['cwd']} is not a folder on the host")
         text = (
             f"{user_name()} pressed Run on step {step_id}. Cockpit is running this command as {user_name()}, in"
             f" `{command['cwd']}`, and"

@@ -12,7 +12,7 @@ from cockpit import db
 from tests.conftest import ORIGIN, SESSION_A, World
 from tests.test_db import database_at
 
-ITEM = "gh:Keeper-Dating/algo#7"
+ITEM = "gh:example-org/app#7"
 
 
 def _step(world: World, need: str) -> tuple[int, int]:

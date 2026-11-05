@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -64,7 +64,7 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`#next [data-step="${step.id}"]`).first();
-    // The first load reads the whole copied database; on a busy devbox that takes a while.
+    // The first load reads the whole copied database; on a busy host that takes a while.
     await card.waitFor({ timeout: 90000 });
 
     // ⋯ → Give a secret… opens the box with the cursor in its name.
@@ -90,7 +90,7 @@ async function main() {
     await sleep(300);
     check("a bad name is refused on the page", posted === 0 && (await page.locator("#toast").textContent()).includes("letters, digits"), `posted ${posted}`);
 
-    // Picked for feedback, the masked value field shows neither its value nor a copy of it (CODEX-159): the
+    // Picked for feedback, the masked value field shows neither its value nor a copy of it (regression check): the
     // feedback box's words and copy are what the feedback stores.
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     await page.evaluate(() => startPicking("feedback"));
@@ -113,7 +113,7 @@ async function main() {
     check("the box keeps its value after the pick", (await box.locator(".secret-value").inputValue()) === VALUE, "the value is gone");
 
     // A GPU close of the card (close-gpu.js) paints the value field as the page shows it, masked, never its value
-    // (CODEX-170): the close copies the card, the copy's field holds the value, and the painter draws its words.
+    // (regression check): the close copies the card, the copy's field holds the value, and the painter draws its words.
     const gpu = await page.waitForFunction(() => window.GpuCloses.ready(), null, { timeout: 30000 }).then(() => true, () => false);
     if (gpu) {
       const painted = await card.evaluate(async (el, value) => {

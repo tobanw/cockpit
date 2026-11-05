@@ -1,7 +1,7 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/moved_past.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// PERM-18 (feedback 309, cards that were stale by the time the user answered): at desktop and phone width,
+// PERM-18: at desktop and phone width,
 // - a refusal under a minute old stays off the page;
 // - a refusal the session still needs shows as a card under Blocked and waiting, and counts in Blocked;
 // - a refusal the session got past folds under one line at the end, out of the count, and opens to its card,

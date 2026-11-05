@@ -5,7 +5,7 @@ import subprocess
 
 from cockpit import stages
 
-REPO = "Keeper-Dating/algo"
+REPO = "example-org/app"
 
 
 def merge(base: str, commit: str, *carriers: stages.Carrier) -> stages.Merge:

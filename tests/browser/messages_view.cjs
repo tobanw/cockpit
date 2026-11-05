@@ -1,19 +1,4 @@
-// Your latest message (step 718, 27 Oct): the Messages panel is gone, and the work list sorted by Your latest
-// message shows the user's messages under the work they went to. Checks, at desktop and phone width:
-// - the page has no Messages panel;
-// - Sort offers Your latest message, and in it the Group picker leaves out Who moves next;
-// - every message of the user's from the last day in the state shows once on the page, under a row of the list;
-// - the rows are in the order of their latest message, newest first;
-// - a row shows at most three messages until its "N more", which shows the rest, and older failed or waiting ones;
-// - the open work the user sent nothing to follows, so opening it still finds its row;
-// - the Messages entry of the keyboard menu (#board/messages) sorts the list this way;
-// - no page errors.
-// Saves a screenshot of the list per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/messages_view.cjs
+// Your latest message
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -22,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

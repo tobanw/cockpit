@@ -36,7 +36,7 @@
   // newer one replaces it while it waits. `settled(stepId)` resolves once every save is done, tries once more each
   // choice made for that step whose last save failed, and fails while one still fails; an answer to the step waits
   // for it, so it carries the choices just made, or does not go. A failed save for another step holds up no other
-  // answer, and a choice on a page since removed holds up none, as it has nowhere to go (CODEX-175).
+  // answer, and a choice on a page since removed holds up none, as it has nowhere to go.
   const queue = (() => {
     try {
       if (window.top !== window && window.top.CockpitChoices) return window.top.CockpitChoices;

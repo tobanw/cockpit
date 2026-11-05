@@ -3,8 +3,7 @@
 
 .sidebar:empty { display: none; }
 
-/* One rail at the left for everything the top bar held (feedback on step 758, layout 2): the page has no top bar,
-   and the card takes the rest of the page's height. sidebar.js moves the parts into the rail. */
+/* One rail at the left for everything the top bar held */
 body[data-layout="sidebar"] { --rail-w: 280px; }
 body[data-layout="sidebar"] #header { display: none; }
 body[data-layout="sidebar"] .layout {
@@ -34,7 +33,7 @@ body[data-layout="sidebar"] #overview { display: none; }
 .rail-top { display: flex; align-items: center; gap: 2px; min-height: 32px; }
 .rail .brand-menu { margin: 0 4px 0 0; }
 .rail .brand { margin: 0; }
-/* The menu under the logo lists every page at every width (to-do 417), with Feedback beside it in the top line. */
+/* The menu under the logo lists every page at every width, with Feedback beside it in the top line. */
 :root .rail .brand-menu .menu-list > a.phone-only { display: flex; }
 :root .rail .brand-menu .menu-list > #feedback-menu { display: none; }
 .rail .brand-menu .menu-list > a[href="/skills"] { margin-bottom: 4px; box-shadow: 0 1px 0 0 var(--margin-line); }
@@ -44,7 +43,7 @@ body[data-layout="sidebar"] #overview { display: none; }
 .rail .brand-mark { position: relative; }
 body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
 .rail-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-/* Feedback is the same square key as + (to-do 422): its count of notes for the sweep stays in its hover. */
+/* Feedback is the same square key as +: its count of notes for the sweep stays in its hover. */
 .rail-actions > #feedback-mode .feedback-count { display: none; }
 .rail-search .command-trigger { width: 100%; height: 32px; margin: 0; padding: 0 6px 0 10px; justify-content: space-between; color: var(--text-3); background: var(--surface); box-shadow: inset 0 0 0 1px var(--margin-line); }
 .rail-search .command-trigger:hover { color: var(--text); }
@@ -66,29 +65,22 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  /* The list runs to both edges of the rail (to-do 442): rows are square bands, and a row's side bar sits on the
+  /* The list runs to both edges of the rail: rows are square bands, and a row's side bar sits on the
      rail's own left edge. */
   margin: 0 -8px;
   padding: 0 0 8px;
 }
 
-/* The foot is one line: both accounts' use and gcloud as its cloud alone, then the light and Reload. They wrap below
-   only while Claude's usage cannot be read and its error pill fills the line. */
+
 .rail-foot { display: flex; flex-direction: column; gap: 6px; margin: 0 -8px; padding: 8px; box-shadow: 0 -1px 0 0 var(--margin-line); }
 .rail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 32px; }
 .rail-line > #usage { display: flex; flex: 1 1 140px; flex-wrap: wrap; align-items: center; row-gap: 6px; margin: 0; background: none; box-shadow: none; }
 :root .rail-line > #usage { gap: 10px; }
 .rail-line > #usage > .usage { flex: 1 1 0; }
-/* The foot's parts stand one 10 px gap apart, the dividers included, and the two lanes stretch to fill the rest of
-   the line. Each family grows by its lane's span in week percent (--units, app.js family), so both
-   lanes keep one length per percent; its 20 px base is the mark and the gap to its lane. A lane keeps at least 40 px:
-   while Claude's usage cannot be read, its error pill and the rest wrap onto two rows rather than squeeze a lane. The light and Reload join
-   the line's own gaps; the light shows only when the connection is down. gcloud's 28 px key reaches 5 px into the
-   gaps on each side, so its 18 px cloud stands the same 10 px from its neighbours as everything else. */
+
 .rail-line > #usage > .usage.caps { gap: 10px; }
 .rail-foot .fam { flex: var(--units) 1 20px; }
 .rail-foot .lane { flex: 1 1 0; width: auto; min-width: 40px; }
-:root .rail-foot #usage .gcloud-chip { margin: 0 -5px; }
 .rail-keys { display: contents; }
 /* Sweeps are paused: a line of its own above the foot's readouts, in the accent's colours so it is noticed (SPEC
    SWEEP-11). It takes room from the list rather than cover its last rows, and the notices above the foot stand on it. */
@@ -99,7 +91,7 @@ body[data-briefing-unread] .rail .brand-mark::before { content: ""; position: ab
 .rail-keys > .live-dot { margin: 0 4px; }
 .rail-keys > .live-dot.ok { display: none; }
 .rail-foot .menu-list { top: auto; bottom: calc(100% + 6px); }
-/* Notices sit just above the foot, as wide as the list (to-do 449): "N waiting to send" lowest, the toast (an Undo,
+/* Notices sit just above the foot, as wide as the list: "N waiting to send" lowest, the toast (an Undo,
    a send's notice) above it. They cover the list's last rows; the waiting note lets clicks through. The rail keeps
    the foot's height in --rail-foot-h (sidebar.js). */
 .rail-foot { position: relative; }
@@ -121,9 +113,7 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
     top: auto; left: 8px; right: 8px; bottom: calc(var(--rail-foot-h, 48px) + var(--notice-lift)); width: auto; max-width: none;
   }
 }
-/* gcloud in the foot is its cloud alone, a 28 px key at every width, so the light and Reload keep the foot's one
-   line beside the usage (to-do 494). */
-:root .rail-foot #usage .gcloud-chip { width: 28px; padding: 0; }
+
 
 /* The picked row in the list stands out in the accent's own family, so it is found at a glance and stays in the
    page's warm colours (UI-58): a deep burnt amber with light text on the light page, a light amber with dark text on
@@ -164,7 +154,7 @@ body[data-layout="sidebar"] .toast > span { flex: 1 1 auto; }
 .sidebar-group > summary::before { content: "▸"; width: 8px; font-size: 9px; transition: transform .12s; }
 .sidebar-group[open] > summary::before { transform: rotate(90deg); }
 .sidebar-group .group-count { font-weight: 400; font-variant-numeric: tabular-nums; }
-/* The heading's icon says whose move it is (to-do 390): amber for the user's own, the handed-off arrow's blue for
+/* The heading's icon says whose move it is: amber for the user's own, the handed-off arrow's blue for
    agents, green for finished, grey for work that waits on others. */
 .sidebar-group > summary > .icon { width: 13px; height: 13px; align-self: center; color: var(--text-3); }
 .sidebar-group.queue > summary > .icon { color: var(--accent); }
@@ -198,7 +188,7 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
   color: var(--text); font: inherit; text-align: left; cursor: pointer;
 }
 .sidebar-list a.side-row { text-decoration: none; }
-/* A part of Waiting (to-do 467): a small heading over the rows that wait for the same kind of thing, in the group
+/* A part of Waiting: a small heading over the rows that wait for the same kind of thing, in the group
    heading's grey and size, set in under it so it reads as part of Waiting, with a little room above each but the first. */
 .sidebar-list > li.sidebar-sub {
   display: flex; align-items: baseline; gap: 6px; padding: 6px 16px 1px 32px;
@@ -237,11 +227,11 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
 .sidebar-group > summary > .inbox-settings-open { margin: -3px -8px -3px auto; align-self: center; color: var(--text-3); }
 .sidebar-group > summary > .inbox-settings-open .icon { width: 13px; height: 13px; }
 .sidebar-group > summary:not(:hover) > .inbox-settings-open:not(:focus-visible) { opacity: .55; }
-/* An item holding words the user did not send: a pencil in the user's amber before its age (to-do 389). */
+/* An item holding words the user did not send: a pencil in the user's amber before its age. */
 .sidebar-draft { display: inline-flex; color: var(--accent-text); }
 .sidebar-draft[hidden] { display: none; }
 .sidebar-draft .icon { width: 13px; height: 13px; }
-/* A snoozed step in Waiting: a small clock in the user's amber before the time until it wakes (to-do 460). */
+/* A snoozed step in Waiting: a small clock in the user's amber before the time until it wakes. */
 .sidebar-snoozed { display: inline-flex; color: var(--accent-text); }
 .sidebar-snoozed .icon { width: 13px; height: 13px; }
 .sidebar-list li.sel:not(.warn-row) .sidebar-snoozed { color: var(--picked-accent); }
@@ -262,11 +252,7 @@ body.catch-up-veiled:not([data-catch-up-kept~="sidebar"]) .sidebar-group.queue .
 .sidebar-list .emergency-close { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: var(--fail); }
 
 /* The main column: the card fills the page's height beside the rail, and the reply box stays at the bottom of the
-   screen while the step scrolls above it (feedback on step 758: "Reply textbox always at the bottom"). The card
-   sets its parts apart by space rather than lines, with little padding. The column is as wide as the step's text
-   (--measure) plus the column's and the card's side padding, and stands centred in the space beside the rail, so
-   the header chips, the boxes and the reply box line up with the text and the page has no wide empty band on the
-   right (to-do 486). */
+   screen while the step scrolls above it */
 body[data-layout="sidebar"] .layout > .primary {
   --section-gap: 12px;
   width: 100%;
@@ -281,12 +267,12 @@ body[data-layout="sidebar"] .primary > .banner-area { max-width: none; margin: 0
 body[data-layout="sidebar"] .primary > .banner-area > :is(.banner, .warn-card) { margin-top: 0; }
 body[data-layout="sidebar"]:not(.viewing-session) #next:not(:empty), body[data-layout="sidebar"] #session-view:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; }
 body[data-layout="sidebar"] #next > .next-card, body[data-layout="sidebar"] #session-view > .session-card { flex: 1 0 auto; display: flex; flex-direction: column; }
-/* The copy a close or Send moves off the page (to-do 406) is laid out as the card was, its reply box at the bottom. */
+/* The copy a close or Send moves off the page  is laid out as the card was, its reply box at the bottom. */
 body[data-layout="sidebar"] .close-copy.next-card { display: flex; flex-direction: column; }
-/* The main column is the page itself, not a card on it (to-do 389): no frame and no lift, on the page's own colour,
+/* The main column is the page itself, not a card on it: no frame and no lift, on the page's own colour,
    set apart from the rail by the rail's colour. The reply box is the one framed field in it. */
 body[data-layout="sidebar"] :is(.next-card, .session-card) { border-radius: 0; background: none; box-shadow: none; }
-/* The main column always shows the one picked task, so it carries no mark of being picked (to-do 395): no orange
+/* The main column always shows the one picked task, so it carries no mark of being picked: no orange
    stripe while its clock runs, no J/K outline. The sidebar row says which task it is. */
 body[data-layout="sidebar"] .next-card.on-clock::after { position: static; inset: auto; border-radius: 0; box-shadow: none; border: 0; }
 /* With no card there is no corner to mark; the reply box stays on screen, and the chip and the row's pencil say it. */
@@ -433,7 +419,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   .log-instruction { max-width: 100%; }
 }
 
-/* On a phone the list and the item are two screens (to-do 394, sidebar.js setPhoneScreen). The item screen has the
+/* On a phone the list and the item are two screens. The item screen has the
    page to itself under a slim bar that goes to the list; the list screen has the rail to itself, its list at full
    length and its foot held at the screen's bottom. Opening one slides it in as a session's view slides in. */
 .phone-bar { display: none; }
@@ -475,7 +461,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
   :root[data-slide] body.phone-list .rail { view-transition-name: main-panel; }
 }
 
-/* A row that came into Busy in the last minute, at the top of Busy (to-do 425, to-do 479; sidebar.js `leadArrivals`):
+/* A row that came into Busy in the last minute, at the top of Busy:
    it breathes slowly between the accent's tint and a deeper one, with an accent edge, so it is easy to find and act on. The pulse keeps time with
    the page's clock across redraws (app.js `keepPulses`). The picked row keeps its picked colours instead (UI-58);
    with reduced motion the tint holds still. */
@@ -493,11 +479,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 
 /* Warnings (SPEC UI-52): each is a row at the top of Inbox, drawn as the other rows are, in the page's own red:
    a pale red ground that pulses, red words, and the mark in its lead slot in the page's text colour, dark on the
-   light page and light on the dark one, so it reads at a glance (the user, 1 Nov: "the logo should be be high
-   contrast color (dark in light mode and vice versa) whole row can be red but in the normal color"). Picked, it
-   takes the picked row's colours (UI-58), as an urgent row does. The change-order arrows on Next up and the mark on
-   an opened warning stay dark red and pulse between a deep and a brighter red on one clock (app.js keeps them in
-   step across redraws). */
+   light page and light on the dark one, so it reads at a glance */
 :root {
   --warn-deep: oklch(0.40 0.14 27);
   --warn-bright: oklch(0.52 0.19 27);
@@ -542,7 +524,7 @@ body[data-layout="sidebar"] .session-card > .session-log { flex: 1 0 auto; }
 .warn-peek-title > .icon { flex: none; width: 14px; height: 14px; color: var(--fail); }
 .warn-peek-actions { display: flex; gap: 6px; margin-top: 8px; }
 .warn-peek-more { margin: 6px 0 0; color: var(--text-3); font-size: var(--fs-meta); }
-/* On Next up the Resorted key and these arrows line up with the card's ⋯ key (to-do 510). On a wide page the ⋯
+/* On Next up the Resorted key and these arrows line up with the card's ⋯ key. On a wide page the ⋯
    stands 24 px inside the card and 20 px under its top edge, so the 28 px key on the edge stands 22 px in, over the
    ⋯ and sharing its middle. Up to 1000 px the card's marks stand on its top edge, ⋯ last and 16 px inside the card,
    with no room above them: the key takes the marks' 24 px at the row's end, its middle on theirs, and the row
@@ -587,7 +569,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
   .sidebar-list li.warn-row > .side-row, :root .resorted-pin > .reorder.warn-key, .warn-step .warn-step-mark { animation: none; }
 }
 
-/* A to-do whose Add waits for its Undo time (to-do 425): the row in Busy is one Undo button in the accent's tint.
+/* A to-do whose Add waits for its Undo time: the row in Busy is one Undo button in the accent's tint.
    A deeper tint fills it and runs down from right to left over the time (`--undo-ms`); `--undo-delay` picks it up
    where the last drawing of the row left it. The title stays readable, quieter, between Undo and the seconds left. */
 .sidebar-list .side-row.undo-add {
@@ -607,7 +589,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
 .undo-add-label { font-weight: 600; }
 .undo-add .sidebar-title { color: var(--text-2); }
 .undo-add-secs { font-variant-numeric: tabular-nums; font-size: 0.85em; color: var(--accent-text); }
-/* While Busy is folded, the held to-do lights up Busy's heading (to-do 440, to-do 454). The whole line takes the
+/* While Busy is folded, the held to-do lights up Busy's heading. The whole line takes the
    held row's tint; Busy's icon and name stay. The count rolls slowly from the
    number before the Add up to the new one (the old one rises out, the new one rises in), starting as the Add box's
    flight lands; the new number then stays bold in the accent and pulses. A small Undo with the seconds left sits at
@@ -662,7 +644,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
   .count-roll > .count-was { display: none; }
   .count-roll > .count-now { animation: none; }
 }
-/* A close's Undo in Finished this week (to-do 468): the same row and heading as an Add's Undo, in the close's plum. */
+/* A close's Undo in Finished this week: the same row and heading as an Add's Undo, in the close's plum. */
 .sidebar-list .side-row.undo-close { background: var(--complete-bg); box-shadow: inset 0 0 0 1px var(--complete-line); color: var(--complete-text); }
 .sidebar-list .side-row.undo-close:hover { background: color-mix(in oklab, var(--complete-bg), var(--complete) 10%); }
 .sidebar-list .side-row.undo-close:focus-visible { outline-color: var(--complete); }
@@ -675,7 +657,7 @@ body[data-layout="sidebar"] #next > .resorted-pin { padding-right: 22px; }
 }
 .sidebar-group.done:not([open]) > summary.holding > .icon { color: var(--complete); }
 @keyframes hold-light-close { from { background: color-mix(in oklab, var(--complete-bg), var(--complete) 45%); } }
-/* After a close the new count pulses once, up and back (to-do 483), then stays bold in plum while the Undo lasts. */
+/* After a close the new count pulses once, up and back, then stays bold in plum while the Undo lasts. */
 .sidebar-group.done .count-roll > .count-now {
   color: var(--complete); animation-name: count-in, count-pulse-close; animation-iteration-count: 1, 2;
 }

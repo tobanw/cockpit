@@ -1,20 +1,8 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/catch_up.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// UI-60 (item 379, cards that closed while the tab was away showed for seconds on return): on the sidebar page and
-// the classic page,
-// - a tab back after less than a poll (5 s) away shows its cards as they are;
-// - a tab back after longer, while a step it shows left, veils the open card, Blocked and waiting and the queue
-//   (blurred and faded under a moving line, to-do 470) until the state it asked for comes; then the step that left
-//   is gone, unread and not noted as a flash (PERM-24);
-// - a tab back after longer, while nothing it shows has left, never veils its cards: the quick list of what the page
-//   lists answers within the grace, before the full state comes (item 429, to-do 470);
-// - a tab in the background for over half a minute, while a step it shows left, draws the state meanwhile, so its
-//   return veils nothing (to-do 470);
-// - Next up's keys wait meanwhile, as they would act on a card the user cannot see;
-// - a state that fails to come shows the cards again, under the banner that says they are old;
-// - a box the user types in keeps its part in view while the other parts catch up;
-// - the page logs no error.
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/catch_up.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  UI-60: on the sidebar page and the classic
+// page, - a tab back after less than a poll (5 s) away shows its cards as they are; - a tab back after longer, while
+// a step it shows left, veils the open card, Blocked and waiting and the queue   (blurred and faded under a moving
+// line
 "use strict";
 
 const assert = require("node:assert/strict");

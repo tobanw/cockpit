@@ -1,8 +1,4 @@
-"""More words for a to-do the user added (SPEC CONTROL-18).
-
-On 2026-10-27 the user sent an Add before they finished writing (to-do 329) and could not find the item again to
-finish it. Add more puts the rest on the same item: its text and its session get the words.
-"""
+"""More words for a to-do the user added (SPEC CONTROL-18)."""
 
 from __future__ import annotations
 
@@ -77,8 +73,7 @@ def test_more_words_after_a_failed_first_message_stay_on_the_item(world: World) 
 
 
 def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) -> None:
-    """A session of a closed task, or one done long ago, on no open item, goes by the task's title (SPEC VIEW-3,
-    feedback 336). Items the list of work shows are in `items` already."""
+    """A session of a closed task, or one done long ago, on no open item, goes by the task's title . Items the list of work shows are in `items` already."""
     closed = add_item(world, "Run the reranker test")
     done = add_item(world, "Renew the passport")
     unlisted = add_item(world, "Book the dentist")
@@ -94,7 +89,7 @@ def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) ->
 
 
 def test_a_finished_session_leaves_the_list_and_each_listed_one_says_who_started_it(world: World) -> None:
-    """The user, on Sessions on no item (feedback 337): "where are they from should we close them? should we create
+    """The user, on Sessions on no item : "where are they from should we close them? should we create
     an item for them?". A session Cockpit took off `claude agents` is finished, though its transcript last showed it
     blocked; each listed session carries the message it started with, and the sweep and briefing are marked."""
     removed = replace(make_session(SESSION_B, pid=None), removed_at="2026-10-27T16:13:57Z")

@@ -10,7 +10,7 @@ from httpx import Response
 from cockpit import db, store
 from tests.conftest import ORIGIN, SESSION_A, World
 
-ITEM = "gh:Keeper-Dating/algo#7"
+ITEM = "gh:example-org/app#7"
 
 
 def _steps(world: World, *needs: str) -> list[int]:
@@ -116,9 +116,6 @@ def _near(when: str, minutes_ago: float) -> bool:
 
 
 def test_a_late_pause_stops_the_timer_when_the_user_pressed_it(world: World) -> None:
-    # Page error 8 (26 Oct): the browser lost its connection as the user pressed pause; the page sends it on
-    # once it is back, and the time between counts for nothing. A repeat after a lost answer does nothing again,
-    # also once the timer was started anew on another page.
     (step,) = _steps(world, "review@a1")
     _start(world, step)
     _running_since(world, 40)
@@ -321,7 +318,7 @@ def test_a_release_reads_a_held_change_again_when_another_release_applied_it_and
 
 
 def test_a_put_between_a_pause_and_its_release_waits_behind_the_held_change(world: World) -> None:
-    # CODEX-103: the pause has committed and its release has not run yet when the agent puts again. The newer put
+    # the pause has committed and its release has not run yet when the agent puts again. The newer put
     # waits behind the held one, so the release applies both in the order they were made.
     first, _second = _steps(world, "review@a1", "reply:b")
     _start(world, first)
@@ -459,7 +456,7 @@ def test_away_ends_the_timer_at_the_last_activity(world: World) -> None:
 
 
 def test_away_takes_the_time_back_from_a_step_closed_since(world: World) -> None:
-    # Feedback 267: Task done ended the timer, and the stop a second later answered "no timer runs".
+    #: Task done ended the timer, and the stop a second later answered "no timer runs".
     (step,) = _steps(world, "review@a1")
     _start(world, step)
     _running_since(world, 120)
@@ -715,7 +712,7 @@ def test_raising_the_time_adds_a_span_before_the_newest(world: World) -> None:
 
 
 def test_raising_a_running_timer_keeps_it_running_and_asks_nothing(world: World) -> None:
-    """Feedback 240: the timer showed 0:01 after the user pressed play late; the time added counts as work
+    """: the timer showed 0:01 after the user pressed play late; the time added counts as work
     before play, and the running span keeps its start, so a stop at the last activity does not count the added hour."""
     (step,) = _steps(world, "review@a1")
     _start(world, step)
@@ -804,7 +801,7 @@ def test_time_goes_up_only_on_a_timed_item_and_only_user_sets_it(world: World) -
 
 
 def test_a_page_on_screen_counts_for_the_timer_but_not_as_input(world: World) -> None:
-    """A page with the running timer on screen tells Cockpit at most once a minute (TRACK-5, to-do 469): the state's
+    """A page with the running timer on screen tells Cockpit at most once a minute (TRACK-5, the state's
     `input` carries it for other devices, while sweeps and the time sheet go by input only (SWEEP-11)."""
     (step,) = _steps(world, "review@a1")
     _start(world, step)

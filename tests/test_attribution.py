@@ -19,20 +19,20 @@ def bash(command: str) -> dict:
 
 
 def linear(body: str) -> dict:
-    return {"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "AI-3508", "body": body}}
+    return {"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "ENG-3508", "body": body}}
 
 
 def test_linear_comment_needs_the_attribution_first() -> None:
     assert refusal(linear(SIGNED)) is None
     assert "first line" in refusal(linear(UNSIGNED))
-    assert "no text" in refusal({"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "AI-3508"}})
+    assert "no text" in refusal({"tool_name": LINEAR_COMMENT, "tool_input": {"issueId": "ENG-3508"}})
 
 
 @pytest.mark.parametrize("command", [
-    "gh pr comment 12 --repo Keeper-Dating/algo --body {text}",
+    "gh pr comment 12 --repo example-org/app --body {text}",
     "gh issue comment 7 -b {text}",
-    "cd ~/dev/keeper/algo && gh pr comment 12 --body={text}",
-    "GH_REPO=Keeper-Dating/algo gh pr review 12 --approve --body {text}",
+    "cd ~/dev/app && gh pr comment 12 --body={text}",
+    "GH_REPO=example-org/app gh pr review 12 --approve --body {text}",
 ])
 def test_quoted_body(command: str) -> None:
     assert refusal(bash(command.format(text=shlex.quote(SIGNED)))) is None
@@ -70,10 +70,10 @@ def test_every_post_in_a_command_is_checked() -> None:
 
 
 def test_a_post_that_gives_its_text_twice_is_refused() -> None:
-    # CODEX-92: gh posts the last --body, and the hook reads the first.
+    # gh posts the last --body, and the hook reads the first.
     signed = shlex.quote(SIGNED)
     for command in (
-        f"gh pr comment 1 --repo Keeper-Dating/algo --body {signed} --body Unsigned",
+        f"gh pr comment 1 --repo example-org/app --body {signed} --body Unsigned",
         f"gh pr comment 1 -b {signed} -bUnsigned",
         f"gh pr review 1 --comment --body={signed} --body-file notes.md",
         f"gh pr review 1 -cb {signed} -F notes.md",
@@ -91,7 +91,7 @@ def test_a_post_that_gives_its_text_twice_is_refused() -> None:
 
 
 def test_the_text_comes_from_the_posts_own_options(tmp_path: Path) -> None:
-    # From the fix review of CODEX-92: the text a body option carries, or a later command, names no file of the post's.
+    # From the fix review of the text a body option carries, or a later command, names no file of the post's.
     signed = tmp_path / "signed.md"
     signed.write_text(SIGNED)
     for command in (
@@ -106,7 +106,7 @@ def test_the_text_comes_from_the_posts_own_options(tmp_path: Path) -> None:
 
 
 def test_the_call_is_read_as_bash_reads_it(tmp_path: Path) -> None:
-    # From the second fix review of CODEX-92. Single quotes keep a backslash-newline, a continuation can split the
+    # From the second fix review of regression check. Single quotes keep a backslash-newline, a continuation can split the
     # command's own words, a comment ends at its line's end, a `$(...)` body takes only its own heredoc, and gh reads
     # the last of several stdin redirections.
     signed = tmp_path / "signed.md"
@@ -132,7 +132,7 @@ def test_the_call_is_read_as_bash_reads_it(tmp_path: Path) -> None:
 
 
 def test_a_relative_body_file_is_read_where_bash_opens_it(tmp_path: Path) -> None:
-    # From the second fix review of CODEX-92: after a `cd`, a relative --body-file names a file in the new folder.
+    # From the second fix review of after a `cd`, a relative --body-file names a file in the new folder.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
     (tmp_path / "base" / "body.md").write_text(SIGNED)
@@ -152,7 +152,7 @@ def test_a_relative_body_file_is_read_where_bash_opens_it(tmp_path: Path) -> Non
 
 
 def test_a_body_file_the_call_writes_is_read_as_it_wrote_it(tmp_path: Path) -> None:
-    # From the third fix review of CODEX-92: the file on disk is not what the post reads when the call writes it first.
+    # From the third fix review of the file on disk is not what the post reads when the call writes it first.
     (tmp_path / "body.md").write_text(SIGNED)
 
     def call(command: str) -> dict:
@@ -174,7 +174,7 @@ def test_a_body_file_the_call_writes_is_read_as_it_wrote_it(tmp_path: Path) -> N
 
 
 def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None:
-    # From the third fix review of CODEX-92: a quoted `$(...)` or a backtick runs its commands too, and a post can
+    # From the third fix review of a quoted `$(...)` or a backtick runs its commands too, and a post can
     # follow a keyword or another program.
     for command in (
         f"gh pr comment 1 --body {shlex.quote(SIGNED)}; url=\"$(gh pr comment 2 --body Unsigned)\"",
@@ -184,7 +184,7 @@ def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None
     ):
         assert "first line" in refusal(bash(command)), command
     assert "xargs" in refusal(bash("echo 2 | xargs -I{} gh pr comment {} --body Unsigned"))
-    # From the fix review of CODEX-92: xargs puts its input into a shell's script too.
+    # From the fix review of xargs puts its input into a shell's script too.
     under_xargs = "printf 'CI passed\\nChecks green\\0' | xargs -0 -I{} bash -c 'gh pr comment 123 --body \"{} [Claude Code]\"'"
     assert "xargs" in refusal(bash(under_xargs))
     # A substitution's post cannot read a file the call may have written.
@@ -194,7 +194,7 @@ def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None
 
 
 def test_the_folder_is_the_one_bash_surely_moved_to(tmp_path: Path) -> None:
-    # From the third fix review of CODEX-92: a `cd` bash may skip, or one in a pipe or the background, leaves the
+    # From the third fix review of a `cd` bash may skip, or one in a pipe or the background, leaves the
     # folder unknown, and cd's options are no folder.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
@@ -221,7 +221,7 @@ def test_the_folder_is_the_one_bash_surely_moved_to(tmp_path: Path) -> None:
 
 
 def test_a_shape_the_hook_cannot_follow_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # From the fourth fix review of CODEX-92.
+    # From the fourth fix review of regression check.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
     base, other = tmp_path / "base", tmp_path / "other"
@@ -261,7 +261,7 @@ def test_a_shape_the_hook_cannot_follow_is_refused(tmp_path: Path, monkeypatch: 
 
 
 def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_path: Path) -> None:
-    # From the fifth fix review of CODEX-92.
+    # From the fifth fix review of regression check.
     base, elsewhere = tmp_path / "base", tmp_path / "elsewhere"
     (elsewhere / "child").mkdir(parents=True)
     base.mkdir()
@@ -279,15 +279,15 @@ def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_pat
         "gh pr comment 1 --body-file signed.md $(printf Unsigned > signed.md)",
         # A cd's own output can go to the body file.
         f"cd /nonexistent-cockpit-test 2> {base}/signed.md; gh pr comment 1 --body-file {base}/signed.md",
-        # bash's cd follows the path as written: `cd link && cd ..` is back in base, where body.md is unsigned.
+        # bash's cd follows the path as written: `cd link && cd..` is back in base, where body.md is unsigned.
         "cd link && cd .. && gh pr comment 1 --body-file body.md",
         # A heredoc on descriptor 2 is not gh's stdin, which here is the pipe.
         f"printf Unsigned | gh pr comment 1 --body-file - 2<<'EOF'\n{SIGNED}\nEOF",
         # gh takes --repo before its subcommand too.
-        "gh pr --repo Keeper-Dating/algo comment 1 --body Unsigned",
-        "gh --repo Keeper-Dating/algo pr comment 1 --body Unsigned",
+        "gh pr --repo example-org/app comment 1 --body Unsigned",
+        "gh --repo example-org/app pr comment 1 --body Unsigned",
         # From the eighth: and its body options.
-        "gh pr --body Unsigned comment 1 --repo Keeper-Dating/algo",
+        "gh pr --body Unsigned comment 1 --repo example-org/app",
         "gh pr -b Unsigned comment 1",
         "gh pr --body-file body.md comment 1",
         # A shell's script and eval's words run as a call of their own.
@@ -296,14 +296,14 @@ def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_pat
         "bash <<'EOF'\ngh pr comment 1 --body Unsigned\nEOF",
     ):
         assert refusal(call(command)) is not None, command
-    assert refusal(call(f"gh pr -R Keeper-Dating/algo comment 1 --body {shlex.quote(SIGNED)}")) is None
-    assert refusal(call(f"gh pr --body {shlex.quote(SIGNED)} comment 1 -R Keeper-Dating/algo")) is None
+    assert refusal(call(f"gh pr -R example-org/app comment 1 --body {shlex.quote(SIGNED)}")) is None
+    assert refusal(call(f"gh pr --body {shlex.quote(SIGNED)} comment 1 -R example-org/app")) is None
     assert refusal(call(f"bash -c {shlex.quote(f'gh pr comment 1 --body {shlex.quote(SIGNED)}')}")) is None
     assert refusal(call("cd link && cd -P .. && gh pr comment 1 --body-file body.md")) is None
 
 
 def test_a_shell_option_wrapper_or_argument_reads_as_bash_runs_it(tmp_path: Path) -> None:
-    # From the sixth fix review of CODEX-92.
+    # From the sixth fix review of regression check.
     (tmp_path / "other").mkdir()
     (tmp_path / "body.md").write_text(SIGNED)
     (tmp_path / "other" / "body.md").write_text(UNSIGNED)
@@ -334,7 +334,7 @@ def test_a_shell_option_wrapper_or_argument_reads_as_bash_runs_it(tmp_path: Path
         f"gh pr comment --body-file - 123 <<'EOF'\n{SIGNED}\nEOF",
         "gh pr comment --body-file - 123 < signed.md",
         # A call for help posts nothing.
-        "gh pr -R Keeper-Dating/algo comment --help",
+        "gh pr -R example-org/app comment --help",
         "gh pr comment -h",
     ):
         assert refusal(call(command)) is None, command
@@ -344,7 +344,7 @@ def test_a_shell_option_wrapper_or_argument_reads_as_bash_runs_it(tmp_path: Path
 def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # From the seventh fix review of CODEX-92.
+    # From the seventh fix review of regression check.
     (tmp_path / "signed.md").write_text(SIGNED)
     draft = tmp_path / "draft.md"
     draft.write_text(UNSIGNED)
@@ -362,8 +362,8 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
         "gh pr comment 12 --body-file - <<'REVIEW-BODY'\nChecks passed.\nREVIEW-BODY",
         f"gh pr comment 12 --body-file - <<REVIEW-BODY\nChecks passed.\nREVIEW\n{SIGNED}\nREVIEW-BODY",
         # From the twentieth: a redirection between an option and its value.
-        "gh pr --repo 2>/dev/null Keeper-Dating/algo comment 123 --body 'CI passed'",
-        "gh --repo 2>/dev/null Keeper-Dating/algo pr comment 123 --body 'CI passed'",
+        "gh pr --repo 2>/dev/null example-org/app comment 123 --body 'CI passed'",
+        "gh --repo 2>/dev/null example-org/app pr comment 123 --body 'CI passed'",
         # From the nineteenth: a redirection among gh's first words, and xargs, which puts its input in gh's words.
         "gh pr 2>/dev/null comment 123 --body 'CI passed'",
         "gh pr </dev/null comment 123 --body 'CI passed'",
@@ -450,11 +450,11 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
         # gh drops the `=` after a short option, and takes a repository with its host.
         "gh pr comment 1 -F=signed.md",
         f"gh pr comment 1 -F=- <<'EOF'\n{SIGNED}\nEOF",
-        f"gh pr comment 1 --repo Keeper-Dating/algo --body {shlex.quote(SIGNED)};"
-        f" gh pr comment 2 --repo github.com/Keeper-Dating/algo --body {shlex.quote(SIGNED)}",
+        f"gh pr comment 1 --repo example-org/app --body {shlex.quote(SIGNED)};"
+        f" gh pr comment 2 --repo github.com/example-org/app --body {shlex.quote(SIGNED)}",
         # From the seventeenth: in any case; and from the eighteenth, as a URL.
-        f"gh pr comment https://github.com/keeper-dating/algo/pull/12 --repo Keeper-Dating/algo --body {shlex.quote(SIGNED)}",
-        f"gh pr comment https://github.com/Keeper-Dating/algo/pull/12 --repo https://github.com/Keeper-Dating/algo/"
+        f"gh pr comment https://github.com/example-org/app/pull/12 --repo example-org/app --body {shlex.quote(SIGNED)}",
+        f"gh pr comment https://github.com/example-org/app/pull/12 --repo https://github.com/example-org/app/"
         f" --body {shlex.quote(SIGNED)}",
         # From the twenty-fourth: a delimiter with a hyphen or a dot, quoted or bare.
         f"gh pr comment 12 --body-file - <<'REVIEW-BODY'\n{SIGNED}\nREVIEW-BODY",
@@ -472,36 +472,33 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
 
 
 def test_an_ansi_c_escape_the_hook_does_not_decode_is_refused() -> None:
-    # From the third fix review of CODEX-92: bash ends the word at `\0` and starts a line at `\x0a` or `\012`.
+    # From the third fix review of bash ends the word at `\0` and starts a line at `\x0a` or `\012`.
     for escape in ("\\0", "\\x0a", "\\012", "\\u000a"):
         assert "cannot split" in refusal(bash(f"gh pr comment 1 --body $'Unsigned{escape}[Claude Code]'")), escape
     assert refusal(bash("gh pr comment 1 --body $'[Claude Code] by Claude\\n\\tdone'")) is None
 
 
-def test_a_post_must_go_to_the_keeper_dating_repository_its_command_names() -> None:
-    # CODEX-91: the standing allow rule `gh pr comment *--repo Keeper-Dating/*` matches quoted text too.
-    text = shlex.quote(f"{SIGNED}\n\nExample: --repo Keeper-Dating/algo")
-    elsewhere = refusal(bash(f"gh pr comment 1 --repo OutsideOrg/repo --body {text}"))
-    assert "goes elsewhere" in elsewhere
-    assert "goes elsewhere" in refusal(bash(f"gh pr comment https://github.com/OutsideOrg/repo/pull/1 --body {text}"))
-    assert "goes elsewhere" in refusal(bash(f"gh pr comment 1 --body {text}"))
+def test_repository_arguments_are_checked_independently_of_body_text() -> None:
+    # the standing allow rule `gh pr comment *--repo example-org/*` matches quoted text too.
+    text = shlex.quote(f"{SIGNED}\n\nExample: --repo example-org/app")
+    assert refusal(bash(f"gh pr comment 1 --repo OutsideOrg/repo --body {text}")) is None
     # Claude Code may match the rule against any of the call, so a post elsewhere goes in a call of its own.
-    two = f"gh pr comment 1 -R Keeper-Dating/algo --body {shlex.quote(SIGNED)}; gh pr comment 2 -R OutsideOrg/repo --body {text}"
-    assert "goes elsewhere" in refusal(bash(two))
-    twice = refusal(bash(f"gh pr comment 1 --repo Keeper-Dating/algo -R OutsideOrg/repo --body {text}"))
+    two = f"gh pr comment 1 -R example-org/app --body {shlex.quote(SIGNED)}; gh pr comment 2 -R OutsideOrg/repo --body {text}"
+    assert refusal(bash(two)) is None
+    twice = refusal(bash(f"gh pr comment 1 --repo example-org/app -R OutsideOrg/repo --body {text}"))
     assert "names its repository 2 times" in twice
     for command in (
-        f"gh pr comment 1 --repo Keeper-Dating/algo --body-file - <<'EOF' -R OutsideOrg/repo\n{SIGNED}\nEOF",
-        f"gh pr comment 1 --repo Keeper-Dating/algo --re\\\npo OutsideOrg/repo --body {text}",
+        f"gh pr comment 1 --repo example-org/app --body-file - <<'EOF' -R OutsideOrg/repo\n{SIGNED}\nEOF",
+        f"gh pr comment 1 --repo example-org/app --re\\\npo OutsideOrg/repo --body {text}",
     ):
         assert "names its repository 2 times" in refusal(bash(command)), command
-    assert refusal(bash(f"gh pr comment 1 --repo Keeper-Dating/algo --body {text}")) is None
-    assert refusal(bash(f"gh pr comment 1 -RKeeper-Dating/algo --repo Keeper-Dating/algo --body {text}")) is None
-    assert refusal(bash(f"gh pr comment https://github.com/Keeper-Dating/algo/pull/1 --body {text}")) is None
+    assert refusal(bash(f"gh pr comment 1 --repo example-org/app --body {text}")) is None
+    assert refusal(bash(f"gh pr comment 1 -Rexample-org/app --repo example-org/app --body {text}")) is None
+    assert refusal(bash(f"gh pr comment https://github.com/example-org/app/pull/1 --body {text}")) is None
     # Text in a heredoc is no option, and a command after the post is not the post's.
-    heredoc = f"gh pr comment 1 -R Keeper-Dating/algo --body-file - <<'EOF'\n{SIGNED}\nIt's --repo Other/x\nEOF\ngh pr view 1 -R Other/x"
+    heredoc = f"gh pr comment 1 -R example-org/app --body-file - <<'EOF'\n{SIGNED}\nIt's --repo Other/x\nEOF\ngh pr view 1 -R Other/x"
     assert refusal(bash(heredoc)) is None
-    assert refusal(bash("gh pr comment 1 --repo Keeper-Dating/algo --body $'**[Claude Code]** by Claude\\nIt\\'s green'")) is None
+    assert refusal(bash("gh pr comment 1 --repo example-org/app --body $'**[Claude Code]** by Claude\\nIt\\'s green'")) is None
 
 
 def test_a_comment_whose_text_names_delete_last_is_still_checked() -> None:
@@ -551,7 +548,9 @@ def test_reading_an_existing_artifact_passes(action: str) -> None:
 def run_hook(call: dict | str) -> subprocess.CompletedProcess:
     stdin = call if isinstance(call, str) else json.dumps(call)
     return subprocess.run(
-        [sys.executable, "-c", "from cockpit.attribution import main; main()"],
+        [sys.executable, "-c", "from pathlib import Path; import sys; from cockpit import config; "
+         "config.SETUP_PATH = Path(sys.argv[1]); from cockpit.attribution import main; main()",
+         str(Path(__file__).with_name("setup.toml"))],
         input=stdin, capture_output=True, text=True, check=False,
     )
 

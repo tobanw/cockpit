@@ -34,14 +34,14 @@ def put_project(world: World, **fields) -> dict:
 
 def put_item(world: World, key: str, project: str):
     return agent(world).put("/api/items", json={"key": key, "title": "Fix the thing", "project": project},
-                            headers=world.agent("algo"))
+                            headers=world.agent("app"))
 
 
 def test_the_migration_makes_a_project_of_each_project_the_items_name(tmp_path: Path) -> None:
     version = next(index for index, sql in enumerate(db.MIGRATIONS) if "CREATE TABLE projects" in sql)
     old = database_at(tmp_path / "old.db", version)
     at = "2026-11-01T09:00:00Z"
-    for key, project in (("note:a", "algo"), ("note:b", " algo "), ("note:c", "admin-portal"), ("note:d", "")):
+    for key, project in (("note:a", "app"), ("note:b", " app "), ("note:c", "dashboard"), ("note:d", "")):
         old.execute(
             "INSERT INTO items (key, title, project, created_at, updated_at, updated_by) VALUES (?, 'A', ?, ?, ?, 'x')",
             (key, project, at, at),
@@ -54,19 +54,19 @@ def test_the_migration_makes_a_project_of_each_project_the_items_name(tmp_path: 
         stored = [row[0] for row in conn.execute("SELECT project FROM items ORDER BY key")]
     finally:
         conn.close()
-    assert names == {"algo": 2, "admin-portal": 1, "cockpit": 0}
-    assert stored == ["algo", "algo", "admin-portal", ""]
+    assert names == {"app": 2, "dashboard": 1, "cockpit": 0}
+    assert stored == ["app", "app", "dashboard", ""]
 
 
 def test_an_item_put_names_a_project_that_exists_in_its_own_spelling(world: World) -> None:
-    refused = put_item(world, "note:a", "algo")
+    refused = put_item(world, "note:a", "app")
     assert refused.status_code == 400
-    assert "there is no project 'algo'. The projects: cockpit." in refused.json()["detail"]
+    assert "there is no project 'app'. The projects: cockpit." in refused.json()["detail"]
     assert "cockpit project put" in refused.json()["detail"]
 
-    made = put_project(world, name="algo", about="The matching algorithm")
-    assert (made["name"], made["about"], made["has_logo"]) == ("algo", "The matching algorithm", False)
-    assert put_item(world, "note:a", "Algo").json()["project"] == "algo"  # in the project's own spelling
+    made = put_project(world, name="app", about="The matching algorithm")
+    assert (made["name"], made["about"], made["has_logo"]) == ("app", "The matching algorithm", False)
+    assert put_item(world, "note:a", "app").json()["project"] == "app"  # in the project's own spelling
     assert put_item(world, "note:b", "Cockpit").json()["project"] == "cockpit"
     # An empty project stays empty: the session or the tidy session sorts it.
     assert put_item(world, "note:c", "  ").json()["project"] == ""
@@ -76,45 +76,45 @@ def test_a_project_s_name_and_about_are_short(world: World) -> None:
     for name in ("", "a" * (projects.NAME_CHARS + 1), "two\nlines", "a/b"):
         response = agent(world).put("/api/projects", json={"name": name}, headers=world.agent("projects"))
         assert response.status_code == 400, name
-    long = agent(world).put("/api/projects", json={"name": "algo", "about": "x" * 201}, headers=world.agent("projects"))
+    long = agent(world).put("/api/projects", json={"name": "app", "about": "x" * 201}, headers=world.agent("projects"))
     assert long.status_code == 400 and "at most 200" in long.json()["detail"]
     # A put of an existing project in another case changes that one.
-    put_project(world, name="algo")
-    assert put_project(world, name="ALGO", about="Matching")["name"] == "algo"
-    assert [project["name"] for project in world.client.get("/api/projects").json()] == ["algo", "cockpit"]
+    put_project(world, name="app")
+    assert put_project(world, name="app", about="Matching")["name"] == "app"
+    assert [project["name"] for project in world.client.get("/api/projects").json()] == ["app", "cockpit"]
 
 
 def test_merging_moves_the_items_and_keeps_the_old_name_as_an_alias(world: World) -> None:
-    put_project(world, name="final-judge", about="The Final Judge")
-    put_project(world, name="Final Judge")
-    put_item(world, "note:a", "Final Judge")
-    put_item(world, "note:b", "final-judge")
-    response = agent(world).post("/api/projects/Final%20Judge/merge", json={"into": "final-judge"},
+    put_project(world, name="bench-tools", about="The benchmark")
+    put_project(world, name="Benchmark suite")
+    put_item(world, "note:a", "Benchmark suite")
+    put_item(world, "note:b", "bench-tools")
+    response = agent(world).post("/api/projects/Benchmark%20suite/merge", json={"into": "bench-tools"},
                                  headers=world.agent("projects"))
     assert response.status_code == 200, response.text
-    assert (response.json()["moved_items"], response.json()["aliases"]) == (1, ["Final Judge"])
+    assert (response.json()["moved_items"], response.json()["aliases"]) == (1, ["Benchmark suite"])
     listed = {project["name"]: project for project in world.client.get("/api/projects").json()}
-    assert set(listed) == {"final-judge", "cockpit"} and listed["final-judge"]["open_items"] == 2
+    assert set(listed) == {"bench-tools", "cockpit"} and listed["bench-tools"]["open_items"] == 2
     # A later put naming the merged project lands in the one it went into.
-    assert put_item(world, "note:c", "final judge").json()["project"] == "final-judge"
-    same = agent(world).post("/api/projects/final-judge/merge", json={"into": "Final Judge"}, headers=world.agent())
+    assert put_item(world, "note:c", "Benchmark suite").json()["project"] == "bench-tools"
+    same = agent(world).post("/api/projects/bench-tools/merge", json={"into": "Benchmark suite"}, headers=world.agent())
     assert same.status_code == 400 and "same project" in same.json()["detail"]
-    away = agent(world).post("/api/projects/cockpit/merge", json={"into": "final-judge"}, headers=world.agent())
+    away = agent(world).post("/api/projects/cockpit/merge", json={"into": "bench-tools"}, headers=world.agent())
     assert away.status_code == 400 and "stays" in away.json()["detail"]
 
 
 def test_assign_puts_items_in_a_project_and_remove_takes_only_an_unused_one(world: World) -> None:
     first = put_item(world, "note:a", "").json()["id"]
     second = put_item(world, "note:b", "").json()["id"]
-    put_project(world, name="algo")
+    put_project(world, name="app")
     put_project(world, name="spare")
-    assigned = agent(world).post("/api/projects/algo/assign", json={"items": [first, second]}, headers=world.agent())
-    assert assigned.json() == {"project": "algo", "items": [first, second]}
-    assert world.client.get("/api/items", params={"key": "note:a"}).json()["project"] == "algo"
-    missing = agent(world).post("/api/projects/algo/assign", json={"items": [9999]}, headers=world.agent())
+    assigned = agent(world).post("/api/projects/app/assign", json={"items": [first, second]}, headers=world.agent())
+    assert assigned.json() == {"project": "app", "items": [first, second]}
+    assert world.client.get("/api/items", params={"key": "note:a"}).json()["project"] == "app"
+    missing = agent(world).post("/api/projects/app/assign", json={"items": [9999]}, headers=world.agent())
     assert missing.status_code == 404
-    used = agent(world).delete("/api/projects/algo", headers=world.agent())
-    assert used.status_code == 400 and "2 items are in 'algo'" in used.json()["detail"]
+    used = agent(world).delete("/api/projects/app", headers=world.agent())
+    assert used.status_code == 400 and "2 items are in 'app'" in used.json()["detail"]
     assert agent(world).delete("/api/projects/spare", headers=world.agent()).json() == {"removed": "spare"}
     assert agent(world).delete("/api/projects/cockpit", headers=world.agent()).status_code == 400
 
@@ -138,23 +138,23 @@ def test_assign_puts_items_in_a_project_and_remove_takes_only_an_unused_one(worl
     ],
 )
 def test_a_logo_is_a_plain_svg_drawing(world: World, svg: str, words: str) -> None:
-    put_project(world, name="algo")
-    response = agent(world).put("/api/projects", json={"name": "algo", "logo": svg}, headers=world.agent("projects"))
+    put_project(world, name="app")
+    response = agent(world).put("/api/projects", json={"name": "app", "logo": svg}, headers=world.agent("projects"))
     assert response.status_code == 400 and words in response.json()["detail"], response.text
 
 
 def test_a_logo_is_served_as_an_image_that_loads_nothing(world: World) -> None:
-    put_project(world, name="algo")
-    assert world.client.get("/api/projects/algo/logo.svg").status_code == 404
-    stored = put_project(world, name="algo", logo=LOGO)
+    put_project(world, name="app")
+    assert world.client.get("/api/projects/app/logo.svg").status_code == 404
+    stored = put_project(world, name="app", logo=LOGO)
     assert stored["has_logo"] and stored["logo_at"]
-    served = world.client.get("/api/projects/ALGO/logo.svg")
+    served = world.client.get("/api/projects/app/logo.svg")
     assert served.status_code == 200 and served.text == LOGO
     assert served.headers["content-type"].startswith("image/svg+xml")
     assert served.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'"
     # The page lists the projects with the state.
     state = world.client.get("/api/state").json()
-    assert {project["name"]: project["has_logo"] for project in state["projects"]} == {"algo": True, "cockpit": False}
+    assert {project["name"]: project["has_logo"] for project in state["projects"]} == {"app": True, "cockpit": False}
 
 
 def launch(world: World, now: datetime, exists=lambda session_id: False) -> dict | None:
@@ -186,7 +186,7 @@ def age_items(world: World, minutes: int) -> None:
 
 def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: World) -> None:
     now = datetime.now(UTC)
-    put_project(world, name="algo")
+    put_project(world, name="app")
     item = put_item(world, "note:a", "").json()
     first = launch(world, now)
     assert first is not None
@@ -194,7 +194,7 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
     text = first["text"]
     # The new item is young: its own session sets its project first, so the tidy leaves it out.
     assert "These items have none:\n- none" in text
-    assert "Design a logo for each project without one (algo)" in text
+    assert "Design a logo for each project without one (app)" in text
     assert "cockpit project merge NAME --into OTHER --as projects" in text
     assert launch(world, now) is None  # not yet delivered
 
@@ -206,10 +206,10 @@ def test_the_tidy_session_is_asked_daily_and_sooner_while_work_waits(world: Worl
     sent(world, again["id"])
 
     # With nothing waiting, the next tidy is a day after the last.
-    put_project(world, name="algo", logo=LOGO)
+    put_project(world, name="app", logo=LOGO)
     conn = db.connect(world.db_path)
     try:
-        conn.execute("UPDATE items SET project = 'algo'")
+        conn.execute("UPDATE items SET project = 'app'")
     finally:
         conn.close()
     later = now + timedelta(minutes=61)
@@ -267,17 +267,17 @@ def test_a_new_item_s_session_is_asked_to_put_it_in_a_project(world: World) -> N
 
 def test_the_cli_lists_creates_and_merges_projects(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "algo", "about": "The matching algorithm"}'))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "app", "about": "The matching algorithm"}'))
     assert cli.main(["project", "put", "--as", "projects"]) == 0
-    put_project(world, name="Algo eval")
-    put_item(world, "note:a", "algo")
-    assert cli.main(["project", "merge", "Algo eval", "--into", "algo", "--as", "projects"]) == 0
+    put_project(world, name="app eval")
+    put_item(world, "note:a", "app")
+    assert cli.main(["project", "merge", "app eval", "--into", "app", "--as", "projects"]) == 0
     capsys.readouterr()
     assert cli.main(["project", "list"]) == 0
     assert capsys.readouterr().out == (
-        "algo: 1 open, no logo yet (also called Algo eval)\n  The matching algorithm\ncockpit: 0 open\n"
+        "app: 1 open, no logo yet (also called app eval)\n  The matching algorithm\ncockpit: 0 open\n"
     )
-    assert cli.main(["project", "assign", "algo", "--items", "1", "--as", "projects"]) == 0
+    assert cli.main(["project", "assign", "app", "--items", "1", "--as", "projects"]) == 0
 
 
 def test_projects_stay_a_few_broad_areas(world: World) -> None:

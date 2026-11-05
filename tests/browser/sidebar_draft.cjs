@@ -1,19 +1,4 @@
-// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39, to-do 389): an amber
-// pencil before the row's age. Checks, at desktop width:
-// - no pencil while nothing is typed;
-// - typing in the item's step's reply box shows the pencil on that item's row at once, and on no other row;
-// - it is there again after a reload, and while another item shows;
-// - Send takes it away, and a refused reply brings it back with the words;
-// - emptying the box takes it away;
-// - words left in the item's close reason, or in the conversation view of its own session, show it too, and not on
-//   another item whose step answers to that session;
-// - the pencil is in the user's amber;
-// - no page errors.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/sidebar_draft.cjs
+// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39
 
 "use strict";
 
@@ -23,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -141,7 +126,7 @@ async function main() {
     check("emptying the box takes the pencil away", JSON.stringify(cleared) === "[false,false]", JSON.stringify(cleared));
 
     // Words kept from before, in the close reason and in the session's conversation view.
-    // The conversation view keeps one box per item it was opened for (CODEX-233): its words mark that item alone.
+    // The conversation view keeps one box per item it was opened for (regression check): its words mark that item alone.
     for (const [what, key, want] of [
       ["a close reason", `close:${first.id}`, [true, false]],
       ["the session's conversation view opened for the first item", `msg:view:${SESSION_B}:${first.item_id}`, [true, false]],
@@ -153,7 +138,7 @@ async function main() {
       const shown = await settle(want);
       check(`words left in ${what} show the pencil on that item`, JSON.stringify(shown) === JSON.stringify(want), JSON.stringify(shown));
     }
-    // Words kept under the key from before the view's box was per item (CODEX-233) still mark the item the session
+    // Words kept under the key from before the view's box was per item (regression check) still mark the item the session
     // leads, and the view opened for that item takes them over.
     await page.evaluate((key) => localStorage.setItem("cockpit.drafts", JSON.stringify([[key, "Older thought"]])), `msg:view:${SESSION_B}`);
     await page.reload();

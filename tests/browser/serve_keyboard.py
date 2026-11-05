@@ -69,7 +69,7 @@ def serve(work: Path) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
-    settings = replace(fixture.settings, origin=origin, gcloud=[])
+    settings = replace(fixture.settings, origin=origin)
     app = create_app(settings, fixture.deliverer, fixture.cache, fixture.spend_index, fixture.codex_index)
     cookie = auth.session_cookie_value(COOKIE_KEY, EMAIL, int(time.time()) + 3600)
     (work / "runtime.json").write_text(json.dumps({"origin": origin, "cookie": f"{auth.SESSION_COOKIE}={cookie}"}))

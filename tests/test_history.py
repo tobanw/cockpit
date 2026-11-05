@@ -65,7 +65,7 @@ def reply(at: str, text: str, message_id: str) -> dict[str, Any]:
 
 
 def transcript(folder: Path, *entries: dict[str, Any]) -> Path:
-    project = folder / "-home-sam-dev-algo"
+    project = folder / "-home-sam-dev-app"
     project.mkdir(parents=True, exist_ok=True)
     path = project / f"{SESSION_A}.jsonl"
     with path.open("a") as handle:
@@ -143,7 +143,7 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
     # From the first message to the second: the agent's turn, then the rewritten step waits on the user.
     assert first["after"]["time"]["seconds"] == {"you": 0, "agent": 1140, "waiting_on_you": 2400, "waiting": 60}
     # The long step waits for a summary; the short texts show whole, and the user's message always shows in its own
-    # words (to-do 512).
+    # words.
     waiting = [record["ref"] for record in conn.execute("SELECT ref FROM summaries WHERE ref NOT LIKE 'story:%' ORDER BY ref")]
     assert waiting == ["version:2"]
 
@@ -158,8 +158,8 @@ def test_each_action_pairs_with_the_rewrite_of_its_step_or_else_the_agents_reply
 
 
 def test_the_users_message_shows_in_their_own_words(world: World) -> None:
-    # The user wants their actual message, not an AI summary (to-do 512); a started idea keeps the sweeper's
-    # attribution too (to-do 496).
+    # The user wants their actual message, not an AI summary; a started idea keeps the sweeper's
+    # attribution too.
     item = put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     conn = connect(world)
@@ -345,9 +345,8 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
     assert history.item_history(conn, item["id"], NOW, set())["story"]["lines"][-1]["text"] == "Story 2"
     assert stories == ["story", "story"]
 
-    # Once its last step closes, the item row shows the last story as it is, and Claude writes no new one
-    # (message of 2026-10-29: "We don't need the story so far on pieces without a step").
-    # A story still waiting when the step closes is dropped.
+    # Once its last step closes, the item row shows the last story as it is, and Claude writes no new one. A story
+    # still waiting when the step closes is dropped.
     message(conn, item["id"], step["id"], "Thanks", "2026-10-14T12:00:00Z")
     history.item_history(conn, item["id"], NOW, set())
     assert conn.execute("SELECT COUNT(*) FROM summaries WHERE ref LIKE 'story:%' AND summary IS NULL").fetchone()[0] == 1
@@ -367,7 +366,7 @@ def test_an_item_with_an_open_step_and_an_earlier_exchange_gets_its_story_kept_u
 
 
 def test_an_install_without_claude_asks_for_no_story_or_summary(world: World, monkeypatch) -> None:
-    # CODEX-167: on a Codex-only install nothing writes them, so the card waited on "Writing the history…" for ever.
+    # on a Codex-only install nothing writes them, so the card waited on "Writing the history…" for ever.
     setup = config.setup()
     monkeypatch.setattr(config, "setup", lambda: dataclasses.replace(setup, providers=("codex",)))
     item = put_item(world)
@@ -460,8 +459,8 @@ def test_the_page_reads_an_items_history_and_a_missing_item_is_404(world: World)
 def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assembles(
     world: World, monkeypatch: Any
 ) -> None:
-    # A transaction around each item's assembly held the write lock for the whole backfill, one item after
-    # another, so the other workers' writes waited past the busy timeout at every start (22 Oct 2026).
+    # A transaction around each item's assembly held the write lock for the whole backfill, one item after another,
+    # so the other workers' writes waited past the busy timeout at every start.
     item = put_item(world)
     step = put_step(world, body=LONG)["step"]
     conn = connect(world)
@@ -488,7 +487,7 @@ def test_the_backfill_leaves_the_database_free_for_other_writers_while_it_assemb
 def test_a_message_waiting_for_its_session_shows_at_once_and_leaves_the_turn_under_way_to_the_one_before(
     world: World, transcripts: Path
 ) -> None:
-    """To-do 529: the user's message showed in the history only once it reached the busy session, 49 s later."""
+    """the user's message showed in the history only once it reached the busy session, 49 s later."""
     item = put_item(world, sessions=[SESSION_A])
     step = put_step(world)["step"]
     conn = connect(world)
@@ -567,7 +566,7 @@ def test_a_press_after_a_waiting_message_folds_into_the_delivered_exchange_and_s
 
 def test_a_list_of_priorities_that_fits_the_line_needs_no_summary(world: World) -> None:
     conn = connect(world)
-    assert history.goals_summary(conn, ["Groom first", "Ship A"]) is None
+    assert history.goals_summary(conn, ["Service first", "Ship A"]) is None
     assert history.goals_summary(conn, []) is None
     assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
 

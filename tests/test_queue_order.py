@@ -1,4 +1,4 @@
-"""SPEC RANK-18 (item 313, step 717): the sweeper's score alone places steps in the user's queue. Priority, finish
+"""SPEC RANK-18 : the sweeper's score alone places steps in the user's queue. Priority, finish
 steps, answers and an agent's return give a step no place of their own; the user's take, snooze and a timer that ran
 in the place still hold."""
 
@@ -37,9 +37,9 @@ def test_a_step_scored_well_above_a_queued_one_takes_its_place(world: World) -> 
 def test_priority_and_kind_of_step_give_no_place_of_their_own(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=90 - n)["step"] for n in range(4)]
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     set_priority(world, "note:login", "urgent")
-    urgent = put_step(world, item_key="note:login", need="reply:1", ask="Send Nameer to Michał?", score=20)["step"]
+    urgent = put_step(world, item_key="note:login", need="reply:1", ask="Send Alex to Alex?", score=20)["step"]
     question = add_item(world, "How do the usage bars work?")
     answer = put_step(world, item_key=question["key"], need="read:usage-bars", ask="Read how the bars work", score=20)["step"]
     put_item(world, key="note:done", title="Done work")
@@ -55,9 +55,9 @@ def test_priority_and_kind_of_step_give_no_place_of_their_own(world: World) -> N
 def test_the_sweeper_s_score_brings_urgent_work_in(world: World) -> None:
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70 - n)["step"] for n in range(4)]
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     set_priority(world, "note:login", "high")
-    pressing = put_step(world, item_key="note:login", need="reply:1", ask="Send Nameer to Michał?")["step"]
+    pressing = put_step(world, item_key="note:login", need="reply:1", ask="Send Alex to Alex?")["step"]
     assert pressing["id"] in queue_ids(world)[1]  # unscored, at STEP_DEFAULTS' 50
     put_step(world, item_key="note:login", need="reply:1", score=95)  # the sweep's put
     queue, ready = queue_ids(world)
@@ -98,10 +98,10 @@ def test_the_user_s_own_take_and_a_started_step_keep_their_places(world: World) 
     assert world.client.post(f"/api/steps/{weak['id']}/take", json={}, headers=world.user()).status_code == 200
     start_timer(world, steps[1]["id"])
     assert world.client.post(f"/api/steps/{steps[1]['id']}/timer/pause", headers=world.user()).status_code == 200
-    put_item(world, key="note:login", title="Nameer's login")
-    first = put_step(world, item_key="note:login", need="reply:1", ask="Send Nameer to Michał?", score=90)["step"]
-    second = put_step(world, item_key="note:login", need="reply:2", ask="Tell Toban too?", score=90)["step"]
-    third = put_step(world, item_key="note:login", need="reply:3", ask="Tell Cody too?", score=90)["step"]
+    put_item(world, key="note:login", title="Alex's login")
+    first = put_step(world, item_key="note:login", need="reply:1", ask="Send Alex to Alex?", score=90)["step"]
+    second = put_step(world, item_key="note:login", need="reply:2", ask="Tell Alex too?", score=90)["step"]
+    third = put_step(world, item_key="note:login", need="reply:3", ask="Tell Alex too?", score=90)["step"]
     queue, ready = queue_ids(world)
     assert weak["id"] in queue and steps[1]["id"] in queue
     assert first["id"] in queue and second["id"] in queue and third["id"] in ready
@@ -116,7 +116,7 @@ def test_a_returned_step_started_in_its_place_keeps_it(world: World) -> None:
     run_sql(world, "UPDATE steps SET queued_at = '2026-10-27T08:00:00Z'")
     start_timer(world, steps[3]["id"])
     assert world.client.post(f"/api/steps/{steps[3]['id']}/timer/pause", headers=world.user()).status_code == 200
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     strong = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=90)["step"] for n in range(4)]
     queue, ready = queue_ids(world)
     assert steps[3]["id"] in queue and strong[3]["id"] in ready
@@ -130,7 +130,7 @@ def test_a_step_worked_on_before_its_hand_off_gives_way_once_returned(world: Wor
         returned(world, step["id"])
     # The hand-off ended the timer; the agent's return came later, as it does outside a test.
     run_sql(world, "UPDATE time_spans SET started_at = '2026-10-27T07:00:00Z', ended_at = '2026-10-27T07:30:00Z'")
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     strong = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=90)["step"] for n in range(4)]
     queue = queue_ids(world)[0]
     assert sorted(queue) == sorted(step["id"] for step in strong)
@@ -143,7 +143,7 @@ def test_a_quick_return_after_a_hand_off_holds_no_place(world: World) -> None:
     start_timer(world, steps[0]["id"])
     returned(world, steps[0]["id"])
     run_sql(world, "UPDATE time_spans SET started_at = '2026-10-27T07:00:00Z'")  # worked on long before the hand-off
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     strong = [put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=90)["step"] for n in range(4)]
     assert sorted(queue_ids(world)[0]) == sorted(step["id"] for step in strong)
 
@@ -162,8 +162,6 @@ def test_a_finish_step_the_closing_session_wrote_takes_a_place_by_its_score(worl
 
 
 def test_a_sweep_s_scores_swap_places_once_it_finishes(world: World) -> None:
-    # Live, 2026-10-27 18:13: the sweep scored a waiting step 86 while a queued one still had its old 75, two seconds
-    # before rescoring it 82, and the swap in between took the queued step's place.
     put_item(world)
     quick = put_step(world, need="quick", ask="Quick to-do", score=75)["step"]
     others = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=70)["step"] for n in range(3)]
@@ -171,8 +169,8 @@ def test_a_sweep_s_scores_swap_places_once_it_finishes(world: World) -> None:
     sweep = agent_client(world).post("/api/sweeps/start", json={"reorder": False}, headers=world.agent()).json()
     put_step(world, need="read", score=86)
     # Another session's put in the middle of the sweep swaps nothing either.
-    other = agent_client(world).post("/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": "other",
-                                                         "ask": "Another session's ask"}, headers=world.agent("algo-1"))
+    other = agent_client(world).post("/api/steps", json={"item_key": "gh:example-org/app#1", "need": "other",
+                                                         "ask": "Another session's ask"}, headers=world.agent("app-1"))
     assert other.status_code == 200, other.text
     put_step(world, need="quick", score=82)
     assert quick["id"] in queue_ids(world)[0] and waiting["id"] in queue_ids(world)[1]
@@ -198,9 +196,9 @@ def test_the_migration_ends_only_the_takes_an_agent_s_return_made(tmp_path: Path
             (step_id, f"n{step_id}", at, at, at, at),
         )
     events = [
-        ("step.return", "agent:algo", 11),  # the agent's return made the take: it ends
+        ("step.return", "agent:app", 11),  # the agent's return made the take: it ends
         ("step.return", "user", 12),  # the user's Take back
-        ("step.return", "agent:algo", 13),
+        ("step.return", "agent:app", 13),
         ("step.take", "user", 13),  # the user's Take after an agent's return
     ]  # step 14 has no event and keeps its take
     for kind, actor, step_id in events:
@@ -236,7 +234,7 @@ def test_a_step_worked_on_in_its_place_keeps_it_after_a_closing_answer_is_undone
     body = {"step_id": step["id"], "how": "complete", "answer": closing["text"], "note": "", "reason": "done", "session_id": SESSION_A}
     assert world.client.post(f"/api/items/{item['id']}/finish", json=body, headers=world.user()).status_code == 200
     assert world.client.post(f"/api/items/{item['id']}/reopen", headers=world.user()).status_code == 200
-    put_item(world, key="note:login", title="Nameer's login")
+    put_item(world, key="note:login", title="Alex's login")
     for n in range(4):
         put_step(world, item_key="note:login", need=f"reply:{n}", ask=f"Ask {n}", score=90)
     assert step["id"] in queue_ids(world)[0]
@@ -249,7 +247,7 @@ def test_add_takes_the_priority_from_the_user_s_words(world: World) -> None:
         assert response.status_code == 200, response.text
         return response.json()
 
-    high = added("Nameer needs the score-store writer login, can you check? High priority.")
+    high = added("Alex needs the score-store writer login, can you check? High priority.")
     assert high["priority"] == "high" and "priority" in high["user_fields"]
     assert added("This is urgent: the DAG fails")["priority"] == "urgent"
     assert added("Look at the eval page, not urgent")["priority"] == "normal"
@@ -264,8 +262,8 @@ def test_add_leaves_the_priority_alone_for_a_mention_or_a_negation(world: World)
         assert response.status_code == 200, response.text
         return response.json()["priority"]
 
-    assert priority("Can you check score-store-writer-credentials for prod writes; Nameer may have solved it,"
-                    " else I ask Michal. High priority.") == "high"
+    assert priority("Can you check score-store-writer-credentials for prod writes; Alex may have solved it,"
+                    " else I ask Alex. High priority.") == "high"
     assert priority("Urgent: the DAG fails") == "urgent"
     assert priority("Not high priority: rename the chip") == "normal"
     assert priority("Non-urgent: tidy the README") == "normal"
@@ -279,7 +277,7 @@ def test_add_leaves_the_priority_alone_for_a_mention_or_a_negation(world: World)
 
 
 def test_the_user_s_close_lets_a_higher_waiting_step_replace_a_lower_one_whatever_the_gap(world: World) -> None:
-    # SPEC RANK-19 (to-do 477): between presses a waiting step needs PLACE_MARGIN to take a place; the user's close
+    # SPEC RANK-19: between presses a waiting step needs PLACE_MARGIN to take a place; the user's close
     # re-sorts the queue once, so every waiting step scored above a movable queued one takes its place.
     put_item(world)
     steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=score)["step"] for n, score in enumerate((90, 80, 79, 70))]

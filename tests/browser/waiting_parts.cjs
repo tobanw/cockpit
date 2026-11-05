@@ -1,10 +1,10 @@
-// Waiting's parts by what the work waits for (to-do 467). On the page with the list at its left, at 1280 px dark and
+// Waiting's parts by what the work waits for. On the page with the list at its left, at 1280 px dark and
 // 390 px light, checks:
 // - opened, Waiting shows a small heading per kind of wait, in the page's order (WAIT_PARTS), each with its count;
 // - every item row sits under the heading of the part the server gives it (`wait`), a snoozed step under Snoozed by you;
 // - the headings' counts add up to Waiting's own count, which counts rows only;
 // - the keyboard's J skips the headings.
-// - a resting agent's row says on hover why it rests (to-do 513), and a rest the user chose sits under Snoozed by you
+// - a resting agent's row says on hover why it rests, and a rest the user chose sits under Snoozed by you
 //   with a clock.
 // Saves a screenshot of each in the work dir.
 //

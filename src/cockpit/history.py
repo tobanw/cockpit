@@ -16,7 +16,7 @@ item's steps, waiting on the user once an answer is on Cockpit, and waiting othe
 
 Cockpit reads each turn of every item's sessions from the session's transcript (`read_turns`), and Claude writes
 a one-line summary of each long agent text in the background (`summarize_next`). Until a summary is ready the page
-shows the text's first words. The user's own messages show in their own words, never summarised (to-do 512).
+shows the text's first words. The user's own messages show in their own words, never summarised .
 
 An item with an open step and two exchanges or more also gets its story: one short dated line per turn of the
 work, from how it started to where it stands, which a step card shows above the earlier exchanges. Claude writes it
@@ -24,7 +24,7 @@ in the background from the whole history, again whenever the history changed; me
 Once the item has no open step, it keeps the last story written and Claude writes no new one.
 
 An install without Claude as a provider writes neither (server.py starts `history_forever` only with it): the page
-shows the texts' first words and no story, rather than a story it waits for for ever (CODEX-167).
+shows the texts' first words and no story, rather than a story it waits for for ever .
 """
 
 from __future__ import annotations
@@ -50,18 +50,17 @@ VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command"
 VERSION_JSON = ("details", "answers", "command", "permission", "closes")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
-# A to-do started from the sweeper's ideas opens with this (the Start key ideas had until 2026-11-03, SPEC NEXT-45).
-# The words after it are the sweeper's, so the story tells them as the sweeper's idea.
+# A to-do started
 STARTED_IDEA = "Started the sweeper's idea: "
 # A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the
-# current reply whole (feedback 251), and 4,000 characters cut off an answer at its end.
+# current reply whole, and 4,000 characters cut off an answer at its end.
 REPLY_CHARS = 20000
 # History starts here: Cockpit has kept every message since then.
 SINCE = "2026-10-04T00:00:00Z"
 # The background worker writes waiting summaries this often.
 PASS_SECONDS = 60
 # Turns are read this often, on their own, so a session's reply reaches the user's page while summaries are being
-# written (feedback 251: a reply waited minutes behind them).
+# written
 TURNS_SECONDS = 10
 MODEL = "haiku"
 TIMEOUT_SECONDS = 120
@@ -77,8 +76,7 @@ STORY_TIMEOUT_SECONDS = 300
 # The story reads each text cut to this long, and the latest exchanges up to this many.
 STORY_TEXT_CHARS = 1500
 STORY_ENTRIES = 40
-# A line of the story: its UTC time, then what happened ("2026-10-17 09:41: You started …"); feedback 287 asked
-# for structure the eye can scan instead of one paragraph, feedback 289 for each line's age.
+# A line of the story: its UTC time, then what happened
 STORY_LINE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: UTC)?: (\S.*)")
 # The story's first line: one sentence on the whole task so far, which the step card keeps in view (NEXT-52).
 STORY_SUMMARY = "Summary: "
@@ -289,7 +287,7 @@ def _author(author: str) -> str:
 def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> list[dict[str, Any]]:
     marks = ", ".join("?" for _ in step_ids) or "NULL"
     # A message still waiting to reach its session (its turn under way, or Take back) shows from the moment the user
-    # sent it, at that time, until delivery moves it to when the session got it (to-do 529).
+    # sent it, at that time, until delivery moves it to when the session got it.
     actions = [
         {"kind": "message", "at": record["sent_at"] or record["created_at"], "step_id": record["step_id"],
          "session_id": record["session_id"], "text": record["text"], "pending": record["state"] != "sent"}
@@ -464,9 +462,8 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
         turn = next(
             (t for t in turns if t["ended_at"] > start and (session is None or t["session_id"] == session)), None
         )
-        # What came back to a press whose step closed before any step was put up is that closure (item 235: a Run
-        # closed its step a minute later, and the finish step the sweeper put 14 h on was not its answer). A new
-        # version of the pressed step itself (reopened and rewritten) is still its answer.
+        # What came back to a press whose step closed before any step was put up is that closure. A new version of
+        # the pressed step itself (reopened and rewritten) is still its answer.
         closed_first = (
             action["kind"] in PRESS_KINDS and closed is not None and not own
             and all(version["at"] > closed["closed_at"] for version in in_window)
@@ -546,8 +543,7 @@ def _fold_presses(
     entries: list[dict[str, Any]], entry_checks: list[list[dict[str, Any]]], steps: dict[int, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """An entry that only records a press (Run, Allow, Done or Dismiss) with nothing back but a closure becomes a
-    note on the entry before it, which gains its time and what others did after it (feedback 291: "You ran the
-    step's command / Closed the step: done" said nothing of its own). The entry's `folded` keeps each such press's
+    note on the entry before it, which gains its time and what others did after it . The entry's `folded` keeps each such press's
     time, step and note: the card counts the press as an action on its step, and the story reads it in order. A
     press the agent answered, or still has to, stays an entry."""
     kept: list[dict[str, Any]] = []
@@ -794,13 +790,13 @@ replied. {name} reads your story on the card of the step that now needs them, ab
 exchanges, to get back into the whole story before acting.
 
 First write one line "Summary: " and one sentence of at most 25 words on the whole task so far: what it is for and
-where it stands, e.g. "Summary: You asked for a skill to refit the scorer; the agent built it and the first refit
+where it stands, e.g. "Summary: You asked for a skill to refit the parser; the agent built it and the first refit
 is running". {name} reads it on its own above the folded history, to recall the task at a glance.
 
 Then write one line per turn of the work, oldest first, so {name} can scan down the times: three to seven lines. A turn
 is a stretch of work toward one aim; exchanges that belong together share a line, timed by the moment the turn
 began. Each line is that time copied from the input as "YYYY-MM-DD HH:MM", a colon and one short sentence of at most
-20 words on who did what, e.g. "2026-10-17 09:41: You started this task to refit the scorer, and asked for a skill to
+20 words on who did what, e.g. "2026-10-17 09:41: You started this task to refit the parser, and asked for a skill to
 run it". The page shows each time as an age, such as "3 d ago". The first line tells how the work started: who
 started it and what for. The last line tells where it stands now, timed by the latest exchange; the step below the
 story says what is asked of {name}, so leave out what to do next. A message that opens with "{STARTED_IDEA.strip()}"

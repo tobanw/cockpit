@@ -1,14 +1,12 @@
-// Words and answers that arrive while a request waits (daily Sol review 2026-10-21, CODEX-41 to CODEX-46):
-// - a refused send puts its words back only into a box that still writes to the same session;
-// - a notice that comes while the Add more box is open waits for the box;
-// - the priorities saved twice while the first save waits save both, in order, also when the first one fails;
-// - a spec editor takes no input while its save waits;
-// - two chip choices on a spec row, the second made while the first one's save waits, are both saved (CODEX-191);
-//   one made during the reload after a save is saved too, and a waiting one can go back to the row's value;
-// - a briefing whose text failed to load is asked again on the next poll;
-// - on Usage, a period's late answer gives way to the period picked after it.
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_races.cjs.
-// Uses the isolated fixture of keyboard.cjs; never touches live work or real agents.
+// Words and answers that arrive while a request waits: - a refused send puts its words back only into a box that
+// still writes to the same session; - a notice that comes while the Add more box is open waits for the box; - the
+// priorities saved twice while the first save waits save both, in order, also when the first one fails; - a spec
+// editor takes no input while its save waits; - two chip choices on a spec row, the second made while the first one's
+// save waits, are both saved (regression check);   one made during the reload after a save is saved too, and a waiting one
+// can go back to the row's value; - a briefing whose text failed to load is asked again on the next poll; - on Usage,
+// a period's late answer gives way to the period picked after it. Run with
+// PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_races.cjs. Uses the isolated fixture of
+// keyboard.cjs; never touches live work or real agents.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -227,7 +225,7 @@ let browser;
     await page.unroute("**/api/spec/part");
   });
 
-  // Two chip choices on one row, the second while the first one's save waits: both are saved (CODEX-191).
+  // Two chip choices on one row, the second while the first one's save waits: both are saved (regression check).
   await check("Two chip choices on a row while the first save waits save both", async () => {
     await page.goto(origin + "/spec");
     const bodies = [];

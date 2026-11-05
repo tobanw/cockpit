@@ -8,9 +8,7 @@ The server is the one writer that both the page and every session can reach, so
 edits from either go through here. A part edit names the exact block it
 replaces; a whole edit names the version it started from. Either fails with a
 conflict when the file changed underneath it, and each edit is committed on its
-own and pushed, as the manage-skills skill does for skills. A spec edit that stayed
-unpushed left Cockpit's checkout out of step with GitHub after each code push from a
-worktree, so `cockpit deploy` would have installed older code (SPEC CODE-7). The user's
+own and pushed, as the manage-skills skill does for skills. Spec edits are pushed so a later deploy includes them (SPEC CODE-7). The user's
 edit of a requirement row replaces its "Last change" cell, which holds only the
 latest change (the repo's history holds the earlier ones); agents write that cell
 themselves, as the spec's rules ask.

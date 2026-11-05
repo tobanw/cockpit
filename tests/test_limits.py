@@ -193,7 +193,7 @@ def test_a_stop_more_than_a_week_old_is_left(world: World, stopped: dict) -> Non
 
 def test_a_fresh_record_with_room_is_no_sign_that_a_call_went_through(world: World, answers: dict) -> None:
     """The status line writes the record again at the time it runs, with the numbers of the last answer before the
-    limit: on 2026-10-24 that told three sessions to continue four times in eight minutes."""
+    limit:"""
     world.cache.sessions = [make_session(SESSION_A, pid=101), make_session(SESSION_B, pid=102)]
     usage(world, NOW - timedelta(minutes=1), 97, NOW + timedelta(days=3))
     assert sync(world) == []

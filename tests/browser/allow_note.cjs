@@ -1,10 +1,8 @@
-// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_note.cjs.
-// Uses the keyboard fixture's isolated database; never touches live work or real agents.
-//
-// PERM-7 (feedback 282, "maybe approval can sometimes add a comment to the agent instead"): a blocked call's card
-// takes a short note, at desktop and phone width, and Add rule sends it with the retry as the user's own message; a
-// card with no note sends Cockpit's retry alone. The rule editor opens on Sentence (PERM-11, 2026-10-30), and Send
-// as you is the card's first answer (PERM-13).
+// Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_note.cjs. Uses the keyboard
+// fixture's isolated database; never touches live work or real agents.  PERM-7: a blocked call's card takes a short
+// note, at desktop and phone width, and Add rule sends it with the retry as the user's own message; a card with no
+// note sends Cockpit's retry alone. The rule editor opens on Sentence, and Send as you is the card's first answer
+// (PERM-13).
 "use strict";
 
 const assert = require("node:assert/strict");

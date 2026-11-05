@@ -192,7 +192,7 @@ def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: 
 
 def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_it_there(world: World) -> None:
     """CODE-8: on 29 Oct a spec edit's pull set another session's uncommitted migration aside in git's stash."""
-    # Sol's reviews of CODE-8: a name that is not UTF-8, and a rename only the work tree knows of.
+    # A name that is not UTF-8, and a rename only the work tree knows of.
     odd = os.fsdecode(b"caf\xff.md")
     (world.spec_repo / odd).write_text("one\n")
     (world.spec_repo / "Rold.py").write_text("print('a file long enough to be seen as renamed')\n")
@@ -202,11 +202,11 @@ def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_
     (world.spec_repo / odd).write_text("two\n")
     os.rename(world.spec_repo / "Rold.py", world.spec_repo / "anew.py")
     git(world.spec_repo, "add", "-N", "anew.py")
-    # Sol's review of CODE-8: git's own setting must not bring the stash back.
+    # Git's own setting must not bring the stash back.
     git(world.spec_repo, "config", "rebase.autoStash", "true")
     (world.spec_repo / "code.py").write_text("print('half done')\n")
     git(world.spec_repo, "add", "code.py")
-    # A change staged and then put back in the file still counts (Sol's review of CODE-8).
+    # A change staged and then put back in the file still counts.
     (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT + "\nA note.\n")
     git(world.spec_repo, "add", "docs/SPEC.md")
     (world.spec_repo / "docs" / "SPEC.md").write_text(SPEC_TEXT)
@@ -250,13 +250,13 @@ def test_part_edit_conflicts_when_the_text_moved(world: World) -> None:
 def test_removing_a_list_item_and_an_agent_edit_without_stamps(world: World) -> None:
     client = TestClient(world.client.app, base_url=ORIGIN)
     response = client.post(
-        "/api/spec/part", json={"old": "- First note.", "new": ""}, headers=world.agent("spec-keeper")
+        "/api/spec/part", json={"old": "- First note.", "new": ""}, headers=world.agent("spec-example")
     )
     assert response.status_code == 200
     text = spec_text(world)
     assert "First note" not in text and "- Second note." in text
     assert "Sam edited" not in text
-    assert commits(world)[0] == "Spec: agent:spec-keeper edited a list item under Notes (removed) on Cockpit"
+    assert commits(world)[0] == "Spec: agent:spec-example edited a list item under Notes (removed) on Cockpit"
 
 
 def test_whole_edit_checks_the_version_and_names_what_changed(world: World) -> None:

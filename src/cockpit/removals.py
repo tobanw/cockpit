@@ -1,25 +1,7 @@
 """Taking finished sessions off `claude agents` (SPEC SESSION-4).
 
 Cockpit stops a session when the user archives it, closes its task, or leaves it idle, and a stopped session stays
-in `claude agents` until it is removed. The user, on 2026-10-26: "if I ssh into claude agents myself I still see a
-bazillion million open sessions it seems we never close them again?" Once every Cockpit item a stopped session
-belongs to is closed (archived or done), with no open step or waiting message to it, Cockpit runs `claude rm` on
-it (due, Deliverer.remove), on every account that lists it. Claude keeps the conversation and refuses to delete a
-worktree with unsaved or unpushed work; such a session stays listed, and Cockpit asks again only once it has changed
-(refused).
-
-`claude rm` deletes the session's job folder, which holds the options it started with (`respawnFlags`: its name,
-model and effort), and the worktree it entered (`worktreePath`) when that is clean, with the branch when Claude made
-it. Cockpit records the options and the worktree's branch and commit with the session as it listed it, and lists the
-session on as it was, stopped (listed). A message to it adds the worktree again (restore) and resumes it with those
-options (flags), so it continues under its own id with its own name, model and effort. A resume without them
-continues the conversation on Claude's defaults and with the prompt as its name (tried 2026-10-27). Sessions can
-share a worktree: Cockpit keeps a session while a running one works in its worktree (busy), and a message to any
-session whose folder is gone adds the worktree again from the record of the session whose removal deleted it.
-
-A removal whose answer is lost, as when Cockpit restarts or times out during `claude rm`, may have been carried out,
-so its record lists too; a copy `claude agents` lists that is as new or newer takes its place (sessions.with_removed).
-"""
+in `claude agents` until it is removed."""
 
 from __future__ import annotations
 

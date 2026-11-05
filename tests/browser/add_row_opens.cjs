@@ -1,9 +1,8 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/add_row_opens.cjs.
 // Uses the keyboard fixture's isolated database; never touches live work or real agents.
 //
-// CONTROL-18 (to-do 504, 3 Nov: "I created a new task, and wanted to click on it to add a follow up but clicking on it
-// makes nothing happen"): a to-do just added opens from its row in Busy as soon as the server made it, also while the
-// state the page asks every few seconds is slow to come, as it is on a loaded devbox. At 1280 px, with every state
+// CONTROL-18: a to-do just added opens from its row in Busy as soon as the server made it, also while the
+// state the page asks every few seconds is slow to come, as it is on a loaded host. At 1280 px, with every state
 // held from the Add on:
 // - a click on the row while the Add is on its way to the server changes nothing yet;
 // - once the server answers the Add, the row carries the server's item, with no new state, and that click opens it

@@ -1,5 +1,5 @@
 /* Marks (UI-25, UI-34): the line drawings that lead a section, a group, a stage or a row. icons.js
-   draws each as a mask on :root (--mark-NAME); a mark here sets --glyph on its own element and paints it
+   draws each as a mask on:root (--mark-NAME); a mark here sets --glyph on its own element and paints it
    in a theme colour. A page without icons.js (sign-in, errors) leaves --glyph clear, so no mark shows
    there. Every mark is decoration: screen readers skip it, and its meaning stays in the words or the
    tooltip beside it. Sizes: 12 px beside 11 to 13 px text, 16 px before a heading or a group's name.
@@ -8,8 +8,8 @@
 /* Every mark: a box the mark fills, painted through the mask. */
 .section-head h2::before,
 :is(#patterns, #time, #permissions) > details.more > summary::after,
-#work .group > summary::after,
-#queue .group > summary::after,
+#work.group > summary::after,
+#queue.group > summary::after,
 .prio::before,
 .row:is(.high, .urgent) > .row-head::before,
 .chip.goal > :is(.goal-sprite, .goal-paused),
@@ -21,13 +21,13 @@ a:is(.src-github, .src-linear)::before {
 /* Section headings: each section's emblem before its name, in the heading's colour. */
 .section-head h2 { display: inline-flex; align-items: center; gap: 8px; }
 .section-head h2::before { content: ""; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
-#pinned .section-head h2::before { --glyph: var(--mark-pin); }
-#work .section-head h2::before { --glyph: var(--mark-doc); }
+#pinned.section-head h2::before { --glyph: var(--mark-pin); }
+#work.section-head h2::before { --glyph: var(--mark-doc); }
 /* Patterns, Your time and Permissions open from their heading: the chevron, the emblem, the name. */
 /* The chevron comes first wherever a summary also carries a mark (flex order: chevron, mark, name). */
 :is(#patterns, #time, #permissions) > details.more > summary::before,
-#work .group > summary::before,
-#queue .group > summary::before { order: -2; }
+#work.group > summary::before,
+#queue.group > summary::before { order: -2; }
 :is(#patterns, #time, #permissions) > details.more > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: currentColor; }
 #patterns > details.more > summary::after { --glyph: var(--mark-chart); }
 #time > details.more > summary::after { --glyph: var(--mark-hourglass); }
@@ -35,22 +35,22 @@ a:is(.src-github, .src-linear)::before {
 
 /* Every group's mark, after the chevron: on All work, Matters most's radar and who has the next move; under
    the queue, ready next's stack, snoozed's clock and closed's check. The names start on one edge. */
-#work .group > summary::after,
-#queue .group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
-#queue .group.ready-next > summary::after { --glyph: var(--mark-layers); }
-#queue .group.snoozed > summary::after { --glyph: var(--mark-clock); }
-#work .group.in-progress > summary::after { --glyph: var(--mark-radar); }
-#work .group.agents > summary::after { --glyph: var(--mark-bot); }
-#work .group.bots > summary::after { --glyph: var(--mark-bug); }
-#work .group.people > summary::after { --glyph: var(--mark-people); }
-#work .group.merge > summary::after { --glyph: var(--mark-merge); }
-#work .group.nobody > summary::after { --glyph: var(--mark-nobody); --who: var(--shield-label); }
-#work .group.done > summary::after { --glyph: var(--mark-flag); }
+#work.group > summary::after,
+#queue.group > summary::after { content: ""; order: -1; flex-shrink: 0; width: 16px; height: 16px; background: var(--who, currentColor); }
+#queue.group.ready-next > summary::after { --glyph: var(--mark-layers); }
+#queue.group.snoozed > summary::after { --glyph: var(--mark-clock); }
+#work.group.in-progress > summary::after { --glyph: var(--mark-radar); }
+#work.group.agents > summary::after { --glyph: var(--mark-bot); }
+#work.group.bots > summary::after { --glyph: var(--mark-bug); }
+#work.group.people > summary::after { --glyph: var(--mark-people); }
+#work.group.merge > summary::after { --glyph: var(--mark-merge); }
+#work.group.nobody > summary::after { --glyph: var(--mark-nobody); --who: var(--shield-label); }
+#work.group.done > summary::after { --glyph: var(--mark-flag); }
 /* Search's filter (VIEW-21) also groups the work waiting for the user, and the work closed earlier. */
-#work .group.you > summary::after { --glyph: var(--mark-person); }
-#work .group.closed-found > summary::after { --glyph: var(--mark-archive); }
+#work.group.you > summary::after { --glyph: var(--mark-person); }
+#work.group.closed-found > summary::after { --glyph: var(--mark-archive); }
 /* The other groupings (by state, stage, priority, repo, account) carry no mark: the name follows the chevron. */
-#work .group.view > summary::after { content: none; }
+#work.group.view > summary::after { content: none; }
 
 /* Stage marks: a ring that fills as the work moves on, from planning's dashed ring to prod's full one;
    done is the ring with a check. */
@@ -83,7 +83,7 @@ a:is(.src-github, .src-linear)::before {
 
 /* Sessions: each session is a round dot in its state's colour wherever one is named (UI-25): filled
    while it works (blue), waits on the user (amber), has finished (green) or failed (red); a blue ring
-   while its turn ended and a timer can wake it; a grey ring once stopped. The dot's rules are .dot's in
+   while its turn ended and a timer can wake it; a grey ring once stopped. The dot's rules are.dot's in
    look.css. */
 /* Where the line already leads with the session's dot, its name goes without a second one. */
 .session-entry .session-mark { display: none; }
@@ -99,14 +99,14 @@ a:is(.src-github, .src-linear)::before {
 .chip.goal > b { font: var(--readout); font-variant-numeric: tabular-nums; font-synthesis: none; color: var(--text); }
 .chip.goal.paused { color: var(--text-3); }
 
-/* Blocked and waiting: its heading is the list's ::after, so it shows only while something waits. */
-#blocked > .blocked-list {
+/* Blocked and waiting: its heading is the list's::after, so it shows only while something waits. */
+#blocked >.blocked-list {
   position: relative;
   gap: 0;
   background: var(--surface);
   box-shadow: var(--shadow-next), inset 0 1px 0 0 var(--display-hi);
 }
-#blocked > .blocked-list::after {
+#blocked >.blocked-list::after {
   content: "Blocked and waiting";
   position: absolute;
   z-index: 5;
@@ -125,10 +125,10 @@ a:is(.src-github, .src-linear)::before {
   white-space: nowrap;
   pointer-events: none;
 }
-#blocked > .blocked-list > * { margin: 0; border-radius: 0; box-shadow: none; }
-#blocked > .blocked-list > * + * { box-shadow: inset 0 1px 0 0 var(--line); }
-#blocked > .blocked-list > :first-child { padding-top: 28px; }
-#blocked > .blocked-list > .more-row { justify-self: stretch; padding: 8px 12px; text-align: left; }
+#blocked >.blocked-list > * { margin: 0; border-radius: 0; box-shadow: none; }
+#blocked >.blocked-list > * + * { box-shadow: inset 0 1px 0 0 var(--line); }
+#blocked >.blocked-list >:first-child { padding-top: 28px; }
+#blocked >.blocked-list >.more-row { justify-self: stretch; padding: 8px 12px; text-align: left; }
 
 /* A step that left: its words fade. */
 .next-card.left > .step-context { opacity: 1; }
@@ -143,19 +143,19 @@ a:is(.src-github, .src-linear)::before {
 /* Board: each row's session dots keep a slot of three at the stage's right, so the stages end on one
    edge down the list. A phone puts the dots beside the age, over the stage, which ends on the row's edge. */
 @media (min-width: 641px) {
-  #work .row-side .dots { flex: none; width: 26px; justify-content: flex-end; }
-  #work .row-side .dots:empty { display: inline-flex; }
+  #work.row-side.dots { flex: none; width: 26px; justify-content: flex-end; }
+  #work.row-side.dots:empty { display: inline-flex; }
 }
 @media (max-width: 640px) {
-  #work .row-side .dots { order: -3; }
-  #work .row-side .row-age { flex-basis: auto; }
-  #work .row-side { row-gap: 0; }
-  #work .row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
+  #work.row-side.dots { order: -3; }
+  #work.row-side.row-age { flex-basis: auto; }
+  #work.row-side { row-gap: 0; }
+  #work.row-side::before { content: ""; order: -1; flex-basis: 100%; height: 4px; }
 }
 
 
 @media (max-width: 640px) {
-  #blocked > .blocked-list::after { left: 7px; }
+  #blocked >.blocked-list::after { left: 7px; }
   /* A blocked call's title takes the first line from the card's text edge, like a queue row's, and wraps
      to two lines; the kind mark leads the line under it, with who asked and how long ago. */
   :is(#blocked, #next) .blocked-card > .blocked-head { flex-wrap: wrap; row-gap: 4px; }
@@ -234,15 +234,15 @@ a:is(.src-github, .src-linear)::before {
 
 /* Lists: the queue, each group's list and the log's list are cards (look.css rounds them). A group's
    heading stands above its list, alone while the group is closed; look.css sets it in the serif. */
-#queue > .list,
+#queue >.list,
 :is(#queue, #work) .group > :is(.list, .closed-list) {
   position: relative;
   border-radius: 0;
   box-shadow: var(--shadow-card);
 }
-#work .group > .list { box-shadow: var(--shadow-flat); }
+#work.group >.list { box-shadow: var(--shadow-flat); }
 :is(#queue, #work) .list > .row > .row-head { border-radius: 0; }
-#queue > .list { padding-top: 10px; }
+#queue >.list { padding-top: 10px; }
 :is(#queue, #work) .group > summary {
   height: 20px;
   padding: 2px 11px;
@@ -258,12 +258,12 @@ a:is(.src-github, .src-linear)::before {
 }
 :is(#queue, #work) .group > summary { position: relative; z-index: 1; margin-left: 25px; padding-left: 9px; }
 :is(#queue, #work) .group.you > summary { color: var(--lamp-amber); }
-#work .group.agents > summary { color: var(--lamp-blue); }
+#work.group.agents > summary { color: var(--lamp-blue); }
 :is(#queue, #work) .group:is(.merge, .done) > summary { color: var(--lamp-green); }
 :is(#queue, #work) .group > summary::before,
 :is(#queue, #work) .group > summary .group-count { color: var(--shield-label); }
 /* Room between a list and the next group's heading. */
-#queue > .list + .group,
+#queue >.list +.group,
 :is(#queue, #work) .group[open] + .group { margin-top: 20px; }
 :is(#queue, #work) .group[open] > :is(.list, .closed-list) { margin-top: -10px; padding-top: 10px; }
 @media (hover: hover) and (pointer: fine) {
@@ -310,17 +310,15 @@ a:is(.src-github, .src-linear)::before {
 /* Add is a square amber key with its plus at 16 px, the header's right bookend to the brand key on the left
    (UI-32); its words are in the tooltip. */
 #add { justify-content: center; width: 28px; padding: 0; }
-#add .icon { width: 16px; height: 16px; }
+#add.icon { width: 16px; height: 16px; }
 .brand-mark { width: 28px; height: 28px; }
 .counts { flex: 0 1 auto; }
 /* The counts' fade (for when they do not fit) falls on room after the last count. */
 @media (min-width: 1001px) {
   .counts { margin-right: -24px; padding-right: 24px; }
 }
-/* gcloud is its gauge or sign alone, the usage's last part; the time left heads its hover card. */
-.gcloud-chip { justify-content: center; width: 28px; padding: 0; }
+
 @media (min-width: 1001px) and (max-width: 1279px) {
-  .gcloud-chip.ok { display: inline-flex; }
 }
 @media (max-width: 1000px) {
   .brand-menu { padding-top: calc((var(--header-h) - 36px) / 2); }

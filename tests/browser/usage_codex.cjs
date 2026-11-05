@@ -1,5 +1,5 @@
 // The Usage page with Codex beside Claude, compact (SPEC SESSION-10), at 1280 and 390 px in both themes: a meter
-// for each Codex account signed in on the devbox among the weekly limits, with their sum when there are several, its chart in the last 30 days, its tile among the totals, its card under "Where it
+// for each Codex account signed in on the host among the weekly limits, with their sum when there are several, its chart in the last 30 days, its tile among the totals, its card under "Where it
 // went" and the "Of its week" column in its table; thin bars and little padding; nothing wider than the window.
 //
 // Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
@@ -17,13 +17,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
-// The Codex accounts signed in on the devbox (config.CODEX_HOMES), each with its own meter.
+// The Codex accounts signed in on the host (config.CODEX_HOMES), each with its own meter.
 const CODEX_ACCOUNTS = [".codex", ".codex-2"].filter((folder) => fs.existsSync(path.join(os.homedir(), folder, "auth.json"))).length;
 // Cockpit's first count of the live transcripts.
 const COUNTED_MS = 15 * 60e3;

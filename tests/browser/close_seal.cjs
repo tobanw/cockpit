@@ -1,19 +1,4 @@
-// Closing a task is always explicit (SPEC CONTROL-17, feedback 222 of 17 Oct): it goes through a solid plum
-// key, plays the close animation, and the notice after it is plum and reads "Closed! (N in the last 24h)" with Undo.
-// Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task
-// done on the last step (one press, feedback 265), Close item in its box, and Close in an expanded All work row:
-// - the key is solid plum (the page's --complete);
-// - a ring leaves the pressed key, one of the twelve close animations plays (its pieces, or the GPU closes' canvas, carry `data-close`), no
-//   checkmark shows, and its pieces are gone within three seconds;
-// - the notice is plum and counts one more close each time, which the server's count confirms;
-// - Undo on the row's notice brings the item back to All work.
-// It also saves a screenshot of each close key and of the notice, at phone and desktop width, for the eye.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about a minute.
-//
-// Usage, from the checkout: node tests/browser/close_seal.cjs
+// Closing a task is always explicit (SPEC CONTROL-17
 
 "use strict";
 
@@ -23,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

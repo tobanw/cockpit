@@ -1,21 +1,4 @@
-// Writing in the step's own reply box keeps its timer running (TRACK-6; feedback 333, written in step 668's
-// reply box after the timer paused on its quote: "when editing the steps should not be paused"), and so does
-// working elsewhere on the page (to-do 469, the user on 2026-11-02, of the pause on a click outside the step:
-// "This is problematic, and the pausing is very visible and annoying"). Checks:
-// - clicking into the reply box of the step on the clock and typing leaves its timer running, with no
-//   "Paused: you left the step" toast;
-// - selecting words in that step and pressing Comment, which quotes them into its reply box, leaves the
-//   timer running too, though the Comment button floats outside the card, and typing on at once goes into
-//   that box;
-// - opening the command menu from the reply box, a redraw of the step while it is open, and Escape put the
-//   cursor back in the new reply box, so typing on keeps the timer running;
-// - focus in a field outside the step, or a click outside it, leaves the timer running too, with no toast.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/reply_keeps_timer.cjs [screenshot folder]
+// Writing in the step's own reply box keeps its timer running (TRACK-6
 
 "use strict";
 
@@ -25,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

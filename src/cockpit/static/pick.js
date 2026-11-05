@@ -14,7 +14,7 @@ const Pick = (() => {
       && Math.abs(r.right - s.right) <= 3 && Math.abs(r.bottom - s.bottom) <= 3;
   }
 
-  // Whether the user sees an element as a part of its own (feedback 364): one the page names in `pickable`, or a
+  // Whether the user sees an element as a part of its own: one the page names in `pickable`, or a
   // block that holds words of its own or draws its own box (a border, a fill, a shadow). A word set inside a
   // line, such as bold or code, belongs to its line, and what a button or link holds belongs to it unless the page
   // names it: a session's state dot or a chip in a row stays a part of its own, as before.
@@ -46,7 +46,7 @@ const Pick = (() => {
   }
 
   // The part at a point: the smallest pickable part under it, an input box included. Every element the user
-  // sees can be picked (feedback 364): under a point no pickable part holds, the topmost element there is the
+  // sees can be picked: under a point no pickable part holds, the topmost element there is the
   // part, as `of` gives it.
   function at(x, y, pickable, controls) {
     const stack = document.elementsFromPoint(x, y);
@@ -166,7 +166,7 @@ const Pick = (() => {
   }
 
   // A password field, such as the secret box's (MSG-15), or a field for a credential shown as text, such as a
-  // sign-in code (`data-credential`): the feedback keeps neither its value nor a copy of it (CODEX-159, CODEX-185),
+  // sign-in code (`data-credential`): the feedback keeps neither its value nor a copy of it,
   // only its placeholder or label.
   const secret = (el) => el.localName === "input" && (el.type === "password" || el.hasAttribute("data-credential"));
 

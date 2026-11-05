@@ -132,7 +132,7 @@ def _skill_load(at: str, folder: Path, text: str) -> dict[str, Any]:
 def test_an_example_keeps_the_skills_its_session_had_loaded_when_it_wrote_it(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
-    # Feedback 283: an example says which skills, and which version of each, made the writing.
+    #: an example says which skills, and which version of each, made the writing.
     repo = tmp_path / "skills"
     style = repo / "writing-style"
     style.mkdir(parents=True)
@@ -187,7 +187,7 @@ def _shown_verdict(world: World, step_id: int) -> str | None:
 
 
 def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world: World) -> None:
-    """Feedback 358: a press that seemed not to land was pressed again, and each press was kept as its own example."""
+    """: a press that seemed not to land was pressed again, and each press was kept as its own example."""
     _, step_id = _item_and_step(world)
     assert _shown_verdict(world, step_id) is None
     _mark(world, kind="step", step_id=step_id)
@@ -205,7 +205,7 @@ def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world:
 
 
 def test_pressing_the_pressed_key_again_clears_the_mark_on_the_current_text(world: World) -> None:
-    """Feedback 366: a mark "can easily just be reclicked", so a second press on the pressed key clears it."""
+    """: a mark "can easily just be reclicked", so a second press on the pressed key clears it."""
     _, step_id = _item_and_step(world)
     _mark(world, kind="step", step_id=step_id)
     rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new model?"},

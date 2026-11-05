@@ -48,8 +48,8 @@
   // A try with no answer by then meets a stalled connection (a train's wifi, a phone between masts): it is
   // dropped and tried again, rather than holding the page still for minutes.
   const TRY_MS = 30e3;
-  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting
-  // and shows in "N waiting to send" (to-do 449: a short wait needs no note).
+  // The page shows an action as sent at once; only one still without an answer after SLOW_MS counts as waiting and
+  // shows in "N waiting to send"
   const SLOW_MS = 15e3;
   // Actions on their way, by id: leaving the page asks first while any is. Those with no answer after
   // SLOW_MS wait for a connection, and the page shows their count.
@@ -260,12 +260,10 @@
   }
 
   // A timer's pause, which Cockpit applies at the moment the user made it however late it arrives (TRACK-2): an
-  // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page,
-  // and counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body carries `ago_ms`,
-  // the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on while a laptop
-  // sleeps; a change of that clock meanwhile moves the stop by as much, within the span. Page error 8 (26 Oct): a
-  // pause given up a minute after its press, while the browser had no connection, left the timer running.
-  // `startPress` goes along as `start_press` (store.pause_timer_at), left out when null.
+  // action with an id of its own, which Cockpit does once, tried until Cockpit answers, also from a hidden page, and
+  // counted as waiting meanwhile, so leaving the page asks first. It waits in this page only. Each try's JSON body
+  // carries `ago_ms`, the time since the press at `pressedAt` (a Date.now()) by the browser's clock, which runs on
+  // while a laptop sleeps; a change of that clock meanwhile moves the stop by as much, within the span. Page error 8
   function sendPressed(path, pressedAt, startPress) {
     const action = crypto.randomUUID();
     const body = () => JSON.stringify({ ago_ms: Math.max(0, Date.now() - pressedAt), start_press: startPress ?? undefined });

@@ -1,7 +1,7 @@
 // The brand (SPEC UI-28): Graphite marker, the amber marker on a graphite tile. Checks, in both schemes at
 // desktop width and on a phone:
 // - the header key shows the marker (icons.js's brand mask) on the graphite tile;
-// - the key keeps the logo's colours while steps wait for the user (to-do 516): the copy of the live database has
+// - the key keeps the logo's colours while steps wait for the user: the copy of the live database has
 //   some, and the check says so;
 // - on the rail, pointing at the key turns it into the menu's three lines on the same tile;
 // - on a phone the list screen's key is the menu's three lines in amber on the graphite tile;

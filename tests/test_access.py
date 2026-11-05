@@ -159,7 +159,7 @@ def test_callback_rejects_other_account(anonymous: TestClient, world: World) -> 
 def test_browser_writes_need_cockpit_origin(world: World) -> None:
     body = {"key": "note:a", "title": "A"}
     assert world.client.put("/api/items", json=body).status_code == 403
-    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.sslip.io"}).status_code == 403
+    assert world.client.put("/api/items", json=body, headers={"origin": "https://evil.example.test"}).status_code == 403
     assert world.client.put("/api/items", json=body, headers=world.user()).status_code == 200
     assert world.client.post("/auth/sign-out").status_code == 403
 

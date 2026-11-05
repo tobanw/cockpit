@@ -1,12 +1,9 @@
-// A session linked to an item only through its open step lights the item's lamp (SPEC VIEW-2; Daily Sol review
-// 2026-10-20, CODEX-24). Gives one agents' item no sessions of its own and a working session through its step
-// (`step_sessions`) in the page's state responses, then checks, at desktop and phone width, that the item's lamp on
-// its stage's plate at the top of the classic page is lit and that its entry says it uses Claude now.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/step_lamp.cjs
+// A session linked to an item only through its open step lights the item's lamp. Gives one agents' item no sessions
+// of its own and a working session through its step (`step_sessions`) in the page's state responses, then checks, at
+// desktop and phone width, that the item's lamp on its stage's plate at the top of the classic page is lit and that
+// its entry says it uses Claude now.  Starts serve_preview.py (this checkout's Cockpit on a copy of the live
+// database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and exits 1 when
+// one failed.  Usage, from the checkout: node tests/browser/step_lamp.cjs
 
 "use strict";
 
@@ -16,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

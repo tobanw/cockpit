@@ -46,7 +46,7 @@ ADD_PRIORITY_WORDS = tuple(
     for name, words in (("urgent", r"urgent|asap"), ("high", r"high[- ]?prio(?:rity)?"), ("low", r"low[- ]?prio(?:rity)?"))
 )
 ADD_PAGE_TITLE = "Your whole text"
-# An agent's title says in 3 to 4 words what the item is about ("Debug 99% attractiveness"); it heads the item's
+# An agent's title says in 3 to 4 words what the item is about ("Debug 99% performance"); it heads the item's
 # step, whose ask is the decision's question (SPEC SESSION-3). Cockpit's own items and the user's keep theirs.
 AGENT_TITLE_WORDS = 5
 AGENT_TITLE_CHARS = 40
@@ -121,7 +121,7 @@ ANSWER_CHARS = 80
 # answer ("Merge it") that is not a closing one (SPEC NEXT-21): without it the user cannot tell which press merges.
 ACTION_NEED = re.compile(r"(?:merge|approve)\b")
 # A merge step stays with its session after the merge, which follows the change through dev, staging and prod and
-# checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
+# checks it runs, so none of its answers closes the item; "I merged it on GitHub" hands it off.
 MERGE_NEED = re.compile(r"merge\b")
 # A move Cockpit recommends (moves.py, SPEC SESSION-18). Only Cockpit sets its answers, whose `action` the page
 # carries out itself.
@@ -298,7 +298,7 @@ def check_agent_title(fields: dict[str, Any], actor: str) -> None:
         raise Invalid(
             f"Title {title!r} has {words} words and {len(title)} characters. The limit is {AGENT_TITLE_WORDS} words and"
             f" {AGENT_TITLE_CHARS} characters. Name what the item is about in 3 to 4 words, such as \"Debug 99%"
-            " attractiveness\"."
+            " performance\"."
         )
 
 
@@ -309,13 +309,13 @@ USER_WORDS = frozenset({"you", "user", "the user", "me"})
 def check_agent_waiting(fields: dict[str, Any], actor: str) -> None:
     """Refuse an agent's item write that names the user as a person the item waits on (SPEC STATE-1). The user's
     part is a step: an entry with no step behind it made the item read as waiting on the user while their queue was
-    empty (feedback 281). The routes check it as the write arrives, like `check_agent_title`."""
+    empty . The routes check it as the write arrives, like `check_agent_title`."""
     if not actor.startswith("agent:") or not fields.get("waiting_on"):
         return
     name = user_name().casefold()
     names = {name, name.split()[0]} | USER_WORDS
     for entry in fields["waiting_on"]:
-        # The person, without a note after it: "Sam: review of algo#1" and "Sam (review)" name Sam, "Sam Lee" does not.
+        # The person, without a note after it: "Sam: review of app#1" and "Sam (review)" name Sam, "Sam Lee" does not.
         who = re.split(r"\s*[:(]|\s+[-–—]\s+", entry["who"].strip(), maxsplit=1)[0].strip().casefold()
         if entry["kind"] == "person" and who in names:
             raise Invalid(
@@ -520,9 +520,7 @@ FORGOTTEN_NOTE = (
 def _require_finish_step(conn: sqlite3.Connection, item: dict[str, Any] | None) -> None:
     """An agent's close needs a finish step open on the item: the session that closes a task writes it, checked
     like any step, rather than Cockpit filling a form around its note (SPEC CONTROL-19). The refusal names the need
-    to put: a withdrawn finish step's, to write it again, or else the first one free. The user, 2026-10-28, on step
-    722: "Yes, both: the skill rule and Cockpit's refusal", after 7 of the 66 form-made finish steps since 22 Oct
-    drew a complaint from the user and none of the 15 written by sessions did."""
+    to put: a withdrawn finish step's, to write it again, or else the first one free."""
     steps = [] if item is None else db.rows(
         conn.execute("SELECT need, status, withdrawn_at FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall()
     )
@@ -589,10 +587,7 @@ def _free_finish_need(taken: set[str]) -> str:
 
 def _merged_pull(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> str | None:
     """The PR of the item, as `owner/repo#number`, when an agent's put moves the open item to stage done and GitHub
-    reports the PR merged: a merge needs no finish step from the user (SPEC CONTROL-15). The user, 2026-10-23
-    (feedback 312): "oh and I guess merges don't need confirmation just a note in the new one once I get there".
-    Asked before the put's transaction, so the write lock is not held while `gh` runs. When GitHub does not answer,
-    the error is logged and the user finishes the item on a finish step as before."""
+    reports the PR merged: a merge needs no finish step from the user (SPEC CONTROL-15)."""
     if actor == "user" or fields.get("stage") != "done" or fields.get("archived"):
         return None
     existing = db.row(conn.execute("SELECT * FROM items WHERE key = ?", (fields["key"],)).fetchone())
@@ -656,9 +651,7 @@ def _shipped_untended(conn: sqlite3.Connection, item: dict[str, Any], closing: i
     open step but step `closing`, which an agent is closing. A step whose close or withdraw is held until the user's
     timer stops counts as closed, so the close of another step that would leave none is refused now, not that held
     close when it replays. An agent's put or close that leaves it so is refused
-    (`_refuse_untended`), so it does not sit under "no one has the next move" until a sweep. The user, 2026-10-22
-    (feedback 293), on twelve items there, ten of them on prod with nothing left to ship: "what is with these? they
-    will stay here forever?"."""
+    (`_refuse_untended`), so it does not sit under "no one has the next move" until a sweep."""
     if item["stage"] != "prod" or item["archived"] or item["waiting_on"]:
         return False
     return conn.execute(
@@ -673,8 +666,7 @@ def _unwoken(item: dict[str, Any]) -> str | None:
     """Why the open item would wait with nothing to wake it (SPEC STATE-8), or None. Each wait on a bot, a person or a
     release says when to look again (`until`); Cockpit wakes the item's session then, or sooner when the wait's
     check holds (wakes.py). An agent's own session is its work's waker, and stall detection notices when it stops
-    (SPEC SWEEP-20). The user, 2026-11-03 (step 1044): "Nothing can just go idle without a condition it rewakes
-    again"."""
+    (SPEC SWEEP-20)."""
     if item["archived"] or item["stage"] == "done":
         return None
     bare = [entry for entry in item["waiting_on"] if entry["kind"] != "agent" and not entry.get("until")]
@@ -710,8 +702,7 @@ def _refuse_untended(
     item's finish step (SPEC STATE-5): the session that shipped the work knows what changed, and Cockpit only has its
     status to quote. Raised inside the caller's transaction, so nothing of the put or close is kept. `holder` is the
     session a step being closed is handed to: its finish step closes that step too (`last_handed_step`), so nothing
-    is left to do again. The user, 2026-11-03 (to-do 490), on the finish step Cockpit wrote from the session's status
-    instead: "maybe this is the issue, cockit shoud write something better? either way it seems to require a fix"."""
+    is left to do again."""
     finishing = [
         step for step in db.rows(conn.execute("SELECT need, status FROM steps WHERE item_id = ? ORDER BY id", (item["id"],)).fetchall())
         if rank.finishing(step)
@@ -731,7 +722,7 @@ def _clip(text: str, limit: int) -> str:
 
 def _task_lines(item: dict[str, Any]) -> list[str]:
     """Where the task stands, the line a finish step Cockpit writes opens with, so the user recalls the task without
-    opening its history (SPEC CONTROL-15, feedback 290). The task's title heads every step already."""
+    opening its history . The task's title heads every step already."""
     stands = _stands(item)
     return [f"**Where it stands:** {_clip(stands, 300)}"] if stands else []
 
@@ -747,15 +738,13 @@ def _returned_finish_text(item: dict[str, Any], who: str, note: str, asked: dict
     """The ask, why and body of a finish step the user handed an agent, which the agent gives back with its reply
     (`note`): the user's message and the reply first, then where the task stands, so the user finds the
     answer on the step they asked on (SPEC NEXT-37). The ask is the reply's
-    first sentence, what was done ("PR renamed"), and the why the rest of it. The user, 2026-10-26 (feedback 329),
-    on finish step 676, whose reply sat only in its check note while its body still named the person the user had
-    just ruled out: "the answer is totally in the wrong place"."""
+    first sentence, what was done ("PR renamed"), and the why the rest of it."""
     sentences = SENTENCE_END.split(note.strip(), maxsplit=1)
     rest = sentences[1] if len(sentences) > 1 else ""
     ask = _clip(sentences[0].removesuffix("."), TEXT_LIMITS["ask"])
     why = _clip(f"{who}: {rest}", TEXT_LIMITS["why"]) if rest else REPLIED_WHY.format(who=who)
     # The reply shows whole in the body only when the ask and why had to cut it; otherwise the step would say it
-    # twice (item 350).
+    # twice.
     whole = ask == sentences[0].removesuffix(".") and (not rest or why == f"{who}: {rest}")
     lines = _reply_lines(asked, who, note)
     return {"ask": ask, "why": why, "body": "\n\n".join([*(lines[:-1] if whole else lines), *_task_lines(item)])}
@@ -819,7 +808,7 @@ def _keep_handed_finish(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
     return (
         f"Step {step['id']} asks {user_name()} to finish item {step['item_id']}. {user_name()} handed it to you with"
         f" this message: \"{words}\". Give it back once all of that is done, with a note that says what was done,"
-        " such as --note \"algo-eval#87 is merged and on prod. Nameer is warned.\" While part of it is pending,"
+        " such as --note \"example-org/app#87 is merged and deployed. Alex knows.\" While part of it is pending,"
         " such as a PR to merge and ship or a review, keep the step. Rewrite its ask as what is left and who holds"
         " it, and set the item's waiting_on."
     )
@@ -974,7 +963,7 @@ def fork(
     `session_id`, which works in `cwd`. The words become a to-do item, as Add makes one (`add_item`), on the same
     project; its session starts as a writable fork of that session (delivery.Deliverer._fork). Nothing goes back
     to the first session, and the step the user wrote on stays as it was. The fork runs on the first session's
-    model and effort, which the delivery records on the message once it reads them (CODEX-162). Returns the item
+    model and effort, which the delivery records on the message once it reads them . Returns the item
     and the queued message that starts the fork."""
     with db.transaction(conn):
         project = get_item(conn, item_id)["project"]
@@ -1472,7 +1461,7 @@ def set_page_choice(
     """The user chose on a page (SPEC NEXT-48): `chosen` is the control's value, a list for checkboxes and multiple
     selects, or None (or "" or []) when the user cleared it. A cleared choice is kept as one, so the page shows the
     control cleared when it opens again and the session reads that the user cleared it, where a control the page
-    checked or filled in to start with would otherwise come back as it began (CODEX-177). With `step_id`, the choice
+    checked or filled in to start with would otherwise come back as it began . With `step_id`, the choice
     goes with the user's next answer to that step, which must still take it; without, the session reads it when it
     asks. Returns the page's choices."""
     name = name.strip()
@@ -1533,7 +1522,7 @@ def _choice_lines(conn: sqlite3.Connection, choices: list[dict[str, Any]]) -> st
         page = _page_info(conn, page_id)
         lines = [f'On the page "{_one_line(page["title"])}" (page {page_id}; `cockpit page choices {page_id}` lists them):']
         # The page's author names the controls, so a name can say anything; a line that starts like a sender
-        # header is marked as quoted (CODEX-174, pattern 8).
+        # header is marked as quoted (pattern 8).
         lines += [defused(f"- {_one_line(choice['name'])}: {_shown_choice(choice)}") for choice in on_page]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
@@ -1542,9 +1531,7 @@ def _choice_lines(conn: sqlite3.Connection, choices: list[dict[str, Any]]) -> st
 def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
     """An agent writes no new ask on a task the user finished or closed (SPEC CONTROL-27): a new step there reached
     the user's queue on an item that showed as done, and a stage put reopened it. A step still open on it, such as
-    one the user handed over, is still answered on. The user, 2026-11-03 (step 1049),
-    on a `read:` step put on item 253 a day after they completed it: "This keeps coming back to me not sure what is
-    going on some bug". Cockpit's own writes, which follow the user's press, and the user's go through."""
+    one the user handed over, is still answered on."""
     if not actor.startswith("agent:") or not (item["archived"] or item["stage"] == "done"):
         return
     how = "closed" if item["archived"] else "completed"
@@ -1599,9 +1586,7 @@ def _close_hint(conn: sqlite3.Connection, step: dict[str, Any]) -> str:
 def last_handed_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> int | None:
     """The step that an agent's put of a new finish step closes with it, or None. It is the step the put's session
     holds when closing it alone would be refused for leaving shipped work with no next move (SPEC STATE-5), the one
-    case where the session cannot close first and put after. Report of 2026-11-04, item 524 step 1098: the put got
-    409 for being a new step on an item with a handed step, the close got 400 for leaving no step, and the session
-    got past both by listing itself in `waiting_on` for a moment. A finish step the user handed over stays answered
+    case where the session cannot close first and put after. A finish step the user handed over stays answered
     on itself, and another session's step stays with that session. A hand-off still waiting to go stays open too, so
     Take back still works and the user's message is not overtaken; one that started a new session Cockpit could not
     name yet has no holder to compare, so the put's session counts as it."""
@@ -1622,8 +1607,7 @@ def last_handed_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: st
 
 def refuse_answer_elsewhere(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) -> None:
     """An agent's put of a new step on an item while one of its steps is with an agent is refused: the user asked
-    on that step, so the answer and any decision that follows go on it (SPEC NEXT-37, feedback 292: the answer to
-    a question on step 527 went to a new step 528, and 527 showed none). The hint names the step handed to the
+    on that step, so the answer and any decision that follows go on it . The hint names the step handed to the
     put's session when there is one, else every handed step of the item. A finish step that closes the handed step
     with it (`last_handed_step`) goes through."""
     if actor == "user" or not _asks_anew(conn, fields) or last_handed_step(conn, fields, actor) is not None:
@@ -1945,8 +1929,8 @@ def _apply_held(conn: sqlite3.Connection, change: dict[str, Any]) -> bool:
             upsert_item(conn, data, change["actor"])
     except (Conflict, Invalid, NotFound, Forbidden) as error:
         if change["kind"] == "item_put":
-            # Only a server up to 20 Oct held item puts; one with no finish step is a close no one will
-            # hear about (SPEC CONTROL-19), so it is an error to see, not a step that moved on.
+            # A held item close without a finish step would go unreported
+            # (SPEC CONTROL-19), so it is an error to see, not a step that moved on.
             log.error("%s's close of item %s, held on step %s since %s, is dropped: %s",
                       change["actor"], data.get("key"), change["step_id"], change["created_at"], error)
             return False
@@ -1959,7 +1943,7 @@ def _apply_held(conn: sqlite3.Connection, change: dict[str, Any]) -> bool:
 def start_timer(conn: sqlite3.Connection, step_id: int, press: str | None) -> dict[str, Any]:
     """Start the timer on an open step the user holds; one running on another step stops (`switch`),
     and what agents did to that step meanwhile applies. `press`: the page's id for the press, kept on the span
-    (`pause_timer_at`); None from a page loaded before 26 Oct. The page sends a start as an action named by its
+    (`pause_timer_at`); None for a page that sends no press id. The page sends a start as an action named by its
     press (actions.py), so a repeat after a lost answer gets the first answer and does nothing. A repeat the
     action record let through (the first try failed after its span began, applying held changes) finds the span
     by its press and does nothing either.
@@ -2015,8 +1999,7 @@ def pause_timer(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
 def pause_timer_at(
     conn: sqlite3.Connection, step_id: int, pressed: datetime, start_press: str | None
 ) -> dict[str, Any]:
-    """The user paused the step's timer at `pressed`, however late the pause arrives (page error 8, 26 Oct: a pause
-    pressed as the browser lost its connection reached no one); otherwise as `pause_timer`.
+    """The user paused the step's timer at `pressed`, however late the pause arrives; otherwise as `pause_timer`.
 
     The span that ran on the step at the press ends at the press: a timer started since, on another page, runs on,
     and one a done, a hand-off, a switch or another page's pause ended after the press ends at the press instead.
@@ -2102,7 +2085,7 @@ def _input(conn: sqlite3.Connection) -> dict[str, Any]:
 def stop_away(conn: sqlite3.Connection, step_id: int, since: str, seen: int) -> dict[str, Any]:
     """The page saw no activity from `since` on while the step's timer ran (SPEC TRACK-5): the span that ran at
     `since` ends then, as if the user had paused it then; also when a close, a hand-off or another step's timer
-    ended it later (feedback 267). When the timer ran until now, every page asks whether the time away counts
+    ended it later . When the timer ran until now, every page asks whether the time away counts
     (`_away`), and `away` names that question. `seen` is the count of the user's inputs the page knew of
     (the state's `input.count`): {"stopped": False} when input reached Cockpit since, from another device, a start or an answer to
     the question, such as Add, that a delayed stop from another page would undo. When another page's stop of the same
@@ -2380,7 +2363,7 @@ def _resort_after_close(conn: sqlite3.Connection, now: datetime, took_place: boo
     """`fill_queue` after the user's press took steps away (Done, Dismiss, Snooze, a hand-off, Task done, Close
     item, an archive); then, when one of them showed in the queue (`took_place`, from `_in_queue` before the
     press), each waiting step scored
-    above a movable queued step takes its place, whatever the gap (SPEC RANK-19; to-do 477). The places move once,
+    above a movable queued step takes its place, whatever the gap (SPEC RANK-19). The places move once,
     with the press, while the user's eyes are on the queue anyway, so the margin that keeps places still between
     presses is not needed. The page draws the same move with the press (`resorted` in app.js)."""
     fill_queue(conn, now)
@@ -2390,8 +2373,7 @@ def _resort_after_close(conn: sqlite3.Connection, now: datetime, took_place: boo
 
 def _swap_places(conn: sqlite3.Connection, now: datetime) -> None:
     """`_stronger_first` after a put or return, unless a sweep runs: it scores the steps one put at a time, so a swap
-    then would weigh a new score against one not yet rescored (live, 2026-10-27 18:13: the sweep put 86 on a waiting
-    step while a queued one still had 75, rescored 82 two seconds later). The sweep's finish swaps once
+    then would weigh a new score against one not yet rescored . The sweep's finish swaps once
     (`finish_sweep`); a sweep that goes silent stops counting as running (`sweep_running`), and the next put swaps."""
     if sweep_running(conn, now) is None:
         _stronger_first(conn, now, PLACE_MARGIN)
@@ -2676,7 +2658,7 @@ def step_action(
             " pressing Task done, a closing answer or Close."
         )
     if action == "return":
-        # Take back says what became of the message (feedback 244): `stopped` when it had not gone yet, and
+        # Take back says what became of the message: `stopped` when it had not gone yet, and
         # `unsent` the words of a stopped message of the user's own, which the page puts back in the reply box,
         # and `unsent_to` where they were going, which the box writes to again: the session, or the checkout and
         # picks a new session was to start with.
@@ -3118,7 +3100,7 @@ def finish_item(
             raise Invalid(f"step {step_id} has no closing answer {answer!r}")
         said = answer if answer is not None else note.strip()
         # Task done with no words still answers the step, so the page comments and choices waiting for that answer
-        # go with it, and the session reads them (SPEC NEXT-38, NEXT-48; CODEX-181). With no session to read them, or
+        # go with it, and the session reads them (SPEC NEXT-38, NEXT-48). With no session to read them, or
         # with the step already with its session, they stay on the pages and the finish goes on.
         carries = (
             how == "complete" and step["handoff_message_id"] is None and target_session(conn, item_id, step_id) is not None
@@ -3213,7 +3195,6 @@ def reopen_item(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> 
                 json.dumps(user_fields), now, item_id,
             ),
         )
-        # A finish recorded before 2026-10-16 afternoon kept only the ids of the steps it closed.
         restored = []
         for closed in finish["closed_steps"]:
             was = closed if isinstance(closed, dict) else {"id": closed}
@@ -3785,7 +3766,7 @@ WARNINGS_SNOOZED_KEY = "warnings_snoozed"
 
 
 def snooze_warning(conn: sqlite3.Connection, key: str, until: str | None, now: datetime) -> None:
-    """The user's snooze on a warning in Inbox (SPEC UI-72), by the warning's key ("gcloud", "claude:work"):
+    """The user's snooze on a warning in Inbox (SPEC UI-72), by the warning's key ("claude:personal", "claude:work"):
     it stays out of Inbox until `until`, on every page; None wakes it. Snoozes already over are dropped."""
     with db.transaction(conn):
         kept = db.kv_get(conn, WARNINGS_SNOOZED_KEY) or {}
@@ -4221,8 +4202,7 @@ def remove_writing_example(conn: sqlite3.Connection, example_id: int) -> dict[st
 
 
 def clear_step_writing(conn: sqlite3.Connection, step_id: int) -> dict[str, Any]:
-    """Clear the verdict the step's current text holds: the user pressed its pressed key on the card again (FEEDBACK-8,
-    feedback 366). A mark on an earlier text of the step stays; with none on this text, nothing changes."""
+    """Clear the verdict the step's current text holds: the user pressed its pressed key on the card again . A mark on an earlier text of the step stays; with none on this text, nothing changes."""
     step = get_step(conn, step_id)
     with db.transaction(conn):
         cursor = conn.execute(
@@ -4403,9 +4383,7 @@ def messaged_item_ids(conn: sqlite3.Connection, now: datetime) -> set[int]:
 
 
 # Agent work on an item has stalled once every session on it has sat this long with nothing under way (SPEC
-# SWEEP-20). The user, 2026-10-20 (feedback 264), on an urgent item shown as building for 4 h while its scoring had
-# stopped and its session sat idle: "this was having issues was I think blocked but I didn't quite realize it was
-# important or didn't realize at all".
+# SWEEP-20).
 STALL_AFTER = timedelta(minutes=30)
 
 
@@ -4447,17 +4425,14 @@ def stalled_since(
     return _iso(last) if last is not None and now - last >= STALL_AFTER else None
 
 
-# The two groups below the user's queue (SPEC VIEW-27). Busy is the agents' work while it moves: a session works on it,
-# its step was handed to one, or its agent picks it up within BUSY_WITHIN. Waiting is every other open item, agent
-# work that stopped longer ago or picks up later among it. "you" and "done" are as `ball_holder` has them. The user,
-# 2026-10-31 on to-do 392: "busy (is working or expected to be working again soon, not stuck for longer than 1h)".
+# The two groups below the user's queue (SPEC VIEW-27). Busy is the agents' work while it moves: a session works on
+# it, its step was handed to one, or its agent picks it up within BUSY_WITHIN. Waiting is every other open item,
+# agent work that stopped longer ago or picks up later among it. "you" and "done" are as `ball_holder` has them.
 GROUPS = ("you", "busy", "waiting", "done")
 BUSY_WITHIN = timedelta(hours=1)
-# Each row's hover line says in a few words what the agent works on or what the item waits for (the user on step 864:
-# "it should be super short tho"). `tip_at`, when set, is the time the page adds to it in the user's own time zone.
+# Each row's hover line says in a few words what the agent works on or what the item waits for (the user
 TIP_CHARS = 48
-# The parts of Waiting, by what the work waits for (to-do 467, 2 Nov: "in waiting have subsections of what what things
-# are waiting for"), in the order the page shows them: work that needs a fresh look first (no next move, an agent that
+# The parts of Waiting, by what the work waits for, in the order the page shows them: work that needs a fresh look first (no next move, an agent that
 # stopped), then work on others' move (a person, a bot), then releases nearest prod first, then agents that resume at
 # a set time. The page adds the user's own snoozed steps last, with the rests the user chose (`by_user`, wait
 # "snoozed").
@@ -4465,7 +4440,7 @@ WAIT_KINDS = ("nobody", "stopped", "person", "bot", "staging", "dev", "release",
 # An agent's `doing`: what it works on now, which Busy's hover line shows (SPEC VIEW-27).
 DOING_CHARS = 60
 AGENT_NAME_CHARS = 32
-# Why an agent's work rests until its `until`, which Waiting's hover line says (to-do 513).
+# Why an agent's work rests until its `until`, which Waiting's hover line says.
 WHY_CHARS = 60
 
 
@@ -4480,7 +4455,7 @@ def work_group(
 ) -> dict[str, Any]:
     """The item's group on the page and its hover line (SPEC VIEW-27): {group, wait, tip, tip_at, why}. Busy's line is the
     agent's goal: the ask of the step the user handed it, else the `doing` the agent put, else where the item stands.
-    Waiting's names what the item waits for: "review: Tony", "IG-11", "on staging", the agent and when it picks up,
+    Waiting's names what the item waits for: "review: Alex", "review-bot", "on staging", the agent and when it picks up,
     or the agent that stopped and when. `wait` sorts a Waiting item into its part of Waiting by what it waits for
     (WAIT_KINDS, or "snoozed" for a rest the user chose; None outside Waiting), and `why` says why a resting agent's
     work picks up only then. `names` holds the listed sessions' names by id; `active` says one of the
@@ -4505,7 +4480,7 @@ def work_group(
             key=lambda pair: pair[0],  # ty: ignore[invalid-argument-type]
         )
         agents = [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"] + item["sessions"]
-        # A rest the user chose, such as a reminder they asked for, is their snooze (to-do 513): it stays snoozed until
+        # A rest the user chose, such as a reminder they asked for, is their snooze: it stays snoozed until
         # its time, as a snoozed step does, rather than turning Busy in its last hour.
         if not active and later and all(at - now > (timedelta(0) if entry.get("by_user") else BUSY_WITHIN) for at, entry in later):  # ty: ignore[unsupported-operator]
             resumes, entry = later[0]
@@ -4587,7 +4562,7 @@ def _on_board(
 
 def _writing_verdicts(conn: sqlite3.Connection) -> dict[int, str]:
     """The verdict the user gave each step's current text with Good writing or Hard to understand (FEEDBACK-8), by
-    step id: the step card shows it pressed. Older duplicates on one text (before feedback 358) yield to the newest."""
+    step id: the step card shows it pressed. Older duplicates on one text  yield to the newest."""
     return dict(conn.execute(
         "SELECT w.step_id, w.verdict FROM writing_examples w WHERE w.kind = 'step'"
         " AND w.step_version_id = (SELECT MAX(v.id) FROM step_versions v WHERE v.step_id = w.step_id) ORDER BY w.id"
@@ -4609,7 +4584,7 @@ def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: di
     return step | {
         "writing_verdict": verdicts.get(step["id"]),
         "ask_html": markdown_inline_html(step["ask"], refs),
-        # The why line is one line too, and its links show as links (SPEC NEXT-5, feedback 152).
+        # The why line is one line too, and its links show as links (SPEC NEXT-5
         "why_html": markdown_inline_html(step["why"], refs),
         "body_html": step_markdown_html(step["body"], revisions, refs),
         # A draft is posted elsewhere as it stands, where a link to Cockpit's page means nothing.
@@ -4634,7 +4609,7 @@ def _closed_recently(conn: sqlite3.Connection, now: datetime, refs: Refs) -> dic
     DONE_RECENT_DAYS, each with who closed it and the closer's note, or the user's reason from Close item: the user
     sees what agents closed and can undo it after the toast is gone (SPEC VIEW-4), and Finished this week lists the
     archived items beside the done ones (VIEW-20). All of them, with no cap: the sweeper checks every agent's close
-    of the day from this list, and the page folds all but the newest few steps (CODEX-64)."""
+    of the day from this list, and the page folds all but the newest few steps ."""
     since = _iso(now - timedelta(hours=CLOSED_RECENT_HOURS))
     week = _iso(now - timedelta(days=DONE_RECENT_DAYS))
     # A close by anyone but the user has its closure row; the one at the step's closing time is this close.
@@ -4700,8 +4675,7 @@ def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[st
             if fields["how"] == "complete" and users:
                 entries.remove(users[-1])
             continue
-        # A completion's note is its closing answer or the last message sent with Task done (events before
-        # 31 Oct have no "note").
+        # A completion's note is its closing answer or the last message sent with Task done
         note = (fields["answer"] or fields.get("note") or "") if kind == "item.completed" else fields["note"] or ""
         entries.append({"by": actor, "note": note, "at": at})
     return {item_id: entries[-1] for item_id, entries in ends.items() if entries}
@@ -4712,7 +4686,7 @@ def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any
     to-do (CONTROL-24; `pull` null), after the user last acted
     on a step (any `step.*` event of the user's, or Task done), in the last day, oldest first, each by its latest
     such close and the PR GitHub confirmed then: the user's next step names them in one line, as the user asked
-    (feedback 312, "just a note in the new one once I get there"). Events order by id, since two in one second share
+    . Events order by id, since two in one second share
     their time."""
     merges = db.rows(
         conn.execute(
@@ -4752,7 +4726,6 @@ def closed_by_user(conn: sqlite3.Connection, now: datetime) -> dict[str, list[in
         "SELECT DISTINCT e.item_id FROM events e JOIN items i ON i.id = e.item_id"
         " WHERE e.at >= ? AND e.actor = 'user' AND e.kind = 'item.edited' AND i.archived = 1"
         " AND EXISTS (SELECT 1 FROM json_each(e.data, '$.fields') WHERE value = 'archived')"
-        # Events from before 2026-10-17 lack the value: one counts while the item is still archived.
         " AND COALESCE(json_extract(e.data, '$.archived'), 1) = 1"
         " AND NOT EXISTS (SELECT 1 FROM events later WHERE later.id > e.id AND later.item_id = e.item_id"
         " AND later.actor = 'user' AND later.kind = 'item.edited'"
@@ -4993,7 +4966,7 @@ def page_state(
                 "archive": archives.get(session.session_id),
                 # Why the sweeper cannot close it now; None when it can (SPEC SESSION-13).
                 "close_refusal": close_refusal(conn, session) if session.alive else None,
-                # The account a move the user asked for waits to take it to (moves.wait); None without one.
+                # The account a move
                 "move_waits": move_waits.get(session.session_id),
             }
             for session in listed_sessions

@@ -1,24 +1,15 @@
-"""The permission rules every Claude Code session on the devbox runs with, kept in git (SPEC
-PERM-12), and `cockpit-standing-rules`, which writes them into ~/.claude/settings.json.
+"""Permission rules for Claude Code sessions, kept in git (SPEC PERM-12).
 
-A call that matches an allow rule runs without auto mode's check, so each rule covers only
-commands that neither read a file they are given nor write one: the cockpit CLI without its
-`spec`, `image` and `page` commands, `git status`, PR reads on GitHub, Linear reads, and comments on
-Keeper-Dating's GitHub repositories and on Linear tickets. Plain file reads (cat, grep, sed -n
-and the like) stay with auto mode: in a test on 2026-10-11, allow rules for them let a session
-print a credentials file outside its folder, a read auto mode stops. In the same tests, a call
-with a command substitution (`$(...)` or backticks) or a redirect into a file matched no allow
-rule, so auto mode checks it.
+`cockpit-standing-rules` adds missing rules and the attribution hook to the user's
+settings. Matching calls skip auto mode, so the rules cover Cockpit commands without
+file arguments, git status, GitHub pull-request reads, Linear reads and Linear comments.
+File reads and GitHub comments and reviews go through auto mode.
 
-A comment goes out under the user's name, so the attribution hook (cockpit.attribution) checks
-each one before it runs, and `gh pr review` too, which stays with auto mode. It runs on every gh
-call and every shell or eval, as a post can hide in their words. The hook also reads
-the file a comment's `--body-file` names and refuses it unless its first line names Claude Code.
-It refuses an Artifact call that publishes, since HTML pages go on Cockpit (`cockpit page`).
+The attribution hook checks GitHub posts on every repository and Linear comments.
+It also checks shell wrappers, reads comment body files, and refuses Artifact
+publishes so shared HTML pages go through `cockpit page`.
 
-The command adds what is missing and leaves the rest of the file as it is; run again, it changes
-nothing. It refuses to write when the hook is not installed next to it, since every comment the
-hook guards would then be refused.
+The installer preserves other settings and refuses to write if its hook is missing.
 """
 
 from __future__ import annotations
@@ -48,12 +39,6 @@ ALLOW = [
     "Bash(git status *)",
     "Bash(gh pr view *)",
     "Bash(gh pr checks *)",
-    # A comment names its repository with --repo or by URL; one on any other owner's repository,
-    # or with the repository left to the folder it runs in, goes to auto mode.
-    "Bash(gh pr comment *--repo Keeper-Dating/*)",
-    "Bash(gh pr comment https://github.com/Keeper-Dating/*)",
-    "Bash(gh issue comment *--repo Keeper-Dating/*)",
-    "Bash(gh issue comment https://github.com/Keeper-Dating/*)",
     "mcp__claude_ai_Linear__get_*",
     "mcp__claude_ai_Linear__list_*",
     "mcp__claude_ai_Linear__save_comment",
@@ -61,7 +46,7 @@ ALLOW = [
 HOOK_NAME = "cockpit-attribution-hook"
 # The calls the hook checks; `if` narrows a Bash handler to one command, written as an allow rule is. Every gh call,
 # since gh takes options before `comment` (`gh pr -R x comment`), every shell or eval, whose script may post, and
-# every program that starts another, which may be gh (`timeout 30 gh`; from the fix reviews of CODEX-92). The hook
+# every program that starts another, which may be gh (`timeout 30 gh`). The hook
 # takes about 60 ms, so it stays off other calls.
 HOOKED_BASH = [
     f"Bash({program} *)"

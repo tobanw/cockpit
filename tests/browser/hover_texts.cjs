@@ -1,13 +1,7 @@
-// Hover texts stay short (SPEC UI-46, UI-27): on a copy of the live database, every hover text the main page and
-// the classic page give, with their folded parts open and the first items' cards shown, is a name or a short
-// result of at most two lines of 80 characters (a name and one detail, UI-27). Values (an item's or step's own words, a rule)
-// may run longer; the tooltip shows at most six lines of 120 characters of them. The user, 2 Nov 2026 (to-do 456):
-// "most hover texts in cockpit have waaaay to much text".
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/hover_texts.cjs
+// Hover texts stay short (SPEC UI-46, UI-27): on a copy of the live database, every hover text the main page and the
+// classic page give, with their folded parts open and the first items' cards shown, is a name or a short result of at
+// most two lines of 80 characters (a name and one detail, UI-27). Values (an item's or step's own words, a rule) may
+// run longer; the tooltip shows at most six lines of 120 characters of them.
 
 "use strict";
 
@@ -17,7 +11,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

@@ -37,7 +37,7 @@ ARTIFACT_READS = frozenset({"read", "list", "open"})
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([\w.-]+)\"|\\?([\w.-]+))")
 # Where `_scan` took out a heredoc's text: the operator's place holds its number between two of these.
 HEREDOC_MARK = "\x00"
-# `$(cat <<'EOF' ... EOF)` as a --body value, its heredoc's text taken out.
+# `$(cat <<'EOF'... EOF)` as a --body value, its heredoc's text taken out.
 CAT_HEREDOC = re.compile(rf"\$\(\s*cat\s*<<{HEREDOC_MARK}(\d+){HEREDOC_MARK}\s*\)")
 # A comment starts at a `#` that starts a word.
 WORD_START = " \t\n;&|()<>"
@@ -60,7 +60,6 @@ SHORT_REPO = "R"
 GITHUB_URL = re.compile(r"^https://github\.com/([^/\s]+/[^/\s]+)")
 # Text a standing allow rule for comments matches (standing_rules.ALLOW); Claude Code matches it anywhere in the
 # command, quoted text included.
-KEEPER_REPO_TEXT = re.compile(r"--repo Keeper-Dating/")
 # Text that may run a GitHub post, read loosely for a call the hook cannot split into words: `gh`, then `comment` or
 # `review` as words, once quotes and backslashes are taken out; an API read of `/comments` or `reviewThreads` is none.
 GH_POST = re.compile(r"\bgh\b[\s\S]*\b(?:comment|review)\b")
@@ -183,7 +182,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
             )
         return None
     # A substitution's commands run where the hook cannot follow them, and before the command they are in: what the
-    # call wrote may be in any file, also one a post in the same command reads (from the fix reviews of CODEX-92).
+    # call wrote may be in any file, also one a post in the same command reads.
     # A script of its own (a substitution's, a shell's) starts where the call may have changed any file before it.
     for inner in shell.substitutions:
         reason = _bash_refusal(inner, whole, Earlier(folder=None, files={}, changed=0))
@@ -235,7 +234,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
             # A wrapper that starts gh in another folder leaves a relative body file unknown.
             moved = any(CHDIR.match(word) for word in wrapper)
             reason = None if quiet else _post_refusal(
-                whole, post, shell, Earlier(None, chain.files, chain.changed) if moved else chain
+                post, shell, Earlier(None, chain.files, chain.changed) if moved else chain
             )
             if reason:
                 return reason
@@ -259,7 +258,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
                 one and target is not None and target != "-" and (chain.folder or os.path.isabs(target))
                 and not (searched and relative)
             ):
-                # bash follows the folder's path as written (`cd link && cd ..` goes back), its links resolved with -P;
+                # bash follows the folder's path as written (`cd link && cd..` goes back), its links resolved with -P;
                 # it fails where a folder before a `..` is missing, and stays where it was.
                 folder = os.path.join(chain.folder or "", target)
                 if ".." in target.split("/") and not os.path.isdir(folder):
@@ -616,11 +615,9 @@ def _operator(word: str) -> str:
     return next((operator for operator in ("&&", "||", "|", "&") if operator in word), ";")
 
 
-def _post_refusal(whole: str, post: Post, shell: Shell, earlier: Earlier) -> str | None:
-    """Why a GitHub post breaks the posting rule, or None. gh takes the last of a repeated option, and its stdin is
-    the last redirection's, so a post gives each once (CODEX-92); and a standing rule allows a comment whose call
-    names a Keeper-Dating repository anywhere, quoted text included, so the repository gh posts to must be that one
-    (CODEX-91)."""
+def _post_refusal(post: Post, shell: Shell, earlier: Earlier) -> str | None:
+    """Why a GitHub post breaks the posting rule, or None. Repeated body, stdin and repository
+    arguments are refused because gh uses their last value."""
     # gh takes a repository as [HOST/]OWNER/REPO or its URL, and GitHub reads its name in any case.
     repos = list(dict.fromkeys(
         re.sub(r"^(?:https?://)?github\.com/", "", repo.casefold()).removesuffix("/").removesuffix(".git")
@@ -632,14 +629,6 @@ def _post_refusal(whole: str, post: Post, shell: Shell, earlier: Earlier) -> str
         return f"This GitHub post redirects its stdin {len(post.stdin)} times, and gh reads only the last. Give it once."
     if len(repos) > 1:
         return f"This GitHub post names its repository {len(repos)} times ({', '.join(repos)}). Name it once."
-    # The whole call, as Claude Code may match the rule against any of it: the hook cannot tell which text it reads
-    # as this post's command.
-    if KEEPER_REPO_TEXT.search(whole) and not (repos and repos[0].startswith("keeper-dating/")):
-        return (
-            "This Bash call names a Keeper-Dating repository (`--repo Keeper-Dating/`), but this GitHub post goes"
-            " elsewhere. Run it in a call of its own, pass the repository it posts to with --repo OWNER/REPO, and"
-            " put text that names a Keeper-Dating repository in a file passed with --body-file FILE."
-        )
     body = _body(post, shell, earlier)
     if body is not None and GLOB_MARK in body[0]:
         return (

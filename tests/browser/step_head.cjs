@@ -1,19 +1,4 @@
-// The step card's head and fold (NEXT-49 to NEXT-53, to-do 471). Checks, on the item's one step, which the user handed off
-// and its session rewrote and gave back:
-// - the heading is the task's name, with the ask under it as a short line: the part before the semicolon in a
-//   lighter colour than the next decision after it;
-// - above the content, the story's one-sentence summary and the user's last message, cut after its first words
-//   with a "N more words" button that opens the rest;
-// - the rest of the history sits in a closed fold that opens on a click;
-// - the reply box's placeholder is the step's reply hint;
-// - Task done stands among the answer buttons;
-// - at phone width nothing scrolls sideways, and the page logs no errors.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// Screenshots go to the folder given as the first argument, when one is given.
-//
-// Usage, from the checkout: node tests/browser/step_head.cjs [screenshot folder]
+// The step card's head and fold (NEXT-49 to NEXT-53
 
 "use strict";
 
@@ -23,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 

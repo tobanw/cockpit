@@ -1,23 +1,9 @@
-// Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves,
-// at its right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and
-// the info mark sit under More) never covers that line. The card has no "Next up" label (item 350). Checks, for
-// the step in Next up:
-// - at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no
-//   label before it;
-// - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap
-//   neither the label nor the item's line (priority, chips, title), stay in the card, their 44 px tap areas
-//   (read from the page's ::after boxes) reach no higher than its top and stay apart and clear of the
-//   priority's and the chips', and the item's line starts below them;
-// - at every 8 px from 320 to 640, the ask stays put across the six states (usual or every mark; timer
-//   running, paused, or held while the user writes feedback), and in each the marks keep the rules above;
-// - no page errors.
-// Saves a screenshot of the card's top at 390 and 360 px in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
-// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-// A run takes about half a minute.
-//
-// Usage, from the checkout: node tests/browser/next_strip.cjs
+// Next up's marks on a phone (SPEC UI-32, UI-16): the step's marks have the card's first row to themselves, at its
+// right, above the item's line, so a crowded set (Updated and a timer running over an hour; the check and the info
+// mark sit under More) never covers that line. The card has no "Next up" label. Checks, for the step in Next up: -
+// at 390 and 360 px, with only its usual marks, they sit at the card's right above the item's line, with no   label
+// before it; - at 390 and 360 px, with every mark showing and the timer running, paused or held, the marks overlap
+// neither the label nor the item's line (priority, chips, title), stay in the card, their 44 px tap areas (read
 
 "use strict";
 
@@ -27,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -77,7 +63,7 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     const card = page.locator(`#next .next-card[data-step="${stepId}"]`).first();
-    // The first drawing can take a while on a busy devbox.
+    // The first drawing can take a while on a busy host.
     await card.waitFor({ timeout: 30e3 });
 
     // The step's marks and timer, set in the page's own state and drawn once. `timer` is "running", "paused"
@@ -97,7 +83,7 @@ async function main() {
       render(false);
     }, [stepId, crowded, timer]);
 
-    // A label would be the head's ::before, leading the item's line: the room from the head's left edge to
+    // A label would be the head's::before, leading the item's line: the room from the head's left edge to
     // the line's first part, as tall as that part. A tap area is the mark's box grown to 44 px.
     const measure = () => card.evaluate((el) => {
       const head = el.querySelector(".step-context");
@@ -109,7 +95,7 @@ async function main() {
       const strip = head.querySelector(".context-marks").getBoundingClientRect();
       const marks = [...head.querySelectorAll(".context-marks > *")].filter(shown);
       const rects = marks.map((mark) => mark.getBoundingClientRect());
-      // A tap area is the element's box joined with the box its ::after draws (the page's 44 px areas). The
+      // A tap area is the element's box joined with the box its::after draws (the page's 44 px areas). The
       // running timer is no key itself: its pause key is.
       const tapArea = (node) => {
         const rect = node.getBoundingClientRect();

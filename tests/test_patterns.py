@@ -7,10 +7,10 @@ from tests.conftest import ORIGIN, SESSION_A, World
 
 def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1"}, headers=world.agent())
+    agent.put("/api/items", json={"key": "gh:example-org/app#1", "title": "PR 1"}, headers=world.agent())
     for sha in ("a1", "b2", "c3"):
         step = agent.post(
-            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"review@{sha}", "ask": "Review"},
+            "/api/steps", json={"item_key": "gh:example-org/app#1", "need": f"review@{sha}", "ask": "Review"},
             headers=world.agent(),
         ).json()["step"]
         world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.user())
@@ -23,10 +23,10 @@ def test_repeated_dismissals_show_as_a_pattern(world: World) -> None:
 
 def test_an_agents_dismissals_count_as_closed_by_agents_not_as_user_dismissing(world: World) -> None:
     agent = TestClient(world.client.app, base_url=ORIGIN)
-    agent.put("/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1"}, headers=world.agent())
+    agent.put("/api/items", json={"key": "gh:example-org/app#1", "title": "PR 1"}, headers=world.agent())
     for name in ("a", "b", "c"):
         step = agent.post(
-            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
+            "/api/steps", json={"item_key": "gh:example-org/app#1", "need": f"decide:{name}", "ask": "Decide"},
             headers=world.agent(),
         ).json()["step"]
         agent.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.agent())
@@ -40,13 +40,13 @@ def test_hand_offs_count_in_the_table_but_are_no_repeat(world: World) -> None:
     # The user hands off steps that asked them something, so many hand-offs are no sign agents could skip asking.
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put(
-        "/api/items", json={"key": "gh:Keeper-Dating/algo#1", "title": "PR 1", "sessions": [SESSION_A]},
+        "/api/items", json={"key": "gh:example-org/app#1", "title": "PR 1", "sessions": [SESSION_A]},
         headers=world.agent(),
     )
     # All three are put first: a new step waits while one on its item is with an agent (SPEC NEXT-37).
     steps = [
         agent.post(
-            "/api/steps", json={"item_key": "gh:Keeper-Dating/algo#1", "need": f"decide:{name}", "ask": "Decide"},
+            "/api/steps", json={"item_key": "gh:example-org/app#1", "need": f"decide:{name}", "ask": "Decide"},
             headers=world.agent(),
         ).json()["step"]
         for name in ("a", "b", "c")
@@ -73,8 +73,8 @@ def test_sweeps_carry_their_summary(world: World) -> None:
 
 def test_messages_failing_for_one_reason_show_as_one_plain_repeat(world: World) -> None:
     world.runner.returncode = 1
-    for checkout in ("algo", "admin-portal", "matchmaking"):
-        world.runner.output = f"Workspace not trusted. Run `claude` in /home/sam/dev/keeper/{checkout} once, then retry."
+    for checkout in ("app", "dashboard", "scheduling"):
+        world.runner.output = f"Workspace not trusted. Run `claude` in /home/sam/dev/{checkout} once, then retry."
         world.client.post(
             "/api/messages", json={"text": "Take this on", "target": {"new_cwd": str(world.checkout)}},
             headers=world.user(),

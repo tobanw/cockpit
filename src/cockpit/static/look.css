@@ -2,9 +2,9 @@
    headings and Inter everywhere else. The marks are icons.js's line drawings, one per meaning (UI-25),
    Graphite marker as the brand.
 
-   Only skin lives here. This file loads last and every rule sits under :root, so it wins over
+   Only skin lives here. This file loads last and every rule sits under:root, so it wins over
    style.css's base rules of the same weight. Structure (layout, sizes, what shows when, the no-move
-   rules of UI-16) stays in style.css and marks.css; the tokens, light and dark, are on :root in
+   rules of UI-16) stays in style.css and marks.css; the tokens, light and dark, are on:root in
    style.css. Two parts:
    1. The page, the tooltip (motion.css) among it: overrides for base rules that draw what a token
       cannot undo: grounds behind headings, ledges, capitals and wide tracking, hard-coded lines.
@@ -13,8 +13,7 @@
 
 /* 1. The page */
 
-/* The serif also names things: a permission card's heading and a step's or item's title in a list (the user,
-   2026-10-30: "I love the font you used there for the sections, can we use that font more?"). */
+/* Serif headings name permission cards, steps and items in lists. */
 :root :is(.ask:not(.short-line), .task-heading, .section-head h2, .group > summary, :is(#patterns, #time, #permissions) > details.more > summary, body.plain h1, .blocked-head .what.words, .row-title) {
   font-family: var(--serif);
   letter-spacing: -.005em;
@@ -30,7 +29,7 @@
 :root .top.scrolled { box-shadow: 0 1px 0 var(--line); }
 :root .top-inner { border-image: none; color: var(--text); letter-spacing: inherit; }
 :root .brand { color: var(--text); }
-/* The brand (UI-28): Graphite marker, in both themes, the logo's colours at all times (to-do 516). The marker fills
+/* The brand (UI-28): Graphite marker, in both themes, the logo's colours at all times. The marker fills
    the tile; its amber runs over the marker's own height. */
 :root .brand-mark { border-radius: 25%; background: var(--brand-tile); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .07), 0 1px 2px oklch(0 0 0 / .18); }
 :root .brand-mark::after { width: 100%; height: 100%; background: linear-gradient(#ffbe5c 30%, #ef9f2f 65%); }
@@ -87,11 +86,10 @@
   50% { background-color: var(--reload-gold-deep); }
 }
 
-/* The Claude usage and gcloud stand 4 px apart, with no hairline between them. */
+/* The usage meters stand 4 px apart, with no hairline between them. */
 :root #usage { gap: 4px; }
 
-/* gcloud: its cloud alone, at every width (UI-73). */
-:root .gcloud-chip { border-radius: var(--radius-sm); }
+
 
 /* The log: a grey count like the quiet counts; its list an ordinary menu with a heading row. */
 :root .log-count { color: var(--text-2); font-weight: 500; }
@@ -310,13 +308,13 @@
 :root :is(#patterns, #time, #permissions) > details.more > summary::before { color: var(--sepia); }
 :root .side .field,
 :root .side .composer { box-shadow: inset 0 0 0 1px var(--margin-line), 0 1px 1px oklch(0.35 0.03 60 / .04); }
-/* A box holding words not sent (feedback 345, 346, 349; to-do 389) is an amber box: the user's light amber fill, a
+/* A box holding words not sent  is an amber box: the user's light amber fill, a
    frame and the amber bar at its left, wherever it is and while typing too. Its words keep the text colour (346).
    While typing, the frame is the full amber, so focus still shows. */
 :root .composer.drafted { background: var(--draft-bg); box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--draft-line); }
 :root .composer.drafted:focus-within { box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
 /* A step holding words not sent carries a small amber triangle in the top right corner of its whole card or row
-   (feedback 351), so a partial answer shows while its reply box is scrolled away or folded. It sits over the
+, so a partial answer shows while its reply box is scrolled away or folded. It sits over the
    card's own marks and takes no clicks. */
 :root :is(.next-card, .step-row) > .draft-corner {
   position: absolute; z-index: 5; top: 0; right: 0; width: 16px; height: 16px; pointer-events: none;
@@ -388,7 +386,6 @@
 /* Hover */
 @media (hover: hover) and (pointer: fine) {
   :root .ask a:hover { color: var(--accent-hover); text-decoration-thickness: 2.5px; }
-  :root .gcloud-chip:hover { background: var(--hover); }
     :root :is(.top-inner, .rail-foot) .button:not(.primary, .accent, .ghost):hover:not(:disabled) { background: var(--hover); color: var(--text); }
   :root :is(.top-inner, .rail-foot) .button.ghost:not(.on):hover:not(:disabled),
   :root :is(.top-inner, .rail-foot) .key-tray :is(.button:not(.on), summary.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -454,7 +451,7 @@
   :root .next-card > .step-context > .context-marks > .updated-mark + .step-menu { margin-left: 20px; }
 }
 
-/* Resorted (NEXT-16, item 318): the queue's order changed while the user had this step open. Orange up-and-down
+/* Resorted: the queue's order changed while the user had this step open. Orange up-and-down
    arrows, on a queue row and on Next up's top edge. On Next up the key comes before the card in #next, on a
    zero-height sticky line: it rides 16 px below the header while any of the card shows, above the card's own
    controls. */

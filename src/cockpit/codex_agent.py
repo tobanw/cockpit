@@ -227,7 +227,7 @@ def _log_part(entry: dict[str, Any]) -> dict[str, Any] | None:
 
 def _choices(model: str | None, effort: str | None) -> dict[str, Any]:
     """A thread's start or resume parameters for its model and effort; a thread Cockpit started before it recorded
-    them (2026-10-29) resumes on the user's own Codex defaults."""
+    them  resumes on the user's own Codex defaults."""
     return {
         **({"model": model} if model else {}),
         **({"config": {"model_reasoning_effort": effort}} if effort else {}),
@@ -408,7 +408,7 @@ class CodexAgent:
 
     def log(self, session_id: str) -> dict[str, Any]:
         """The end of a Cockpit thread's conversation in sessions.session_log's shape, for the session view (SPEC
-        VIEW-26, CODEX-141): Codex keeps the thread's items, read newest first a page at a time until the parts fill
+        VIEW-26): Codex keeps the thread's items, read newest first a page at a time until the parts fill
         SESSION_LOG_PARTS. `total` counts the parts read, more than shown when older items remain."""
         if not self.owns(session_id):
             raise CodexError(f"Codex thread {session_id} is not owned by Cockpit")

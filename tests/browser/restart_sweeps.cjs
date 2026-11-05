@@ -1,4 +1,4 @@
-// Stopped sweeps and feedback mode (feedback 364, SPEC SWEEP-11 and FEEDBACK-7): on a copy of the live database
+// Stopped sweeps and feedback mode: on a copy of the live database
 // with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps (step
 // 1093), and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
 // click picks a banner's words, the button, and an element no pickable part holds.
@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the devbox.
+// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
 const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 
@@ -69,7 +69,6 @@ async function main() {
       return { id, inRail: Boolean(el.closest(".rail")), shown: Boolean(el.getClientRects().length) };
     }));
     check("on the Cockpit page the rail shows no Update or sweep menu", rail.every((one) => !one.inRail && !one.shown), JSON.stringify(rail));
-    // Step 1093, 4 Nov: "a notification above the current bottom left indicators, that sweeping was paused".
     const notice = page.locator("#sweeps-paused");
     await notice.waitFor({ timeout: 30000 });
     const noticePlace = await notice.evaluate((el) => {

@@ -15,12 +15,10 @@ from cockpit import accounts, auth, codex, config, delivery, github, permissions
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Listing, Session
 
-# The tests' setup file (SPEC SCOPE-5): its user is the user, with EMAIL as the account that signs in.
+# The tests' setup file (SPEC SCOPE-5): its user is
 config.SETUP_PATH = Path(__file__).parent / "setup.toml"
 ORIGIN = "https://cockpit.example.test"
 EMAIL = "sam@example.com"
-# Stands in for gcloud: the file after it says whether its sign-in works (test_gcloud.py).
-FAKE_GCLOUD = Path(__file__).parent / "fake_gcloud.py"
 FAKE_CLAUDE = Path(__file__).parent / "fake_claude.py"
 TOKEN = "t" * 40
 COOKIE_KEY = b"k" * 32
@@ -153,9 +151,9 @@ def claude_accounts(monkeypatch, tmp_path: Path) -> tuple[config.Account, config
     """The Claude accounts are folders of the test's own, never this machine's: personal (the default one) and work,
     whose folder does not exist until a test makes it."""
     folder = tmp_path / "accounts"
-    personal = config.Account(name="personal", letter="N", folder=folder / "claude", state=folder / "claude.json", default=True)
+    personal = config.Account(name="personal", letter="P", folder=folder / "claude", state=folder / "claude.json", default=True)
     work = config.Account(
-        name="work", letter="K", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
+        name="work", letter="W", folder=folder / "claude-work", state=folder / "claude-work" / ".claude.json", default=False
     )
     monkeypatch.setattr(config, "ACCOUNTS", (personal, work))
     return personal, work
@@ -195,7 +193,7 @@ def own_git_repos(monkeypatch) -> None:
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     checkouts = tmp_path / "checkouts"
-    checkout = checkouts / "algo"
+    checkout = checkouts / "app"
     (checkout / ".git").mkdir(parents=True)
     google = auth.GoogleClient(client_id="client-id", client_secret="s" * 24)
     spec_repo = tmp_path / "spec-repo"
@@ -241,7 +239,7 @@ def world(tmp_path: Path) -> World:
         claude_settings=claude_settings,
         claude_rate_limits=tmp_path / "claude" / "rate-limits.json",
         claude_accounts=config.ACCOUNTS,
-        gcloud=[sys.executable, str(FAKE_GCLOUD), str(tmp_path / "gcloud-state")],
+
         codex=str(tmp_path / "codex-command"),
         claude=[sys.executable, str(FAKE_CLAUDE), str(tmp_path / "accounts" / "claude")],
         attach="claude attach {session}",

@@ -357,7 +357,7 @@ window.PageComments = (() => {
       }
     }
 
-    // A read that a save or delete overtook holds the list from before it, so it reads again (CODEX-192).
+    // A read that a save or delete overtook holds the list from before it, so it reads again.
     async function refresh() {
       try {
         const from = writes;

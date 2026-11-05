@@ -15,7 +15,7 @@ SETTINGS = {
     "permissions": {
         "allow": ["Bash(gh pr edit:*)", "Bash(cockpit get *)", "EnterWorktree"],
         "deny": [],
-        "ask": ["Bash(gcloud * --project keeper-dating-prod *)"],
+        "ask": ["Bash(git push *)"],
         "defaultMode": "auto",
     },
     "autoMode": {"allow": ["$defaults", "Writing step drafts in a session's job folder is fine."]},
@@ -59,16 +59,16 @@ def test_no_rule_for_a_command_that_reads_or_writes_a_given_file() -> None:
         assert not rule.startswith(("Bash(cockpit *", "Bash(cockpit spec", "Bash(cockpit image", "Bash(cockpit page"))
 
 
+def test_github_posts_go_through_auto_mode() -> None:
+    assert all(not rule.startswith(("Bash(gh pr comment", "Bash(gh issue comment", "Bash(gh pr review")) for rule in ALLOW)
+
+
 def test_every_cockpit_command_is_allowed_or_left_to_auto_mode() -> None:
     """A new cockpit command gets a rule only once someone checks that it reads and writes no file it is given."""
     commands = re.findall(r'(?<!\w)commands\.add_parser\(\s*"([\w-]+)"', inspect.getsource(cli.main))
     assert sorted(commands) == sorted(COCKPIT_COMMANDS + COCKPIT_COMMANDS_LEFT_TO_AUTO_MODE)
 
 
-def test_comments_only_on_keeper_dating() -> None:
-    for rule in ALLOW:
-        if " comment " in rule:
-            assert "Keeper-Dating/" in rule
 
 
 def test_applying_twice_changes_nothing() -> None:

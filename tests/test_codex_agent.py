@@ -132,7 +132,7 @@ def test_an_update_restarts_the_app_server_once_no_turn_needs_it(world, agent):
 
 
 def test_a_turn_cockpit_stopped_during_shows_failed_after_restart(world, agent):
-    # CODEX-56: the turn's state stays 'working' when Cockpit is killed before the disconnect event.
+    # the turn's state stays 'working' when Cockpit is killed before the disconnect event.
     agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     restarted = CodexAgent(world.db_path)
     restarted.rpc = FakeRpc(restarted)
@@ -291,7 +291,7 @@ def test_disabling_codex_does_not_reroute_its_thread_to_claude(world, agent):
 
 
 def test_the_session_view_shows_a_codex_threads_conversation(world, agent, monkeypatch):
-    # CODEX-141: the sidebar's session view read only Claude transcripts, so a Codex session showed no conversation.
+    # the sidebar's session view read only Claude transcripts, so a Codex session showed no conversation.
     agent.start(world.checkout, "test", "hello", "gpt-6.1-sol", "high")
     finish(agent)
     at = 1793340600000
@@ -300,7 +300,7 @@ def test_the_session_view_shows_a_codex_threads_conversation(world, agent, monke
     newest_first = [
         {"startedAtMs": at + 4000, "item": {"type": "agentMessage", "text": "All **green**"}},
         {"startedAtMs": at + 3500, "item": {"type": "mcpToolCall", "id": "c3", "server": "linear", "tool": "get_issue",
-                                            "arguments": {"id": "AI-1"}, "status": "failed", "error": None,
+                                            "arguments": {"id": "ENG-1"}, "status": "failed", "error": None,
                                             "result": {"content": [{"type": "text", "text": "not found"}]}}},
         {"startedAtMs": at + 3000, "item": {"type": "reasoning", "summary": [], "content": []}},
         {"startedAtMs": at + 2000, "item": {"type": "commandExecution", "id": "c2", "command": "pytest -q",
@@ -331,7 +331,7 @@ def test_the_session_view_shows_a_codex_threads_conversation(world, agent, monke
     assert (declined["result"], declined["error"]) == ("Declined; not run.\n\n-y = 2", True)
     assert (command["tool_name"], command["text"], command["result"], command["error"]) == ("Bash", "pytest -q", "1 failed", True)
     # A tool that reported its own failure has status "failed" and no error: it shows as failed.
-    assert (tool["tool_name"], tool["text"], tool["error"]) == ("linear.get_issue", '{"id": "AI-1"}', True)
+    assert (tool["tool_name"], tool["text"], tool["error"]) == ("linear.get_issue", '{"id": "ENG-1"}', True)
     assert [edit["id"], declined["id"], command["id"], tool["id"]] == ["c0", "c1", "c2", "c3"]
     assert "<strong>green</strong>" in says["html"]
 

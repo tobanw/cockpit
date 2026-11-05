@@ -1,17 +1,10 @@
-// A move step Cockpit recommends offers "Yes, move it" and "No, let it wait" as one-press answers (SPEC SESSION-18;
-// the user, 2026-10-31, on move step 844, which offered none: "I don't see premade answers here, weird, it seems
-// yes and mo would have been quite obvious choices"). On a copy of the live data, per width (1440 and 390 px):
-// - the card shows both answers in its answer row, and no separate Move button;
-// - "Yes, move it" asks Cockpit to move the session to the step's account (the request is caught, so no real
-//   session moves) and hands nothing to a session;
-// - "No, let it wait" dismisses the step;
-// - no page errors.
-// Saves a screenshot of the card per width in the work dir.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/move_answers.cjs
+// A move step Cockpit recommends offers "Yes, move it" and "No, let it wait" as one-press answers. On a copy of the
+// live data, per width (1440 and 390 px): - the card shows both answers in its answer row, and no separate Move
+// button; - "Yes, move it" asks Cockpit to move the session to the step's account (the request is caught, so no real
+// session moves) and hands nothing to a session; - "No, let it wait" dismisses the step; - no page errors. Saves a
+// screenshot of the card per width in the work dir.  Starts serve_preview.py (this checkout's Cockpit on a copy of
+// the live database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and
+// exits 1 when one failed.  Usage, from the checkout: node tests/browser/move_answers.cjs
 
 "use strict";
 

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import ORIGIN, World
 
-ITEM = "gh:Keeper-Dating/algo-eval#93"
+ITEM = "gh:example-org/app-tools#93"
 
 
 def put(world: World, **fields):
@@ -35,7 +35,7 @@ def test_a_merge_or_approve_step_needs_an_answer_that_does_the_action(world: Wor
 
 
 def test_a_merge_step_has_no_closing_answer(world: World) -> None:
-    """Feedback 243: after the merge the session follows the change to prod, so "I merged it" hands the step off."""
+    """: after the merge the session follows the change to prod, so "I merged it" hands the step off."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": ITEM, "title": "PR 93"}, headers=world.agent())
     closing = {"text": "I merged it on GitHub; close", "closes": True}

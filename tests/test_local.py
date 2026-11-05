@@ -114,9 +114,8 @@ def test_existing_setups_keep_google_and_claude_defaults(tmp_path):
     setup = config.read_setup(write_setup(tmp_path, {}))
     assert (setup.auth_mode, setup.providers, setup.default_provider) == ("google", ("claude",), "claude")
     setup = config.read_setup(write_setup(tmp_path, {"auth_mode": "local", "origin": ORIGIN,
-                                                    "providers": ["codex"], "default_provider": "codex",
-                                                    "gcloud": ""}))
-    assert not setup.gcloud
+                                                    "providers": ["codex"], "default_provider": "codex"}))
+    assert setup.providers == ("codex",)
 
 
 def test_bootstrap_and_login_work_without_existing_setup(tmp_path, monkeypatch):
@@ -275,7 +274,7 @@ def test_deploy_installs_the_committed_branch_checked_first_then_restarts_apart(
 
 
 def test_deploy_on_linux_restarts_the_systemd_service_apart(tmp_path, monkeypatch):
-    """CODEX-63: on Linux deploy installed the commit and left the old code running, while its help and the sweep
+    """on Linux deploy installed the commit and left the old code running, while its help and the sweep
     skill promised the restart."""
     calls = deploy_world(tmp_path, monkeypatch)
     monkeypatch.setattr(local.sys, "platform", "linux")

@@ -104,37 +104,24 @@ RESUME_POLL_SECONDS = 1.0
 # (store.unlinked_warnings).
 NEW_SESSION_LOOKUP_SECONDS = 30
 NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
-# A session Cockpit starts does the work and checks that it works before it
-# calls a step ready, so it runs the strongest model. It runs at high effort,
-# not extra-high: a week's trial (2026-10-11 to 2026-10-17, step 238 of item 133)
-# found get-ready requests cheaper at high and steps no harder to understand.
-# The user's own settings (~/.claude/settings.json) were at high on 2026-10-12.
+# A session Cockpit starts does the work and checks that it works before it calls a step ready, so it runs the
+# strongest model. It runs at high effort, not extra-high: a week's trial
 NEW_SESSION_MODEL = config.MAIN_MODEL
 NEW_SESSION_EFFORT = "high"
-# A background session keeps the options it started with, so on 2026-10-12, 12 of 22 live sessions, all started
-# before the trial, still ran at extra-high. The user, on step 258 of item 130 (2026-10-13): "Yes to changing effort".
-# A resume cannot pass --effort (Claude then starts a copy), so Cockpit resumes the session with the command
-# `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the model and saves in the session's options.
-# Change the two together.
+# A background session keeps the options it started with, so
 RETIRED_EFFORT = "xhigh"
-# How long a message of the user's waits for its session's turn to end before it goes as Send now does: the user,
-# 2026-10-07, on whether to interrupt a session once a note waited 15 min: "Do what makes sense".
 WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
 # session running (SPEC SESSION-4).
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
-# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal;
-# an open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER
-# (SPEC SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the
-# stop costs no tokens; it frees the 300 to 450 MB the process holds, and the next message resumes it on the current
-# Claude Code. The user, on step 320 of item 43 (2026-10-16): "I don't want sessions there forever. But for
-# historical reasons I do want the logs or so there. [...] I don't want them to consume any more tokens. I don't mind
-# either way you decide."; on step 396 (2026-10-19, feedback 252): "check that the cockpit doesn't overdo memory".
+# Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal; an
+# open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER (SPEC
+# SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the stop
+# costs no tokens; it frees process memory, and the next message resumes it on the current
+# Claude Code.
 IDLE_STOP_AFTER = timedelta(hours=1)
-# While less than LOW_MEMORY_SHARE of the devbox's memory is available, an idle session stops after
-# IDLE_STOP_AFTER_LOW_MEMORY instead: on 2026-10-20 the kernel killed processes for memory 4 times in 6 hours and
-# Claude Code stopped a Final Judge test, with 20 sessions of 300 to 450 MB each running. A session resumed within the
-# hour may then write its prompt cache again; that costs less than work the kernel kills.
+# While less than LOW_MEMORY_SHARE of the host's memory is available, an idle session stops after
+# IDLE_STOP_AFTER_LOW_MEMORY instead
 LOW_MEMORY_SHARE = 0.3
 IDLE_STOP_AFTER_LOW_MEMORY = timedelta(minutes=15)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.
@@ -280,8 +267,6 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
             ),
         ]
         if rank.finishing(step):
-            # SPEC NEXT-37, feedback 329: a session closed finish step 676 with its reply only in the note, and the
-            # step came back reading as before.
             lines += [
                 f"This is the item's finish step: only {user_name()} closes the task.",
                 (
@@ -310,9 +295,6 @@ def compose(conn: Any, message: dict[str, Any]) -> str:
                 ),
             ]
             if message["author"] == "user":
-                # Step 724: 14 of 36 rewrites after the user's questions (22-27 Oct) answered a narrower question,
-                # changed the ask or lost the context, and the reader check saw only the step. Cockpit's own Run
-                # and Allow hand-offs carry no message of the user's to check against.
                 lines.append(
                     f"Before you put a rewrite, run the reader check with {user_name()}'s message and the step as"
                     f" {user_name()} saw it (the cockpit skill, \"One reader check\")."
@@ -373,10 +355,7 @@ def trust_checkout(checkouts_dir: Path, claude_state: Path, cwd: Path) -> None:
     checkout of a worktree, never above a checkout. So a checkout (a folder in the checkouts directory
     with a `.git`) gets an entry when it has none, and its entry set trusted when it says untrusted. A
     folder there that is no git checkout, and the checkouts directory itself, take the directory's trust,
-    which each account's state holds apart: the work account's had none on 2026-10-19, so every new
-    session in ~/dev/keeper failed there. The user asked for starts to always work (MSG-4, 2026-10-05).
-    A directory outside the checkouts directory is left alone.
-    """
+    which is recorded separately in each account's state. A directory outside the checkouts folder stays unchanged."""
     try:
         parts = cwd.resolve().relative_to(checkouts_dir.resolve()).parts
     except ValueError:
@@ -559,8 +538,7 @@ class Deliverer:
     def close(self, session_id: str, reason: str, actor: str) -> dict[str, Any]:
         """Stop a live session the sweeper judged done, unless something in it still runs or waits
         (close_refusal), and record why. Claude keeps its conversation, so a later message resumes it.
-        The user, on step 258 of item 130 (2026-10-13): "sweeper decides if sweeper decides they are done then
-        they should be closed". A session already stopped stays so, and the close is recorded all the same: it
+        A session already stopped stays so, and the close is recorded all the same: it
         ended on purpose, so the usage limit's reset does not wake it (limits.ended_on_purpose). One with an open
         step is refused, as a live one is."""
         conn = db.connect(self.db_path)
@@ -938,8 +916,8 @@ class Deliverer:
         account = config.account(session.account)
         self.trust(account, Path(session.cwd))
         # No other flags for a listed session: it keeps the options it started with, and a resume that passes any
-        # (--effort did, 2026-10-11) makes Claude start a copy instead of continuing it. A session Cockpit removed has
-        # no job file left, so its resume passes the options it had and continues under its own id (_resume).
+        # makes Claude start a copy instead of continuing it. A session Cockpit removed has no job file left, so its
+        # resume passes the options it had and continues under its own id (_resume).
         output = _run_claude(self.run, account, self._resume(session, text), Path(session.cwd), "claude --bg --resume")
         _refuse_copy(output, session, "this message")
         if not self._wait_for_process(session.session_id):
@@ -1047,7 +1025,7 @@ class Deliverer:
         The parent runs on untouched. The fork's UUID is looked up in that account's list, as for a new session:
         `claude --bg` names its own and ignores `--session-id`. Message `message_id` records the model, effort and
         account the fork starts on as its `new_options`, so the wrong-model warning and `chosen_effort` count the
-        fork as started on them, also for a parent Cockpit did not start (CODEX-162)."""
+        fork as started on them, also for a parent Cockpit did not start ."""
         parent = self.lookup(parent_id)
         if parent is None:
             raise DeliveryError(f"No Claude session {parent_id} on this machine to fork")
@@ -1444,7 +1422,7 @@ def idle_stop(conn, session: Session, now: datetime, after: timedelta) -> str | 
         return None
     if after < IDLE_STOP_AFTER:
         minutes = int(idle.total_seconds() // 60)
-        return f"idle for {minutes} minutes with nothing running or waiting in it, while the devbox is low on memory"
+        return f"idle for {minutes} minutes with nothing running or waiting in it, while the host is low on memory"
     hours = int(idle.total_seconds() // 3600)
     return f"idle for {hours} hour{'s' if hours > 1 else ''} with nothing running or waiting in it"
 

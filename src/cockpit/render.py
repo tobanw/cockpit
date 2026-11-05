@@ -46,9 +46,7 @@ FIGURE_PATHS = {"page": "/pages/{}/figure?v={}", "image": "/item-images/{}"}
 LINK_PATHS = {"page": "/pages/{}", "image": "/item-images/{}"}
 # The figure's page runs scripts in a sandbox of its own, as when opened on its own (app.PAGE_CSP).
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
-# A mention of other items: the word, then one number ("item 253", "to-do 501", an item's key "todo-526"), or after the
-# plural word a list of them ("items 404, 405 and 501", "steps 883–885"), so "item 253 and 404 errors" links 253 alone.
-# A number is whole: "step 10.2" and "step 1,028" name no step; nine digits at most.
+# A mention of other items: the word, then one number ("item 253", "
 _ONE_NUMBER = r"#?\d{1,9}(?!\d|[.,]\d)"
 _LIST_GAP = r"(?:\s*,\s*(?:and\s+|or\s+)?|\s+and\s+|\s+or\s+|\s*[–-]\s*)"
 MENTION = re.compile(
@@ -231,7 +229,7 @@ for _renderer in (_md, _step_md):
 
 def fence_after(fence: str | None, line: str) -> str | None:
     """The code fence open after `line` (its marker), given the one open before it: CommonMark's rule, under which
-    only a marker of the same character, at least as long and with nothing after it, closes a fence (CODEX-195)."""
+    only a marker of the same character, at least as long and with nothing after it, closes a fence ."""
     marker = FENCE.match(line)
     if not marker:
         return fence

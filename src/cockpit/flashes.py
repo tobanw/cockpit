@@ -1,6 +1,5 @@
 """Cards that left the user's page within a minute of showing, without the user's press (SPEC PERM-24).
 
-The user saw cards in Blocked and waiting, and steps, show and go again before they could read them (item 379).
 The page's flashes.js notes each card that appeared while the page was in view and went within a minute, and
 sends it here; this module adds what took it away, as Cockpit's own records tell, and keeps it. A step the user
 closed, handed off, snoozed or ran while it showed went by the user's press, so it is left out here, as the page

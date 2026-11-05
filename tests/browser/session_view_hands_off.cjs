@@ -1,17 +1,4 @@
-// Send from a session's conversation hands the step off (SPEC CONTROL-5, to-do 518). Puts an item whose step goes
-// to the harness's second fake session, opens that session's view from the page, writes in its box and presses
-// Send, then checks:
-// - the box shows the step's reply hint, so it reads as the step's reply;
-// - Send hands the step off: the server holds it under You handed these, with the message as its hand-off;
-// - the step leaves the user's queue, and the box redraws as a plain message box;
-// - Take back puts the words back in the conversation's box, which answers the step again;
-// - with a second step for the same session scored higher, the box keeps answering the step it opened on;
-// - no page errors.
-//
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
-// and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
-//
-// Usage, from the checkout: node tests/browser/session_view_hands_off.cjs
+// Send from a session's conversation hands the step off (SPEC CONTROL-5
 
 "use strict";
 
