@@ -327,6 +327,11 @@ def _sync(doc: Doc) -> None:
 def _pull(doc: Doc) -> None:
     if doc.clean:
         _require_clean(doc)
+    ok, heads = _git(doc.repo, ["ls-remote", "--heads", "origin", f"refs/heads/{doc.branch}"])
+    if not ok:
+        raise store.Conflict(f"could not check {doc.branch} on the remote for {doc.repo}: {heads}")
+    if not heads:
+        return  # The first push creates a new personal branch.
     # Explicit both ways, so a rebase.autoStash setting cannot set aside work that arrived after the check.
     autostash = "--no-autostash" if doc.clean else "--autostash"
     ok, error = _git(doc.repo, ["pull", "-q", "--rebase", autostash, "origin", str(doc.branch)])

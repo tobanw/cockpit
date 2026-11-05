@@ -279,7 +279,11 @@ class AccountIndex:
 
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every session file written within HORIZON_DAYS."""
-        self.email = email(self.home)
+        address = email(self.home)
+        with self._lock:
+            if address != self.email:
+                self._week = None
+            self.email = address
         oldest = (now - timedelta(days=HORIZON_DAYS)).timestamp()
         for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
             try:
