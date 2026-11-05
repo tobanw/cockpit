@@ -54,9 +54,9 @@ def test_a_quote_ends_at_its_last_quoted_line() -> None:
 
 
 def test_table_alignment_is_a_class_since_the_page_blocks_inline_styles() -> None:
-    html = markdown_html("| Raters | Model |\n| --- | --: |\n| all | 0.341 |", NO_REFS)
+    html = markdown_html("| Region | Share |\n| --- | --: |\n| all | 0.341 |", NO_REFS)
     assert "style=" not in html
-    assert '<th class="align-right">Model</th>' in html
+    assert '<th class="align-right">Share</th>' in html
     assert '<td class="align-right">0.341</td>' in html
     assert "<td>all</td>" in html
 
