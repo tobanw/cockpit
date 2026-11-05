@@ -47,7 +47,7 @@ async function main() {
     const stamp = Date.now();
     const key = `note:held-step-${stamp}`;
     await call(AGENT, "PUT", "/api/items", { key, title: "Debug 99% performance", stage: "building", sessions: [SESSION_B] });
-    const asks = ["Change the batch job order?", "Merge the export fix?", "Read the holdout result", "Reply to Alex?"];
+    const asks = ["Change the batch job order?", "Merge the export fix?", "Read the export result", "Reply to Alex?"];
     const steps = [];
     for (const [n, ask] of asks.entries()) {
       steps.push((await call(AGENT, "POST", "/api/steps", { item_key: key, need: `n${n}`, ask, session_id: SESSION_B, score: 60 - 10 * n })).step);

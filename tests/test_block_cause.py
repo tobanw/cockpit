@@ -168,7 +168,7 @@ def test_a_call_a_sentence_already_allows_gets_a_draft_only_when_someone_elses_m
 
 ADMIN_GRANTS = {
     "command": (
-        "bash -c 'set -a; . \"$HOME/.config/gh/credentials\"; for port in 3307 3309; do mysql -h 127.0.0.1"
+        "bash -c 'set -a; . \"$HOME/.config/gh/credentials\"; for port in 15432 15433; do mysql -h 127.0.0.1"
         " -P $port -u \"$DB_ADMIN_USER\" -e \"SHOW GRANTS\"; done'"
     ),
     "description": "Show the admin account's grants on dev and staging",

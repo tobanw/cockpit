@@ -47,8 +47,8 @@ def test_each_later_stage_is_checked_on_its_own_furthest_first() -> None:
 
 def test_a_feature_branch_merge_waits_until_a_stage_holds_it() -> None:
     feature = merge("feature/billing", "a1")
-    ref = f"{REPO}#2209"
-    check = {"kind": "reached", "stage": "dev", "pulls": ["https://github.com/example-org/app/pull/2209"]}
+    ref = f"{REPO}#901"
+    check = {"kind": "reached", "stage": "dev", "pulls": ["https://github.com/example-org/app/pull/901"]}
     asked: list[tuple[str, str, str]] = []
 
     def absent(repo: str, branch: str, commit: str) -> bool:

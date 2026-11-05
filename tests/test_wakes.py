@@ -11,8 +11,8 @@ from tests.conftest import ORIGIN, World
 NOW = datetime(2026, 11, 3, 4, 0, tzinfo=UTC)
 LATER = "2026-11-04T04:00:00Z"
 SESSION = "11111111-2222-3333-4444-555555555555"
-PULL = "https://github.com/example-org/app/pull/2209"
-OTHER = "https://github.com/example-org/app/pull/2210"
+PULL = "https://github.com/example-org/app/pull/901"
+OTHER = "https://github.com/example-org/app/pull/902"
 
 
 def agent(world: World) -> TestClient:
@@ -79,15 +79,15 @@ def test_a_check_goes_on_a_release_person_or_bot_and_names_pull_requests(world: 
 def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_while(world: World) -> None:
     put(world, "note:scatter", stage="staging", sessions=[SESSION], waiting_on=[release(LATER, PULL, OTHER)])
     conn = db.connect(world.db_path)
-    stages_by_ref = {"example-org/app#2209": "prod", "example-org/app#2210": "staging"}
+    stages_by_ref = {"example-org/app#901": "prod", "example-org/app#902": "staging"}
     assert wakes.check_once(conn, on(stages_by_ref), world.checkout.parent, NOW) == []
-    stages_by_ref["example-org/app#2210"] = "prod"
+    stages_by_ref["example-org/app#902"] = "prod"
     sent = wakes.check_once(conn, on(stages_by_ref), world.checkout.parent, NOW)
     assert len(sent) == 1
     message = messages(world)[-1]
     assert message["author"] == "cockpit"
     assert message["session_id"] == SESSION
-    assert ("waits on release app prod release. Its check holds: [app#2209](" + PULL + "), [app#2210](" + OTHER
+    assert ("waits on release app prod release. Its check holds: [app#901](" + PULL + "), [app#902](" + OTHER
             + ") reached prod.") in message["text"]
     assert "a new wait with a new `until`" in message["text"]
     # The wait stays as it was: Cockpit asks again only after WAKE_AGAIN.
@@ -98,12 +98,12 @@ def test_a_check_that_holds_wakes_the_items_session_and_asks_again_only_after_a_
 def test_a_changed_wait_starts_over(world: World) -> None:
     put(world, "note:moved", stage="dev", sessions=[SESSION], waiting_on=[release(LATER, PULL, stage="staging")])
     conn = db.connect(world.db_path)
-    reached = on({"example-org/app#2209": "staging"})
+    reached = on({"example-org/app#901": "staging"})
     assert len(wakes.check_once(conn, reached, world.checkout.parent, NOW)) == 1
     put(world, "note:moved", stage="staging", waiting_on=[release(LATER, PULL)])
     assert wakes.check_once(conn, reached, world.checkout.parent, NOW) == []
     assert conn.execute("SELECT COUNT(*) FROM wakes").fetchone()[0] == 1
-    assert len(wakes.check_once(conn, on({"example-org/app#2209": "prod"}), world.checkout.parent, NOW)) == 1
+    assert len(wakes.check_once(conn, on({"example-org/app#901": "prod"}), world.checkout.parent, NOW)) == 1
 
 
 def test_the_time_to_look_again_wakes_the_item_whatever_its_check(world: World) -> None:
@@ -138,14 +138,14 @@ def test_an_answer_resets_the_failures(world: World) -> None:
 
     wakes.check_once(conn, broken, world.checkout.parent, NOW)
     wakes.check_once(conn, broken, world.checkout.parent, NOW)
-    wakes.check_once(conn, on({"example-org/app#2209": "staging"}), world.checkout.parent, NOW)
+    wakes.check_once(conn, on({"example-org/app#901": "staging"}), world.checkout.parent, NOW)
     assert wakes.check_once(conn, broken, world.checkout.parent, NOW) == []
 
 
 def test_without_a_session_a_new_one_starts_in_the_projects_or_repositorys_checkout(world: World) -> None:
     put(world, "note:alone", stage="staging", waiting_on=[release(LATER, PULL)])
     conn = db.connect(world.db_path)
-    wakes.check_once(conn, on({"example-org/app#2209": "prod"}), world.checkout.parent, NOW)
+    wakes.check_once(conn, on({"example-org/app#901": "prod"}), world.checkout.parent, NOW)
     message = messages(world)[-1]
     assert message["session_id"] is None
     assert message["new_cwd"] == str(world.checkout)
@@ -191,7 +191,7 @@ def test_a_pull_request_is_asked_about_once_a_pass() -> None:
     reached = wakes.reacher(ask, lambda repo, branch, commit: branch == "staging")
     check = {"kind": "reached", "stage": "staging", "pulls": [PULL]}
     assert wakes.holds(check, reached) and wakes.holds(check, reached)
-    assert asked == ["example-org/app#2209"]
+    assert asked == ["example-org/app#901"]
 
 
 def test_an_item_wakes_once_a_pass_however_many_of_its_waits_came(world: World) -> None:

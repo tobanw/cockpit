@@ -192,12 +192,12 @@ def test_send_takes_comments_no_step_takes_to_the_items_session(world: World) ->
     on_step = comment(world, page, step["id"], CHART, "Axis from zero").json()
     assert world.client.get("/api/pages").json()["pages"][0]["item_has_session"] is True
     sent = world.client.post(f"/api/item-pages/{page['id']}/comments/send",
-                             json={"comment_ids": [loose["id"]], "text": "Keep the raters who agree"}, headers=world.user())
+                             json={"comment_ids": [loose["id"]], "text": "Keep the rows that agree"}, headers=world.user())
     assert sent.status_code == 200, sent.text
     message = sent.json()
     assert (message["session_id"], message["item_id"], message["step_id"]) == (SESSION_A, page["item_id"], None)
     assert message_text(world, message["id"]) == (
-        "Keep the raters who agree\n\nSam's 1 page comment:\n\n"
+        "Keep the rows that agree\n\nSam's 1 page comment:\n\n"
         f'On the page "Signups" (page {page["id"]}, version 1; `cockpit page get {page["id"]} --out FILE` saves it):\n'
         '1. On the words "doubled in March": Check March against February'
     )

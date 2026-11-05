@@ -55,8 +55,6 @@ STARTED_IDEA = "Started the sweeper's idea: "
 # A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the
 # current reply whole, and 4,000 characters cut off an answer at its end.
 REPLY_CHARS = 20000
-# History starts here: Cockpit has kept every message since then.
-SINCE = "2026-10-04T00:00:00Z"
 # The background worker writes waiting summaries this often.
 PASS_SECONDS = 60
 # Turns are read this often, on their own, so a session's reply reaches the user's page while summaries are being
@@ -194,10 +192,9 @@ def read_turns(conn: sqlite3.Connection, session_id: str, path: Path) -> int:
         return 0
     with db.transaction(conn):
         for started, ended, reply in turns:
-            if ended >= SINCE:
-                conn.execute(
-                    "INSERT OR IGNORE INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
-                    (session_id, started, ended, reply),
+            conn.execute(
+                "INSERT OR IGNORE INTO session_turns (session_id, started_at, ended_at, reply) VALUES (?, ?, ?, ?)",
+                (session_id, started, ended, reply),
                 )
         conn.execute(
             "INSERT INTO transcript_reads (path, session_id, offset) VALUES (?, ?, ?)"
@@ -208,18 +205,16 @@ def read_turns(conn: sqlite3.Connection, session_id: str, path: Path) -> int:
 
 
 def item_sessions(conn: sqlite3.Connection) -> set[str]:
-    """Every session linked to an item, or sent a message about one, since SINCE."""
+    """Every session linked to an item, or sent a message about one."""
     found = set()
-    for record in conn.execute("SELECT sessions FROM items WHERE updated_at >= ?", (SINCE,)):
+    for record in conn.execute("SELECT sessions FROM items"):
         found.update(json.loads(record["sessions"]))
     for record in conn.execute(
         "SELECT DISTINCT session_id FROM messages WHERE session_id IS NOT NULL AND item_id IS NOT NULL"
-        " AND created_at >= ?",
-        (SINCE,),
     ):
         found.add(record["session_id"])
     for record in conn.execute(
-        "SELECT DISTINCT session_id FROM steps WHERE session_id IS NOT NULL AND updated_at >= ?", (SINCE,)
+        "SELECT DISTINCT session_id FROM steps WHERE session_id IS NOT NULL"
     ):
         found.add(record["session_id"])
     return found
@@ -293,8 +288,8 @@ def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> lis
          "session_id": record["session_id"], "text": record["text"], "pending": record["state"] != "sent"}
         for record in conn.execute(
             f"SELECT * FROM messages WHERE author = 'user' AND state IN ('queued', 'sending', 'sent')"
-            f" AND dismissed_at IS NULL AND (item_id = ? OR step_id IN ({marks})) AND COALESCE(sent_at, created_at) >= ?",
-            (item_id, *step_ids, SINCE),
+            f" AND dismissed_at IS NULL AND (item_id = ? OR step_id IN ({marks}))",
+            (item_id, *step_ids),
         )
     ]
     words = {
@@ -303,8 +298,8 @@ def _actions(conn: sqlite3.Connection, item_id: int, step_ids: list[int]) -> lis
     }
     for record in conn.execute(
         "SELECT * FROM events WHERE actor = 'user' AND kind IN ('step.ran', 'step.allowed', 'step.done', 'step.dismiss')"
-        " AND item_id = ? AND at >= ?",
-        (item_id, SINCE),
+        " AND item_id = ?",
+        (item_id,),
     ):
         kind, text = words[record["kind"]]
         actions.append({"kind": kind, "at": record["at"], "step_id": record["step_id"],
@@ -410,14 +405,14 @@ def item_history(conn: sqlite3.Connection, item_id: int, now: datetime, working:
     others = db.rows(
         conn.execute(
             f"SELECT id, author, text, created_at, sent_at FROM messages WHERE author != 'user'"
-            f" AND (item_id = ? OR step_id IN ({marks})) AND created_at >= ? ORDER BY created_at",
-            (item_id, *step_ids, SINCE),
+            f" AND (item_id = ? OR step_id IN ({marks})) ORDER BY created_at",
+            (item_id, *step_ids),
         ).fetchall()
     )
     checks = db.rows(
         conn.execute(
-            "SELECT at, actor FROM events WHERE kind = 'step.checked' AND actor != 'user' AND item_id = ? AND at >= ?",
-            (item_id, SINCE),
+            "SELECT at, actor FROM events WHERE kind = 'step.checked' AND actor != 'user' AND item_id = ?",
+            (item_id,),
         ).fetchall()
     )
     timer_spans = [
@@ -757,15 +752,14 @@ def story_text(
 
 
 def backfill(conn: sqlite3.Connection, now: datetime) -> int:
-    """Assemble the history of every item with an action since SINCE, which asks for the summaries it lacks;
+    """Assemble the history of every item with an action, which asks for the summaries it lacks;
     the number of items. Each write commits on its own, as on the page's request: the assembly reads for
     seconds, and a transaction around it held the write lock past the other workers' busy timeout."""
     item_ids = [
         record["item_id"]
         for record in conn.execute(
             "SELECT DISTINCT COALESCE(m.item_id, s.item_id) AS item_id FROM messages m"
-            " LEFT JOIN steps s ON s.id = m.step_id WHERE m.author = 'user' AND m.sent_at >= ?",
-            (SINCE,),
+            " LEFT JOIN steps s ON s.id = m.step_id WHERE m.author = 'user' AND m.sent_at IS NOT NULL"
         )
         if record["item_id"] is not None
     ]

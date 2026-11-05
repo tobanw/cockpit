@@ -64,7 +64,7 @@ let browser;
     body: JSON.stringify({ item_key: "note:command-explain", need: "run", ask: "Press Run", command: { run: RUN, cwd: work } }) });
   assert.equal(bare.status, 400);
   const { step } = await send("POST", "/api/steps", { item_key: "note:command-explain", need: "run", session_id: SESSION_A,
-    ask: "Press Run to connect the host to the prod API", why: "The training run reads the prod API through it.", score: 100,
+    ask: "Press Run to connect the host to the prod API", why: "The nightly report reads the prod API through it.", score: 100,
     body: "**Why now?** The research run waits on this connection.\n\nIt needs no other step.",
     details: [{ title: "The situation from scratch", body: "The API serves the requests." }],
     command: { run: RUN, cwd: work, explain: EXPLAIN } });

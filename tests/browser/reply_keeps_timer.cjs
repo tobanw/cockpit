@@ -17,7 +17,7 @@ const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "reply-timer-test", "content-type": "application/json" };
 
-const PHRASE = "Low-agreement raters stay out of the holdout";
+const PHRASE = "Failed imports stay out of the report";
 const PAUSED_TOAST = "Paused: you left the step";
 
 const { chromium } = require(PLAYWRIGHT);
@@ -49,8 +49,8 @@ async function main() {
     const key = `note:reply-timer-${Date.now()}`;
     await agent("PUT", "/api/items", { key, title: "Reply timer test", priority: "urgent" });
     const answer = await agent("POST", "/api/steps", {
-      item_key: key, need: "decide:reply-timer", ask: "Keep only raters who clearly agree?", score: 100, session_id: SESSION_B,
-      body: `${PHRASE}, so the comparison uses clear labels only.`,
+      item_key: key, need: "decide:reply-timer", ask: "Keep only imports that finished?", score: 100, session_id: SESSION_B,
+      body: `${PHRASE}, so the report counts finished imports only.`,
     });
     const id = answer.step.id;
     await user("POST", `/api/steps/${id}/timer/start`);

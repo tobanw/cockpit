@@ -64,8 +64,8 @@ def test_an_item_put_names_a_project_that_exists_in_its_own_spelling(world: Worl
     assert "there is no project 'app'. The projects: cockpit." in refused.json()["detail"]
     assert "cockpit project put" in refused.json()["detail"]
 
-    made = put_project(world, name="app", about="The matching algorithm")
-    assert (made["name"], made["about"], made["has_logo"]) == ("app", "The matching algorithm", False)
+    made = put_project(world, name="app", about="The search service")
+    assert (made["name"], made["about"], made["has_logo"]) == ("app", "The search service", False)
     assert put_item(world, "note:a", "app").json()["project"] == "app"  # in the project's own spelling
     assert put_item(world, "note:b", "Cockpit").json()["project"] == "cockpit"
     # An empty project stays empty: the session or the tidy session sorts it.
@@ -267,7 +267,7 @@ def test_a_new_item_s_session_is_asked_to_put_it_in_a_project(world: World) -> N
 
 def test_the_cli_lists_creates_and_merges_projects(world: World, monkeypatch, capsys) -> None:
     route_cli_to(world, monkeypatch)
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "app", "about": "The matching algorithm"}'))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"name": "app", "about": "The search service"}'))
     assert cli.main(["project", "put", "--as", "projects"]) == 0
     put_project(world, name="app eval")
     put_item(world, "note:a", "app")
@@ -275,7 +275,7 @@ def test_the_cli_lists_creates_and_merges_projects(world: World, monkeypatch, ca
     capsys.readouterr()
     assert cli.main(["project", "list"]) == 0
     assert capsys.readouterr().out == (
-        "app: 1 open, no logo yet (also called app eval)\n  The matching algorithm\ncockpit: 0 open\n"
+        "app: 1 open, no logo yet (also called app eval)\n  The search service\ncockpit: 0 open\n"
     )
     assert cli.main(["project", "assign", "app", "--items", "1", "--as", "projects"]) == 0
 

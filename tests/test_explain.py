@@ -20,7 +20,7 @@ from tests.test_permission_requests import state
 
 NOW = datetime(2030, 1, 15, 17, 19, tzinfo=UTC)
 REFUSAL = {
-    "command": "cd ~/jobs/wt/libs/scripts && bash -c 'set -a; MYSQL_PORT=3307; timeout 200 node run-script.js"
+    "command": "cd ~/jobs/wt/libs/scripts && bash -c 'set -a; MYSQL_PORT=15432; timeout 200 node run-script.js"
     " clear-old-logs 2>&1 | head -8'",
     "description": "Show the refusal of a live run without confirmation",
 }
@@ -289,7 +289,7 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     home = tmp_path
     scripts_folder(home)
     session_transcript(transcripts)
-    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev, 3309 → staging, 3308 → prod.\n")
+    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev, 15433 → staging, 15434 → prod.\n")
     request = report_refusal(world)
     conn = db.connect(world.db_path)
     try:
@@ -323,14 +323,14 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert DRY_RUN_OUTPUT in text
     # What the session did after the call comes after it, under its own heading (PERM-18).
     assert text.index("# The session's transcript after the call") < text.index("git commit -m done")
-    assert "3307 → dev" in text
+    assert "15432 → dev" in text
 
 
 def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
     home = tmp_path
-    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    (home / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
     session_transcript(transcripts)
     request = report_refusal(world)
     assert state(world)["permission_requests"][0]["explanation"] is None
@@ -381,7 +381,7 @@ def test_each_open_call_is_explained_once_and_a_failure_shows_on_the_card(
 def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
     world: World, transcripts: Path, tmp_path: Path
 ) -> None:
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
     session_transcript(transcripts)
     old = report_refusal(world)
     conn = db.connect(world.db_path)
@@ -404,7 +404,7 @@ def test_an_error_stored_before_retries_existed_is_tried_again_after_a_new_call(
 
 
 def test_a_dialog_whose_hook_gave_up_is_tried_again_while_its_session_waits_at_it(world: World, tmp_path: Path) -> None:
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
     request = agent_client(world).post("/api/permissions/requests", json={
         "kind": "asked", "session_id": SESSION_A, "cwd": "/home/sam", "tool_name": "Bash",
         "tool_input": {"command": "git push --tags"}, "tool_use_id": "toolu_1", "reason": "",
@@ -431,7 +431,7 @@ def test_a_refusal_waits_a_minute_and_one_the_session_got_past_folds_away_until_
 ) -> None:
     monkeypatch.setattr(permissions, "HOLD_SECONDS", 60)
     monkeypatch.setattr(permissions, "HOLD_MAX_SECONDS", 240)
-    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:3307 → dev.\n")
+    (tmp_path / "AGENTS.md").write_text("Local tunnels: 127.0.0.1:15432 → dev.\n")
     write_transcript(
         transcripts,
         typed("2026-10-20T09:00:00.000Z", "Fix the flaky delivery test."),

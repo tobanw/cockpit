@@ -436,7 +436,7 @@ def read_turns_forever() -> None:
 
 def history_forever(session_cache: codex_agent.ProviderSessions) -> None:
     """Keep items' histories current (SPEC VIEW-10): assemble every history once after a start so each long text
-    since history.SINCE waits for its summary, then have Claude write the waiting summaries and stories one at a
+    waits for its summary, then have Claude write the waiting summaries and stories one at a
     time, newest first."""
     assembled = False
     while True:

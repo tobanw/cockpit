@@ -559,7 +559,7 @@ def test_handing_off_the_step_user_is_on_applies_what_waited(world: World) -> No
 
 def test_step_text_is_short_and_free_of_ids(world: World) -> None:
     put_item(world)
-    link = "[dashboard#1762](https://github.com/example-org/dashboard/pull/1762/commits/9cffd1b0a1)"
+    link = "[dashboard#87](https://github.com/example-org/dashboard/pull/87/commits/1a2b3c4d5e)"
     ok = put_step(world, ask=f"Merge your fix for the slow report page ({link})", body="Dates like 2026-09-24 pass.")
     assert ok["skipped"] is None
     for fields, problem in [

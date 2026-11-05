@@ -229,10 +229,10 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     # The same holds when the agent gives it back by closing the item again, and a one-sentence reply has a why
     # of its own.
     hand_off(world, finish["id"], text="And Alex?")
-    _put(world, stage="done", note="Alex has WEB-13196 and knows it")
+    _put(world, stage="done", note="Alex has ENG-123 and knows it")
     shown = _step_state(world, finish["id"])
     assert (shown["ask"], shown["why"]) == (
-        "Alex has WEB-13196 and knows it", "sweep replied to your message here. Your press closes the task."
+        "Alex has ENG-123 and knows it", "sweep replied to your message here. Your press closes the task."
     )
     assert shown["body"].startswith(f"**You wrote on {handed.day} {handed:%b}:** And Alex?\n\n**Where it stands:**")
     assert _item_state(world, item_id)["stage"] == "review"

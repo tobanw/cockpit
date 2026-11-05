@@ -58,7 +58,7 @@ async function main() {
     const steps = [
       await putStep("Debug 99% performance", "Change the batch job order?", 60),
       await putStep("Export fix", "Merge the export fix?", 50),
-      await putStep("Holdout result", "Read the holdout result", 40),
+      await putStep("Export result", "Read the export result", 40),
     ];
 
     browser = await chromium.launch({ executablePath: CHROMIUM });

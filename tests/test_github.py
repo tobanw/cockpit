@@ -22,7 +22,7 @@ def pulls_on_the_page(world: World) -> dict[str, dict | None]:
 
 
 def test_an_items_pr_is_its_gh_key_or_else_its_first_pull_link() -> None:
-    assert github.pull_ref({"key": "gh:example-org/dashboard#1762", "links": [PR_LINK]}) == "example-org/dashboard#1762"
+    assert github.pull_ref({"key": "gh:example-org/dashboard#87", "links": [PR_LINK]}) == "example-org/dashboard#87"
     ticket_links = [{"label": "ENG-1", "url": "https://linear.app/x/issue/ENG-1"}, PR_LINK]
     assert github.pull_ref({"key": "linear:ENG-1", "links": ticket_links}) == "example-org/app#7"
     issue_link = [{"label": "an issue", "url": "https://github.com/example-org/app/issues/7"}]

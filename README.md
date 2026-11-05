@@ -77,6 +77,9 @@ use a dedicated environment as described in [docs/LOCAL.md](docs/LOCAL.md).
 On Linux, run `cockpit-server` in the foreground or configure your own user service.
 Cockpit and its agents can work only while the host is awake and online.
 
+Claude sessions and `cockpit attach` run in tmux, so install it first (`brew install tmux` on macOS).
+On a Claude login held in the macOS Keychain, the page shows the account's usage meters as unknown.
+
 ## Use agent sessions
 
 The new-session menu selects an enabled provider. From a terminal:
