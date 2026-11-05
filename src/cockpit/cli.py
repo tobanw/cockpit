@@ -1334,7 +1334,7 @@ def main(argv: list[str] | None = None) -> int:
              f" {help_user}'s answer on Cockpit. Give the hook a longer timeout",
     )
     listed = permission_commands.add_parser(
-        "list", help=f"your session's open calls with their request ids, and the calls {user_name()} allowed it once"
+        "list", help=f"your session's open calls with their request ids, and the calls {help_user} allowed it once"
     )
     listed.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
     withdraw = permission_commands.add_parser(
