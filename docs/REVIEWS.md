@@ -634,6 +634,14 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 14. **An approval covering more than the card showed** (CODEX-86, CODEX-87, CODEX-107, CODEX-203). Rule: the card shows the whole call the user allows, and an allowance whose rules reach further than the call (Allow once's exact rules hold for every session until they expire) is refused for a call whose reach Cockpit cannot read, such as a secrets read that names no project of its own.
 15. **A hook reading a shell call differently from bash** (CODEX-91, CODEX-92). Rule: a check on a Bash call reads it as bash runs it, in one pass (quotes, continuations, comments, heredocs, substitutions, the order and conditions of its commands, the scripts a shell or `eval` runs), and a shape the check cannot read is refused, never passed; a rule Claude Code matches against the whole call is checked against the whole call. Each new shell shape gets a test, and a change to the hook is run over the transcripts' past calls to count what it now refuses. The attribution hook keeps an agent from forgetting the attribution line, and an agent set on posting unsigned text could call the API with curl instead, so a shape only such an agent writes is declined rather than followed.
 
+## Review before open-sourcing, 2026-11-04 to 05
+
+Fela asked for a Sol review of the whole code, with fixes, until Sol found nothing more (CODE-11). Seven rounds of parallel Sol reviewers ran on gpt-6.1-sol at high effort, the last on the fixes alone: 12, 7, 7, 8, 9, 8 and 1 findings. Sol did not reach zero. The security and core reviewers were clean by round 4 (core found one defect again in round 6), and later findings were narrow cases in the page and in races.
+
+Declined, with the reason in each case that the effect is visible or small: an offline Inbox settings edit lost on replay; the old account's Codex meter after an account switch and a restart with no new reading; subagent spend attributed to the later prompt (totals stay right); seven very long queued messages passing Linux's argument limit, which fail visibly; a Pages comment list rebuilt during a pending deletion, whose Send then answers 404 and sends nothing wrong; Claude usage meters unknown on a macOS Keychain login; a Take back notice hovered past the server's 60-second hold; a comment deleted while Send waits for a page choice to save.
+
+One test, `test_restoring_an_item_leaves_no_early_look_in_a_place_another_step_waits_for`, asserted a fifth queued step, the defect the round 5 unarchive fix removed; run on the old code it gave five queued steps. It now asserts four.
+
 ## Open
 
 - FIT-4, the rule for posting replies on bot review threads: a decision for the user, posted on Cockpit.
