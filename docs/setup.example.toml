@@ -46,6 +46,10 @@ skills_branch = "ana/skills"
 # day. Each address's weekly usage counts up to its time, in place of its reset. A time needs its offset.
 # last_use = {"ana@work.example" = 2026-11-06T12:00:00Z}
 
+# Optional: Claude accounts taken out of use for good, by name. New work stops going to them, the page stops
+# mentioning them, and their stopped sessions resume on the default account.
+# retired_accounts = ["work"]
+
 # The gcloud whose sign-in the page checks and renews.
 # An empty string disables this integration on machines that do not use gcloud.
 gcloud = "/usr/bin/gcloud"

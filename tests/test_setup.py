@@ -131,3 +131,18 @@ def test_the_repo_names_no_user() -> None:
             continue
         found += [f"{path.relative_to(ROOT)}:{n}" for n, line in enumerate(lines, 1) if any(w in line for w in words)]
     assert found == []
+
+
+def test_retired_accounts_name_accounts_other_than_the_default(tmp_path: Path) -> None:
+    assert config.read_setup(write_setup(tmp_path, {})).retired_accounts == ()
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + 'retired_accounts = ["work"]\n')
+    assert config.read_setup(path).retired_accounts == ("work",)
+
+
+@pytest.mark.parametrize("value", ['["personal"]', '["nobody"]', '"work"'])
+def test_a_wrong_retired_account_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + f"retired_accounts = {value}\n")
+    with pytest.raises(config.SetupError, match="retired_accounts must list Claude accounts"):
+        config.read_setup(path)

@@ -327,7 +327,7 @@ def read(
 ) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
-    (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
+    (resets.py), leaving out a retired account's record (accounts.retired). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
     order new work picks them (pick_key), then the others, reported most recently first. The account the user
     prefers for now (`preference`) carries when that ends as `preferred_until` and the length chosen as
@@ -349,7 +349,10 @@ def read(
         # The file's order first, so records reported at the same moment keep it.
         emails = [*saved, *(email for email in folders if email not in saved)]
         records = {email: record for email in emails if (record := latest(email, saved.get(email))) is not None}
+        retired = {accounts.email(each) for each in config.ACCOUNTS if accounts.retired(each)}
         for email, record in records.items():
+            if email in retired:
+                continue
             account = record["account"]
             limits = record["rate_limits"]
             week_start = _week_start(limits.get("seven_day"), seconds)
