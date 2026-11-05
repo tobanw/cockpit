@@ -4,6 +4,7 @@ the account for new work, waking limit stops per account, trust per account and 
 from __future__ import annotations
 
 import json
+import os
 import logging
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, db, delivery, limits, resets, sessions
+from cockpit import accounts, config, db, delivery, limits, removals, resets, sessions, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -862,3 +863,118 @@ def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
     assert not cache._refreshing
     assert [session.session_id for session in cache.get()] == [SESSION_B]
     assert len(commands) == count + 1
+
+
+def retire_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setup file retires the work account (SPEC UI-78)."""
+    setup = replace(config.read_setup(config.SETUP_PATH), retired_accounts=("work",))
+    monkeypatch.setattr(config, "setup", lambda: setup)
+
+
+def test_a_retired_account_gets_no_new_work_and_no_sign_in_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "me@home.example")
+    sign_in(work, "me@work.example")
+    (work.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"refreshToken": ""}}))
+    assert [entry["account"] for entry in accounts.sign_ins(claude_accounts, NOW)] == ["work"]
+    retire_work(monkeypatch)
+    warnings: list[str] = []
+    assert accounts.in_use(claude_accounts, warnings) == [personal]
+    assert warnings == []
+    assert accounts.sign_ins(claude_accounts, NOW) == []
+
+
+def test_a_retired_folder_without_a_sign_in_raises_no_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    work.folder.mkdir(parents=True, exist_ok=True)
+    (work.folder / ".credentials.json").unlink(missing_ok=True)
+    warnings: list[str] = []
+    accounts.in_use(claude_accounts, warnings)
+    assert warnings
+    retire_work(monkeypatch)
+    warnings = []
+    assert accounts.listed(claude_accounts, warnings) == [personal, work]
+    assert warnings == []
+
+
+def test_a_retired_account_shares_nothing_worth_a_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, work = claude_accounts
+    work.folder.mkdir(parents=True, exist_ok=True)
+    assert accounts.link_problems(claude_accounts)
+    retire_work(monkeypatch)
+    assert accounts.link_problems(claude_accounts) == []
+
+
+def test_a_stopped_session_of_a_retired_account_is_listed_on_the_default_one(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(work, "me@work.example")
+    fake_agents(monkeypatch, {"": [], str(work.folder): [{**row(SESSION_A), "state": "stopped"}]})
+    retire_work(monkeypatch)
+    listed, failed = sessions.list_sessions(claude_accounts, {}, [])
+    assert failed == []
+    assert [(session.session_id, session.account) for session in listed] == [(SESSION_A, "personal")]
+
+
+def test_a_live_session_of_a_retired_account_stays_there_so_a_stop_reaches_it(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retire_work(monkeypatch)
+    live = make_session(SESSION_A, 123, account="work")
+    assert [session.account for session in sessions.merge([[live]], {}, [])] == ["work"]
+
+
+def test_a_retired_account_leaves_the_usage_display(
+    claude_accounts: tuple[Account, Account], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "me@home.example")
+    sign_in(work, "me@work.example")
+    saved = {"accounts": {
+        "me@home.example": {**record(NOW, None, (10, 24), NOW.timestamp()), "session_id": SESSION_A},
+        "me@work.example": {**record(NOW, None, (100, 24), NOW.timestamp()), "session_id": SESSION_B},
+    }}
+    path = tmp_path / "rate-limits.json"
+    path.write_text(json.dumps(saved))
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert {each["email"] for each in shown["accounts"]} == {"me@home.example", "me@work.example"}
+    retire_work(monkeypatch)
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+    # The folder lost the address it held; the record still names the folder.
+    work.state.write_text("{}")
+    saved["accounts"]["me@work.example"]["config_dir"] = str(work.folder)
+    path.write_text(json.dumps(saved))
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+
+
+def test_removal_keeps_the_flags_of_the_newest_job_when_a_retired_account_holds_one(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    session = make_session(SESSION_A, None)
+    for account, age in ((personal, 100), (work, 10)):
+        job = account.jobs / session.id
+        job.mkdir(parents=True)
+        (job / "state.json").write_text("{}")
+        os.utime(job / "state.json", (NOW.timestamp() - age, NOW.timestamp() - age))
+    assert removals.holders(claude_accounts, session) == [personal, work]
+    retire_work(monkeypatch)
+    assert removals.holders(claude_accounts, session) == [work, personal]
+
+
+def test_new_calls_for_a_retired_session_still_alive_name_the_default_account(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert accounts.current_name("work") == "work"
+    retire_work(monkeypatch)
+    assert accounts.current_name("work") == "personal"
+    assert accounts.current_name("personal") == "personal"

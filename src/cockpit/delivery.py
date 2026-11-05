@@ -650,6 +650,8 @@ class Deliverer:
             account = config.account(account_name)
         except LookupError as exc:
             raise Invalid(str(exc)) from exc
+        if accounts.retired(account):
+            raise Conflict(f"the {account.name} Claude account is retired; sessions no longer run on it")
         if account not in accounts.in_use(config.ACCOUNTS, []):
             raise Conflict(f"the {account.name} Claude account has no sign-in; sign it in first")
         if accounts.signed_out(account, datetime.now(UTC)):
@@ -1032,7 +1034,7 @@ class Deliverer:
             raise DeliveryError(f"No Claude session {parent_id} on this machine to fork")
         if not parent.cwd or not Path(parent.cwd).is_dir():
             raise DeliveryError(f"The session's directory {parent.cwd!r} no longer exists, so Cockpit cannot fork it there")
-        account = config.account(parent.account)
+        account = config.account(accounts.current_name(parent.account))
         if accounts.signed_out(account, datetime.now(UTC)):
             raise DeliveryError(f"The session runs on the {account.name} Claude account, which is signed out; sign it in first")
         args = ["claude", "--bg", "--resume", parent.session_id, "--fork-session", "--name", name]
@@ -1057,6 +1059,8 @@ class Deliverer:
         names. The session stays on that account. Its UUID is looked up in that account's list."""
         if options.get("account"):
             account = config.account(options["account"])
+            if accounts.retired(account):
+                raise DeliveryError(f"the {account.name} Claude account you picked is retired; pick another")
             if not accounts.signed_in(account) or accounts.signed_out(account, datetime.now(UTC)):
                 raise DeliveryError(f"the {account.name} Claude account you picked is signed out; sign it in or pick another")
             why = "you picked it"

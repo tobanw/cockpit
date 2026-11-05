@@ -9,6 +9,9 @@ picks one (pick).
 The default account is always in use. Another one is in use once its folder holds a sign-in; until then Cockpit
 runs everything on the default one, and the page says so when the folder exists without a sign-in (in_use).
 
+The setup file can retire an account for good (retired, SPEC UI-78): nothing new goes to it and the page stops
+mentioning it. Transcripts are shared, so its stopped sessions resume on the default account (current_name).
+
 What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES), or
 for projects bind-mounted there (config.MOUNTED_ENTRIES). Claude Code replaces a file it rewrites instead of
 writing through the link, so a link that became a real file or folder splits the account off: link_problems
@@ -26,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, resets, usage
+from cockpit import config, db, resets, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
@@ -46,6 +49,19 @@ def claude_env(account: Account) -> list[str]:
     if account.default:
         return ["env", "-u", "CLAUDE_CONFIG_DIR"]
     return ["env", f"CLAUDE_CONFIG_DIR={account.folder}"]
+
+
+def retired(account: Account) -> bool:
+    """Whether the setup file took the account out of use for good (SPEC UI-78)."""
+    return account.name in config.setup().retired_accounts
+
+
+def current_name(name: str) -> str:
+    """The account a stopped session listed on account `name` resumes on: the default one when the setup file retired
+    `name`, else `name` itself."""
+    if name in config.setup().retired_accounts:
+        return next(account.name for account in config.ACCOUNTS if account.default)
+    return name
 
 
 def signed_in(account: Account) -> bool:
@@ -114,6 +130,8 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
     found = []
     others = usable(in_use(accounts, []), now)
     for account in accounts:
+        if retired(account):
+            continue
         expires = sign_in_expires(account)
         command = " ".join([*claude_env(account), "claude", "auth", "login"])
         if signed_out(account, now):
@@ -137,10 +155,12 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
 
 
 def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
-    """The accounts sessions run on: the default one, and each other one whose folder holds a sign-in. A folder
-    without one adds a line to `warnings`, which the page shows; a missing folder is logged once."""
+    """The accounts sessions run on: the default one, and each other one not retired whose folder holds a sign-in. A
+    folder without one adds a line to `warnings`, which the page shows; a missing folder is logged once."""
     used = []
     for account in accounts:
+        if retired(account):
+            continue
         if account.default or signed_in(account):
             used.append(account)
         elif account.folder.is_dir():
@@ -152,6 +172,13 @@ def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
             _told_missing.add(account.name)
             log.warning("no folder %s for the %s Claude account; sessions run without it", account.folder, account.name)
     return used
+
+
+def listed(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
+    """The accounts whose `claude agents` lists Cockpit reads: those in use (in_use), and each retired one whose folder
+    remains, since its old sessions stay on the page."""
+    used = in_use(accounts, warnings)
+    return [account for account in accounts if account in used or (retired(account) and account.folder.is_dir())]
 
 
 def email(account: Account) -> str:
@@ -323,7 +350,7 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
     home = next(account for account in accounts if account.default)
     problems = []
     for account in accounts:
-        if account.default:
+        if account.default or retired(account):
             continue
         try:
             if not account.folder.is_dir():

@@ -30,6 +30,10 @@ skills_branch = "main"
 # Omit or leave empty to disable that command. This branch must match the checkout.
 # deploy_branch = "main"
 
+# Optional: Claude accounts taken out of use for good, by name. New work stops going to them, the page stops
+# mentioning them, and their stopped sessions resume on the default account.
+# retired_accounts = ["work"]
+
 # Command for opening a Claude session in your terminal. {session} is its ID.
 attach = "cockpit attach {session}"
 # Remote example, if you configured an SSH host named workstation:

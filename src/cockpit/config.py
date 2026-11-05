@@ -162,6 +162,8 @@ class Setup:
     deploy_branch: str = ""
     # Accounts the user can use up before their week resets: address to the time (seconds) that stops mattering (SPEC UI-75).
     last_use: dict[str, float] = field(default_factory=dict)
+    # The Claude accounts (ACCOUNTS, by name) taken out of use for good (accounts.retired, SPEC UI-78).
+    retired_accounts: tuple[str, ...] = ()
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo"}
@@ -181,16 +183,16 @@ def read_setup(path: Path) -> Setup:
             f"{path}: the team is set on Cockpit's page now: copy your [[team]] tables somewhere, remove them "
             "from this file, and paste the people into the question Cockpit asks on its first page"
         )
-    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch", "last_use"}
+    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch", "last_use", "retired_accounts"}
     missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys))
     if missing or unknown:
         parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
-              "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", "last_use": {}, **values}
+              "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", "last_use": {}, "retired_accounts": [], **values}
     may_be_empty = {"claude_sockets_dir", "deploy_branch"}
-    wrong = [key for key in keys if key not in {"providers", "last_use"}
+    wrong = [key for key in keys if key not in {"providers", "last_use", "retired_accounts"}
              and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
@@ -223,7 +225,13 @@ def read_setup(path: Path) -> Setup:
             or any("@" not in address or not isinstance(end, datetime) or end.tzinfo is None for address, end in last_use.items())):
         raise SetupError(f"{path}: last_use must give each address a time with its offset, such as "
                          '{"you@example.com" = 2030-01-31T12:00:00Z}')
+    retired_accounts = values["retired_accounts"]
+    others = {account.name for account in ACCOUNTS if not account.default}
+    if not isinstance(retired_accounts, list) or any(not isinstance(name, str) or name not in others for name in retired_accounts):
+        raise SetupError(f"{path}: retired_accounts must list Claude accounts other than the default one, such as"
+                         f" {sorted(others)}")
     checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),
+                               "retired_accounts": tuple(retired_accounts),
                                "last_use": {address: end.timestamp() for address, end in last_use.items()}}
     return Setup(**checked)
 

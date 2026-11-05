@@ -1818,7 +1818,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     assert state_item(world, item["id"])["stalled_since"] is None
     # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
     idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
-    later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}])
     world.cache.sessions = [idle]
     assert state_item(world, item["id"])["stalled_since"] is None
