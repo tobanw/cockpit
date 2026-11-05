@@ -123,6 +123,9 @@ def test_the_repo_names_no_user() -> None:
         # Preserve those quotations; product text must still use the setup name.
         if path == ROOT / "docs" / "SPEC.md":
             continue
+        # This script's scan list names what the public tree must not hold, and it stays out of that tree.
+        if path == ROOT / "scripts" / "make-public-repo.sh":
+            continue
         if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
             continue
         try:
