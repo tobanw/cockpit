@@ -376,8 +376,8 @@ SCRIPT_FIRST_LINES = 12
 CHANGE_MAX = 700
 # Shells whose `-c` text is a command of its own, with its own scripts.
 SHELLS = frozenset({"bash", "sh", "zsh"})
-# The file a script folder runs from, first found first: `node run-script.js export` runs
-# src/export/index.ts in a project's scripts folder.
+# The entry file for a command's folder, first found first: `node tasks.js export-list` runs
+# src/export-list/index.ts relative to the directory containing tasks.js.
 FOLDER_ENTRIES = ("index.ts", "index.js", "main.ts", "main.js", "main.py", "__main__.py")
 # Files that hold a token wherever they are: a project's .npmrc as much as the home folder's.
 SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
@@ -1213,8 +1213,8 @@ def call_removals(tool_input: dict[str, Any], cwd: str, home: Path) -> list[Path
 
 def _dispatched(script: Path, arguments: list[str]) -> list[Path]:
     """The file a script runs by the name its first argument gives: a script file, or a folder's entry file
-    (FOLDER_ENTRIES) and README.md, beside the script or in its src folder. `node run-script.js export` in
-    a project's scripts folder runs src/export/index.ts. [] when the argument names no such file."""
+    (FOLDER_ENTRIES) and README.md, beside the script or in its src folder. `node tasks.js export-list`
+    runs src/export-list/index.ts relative to the directory containing tasks.js. [] when the argument names no such file."""
     if not arguments or arguments[0].startswith("-"):
         return []
     for base in (script.parent, script.parent / "src"):

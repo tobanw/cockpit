@@ -367,7 +367,7 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
     assert message is not None
     assert (
         f"item {ids['note:a']} (Work note:a, urgent) stalled: none of its sessions has worked since 06:30."
-        ' Wake its session as sweep step 7 says under "Stalled work".'
+        " Ask its session to check the work and prepare a step or record what it waits for."
     ) in message["text"]
 
 
@@ -479,7 +479,7 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
     assert message is not None
     failed = (
         rf"^- \d\d:\d\d message {note['id']} from agent app-1 on item {item['id']} failed: claude --bg --resume"
-        r" exited 1: resume failed\. Resend or dismiss it as sweep step 8 says \(\"clear the failed messages\"\)\.$"
+        r" exited 1: resume failed\. Fix the delivery problem and retry it, or dismiss it when the work was completed another way\.$"
     )
     assert re.search(failed, message["text"], re.MULTILINE), message["text"]
 
@@ -530,8 +530,8 @@ def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(wor
     assert f"message {result} from Cockpit on item {item['id']} failed: Delivery uncertain" in message["text"]
     assert f"message {launch} " not in message["text"]
     assert (
-        f"auto mode refused a Bash call (request {refused['id']}, session {SESSION_A}). Get the session past it, or"
-        ' have it put a step, as sweep step 8 says ("Blocked calls").'
+        f"auto mode refused a Bash call (request {refused['id']}, session {SESSION_A}). Help the session continue within its permissions,"
+        " or have it put a step for the user to decide."
     ) in message["text"]
 
 

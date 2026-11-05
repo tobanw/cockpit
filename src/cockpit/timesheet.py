@@ -84,7 +84,7 @@ def _seconds(intervals: list[Interval]) -> int:
 
 
 def step_kind(need: str) -> str:
-    """The first word of a need: "review@a1", "merge-app-tools-74" and "qa:x" are review, merge and qa."""
+    """The first word of a need: "review@a1", "merge-app-40" and "qa:x" are review, merge and qa."""
     return re.match(r"[a-z]*", need.lower()).group() or need  # ty: ignore[unresolved-attribute]
 
 

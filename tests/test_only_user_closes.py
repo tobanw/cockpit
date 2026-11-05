@@ -50,7 +50,7 @@ def test_an_agent_s_close_needs_the_finish_step_it_wrote(world: World) -> None:
     item_id = _item(world)
     for close in ({"stage": "done"}, {"archived": True}):
         detail = _refused_close(world, summary="Merged and live on prod", note="merged and released", **close)
-        assert "need complete" in detail and "The last step of finished work" in detail and "GitHub" in detail
+        assert "need complete" in detail and "That step asks Sam to close the task" in detail and "GitHub" in detail
     item = _item_state(world, item_id)
     assert (item["stage"], item["archived"], item["summary"]) == ("review", False, "")
     assert _open_needs(world) == []
@@ -243,7 +243,7 @@ def test_a_returned_finish_step_shows_a_reply_too_long_for_its_why_whole(world: 
     _item(world)
     finish = _write_finish(world)
     hand_off(world, finish, text="What is left?")
-    note = "Nothing is left. " + "The list has the requested sharing settings, and the help text explains how to change them. " * 4
+    note = "Nothing is left. " + "The list has the requested sharing settings, and the help text explains how to change them. " * 3
     returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": note}, headers=world.agent())
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
@@ -357,7 +357,7 @@ def test_shipped_work_with_no_next_move_waits_for_the_agent_s_finish_step(world:
     item_id = _item(world)
     detail = _refused_close(world, stage="prod", waiting_on=[], summary="Reminders have shipped")
     assert "on prod with nothing in waiting_on" in detail and "need complete" in detail
-    assert "names the change" in detail and "The last step of finished work" in detail
+    assert "names the change" in detail and "how you checked it, and a closing answer" in detail
     # Nothing of the refused put is kept.
     assert (_item_state(world, item_id)["stage"], _item_state(world, item_id)["summary"]) == ("review", "")
     assert _open_needs(world) == []

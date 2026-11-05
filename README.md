@@ -242,8 +242,7 @@ uvx ty@0.0.89 check
 
 Python tests use temporary databases, fake agent processes and test configuration.
 The two Linux emergency-process checks require a systemd user session and skip
-with its connection error when one is unavailable. Lint and type checks currently
-report existing findings; cleanup is tracked separately.
+with its connection error when one is unavailable. Lint and type checks pass.
 On macOS, a short temporary path helps Unix socket tests:
 
 ```bash

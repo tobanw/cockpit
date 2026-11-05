@@ -1,5 +1,4 @@
-// Under a step's reply box, nothing shows about a message the user sent from it, whether it arrived or not (to-do
-// 453: "this whole line below the reply box seems pointless, I won't read it remove it, including the you sent").
+// Check that a step's reply box has no message receipt, whether delivery succeeds or fails.
 // Checks, at laptop and phone width:
 // - after Send on a step, while the message is delivered, nothing shows under the box and "You sent" is nowhere;
 // - when the message did not arrive, nothing shows under the box either.
@@ -24,7 +23,7 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "receipt-test", "content-type": "application/json" };
-const LONG_NAME = "some agents decided to stop until the 7th of november obviou";
+const LONG_NAME = "Prepare shared lists, exports and weekly reminders for Tasks";
 
 const { chromium } = require(PLAYWRIGHT);
 
