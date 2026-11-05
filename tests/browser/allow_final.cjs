@@ -1,5 +1,5 @@
 // Run with PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/allow_final.cjs. Uses the keyboard
-// fixture's isolated database; never touches live work or real agents.  NEXT-41 (step 775
+// fixture's isolated database; never touches live work or real agents.  NEXT-41.
 "use strict";
 
 const assert = require("node:assert/strict");

@@ -18,41 +18,41 @@ def first_message(world: World, item_id: int, cwd: str) -> dict:
     conn = db.connect(world.db_path)
     try:
         target = {"item_id": item_id, "step_id": None, "session_id": None, "new_cwd": cwd}
-        return store.create_message(conn, "user", "Run the reranker test", target, world.checkout.parent)
+        return store.create_message(conn, "user", "Test the blog search", target, world.checkout.parent)
     finally:
         conn.close()
 
 
 def test_more_words_join_the_text_and_go_to_the_session(world: World) -> None:
-    item = add_item(world, "Run the reranker test\non a small sample")
+    item = add_item(world, "Test the blog search\non a small sample")
     run_sql(world, "UPDATE items SET sessions = ? WHERE id = ?", (f'["{SESSION_A}"]', item["id"]))
-    added = add_more(world, item["id"], "  and use summarized profiles  ")
+    added = add_more(world, item["id"], "  and include archived posts  ")
     assert added.status_code == 200, added.text
     body = added.json()
-    assert body["item"]["summary"] == "Run the reranker test\non a small sample\n\nand use summarized profiles"
-    assert body["item"]["title"] == "Run the reranker test"
+    assert body["item"]["summary"] == "Test the blog search\non a small sample\n\nand include archived posts"
+    assert body["item"]["title"] == "Test the blog search"
     sent = message(world, body["message"]["id"])
     assert (sent["session_id"], sent["item_id"], sent["author"], sent["text"]) == (
-        SESSION_A, item["id"], "user", "More for this to-do:\n\nand use summarized profiles")
+        SESSION_A, item["id"], "user", "More for this to-do:\n\nand include archived posts")
 
 
 def test_more_words_join_the_first_message_while_the_session_has_not_started(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test the blog search")
     first = first_message(world, item["id"], str(world.checkout))
-    body = add_more(world, item["id"], "and use summarized profiles").json()
+    body = add_more(world, item["id"], "and include archived posts").json()
     assert (body["message"]["id"], body["message"]["joined"]) == (first["id"], True)
-    assert message(world, first["id"])["text"] == "Run the reranker test\n\nand use summarized profiles"
+    assert message(world, first["id"])["text"] == "Test the blog search\n\nand include archived posts"
 
 
 def test_more_words_with_no_session_yet_stay_on_the_item_for_the_sweeper(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
-    body = add_more(world, item["id"], "and use summarized profiles").json()
+    item = add_item(world, "Test the blog search")
+    body = add_more(world, item["id"], "and include archived posts").json()
     assert body["message"] is None
-    assert body["item"]["summary"] == "Run the reranker test\n\nand use summarized profiles"
+    assert body["item"]["summary"] == "Test the blog search\n\nand include archived posts"
 
 
 def test_more_words_need_words_the_user_and_an_item_the_user_added(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test the blog search")
     assert add_more(world, item["id"], "  \n ").status_code == 400
     agent = agent_client(world).post(f"/api/items/{item['id']}/add-more", json={"text": "x"}, headers=world.agent())
     assert agent.status_code == 403
@@ -63,18 +63,18 @@ def test_more_words_need_words_the_user_and_an_item_the_user_added(world: World)
 
 
 def test_more_words_after_a_failed_first_message_stay_on_the_item(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test the blog search")
     first = first_message(world, item["id"], str(world.checkout))
     run_sql(world, "UPDATE messages SET state = 'failed', detail = 'no such checkout' WHERE id = ?", (first["id"],))
-    added = add_more(world, item["id"], "and use summarized profiles")
+    added = add_more(world, item["id"], "and include archived posts")
     assert added.status_code == 200, added.text
     assert added.json()["message"] is None
-    assert added.json()["item"]["summary"] == "Run the reranker test\n\nand use summarized profiles"
+    assert added.json()["item"]["summary"] == "Test the blog search\n\nand include archived posts"
 
 
 def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) -> None:
     """A session of a closed task, or one done long ago, on no open item, goes by the task's title . Items the list of work shows are in `items` already."""
-    closed = add_item(world, "Run the reranker test")
+    closed = add_item(world, "Test the blog search")
     done = add_item(world, "Renew the passport")
     unlisted = add_item(world, "Book the dentist")
     shown = add_item(world, "Draft the vision memo")
@@ -85,20 +85,18 @@ def test_the_page_gets_the_ended_items_of_the_sessions_it_lists(world: World) ->
     run_sql(world, "UPDATE items SET sessions = ? WHERE id = ?", (f'["{SESSION_A}"]', shown["id"]))
     listed = world.client.get("/api/state", headers=world.user()).json()["ended_items"]
     assert sorted((entry["id"], entry["title"], entry["archived"]) for entry in listed) == [
-        (closed["id"], "Run the reranker test", 1), (done["id"], "Renew the passport", 0)]
+        (closed["id"], "Test the blog search", 1), (done["id"], "Renew the passport", 0)]
 
 
 def test_a_finished_session_leaves_the_list_and_each_listed_one_says_who_started_it(world: World) -> None:
-    """The user, on Sessions on no item : "where are they from should we close them? should we create
-    an item for them?". A session Cockpit took off `claude agents` is finished, though its transcript last showed it
-    blocked; each listed session carries the message it started with, and the sweep and briefing are marked."""
+    """Mark removed sessions finished, show each session's starting message, and distinguish sweep and briefing sessions."""
     removed = replace(make_session(SESSION_B, pid=None), removed_at="2026-10-27T16:13:57Z")
     world.cache.sessions = [make_session(SESSION_A, pid=None), removed]
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test the blog search")
     conn = db.connect(world.db_path)
     try:
         target = {"item_id": item["id"], "step_id": None, "session_id": None, "new_cwd": str(world.checkout)}
-        started = store.create_message(conn, "user", "Run the reranker test", target, world.checkout.parent)
+        started = store.create_message(conn, "user", "Test the blog search", target, world.checkout.parent)
     finally:
         conn.close()
     run_sql(world, "UPDATE messages SET session_id = ?, via = 'new' WHERE id = ?", (SESSION_A, started["id"]))

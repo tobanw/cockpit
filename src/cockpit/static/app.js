@@ -337,7 +337,7 @@ const ui = {
   // small mark until the agent rewrites the step.
   sent: new Map(readStored(SENT_KEY, [])),
   // Per composer key with no step (an item's, a session's, a new session's): the last message
-  // The user sent from it, in the same shape (UX-9). Kept until the page reloads.
+  // The user sent from it, in the same shape. Kept until the page reloads.
   sendCount: 0,
   // Per permission card: when the page last told the server the user is on it (Date.now()).
   requestActiveAt: new Map(),
@@ -5539,7 +5539,7 @@ function labelSummary(menuEl, words, iconOnly) {
 }
 
 // A copy shows on its button: the icon turns into a check for 1.5 s. With `html` (a draft as the page
-// shows it, UX-22) the clipboard holds both: a rich editor (Slack, Notion, Gmail) pastes it formatted,
+// shows it), the clipboard holds both: a rich editor (Slack, Notion, Gmail) pastes it formatted,
 // and a plain text box (a GitHub comment) pastes the Markdown.
 async function copy(text, button, html) {
   try {
@@ -8729,7 +8729,7 @@ function waitingCard(session, state) {
 }
 
 // What a dialog in a session's terminal asks, as a heading in words, with the shell command apart: Claude Code's own
-// line is "approve Bash:" and then the whole command (to-do 564).
+// line is "approve Bash:" and then the whole command.
 function dialogAsk(session) {
   const needs = session.needs || session.detail || "A dialog waits for an answer";
   const bash = needs.match(/^approve Bash: ([\s\S]*)$/);
@@ -9625,7 +9625,7 @@ function holdsWords(words, ...texts) {
   return words.every((word) => text.includes(word));
 }
 
-// The same words the server searches in closed work (store.find_closed); "#253" is item 253 (UI-74).
+// The same words the server searches in closed work (store.find_closed); a leading # selects an item ID (UI-74).
 function itemMatches(item, words) {
   return words.every((word) => (/^#\d+$/.test(word) ? word === `#${item.id}`
     : holdsWords([word], item.title, item.summary, item.agent_summary, item.key, item.project)));

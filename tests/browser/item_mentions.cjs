@@ -2,12 +2,11 @@
 
 "use strict";
 
-const os = require("node:os");
 const path = require("node:path");
 const { startPreview, screenshotRedrawn } = require("./work.cjs");
 
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
@@ -28,18 +27,33 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
       return response.json();
     };
+    // Allocate two-digit IDs because one-digit mentions are ordinary prose.
+    for (let n = 0; n < 10; n++) await call("PUT", "/api/items", AGENT,
+      { key: `note:mention-padding-${n}`, title: `Blog task ${n}` });
+    await call("PUT", "/api/projects", AGENT, { name: "blog", about: "Example blog",
+      logo: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' });
+    await call("PUT", "/api/projects", AGENT, { name: "cockpit", about: "The work page" });
+    const withLogo = await call("PUT", "/api/items", AGENT,
+      { key: "note:mention-blog", title: "Review blog search", project: "blog" });
+    const ownWork = await call("PUT", "/api/items", AGENT,
+      { key: "note:mention-cockpit", title: "Review the work page", project: "cockpit" });
+    const steppedItem = await call("PUT", "/api/items", AGENT,
+      { key: "note:mention-export", title: "Review the CSV export" });
+    for (let n = 0; n < 10; n++) await call("POST", "/api/steps", AGENT,
+      { item_key: `note:mention-padding-${n}`, need: "read", ask: "Read the blog task" });
+    const { step: stepped } = await call("POST", "/api/steps", AGENT,
+      { item_key: steppedItem.key, need: "review", ask: "Check the export" });
+    const closed = await call("PUT", "/api/items", AGENT, { key: "note:mention-closed", title: "Fix blog footer" });
+    await call("PUT", "/api/items", headers, { key: closed.key, stage: "done" });
+    // Hide the finished fixture from the current week while retaining it for direct links.
+    const { spawnSync } = require("node:child_process");
+    const aged = spawnSync(path.join(__dirname, "../../.venv/bin/python"), ["-c",
+      "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE items SET done_at='2000-01-01T00:00:00Z', updated_at='2000-01-01T00:00:00Z' WHERE id=?\", (int(sys.argv[2]),)); c.commit()",
+      path.join(work, "cockpit.db"), String(closed.id)], { encoding: "utf8" });
+    if (aged.status !== 0) throw new Error(aged.stderr);
+    const closedId = closed.id;
     const copied = await call("GET", "/api/state", headers);
-    const logos = new Set(copied.projects.filter((project) => project.has_logo).map((project) => project.name));
-    const open = copied.items.filter((item) => !item.archived);
-    const withLogo = open.find((item) => logos.has(item.project));
-    const ownWork = open.find((item) => item.project === "cockpit" && item.id !== withLogo.id);
-    const stepped = [...copied.queue, ...copied.ready_next, ...copied.snoozed, ...copied.with_agents]
-      .find((step) => ![withLogo.id, ownWork.id].includes(step.item_id));
-    const steppedItem = copied.items.find((item) => item.id === stepped.item_id);
-    const listed = new Set(copied.items.map((item) => item.id));
-    let closedId = 10;
-    while (listed.has(closedId)) closedId++;
-    // The copied database's open steps are snoozed, so this run's step takes Next up.
+    // The fixture database's open steps are snoozed, so this run's step takes Next up.
     await Promise.all([...copied.queue, ...copied.ready_next].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:item-mentions-${Date.now()}`;
     await call("PUT", "/api/items", AGENT, { key, title: "Item mentions test" });
@@ -75,7 +89,7 @@ async function main() {
       const c = find(`step ${stepped.id}`);
       check(`${width}px: three mentions are links`, links.length === 3 && a && b && c, JSON.stringify(links));
       check(`${width}px: an item's link names it and shows its project's logo`,
-        a && a.title === withLogo.title && a.href === `/#item/${withLogo.id}` && a.logo?.startsWith(`/api/projects/${encodeURIComponent(withLogo.project)}/logo.svg`), JSON.stringify(a));
+        a && a.title === withLogo.title && a.href === `/#item/${withLogo.id}` && a.logo?.startsWith(`/projects/${encodeURIComponent(withLogo.project)}/logo.svg`), JSON.stringify(a));
       check(`${width}px: Cockpit's work leads with Cockpit's key`, b && b.title === ownWork.title && b.key, JSON.stringify(b));
       check(`${width}px: a step's link names the item it is on`, c && c.title === steppedItem.title && c.href === `/#item/${steppedItem.id}`, JSON.stringify(c));
       check(`${width}px: "Step 1" stays text`, (await card.locator(".prose").first().innerText()).includes("Step 1 stays text"), "");

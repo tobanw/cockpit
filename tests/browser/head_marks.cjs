@@ -11,7 +11,7 @@
 // - the page has no page errors.
 // Saves a screenshot per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/head_marks.cjs
@@ -20,12 +20,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -63,7 +62,7 @@ async function main() {
       return { item: item.id, step: answer.step.id };
     };
     const plain = await add("Renew the passport", false, 100);
-    const fire = await add("Fix the photo cropper", true, 95);
+    const fire = await add("Fix the CSV exporter", true, 95);
     const toolKey = `note:step-head-${run}`;
     const toolItem = await agent("PUT", "/api/items", { key: toolKey, title: "Tighter card spacing", project: "cockpit", priority: "normal" });
     const tool = (await agent("POST", "/api/steps", {

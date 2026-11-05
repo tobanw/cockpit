@@ -64,7 +64,7 @@ for (const [command, laid] of [
   // an arithmetic for header lost its `;`, and `;&` was split from its `&`.
   ['for ((i=0;i<2;i++)); do echo "$i"; done', 'for ((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ["case a in a) echo 1;& b) echo 2;;& *) echo 3;; esac", "case a in a) echo 1;&\nb) echo 2;;&\n*) echo 3;;\nesac"],
-  // From its fix reviews: also with a `\` line end between `for` and the header, or no space.
+  // Also with a `\` line end between `for` and the header, or no space.
   ['for((i=0;i<2;i++)); do echo "$i"; done', 'for((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ['for\\\n((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n((i=0;i<2;i++))\ndo echo "$i"\ndone'],
   ['for\\\n  ((i=0;i<2;i++)); do echo "$i"; done', 'for\\\n ((i=0;i<2;i++))\ndo echo "$i"\ndone'],

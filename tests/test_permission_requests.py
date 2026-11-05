@@ -167,7 +167,7 @@ def test_the_hook_settling_keeps_an_answer_user_gave_at_the_same_time(world: Wor
 
 
 def test_a_dialog_that_closes_in_its_session_stays_a_minute_marked_closed(world: World) -> None:
-    # PERM-23, item 379: Claude Code's removal safety check closed its dialog on its own after two minutes, and the
+    # PERM-23: Claude Code's removal safety check closed its dialog on its own after two minutes, and the
     # card went from under the user's eyes; for a moment the session's Restart card came up in its place.
     removal = {"command": 'rm -rf "$CLAUDE_JOB_DIR/tmp/clone"'}
     request = report(world, "asked", removal)
@@ -292,7 +292,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         # Production's own read, and one that names no project, get none.
         # A call the shell parse cannot split into commands gets no rule.
         # A resource-shaped output path names only a file, and a flags file may name another project: the rule
-        # requires a project in the command itself (`_pinned`, from the fix reviews of regression check).
+        # requires a project in the command itself (`_pinned`).
     ],
 )
 def test_suggested_rules_go_from_narrow_to_wide(tool_name: str, tool_input: dict, rules: list) -> None:
@@ -690,7 +690,7 @@ def test_report_sends_the_whole_input_and_records_the_denial(world: World, monke
     request = state(world)["permission_requests"][0]
     assert (request["tool_use_id"], request["reason"]) == ("toolu_9", "reads production credentials")
     assert request["tool_input"]["command"] == command
-    # From the fix review: a long reason is clipped to what the API takes, its length included.
+    # A long reason is clipped to what the API takes, its length included.
     payload |= {"tool_use_id": "toolu_10", "reason": "x" * 2_001}
     monkeypatch.setattr(cli.sys, "stdin", io.StringIO(json.dumps(payload)))
     assert cli.main(["permission", "report", "--as", "permission-hook"]) == 0

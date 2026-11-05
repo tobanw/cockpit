@@ -1,7 +1,7 @@
 // A browser test's work folder under the temporary folder, cleared when the test's process ends: after a pass, a
 // failure, an uncaught error, Ctrl-C, SIGTERM or SIGHUP. The screenshots (*.png) at its top level stay for the
-// session to look at; everything else goes, chiefly the copy of the live database (about 200 MB) that serve_slow.py
-// puts there, and the folder goes too when it held no screenshot. Runs that kept their folders filled the host disk
+// session to look at; everything else goes, chiefly the temporary database that serve_slow.py
+// puts there, and the folder goes too when it held no screenshot. This keeps repeated runs from accumulating databases
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -54,7 +54,7 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
   process.on(signal, () => process.exit(code));
 }
 
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions) in a new work folder
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database, fake sessions) in a new work folder
 // and gives back that folder and the harness's cookie file ({name, value, origin}) once the server answers. The server
 // stops with the test's process (parent_watch.py), and does not keep that process running once the test is done.
 async function startPreview(prefix) {

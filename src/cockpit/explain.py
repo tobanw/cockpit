@@ -111,8 +111,8 @@ def system_prompt() -> str:
 Auto mode (Claude Code's check that judges each call) stopped the call, or the session waits at a permission dialog
 for it. {name} has not seen the session and reads the card in a few seconds, between other work. Answer from the
 material in the message: the call, the files it runs, Cockpit's reading of why auto mode stopped it, the session's
-work, its transcript up to the call and after it, and {name}'s instructions for every session, which say which
-environment each database port and account reaches.
+work, its transcript up to the call and after it, and {name}'s instructions for every session, including any
+relevant access rules and environment details.
 
 Write `heading`: what the call does, in at most eight plain words that start with a verb, as the card's heading,
 such as "Commit and push the change that hides stale cards". Name the work by what it is for. Leave out spec ids
@@ -128,7 +128,7 @@ Write `plain`: two to four short sentences, at most 60 words in all, in the word
    conclusion about auto mode's reasons. When one of {name}'s auto-mode sentences already allows calls like it,
    say so in a few words.
 3. What is at stake: what the call can change (data, files, settings, messages other people see) and whether that
-   can be undone, or that it only reads. Name what it touches by kind and place, such as "member rows in the dev
+   can be undone, or that it only reads. Name what it touches by kind and place, such as "log rows in the dev
    database" or "passwords saved in old session logs".
 When the call reaches production, money, credentials or other people, or can do more than the session's own
 one-line description says, open with that.
@@ -139,8 +139,7 @@ it happens, broad enough to cover the session's next calls of that kind and no b
 amending its own unpushed commit to fix its author email: "Sessions may amend their own unpushed commits and change
 their author name and email." Name the action itself, not the folder or tool around it: a sentence that already
 allows calls like this one did not let it through. Write an empty string for a call that waits at a permission
-dialog, and for one that writes to production or reaches for privileged credentials: those stay with {name}'s
-release process.
+dialog, and for one that writes to production or reaches for privileged credentials: those stay with {name}.
 
 Write `moved_on` for a call auto mode stopped, from the transcript after the call: one short sentence when the
 session no longer needs it, such as "It read the file with the Read tool instead." or "It made a new commit instead
@@ -150,8 +149,8 @@ its turn, asks {name}, tries the same call again, or does other work while the c
 transcript after the call is missing, and for a dialog. When unsure, write an empty string: {name} then sees the
 card.
 
-For example, with the heading "Check the score cleanup refuses a live run": "The session is building the cleanup
-of old IQ scores on dev and checks that its script refuses to run without its safety flag. Auto mode stopped it as
+For example, with the heading "Check the log cleanup refuses a live run": "The session is building the cleanup
+of old log rows on dev and checks that its script refuses to run without its safety flag. Auto mode stopped it as
 a write to the dev database. Nothing can change: the script stops before it reaches the database."
 
 Name each thing by what it is ("a script that counts likely passwords"), and keep a file, script, table or flag name,

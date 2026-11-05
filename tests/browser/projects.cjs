@@ -12,7 +12,7 @@
 // - the page does not scroll sideways, and has no page errors.
 // Saves screenshots of the page and the dialog per width and theme in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/projects.cjs
@@ -21,12 +21,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -66,7 +65,7 @@ async function main() {
       body === undefined ? undefined : JSON.stringify(body));
 
     const run = Date.now();
-    // The copy of the live data can hold the user's own settings; the checks start from Cockpit's.
+    // The synthetic data can hold the user's own settings; the checks start from Cockpit's.
     await user("PUT", "/api/inbox-settings", { rules: [], sources: "" });
     // Projects stay at most ten (VIEW-34): the copy's own projects past eight merge into one, so the two below fit.
     const copied = (await user("GET", "/api/projects")).filter((project) => project.name !== "cockpit");
@@ -98,7 +97,7 @@ async function main() {
       const at = `${width} px, ${scheme}`;
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle; answer it
       // with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         // The test may close its page while an answer is under way.

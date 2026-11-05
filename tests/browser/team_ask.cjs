@@ -8,8 +8,8 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { startPreview } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 let failures = 0;
@@ -20,7 +20,7 @@ function check(ok, words) {
 
 (async () => {
   const { work, info: cookie } = await startPreview("cockpit-team-ask-");
-  // The preview copies the live database, which holds the user's team: this check starts as a first visit.
+  // The fixture supports team settings: this check starts as a first visit.
   execFileSync(path.join(__dirname, "../../.venv/bin/python"), ["-c",
     "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute(\"DELETE FROM kv WHERE key = 'team'\"); c.commit()",
     path.join(work, "cockpit.db")]);

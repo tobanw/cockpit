@@ -7,7 +7,7 @@
 // logged once. A poll whose
 // answer breaks off mid-body tries again with no error, and a success that is not JSON shows and is logged.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about five minutes: the repeats of an error go a minute after the first report, and the
 // offline, hidden and outage checks wait 40 s each.
@@ -18,13 +18,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -65,7 +64,7 @@ async function main() {
       await page.waitForLoadState("networkidle");
       await sleep(1500);
     }
-    // The copied database holds the live errors; only the ones this run adds count.
+    // The fixture database holds the live errors; only the ones this run adds count.
     const added = (await logged()).errors.filter((error) => (before.get(error.id) ?? 0) < error.count);
     check("the pages load without an error", added.length === 0 && reports.length === 0,
       JSON.stringify(added.map((error) => [error.page, error.place, error.message])));

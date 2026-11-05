@@ -1,9 +1,9 @@
-// Stopped sweeps and feedback mode: on a copy of the live database
+// Stopped sweeps and feedback mode: on a synthetic database
 // with the state saying sweeps stopped, the Cockpit page's rail says so above its readouts, with Restart sweeps (step
 // 1093), and /classic shows Restart sweeps as an icon in its top bar, with no banner; a press restarts the sweeps. In feedback mode a
 // click picks a banner's words, the button, and an element no pickable part holds.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/restart_sweeps.cjs
@@ -12,13 +12,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = process.env.BROWSER_EXECUTABLE || path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -62,7 +61,7 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto(`${info.origin}/`);
-    // The first state takes a few seconds on the copy of the live database.
+    // The first state takes a few seconds on the synthetic database.
     await page.locator(".sidebar-groups").waitFor({ timeout: 30000 });
     const rail = await page.evaluate(() => ["update", "sweep-status"].map((id) => {
       const el = document.getElementById(id);

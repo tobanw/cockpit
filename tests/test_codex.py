@@ -226,8 +226,7 @@ def test_a_new_week_starts_from_nothing_and_a_late_reading_of_the_last_adds_noth
 
 
 def test_a_rise_goes_to_the_calls_of_its_own_week_and_same_moment_readings_count_once(tmp_path: Path) -> None:
-    """From the Codex review of 20 Oct: a call reporting the old week takes no share of a new week's first rise,
-    and two readings at the same moment share their highest rise, whichever file is read first."""
+    """Exclude old-week calls from a new week's rise, and share simultaneous readings' highest rise regardless of read order."""
     week, early = NOW + timedelta(days=1), NOW + timedelta(days=6)
     rollout(tmp_path, SESSION, [
         meta(10, "exec"),
@@ -275,7 +274,7 @@ def signed_in(home: Path, email: str) -> None:
 
 
 def test_each_account_keeps_its_own_meter_and_the_use_adds_up(tmp_path: Path) -> None:
-    """A second Codex account in ~/.codex-2 (21 Oct): each account's meter rises with its own calls only."""
+    """Each Codex account's meter rises with only its own calls."""
     first, second, unused = tmp_path / ".codex", tmp_path / ".codex-2", tmp_path / ".codex-3"
     signed_in(first, "sam@example.com")
     signed_in(second, "sam.work@example.com")

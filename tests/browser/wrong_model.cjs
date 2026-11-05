@@ -15,13 +15,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const { chromium } = require(PLAYWRIGHT);
@@ -36,7 +35,7 @@ const ROWS = [
   },
   {
     session_id: "44444444-4444-4444-8444-444444444444",
-    name: "Help me make a plan to make scoring (running batch exports) work",
+    name: "Plan the blog CSV export with archived posts, filters, retries and offline downloads",
     model: "claude-haiku-5-5", intended: "claude-opus-5-5", first: LAST, last: LAST, calls: 1, back: true,
   },
 ];
@@ -68,7 +67,7 @@ async function main() {
         if (!response) return;
         const state = await response.json();
         const rows = ROWS.filter((row) => !closed.some((one) => one.session_id === row.session_id && one.model === row.model));
-        // The copy of the live database can hold a question about time away, whose dialog would cover the page.
+        // The fixture can hold a question about time away, whose dialog would cover the page.
         await route.fulfill({ response, json: { ...state, wrong_models: rows, away: null } }).catch(() => {});
       });
       const page = await context.newPage();
@@ -84,7 +83,7 @@ async function main() {
         `${at}: the first names the session, both models and the calls`);
       check(mine[0].includes("/model claude-opus-5-5 in that session moves it back."), `${at}: one still off says how to move it back`);
       check(mine[1].includes("1 call,") && mine[1].includes("It is back on claude-opus-5-5."), `${at}: one back says so`);
-      check(mine[1].includes("…") && !mine[1].includes("work instead"), `${at}: a long name is cut`);
+      check(mine[1].includes("…") && !mine[1].includes("offline downloads"), `${at}: a long name is cut`);
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       check(wide <= 0, `${at}: nothing wider than the window (${wide} px over)`);
       await page.evaluate(() => { ui.pendingRender = true; return refresh(); });

@@ -1,9 +1,9 @@
 // Early looks (SPEC NEXT-42): a session's early result or question takes a place only while no other step waits.
-// On a copy of the live database, puts an early look scored 99 and checks that it waits while the queue is full or
+// On a synthetic database, puts an early look scored 99 and checks that it waits while the queue is full or
 // another step waits. Then the user dismisses every other open step: the early look takes a place, and the card
 // shows the Early look tag. Last, four ordinary steps scored 10 fill the queue and the early look waits again.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/early_looks.cjs [screenshot.png]
@@ -11,13 +11,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -68,7 +67,7 @@ async function main() {
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") console.error(`  console: ${message.text()}`); });
     await page.goto(`${info.origin}/`, { timeout: 60000 });
-    // The first load of a copy of the live database can take a while.
+    // The first load of a synthetic database can take a while.
     const tag = page.locator(".chip.early").first();
     await tag.waitFor({ timeout: 30000 });
     if (process.argv[2]) await page.screenshot({ path: process.argv[2], timeout: 30000 });

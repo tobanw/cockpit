@@ -14,7 +14,7 @@
 // and once, that a state without side_chats (a Cockpit from before them, during a deploy) draws with no error.
 // Saves screenshots of the open menu and of the answered question, in both schemes, per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/ask_fork.cjs
@@ -27,9 +27,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 // serve_slow.py's working session, and the harness's agent token (tests/conftest.py).
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "ask-fork-test", "content-type": "application/json" };
@@ -57,14 +57,14 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
       return response.json();
     };
-    // The copied database's open steps are snoozed, so this run's step takes Next up.
+    // The fixture database's open steps are snoozed, so this run's step takes Next up.
     const user = { cookie, origin: info.origin, "content-type": "application/json" };
     const copied = await getState();
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const itemKey = `note:ask-fork-${Date.now()}`;
-    await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Reranker trial", sessions: [SESSION_B] });
+    await call("PUT", "/api/items", AGENT, { key: itemKey, title: "Blog search trial", sessions: [SESSION_B] });
     const { step: own } = await call("POST", "/api/steps", AGENT,
-      { item_key: itemKey, need: "decide:trial", ask: "Run the reranker trial on staging?", score: 100, session_id: SESSION_B });
+      { item_key: itemKey, need: "decide:trial", ask: "Run the blog search trial on staging?", score: 100, session_id: SESSION_B });
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {

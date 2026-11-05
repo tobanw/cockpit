@@ -4,13 +4,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -33,7 +32,7 @@ async function main() {
     // Items with a step for the user show as that step and have no row (VIEW-18).
     const asSteps = new Set([...state.queue, ...state.ready_next, ...state.snoozed].map((step) => step.item_id));
     const agents = state.items.filter((item) => item.ball === "agents" && !item.archived && !asSteps.has(item.id));
-    if (agents.length < 2) throw new Error("the copied database has fewer than two items whose next move is the agents'");
+    if (agents.length < 2) throw new Error("the fixture database has fewer than two items whose next move is the agents'");
     const [high, normal] = agents;
     const since = new Date(Date.now() - 4 * 3600e3).toISOString().replace(/\.\d+Z$/, "Z");
 

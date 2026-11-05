@@ -1,21 +1,20 @@
 // A move step Cockpit recommends offers "Yes, move it" and "No, let it wait" as one-press answers. On a copy of the
-// live data, per width (1440 and 390 px): - the card shows both answers in its answer row, and no separate Move
+// synthetic data, per width (1440 and 390 px): - the card shows both answers in its answer row, and no separate Move
 // button; - "Yes, move it" asks Cockpit to move the session to the step's account (the request is caught, so no real
 // session moves) and hands nothing to a session; - "No, let it wait" dismisses the step; - no page errors. Saves a
 // screenshot of the card per width in the work dir.  Starts serve_preview.py (this checkout's Cockpit on a copy of
-// the live database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and
+// a synthetic database; README.md says what it needs) and drives a headless Chromium. Prints one line per check and
 // exits 1 when one failed.  Usage, from the checkout: node tests/browser/move_answers.cjs
 
 "use strict";
 
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 

@@ -11,7 +11,7 @@ origin = "http://127.0.0.1:8790"
 auth_mode = "local"
 providers = ["codex"] # ["claude"] or ["claude", "codex"] also work
 default_provider = "codex"
-codex_command = "codex" # executable name or absolute path; uses existing login/model
+codex_command = "codex" # executable name or absolute path; uses existing login; models come from SESSION_OPTIONS
 
 # Optional Claude socket directory override. Empty uses the platform default.
 claude_sockets_dir = ""

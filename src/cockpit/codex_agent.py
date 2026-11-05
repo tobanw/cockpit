@@ -42,8 +42,7 @@ class CodexError(Exception):
 
 
 def installed_version(command: str) -> str | None:
-    """The version of the npm package that `command` runs; None for a Codex installed another way, which Cockpit's
-    daily update does not change either."""
+    """The version of the npm package that `command` runs; None when the executable is installed another way."""
     found = shutil.which(command)
     manifest = Path(os.path.realpath(found)).parent.parent / "package.json" if found else None
     if manifest is None:

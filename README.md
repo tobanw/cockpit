@@ -86,10 +86,16 @@ cockpit send --new-in ~/dev/app --provider codex --as helper "Work on this task"
 ```
 
 Cockpit controls Codex threads it starts through `codex app-server`, using the CLI's
-existing login and default model. Saved threads resume after a restart. Other
-Codex terminal or desktop conversations can appear in usage views, but Cockpit
-controls only its registered threads. Restarting the server interrupts active
-Codex turns and clears pending approval requests.
+existing login. It starts and resumes threads with the `workspace-write` sandbox
+and `on-request` approvals. New sessions use the first model in
+`config.SESSION_OPTIONS` for their provider, at high effort: Opus 5.5 for Claude
+and Sol for Codex. The new-session menu can override model and effort; saved
+threads keep those choices. Cockpit supplies these defaults rather than using
+the CLI's default model.
+
+Saved threads resume after a restart. Other Codex terminal or desktop conversations
+can appear in usage views, but Cockpit controls only its registered threads.
+Restarting the server interrupts active Codex turns and clears pending approval requests.
 
 Claude permission prompts reach Cockpit through two hooks in your Claude Code
 settings. Add these entries to the existing `hooks` object, preserving other hooks:
@@ -102,8 +108,60 @@ settings. Add these entries to the existing `hooks` object, preserving other hoo
 ```
 
 Claude permission rules and generated explanations are specific to Claude. Codex
-keeps its own sandbox and approval rules; its approval and question cards appear
-directly on Cockpit.
+approval and question cards appear directly on Cockpit.
+
+`cockpit-standing-rules` is an optional installer for Claude Code settings. It adds
+allow rules for Cockpit commands without file arguments, Git status, GitHub pull
+request reads, and Linear reads and comments. It also installs a hook that checks
+GitHub posts and Linear comments for agent attribution and refuses Artifact
+publishes, directing shared HTML to `cockpit page`. It preserves other settings
+and saves a backup before its first change. Run it only if you want these rules:
+
+```bash
+cockpit-standing-rules
+```
+
+## Create work with the CLI
+
+With the server running and `cockpit` on PATH, create an item, add a step, and read
+back the item and its steps. `--as` records the agent name on each write.
+
+```bash
+cockpit item put --as helper <<'JSON'
+{"key":"note:blog-search","title":"Blog search","summary":"Ready to review the search page","stage":"review"}
+JSON
+cockpit step put --as helper <<'JSON'
+{"item_key":"note:blog-search","need":"review","ask":"Ship the search page?","why":"The search tests pass","answers":["Ship it","Revise it"]}
+JSON
+cockpit item get note:blog-search
+```
+
+## What this version assumes
+
+Starting the server starts background workers that can launch the sweeper and a
+projects tidy-up session when due, using your Claude or Codex subscription.
+`providers` and `default_provider` in `setup.toml` choose the available provider
+and the default for new sessions. The sweeper can start work sessions to prepare
+steps when the queue runs low. There is no setup switch to disable these workers;
+sweeps pause while you are away and resume when you return or request an update.
+
+Account discovery supports at most two Claude folders (`~/.claude` and
+`~/.claude-work`, `config.ACCOUNTS`) and two Codex folders (`~/.codex` and
+`~/.codex-2`, `config.CODEX_HOMES`). A single account works; these folder lists
+are defined in code.
+
+Release wait conditions recognize only branches named `dev`, `staging` and `prod`.
+The branch names are defined in `stages.py` and `wakes.py`.
+
+Claude usage estimates use a fixed reference to a $200 monthly plan: one week is
+$2,400 at API list prices (`spend.WEEK_LIST_USD`), and one percentage point of a
+week is $0.50 at the plan price (`spend.PLAN_USD_PER_PERCENT`). These are estimates,
+separate from the account's reported limits. Codex uses its own reported weekly
+limits.
+
+Local mode listens on IPv4 loopback port 8790 only. Its `origin` must be
+`http://127.0.0.1:8790` or `http://localhost:8790`; choosing another local port
+requires a code change.
 
 ## Host with HTTPS and Google OAuth
 

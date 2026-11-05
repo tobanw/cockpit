@@ -1,5 +1,5 @@
-"""SPEC NEXT-16 (item 318): a step the user opened or started answering, with no timer running, was replaced
-at the top of the queue by newer, stronger steps."""
+"""SPEC NEXT-16: keep an opened or partially answered step at the top of the queue
+while newer, stronger steps arrive, even with no timer running."""
 
 from __future__ import annotations
 

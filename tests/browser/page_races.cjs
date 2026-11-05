@@ -262,7 +262,7 @@ let browser;
   });
 
   // A chip choice made while the reload after a save waits goes onto the row as the reload shows it, and a waiting
-  // choice can go back to the row's value (CODE-3 round 3).
+  // choice can go back to the row's value (CODE-3).
   await check("A chip choice during the reload after a save is saved, and a waiting one can go back", async () => {
     await page.goto(origin + "/spec");
     const key = await page.locator("#doc .req").first().getAttribute("data-block");

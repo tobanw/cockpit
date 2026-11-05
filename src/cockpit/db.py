@@ -1251,7 +1251,7 @@ MIGRATIONS: list[str] = [
     """,
     # When and by whom an archived item was archived (SPEC VIEW-20): `updated_at` and `updated_by` move with every later
     # put, such as an agent's summary. Stored items take it from the newest close or archive on record, the user's or an
-    # agent's, or else their last update. An edit of `archived` from before 2026-10-17 lacks the value; the item is
+    # agent's, or else their last update. An older edit of `archived` can lack the value; the item is
     # archived now, so the newest record of an archive is the one that holds.
     """
     ALTER TABLE items ADD COLUMN archived_at TEXT;

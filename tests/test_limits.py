@@ -115,7 +115,7 @@ def test_sessions_that_did_not_stop_on_the_limit_are_not_told(world: World, stop
 
 
 def test_a_session_cockpit_closed_after_its_stop_is_told_too(world: World, answers: dict) -> None:
-    """2026-10-24: five sessions Cockpit closed for being idle after their weekly limit waited past its reset."""
+    """Resume idle-closed sessions after their usage limits reset."""
     world.cache.sessions = [make_session(SESSION_A, pid=None, state="stopped"), make_session(SESSION_B, pid=None, state="done")]
     answers[SESSION_B] = (NOW - timedelta(minutes=2), True)
     assert len(sync(world)) == 1

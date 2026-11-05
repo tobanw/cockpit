@@ -7,7 +7,7 @@
 // /emergency; - the × on that row closes the session and takes it out of the list, and so does Close on the page;
 // when Cockpit   answers that Claude is still answering after all, the × asks before it ends that answer; - at 1440
 // px light and 390 px dark there is no sideways scroll, and there are no page errors.  Starts serve_preview.py (this
-// checkout's Cockpit on a copy of the live database; README.md says what it needs) with a fake `claude` first on
+// checkout's Cockpit on a synthetic database; README.md says what it needs) with a fake `claude` first on
 // PATH, and drives a headless Chromium. Prints one line per check and exits 1 when one failed. Screenshots go to the
 // folder given as the first argument, when one is given.  Usage, from the checkout: node tests/browser/emergency.cjs
 // [screenshot folder]
@@ -16,13 +16,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");

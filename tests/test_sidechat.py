@@ -55,18 +55,18 @@ def messages_to(world: World, session_id: str) -> list[dict]:
 
 def test_a_question_gets_the_copys_answer_in_the_state(world: World, asked) -> None:
     item = put_item(world, sessions=[SESSION_A])
-    response = ask(world, item["id"], "How far is the scoring?")
+    response = ask(world, item["id"], "How far is the export?")
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "asking"
     wait_for_answers()
     chats = world.client.get("/api/state").json()["side_chats"]
     assert [(chat["question"], chat["state"], chat["answer"]) for chat in chats] == [
-        ("How far is the scoring?", "answered", "**Answer 1**")
+        ("How far is the export?", "answered", "**Answer 1**")
     ]
     assert "<strong>Answer 1</strong>" in chats[0]["answer_html"]
     assert chats[0]["usage"] == {"input_tokens": 3, "output_tokens": 40}
     assert asked[0][0] == SESSION_A
-    assert "Sam's question:\nHow far is the scoring?" in asked[0][1]
+    assert "Sam's question:\nHow far is the export?" in asked[0][1]
     assert "Asked earlier" not in asked[0][1]
 
 
@@ -612,7 +612,7 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)"} <= set(denied)
     # every credential place the card keeps closed.
     assert {"Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.git-credentials)", "Read(~/.gnupg/**)"} <= set(denied)
-    # From the twenty-sixth fix review: a credential place's link into the session's folder is closed where it leads.
+    # a credential place's link into the session's folder is closed where it leads.
     assert denied == [f"Read({path})" for path in sidechat.denied_reads(config.HOME)]
     (tmp_path / "home/.aws").mkdir(parents=True)
     (tmp_path / "dev/app").mkdir(parents=True)

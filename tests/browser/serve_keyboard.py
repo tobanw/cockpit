@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from parent_watch import stop_with_parent, stopped
 
-from cockpit import auth, db
+from cockpit import auth, config, db, sessions
 from cockpit.app import create_app
 from tests.conftest import COOKIE_KEY, EMAIL, SESSION_A, world
 
@@ -35,6 +35,12 @@ def main(work: Path) -> None:
 
 
 def serve(work: Path) -> None:
+    # Calling the fixture directly skips pytest's isolation fixtures.
+    config.ACCOUNTS = (config.Account(name="personal", letter="P", folder=work / "accounts" / "claude",
+                                     state=work / "accounts" / "claude.json", default=True),)
+    config.CODEX_HOMES = (work / "codex",)
+    config.DB_PATH = work / "configured.db"
+    sessions.PROJECTS_DIR = work / "projects"
     fixture = world.__wrapped__(work)
     for at, title in enumerate(("Alpha release review", "Beta model evaluation", "Gamma incident follow-up")):
         key = f"note:keyboard-{at}"

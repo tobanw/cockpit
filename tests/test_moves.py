@@ -436,8 +436,7 @@ def test_a_limit_stopped_session_on_a_high_item_gets_a_move_step(
 def test_the_move_step_offers_yes_and_no_as_one_press_answers(
     world: World, work_signed_in: Account, limit_stopped: None
 ) -> None:
-    """The user, 2026-10-31, on step 844, which offered no answers: "I don't see premade answers here, weird, it
-    seems yes and mo would have been quite obvious choices"."""
+    """Offer direct answers to move a session or let it wait."""
     item(world, "high")
     [step] = recommend(world, ROOMY)
     assert step["answers"] == [
@@ -519,8 +518,7 @@ def message(world: World, created_at: datetime, step_ask: str | None) -> None:
 def test_the_step_names_the_user_s_message_the_stopped_turn_worked_on(
     world: World, work_signed_in: Account, limit_stopped: None
 ) -> None:
-    """Item 384, 2026-10-31: the user, on a move step that said nothing of what waited on the session, "Not sure what
-    to make of this"."""
+    """Name the message a stopped session was working on so the move has context."""
     item(world, "high")
     message(world, NOW - timedelta(minutes=33), "Run the Codex test now?")
     [step] = recommend(world, ROOMY)
@@ -531,9 +529,7 @@ def test_the_step_names_the_user_s_message_the_stopped_turn_worked_on(
 def test_a_resume_while_the_account_is_still_at_its_limit_keeps_the_step(
     world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Item 384, 2026-10-31 03:02: the user's message resumed a session whose account was at its weekly limit; Cockpit
-    withdrew its move step, which left the user's queue, and put the same step again when the session stopped 23
-    seconds later."""
+    """Keep the move step through a resume while its account remains at the usage limit."""
     item(world, "high")
     [step] = recommend(world, ROOMY)
     message(world, NOW - timedelta(minutes=1), None)
@@ -623,8 +619,7 @@ def test_a_later_poll_leaves_the_open_step_as_it_is(
 def test_a_new_stop_after_a_resume_keeps_the_open_step(
     world: World, work_signed_in: Account, limit_stopped: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Sweeper, 2026-10-19 15:30: Cockpit resumed a limit-stopped session, it stopped on the limit again, and the
-    new stop's need put a second move step beside the open one (steps 408 and 409)."""
+    """Reuse the open move step after a resumed session stops at its usage limit again."""
     item(world, "high")
     [step] = recommend(world, ROOMY)
     later = LimitStop((NOW - timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), NOW + timedelta(hours=5))

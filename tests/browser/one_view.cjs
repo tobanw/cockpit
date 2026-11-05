@@ -3,13 +3,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -41,7 +40,7 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status} ${await response.text()}`);
       return response.json();
     };
-    // The copied database's open steps are snoozed, and five steps of this run's own fill the user's four places and
+    // The fixture database's open steps are snoozed, and five steps of this run's own fill the user's four places and
     // wait in Waiting next: the queue then has the groups Waiting next and Snoozed.
     const copied = await call(headers, "GET", "/api/state");
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(headers, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
@@ -180,7 +179,7 @@ async function main() {
         const step = [...ui.state.queue, ...ui.state.ready_next].find((one) => !ui.next || one.item_id !== ui.next.item_id);
         return step && { item: step.item_id, step: step.id };
       });
-      if (!mine) throw new Error("the copied database has no step past Next up; the check needs one");
+      if (!mine) throw new Error("the fixture database has no step past Next up; the check needs one");
       const stepShown = await page.evaluate(async (id) => {
         const shown = await window.openInWork(id, "you");
         return shown ? { step: Number(shown.dataset.step), open: shown.classList.contains("open") } : null;

@@ -91,7 +91,7 @@ def test_a_post_that_gives_its_text_twice_is_refused() -> None:
 
 
 def test_the_text_comes_from_the_posts_own_options(tmp_path: Path) -> None:
-    # From the fix review of the text a body option carries, or a later command, names no file of the post's.
+    # the text a body option carries, or a later command, names no file of the post's.
     signed = tmp_path / "signed.md"
     signed.write_text(SIGNED)
     for command in (
@@ -106,7 +106,7 @@ def test_the_text_comes_from_the_posts_own_options(tmp_path: Path) -> None:
 
 
 def test_the_call_is_read_as_bash_reads_it(tmp_path: Path) -> None:
-    # From the second fix review of regression check. Single quotes keep a backslash-newline, a continuation can split the
+    # Single quotes keep a backslash-newline, a continuation can split the
     # command's own words, a comment ends at its line's end, a `$(...)` body takes only its own heredoc, and gh reads
     # the last of several stdin redirections.
     signed = tmp_path / "signed.md"
@@ -132,7 +132,7 @@ def test_the_call_is_read_as_bash_reads_it(tmp_path: Path) -> None:
 
 
 def test_a_relative_body_file_is_read_where_bash_opens_it(tmp_path: Path) -> None:
-    # From the second fix review of after a `cd`, a relative --body-file names a file in the new folder.
+    # After a `cd`, a relative --body-file names a file in the new folder.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
     (tmp_path / "base" / "body.md").write_text(SIGNED)
@@ -152,7 +152,7 @@ def test_a_relative_body_file_is_read_where_bash_opens_it(tmp_path: Path) -> Non
 
 
 def test_a_body_file_the_call_writes_is_read_as_it_wrote_it(tmp_path: Path) -> None:
-    # From the third fix review of the file on disk is not what the post reads when the call writes it first.
+    # The file on disk is not what the post reads when the call writes it first.
     (tmp_path / "body.md").write_text(SIGNED)
 
     def call(command: str) -> dict:
@@ -174,7 +174,7 @@ def test_a_body_file_the_call_writes_is_read_as_it_wrote_it(tmp_path: Path) -> N
 
 
 def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None:
-    # From the third fix review of a quoted `$(...)` or a backtick runs its commands too, and a post can
+    # A quoted `$(...)` or a backtick runs its commands too, and a post can
     # follow a keyword or another program.
     for command in (
         f"gh pr comment 1 --body {shlex.quote(SIGNED)}; url=\"$(gh pr comment 2 --body Unsigned)\"",
@@ -184,7 +184,7 @@ def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None
     ):
         assert "first line" in refusal(bash(command)), command
     assert "xargs" in refusal(bash("echo 2 | xargs -I{} gh pr comment {} --body Unsigned"))
-    # From the fix review of xargs puts its input into a shell's script too.
+    # xargs puts its input into a shell's script too.
     under_xargs = "printf 'CI passed\\nChecks green\\0' | xargs -0 -I{} bash -c 'gh pr comment 123 --body \"{} [Claude Code]\"'"
     assert "xargs" in refusal(bash(under_xargs))
     # A substitution's post cannot read a file the call may have written.
@@ -194,7 +194,7 @@ def test_a_post_bash_runs_inside_another_word_is_checked(tmp_path: Path) -> None
 
 
 def test_the_folder_is_the_one_bash_surely_moved_to(tmp_path: Path) -> None:
-    # From the third fix review of a `cd` bash may skip, or one in a pipe or the background, leaves the
+    # A `cd` bash may skip, or one in a pipe or the background, leaves the
     # folder unknown, and cd's options are no folder.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
@@ -221,7 +221,6 @@ def test_the_folder_is_the_one_bash_surely_moved_to(tmp_path: Path) -> None:
 
 
 def test_a_shape_the_hook_cannot_follow_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # From the fourth fix review of regression check.
     (tmp_path / "base").mkdir()
     (tmp_path / "other").mkdir()
     base, other = tmp_path / "base", tmp_path / "other"
@@ -261,7 +260,6 @@ def test_a_shape_the_hook_cannot_follow_is_refused(tmp_path: Path, monkeypatch: 
 
 
 def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_path: Path) -> None:
-    # From the fifth fix review of regression check.
     base, elsewhere = tmp_path / "base", tmp_path / "elsewhere"
     (elsewhere / "child").mkdir(parents=True)
     base.mkdir()
@@ -286,7 +284,7 @@ def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_pat
         # gh takes --repo before its subcommand too.
         "gh pr --repo example-org/app comment 1 --body Unsigned",
         "gh --repo example-org/app pr comment 1 --body Unsigned",
-        # From the eighth: and its body options.
+        # And its body options.
         "gh pr --body Unsigned comment 1 --repo example-org/app",
         "gh pr -b Unsigned comment 1",
         "gh pr --body-file body.md comment 1",
@@ -303,7 +301,7 @@ def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_pat
 
 
 def test_a_shell_option_wrapper_or_argument_reads_as_bash_runs_it(tmp_path: Path) -> None:
-    # From the sixth fix review of regression check.
+
     (tmp_path / "other").mkdir()
     (tmp_path / "body.md").write_text(SIGNED)
     (tmp_path / "other" / "body.md").write_text(UNSIGNED)
@@ -344,7 +342,7 @@ def test_a_shell_option_wrapper_or_argument_reads_as_bash_runs_it(tmp_path: Path
 def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # From the seventh fix review of regression check.
+
     (tmp_path / "signed.md").write_text(SIGNED)
     draft = tmp_path / "draft.md"
     draft.write_text(UNSIGNED)
@@ -356,56 +354,56 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
     for command in (
         # A script piped into a shell is no text the hook reads.
         "cat <<'EOF' | bash\ngh pr comment 1 --body Unsigned\nEOF",
-        # From the twelfth: a `#` after an escaped space is part of the folder's name, no comment.
+        # A `#` after an escaped space is part of the folder's name, no comment.
         'cd PR\\ #123 && gh pr comment 123 --body "CI passed"',
-        # From the twenty-fourth: a delimiter with a hyphen ends where bash ends it.
+        # A delimiter with a hyphen ends where bash ends it.
         "gh pr comment 12 --body-file - <<'REVIEW-BODY'\nChecks passed.\nREVIEW-BODY",
         f"gh pr comment 12 --body-file - <<REVIEW-BODY\nChecks passed.\nREVIEW\n{SIGNED}\nREVIEW-BODY",
-        # From the twentieth: a redirection between an option and its value.
+        # A redirection between an option and its value.
         "gh pr --repo 2>/dev/null example-org/app comment 123 --body 'CI passed'",
         "gh --repo 2>/dev/null example-org/app pr comment 123 --body 'CI passed'",
-        # From the nineteenth: a redirection among gh's first words, and xargs, which puts its input in gh's words.
+        # A redirection among gh's first words, and xargs, which puts its input in gh's words.
         "gh pr 2>/dev/null comment 123 --body 'CI passed'",
         "gh pr </dev/null comment 123 --body 'CI passed'",
         "printf 'CI passed\\nChecks green\\0' | xargs -0 -I{} gh pr comment 123 --body '{} [Claude Code]'",
         "echo --body Unsigned | xargs gh pr comment 123 --body \"**[Claude Code]** _written and posted by Claude Code on Sam's behalf_\"",
-        # From the eighteenth: a value of an option the hook does not know is no subcommand.
+        # A value of an option the hook does not know is no subcommand.
         "gh pr --attach ./screenshot.png comment 123 --body 'CI passed'",
         "gh --attach ./screenshot.png pr comment 123 --body 'CI passed'",
-        # From the thirteenth: gh's help written over the signed draft is what the post reads.
+        # Gh's help written over the signed draft is what the post reads.
         "gh pr comment --help > signed.md; gh pr comment 123 --body-file signed.md",
         "timeout 30 gh pr comment 123 --body 'CI passed'",
         # A write to a read-only file fails, and the post reads what it held.
         f"cat > draft.md <<'EOF'\n{SIGNED}\nEOF\ngh pr comment 1 --body-file draft.md",
     ):
         assert refusal(call(command)) is not None, command
-    # From the ninth: an export changes the variable the write's path names, so it writes elsewhere and the post reads
+    # An export changes the variable the write's path names, so it writes elsewhere and the post reads
     # the old draft.
     (tmp_path / "old.md").write_text(UNSIGNED)
     monkeypatch.setenv("REVIEW_DIR", str(tmp_path))
     write = f"cat > \"$REVIEW_DIR/old.md\" <<'EOF'\n{SIGNED}\nEOF\ngh pr comment 1 --body-file old.md"
     assert refusal(call(write)) is None
     assert refusal(call(f"export REVIEW_DIR={tmp_path}/other\n{write}")) is not None
-    # From the twenty-fifth: unquoted, a variable holding a space is an ambiguous redirect, so the write fails.
+    # Unquoted, a variable holding a space is an ambiguous redirect, so the write fails.
     (tmp_path / "review dir").mkdir()
     (tmp_path / "review dir/body.md").write_text(UNSIGNED)
     monkeypatch.setenv("REVIEW_FILE", str(tmp_path / "review dir/body.md"))
     assert refusal(call(f"cat > $REVIEW_FILE <<'EOF'\n{SIGNED}\nEOF\ngh pr comment 1 --body-file \"$REVIEW_FILE\"")) is not None
-    # From the twenty-sixth: a comment after `&&` leaves the write on the chain, which skips it when the test fails.
+    # A comment after `&&` leaves the write on the chain, which skips it when the test fails.
     (tmp_path / "review.md").write_text(UNSIGNED)
     skipped = f"test ! -f review.md && # write the draft if absent\ncat > review.md <<'EOF'\n{SIGNED}\nEOF\n"
     assert refusal(call(f"{skipped}gh pr comment 1 --body-file review.md")) is not None
     assert refusal(call(f"test -d . && # write the draft\ncat > review.md <<'EOF' &&\n{SIGNED}\nEOF\ngh pr comment 1 --body-file review.md")) is None
     # A post's output dropped in /dev/null changes no body file.
     assert refusal(call("gh pr comment 1 --body-file signed.md >/dev/null; gh pr comment 2 --body-file signed.md")) is None
-    # From the twenty-eighth: `${NAME}` is a variable, no brace expansion, and a redirection may stand before gh.
+    # `${NAME}` is a variable, no brace expansion, and a redirection may stand before gh.
     (tmp_path / "signed.md").write_text(SIGNED)
     assert refusal(call("gh pr comment 1 --body-file ${REVIEW_DIR}/signed.md")) is None
     assert refusal(call("cd ${REVIEW_DIR} && gh pr comment 1 --body-file signed.md")) is None
     assert refusal(call("< signed.md gh pr comment 1 --body-file -")) is None
     assert refusal(call("< old.md gh pr comment 1 --body-file -")) is not None
     assert refusal(call("< signed.md gh pr comment 1 --body-file - < old.md")) is not None
-    # From the tenth: noclobber keeps the write from replacing the old draft. The write names its path whole, which a
+    # Noclobber keeps the write from replacing the old draft. The write names its path whole, which a
     # command before it leaves known.
     old = tmp_path / "old.md"
     script = f"cat > {old} <<'EOF'\n{SIGNED}\nEOF\ngh pr comment 1 --body-file {old}"
@@ -427,19 +425,19 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
     monkeypatch.setenv("CDPATH", str(tmp_path / "search"))
     assert refusal(call(post)) is not None
     assert refusal(call("cd ./project && gh pr comment 1 --body-file review.md")) is None
-    # From the eleventh: CDPATH lists hidden folders too; only `.` and `..` as the first part keep bash where it is.
+    # CDPATH lists hidden folders too; only `.` and `..` as the first part keep bash where it is.
     for folder, text in ((".worktrees", SIGNED), ("search/.worktrees", UNSIGNED)):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "review.md").write_text(text)
     assert refusal(call("cd .worktrees && gh pr comment 1 --body-file review.md")) is not None
     assert refusal(call("cd ./.worktrees && gh pr comment 1 --body-file review.md")) is None
     monkeypatch.delenv("CDPATH")
-    # From the fourteenth: a `cd` through a missing folder fails, and bash posts the review.md where it is.
+    # A `cd` through a missing folder fails, and bash posts the review.md where it is.
     (tmp_path / "review.md").write_text(UNSIGNED)
     assert refusal(call(f"cd {tmp_path}/project/missing/..; gh pr comment 1 --body-file review.md")) is not None
     assert refusal(call(f"cd {tmp_path}/.worktrees/../project; gh pr comment 1 --body-file review.md")) is None
     assert refusal(call(f"cd {tmp_path}/project 2>&1 && gh pr comment 1 --body-file review.md")) is None
-    # From the fifteenth: `2>&1` joins a post's outputs and writes no file; `>& FILE` writes one.
+    # `2>&1` joins a post's outputs and writes no file; `>& FILE` writes one.
     second = f"gh pr comment 2 --body-file {tmp_path}/project/review.md"
     assert refusal(call(f"gh pr comment 1 --body {shlex.quote(SIGNED)} 2>&1; {second}")) is None
     assert refusal(call(f"gh pr comment 1 --body {shlex.quote(SIGNED)} >& {tmp_path}/project/review.md; {second}")) is not None
@@ -452,15 +450,15 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
         f"gh pr comment 1 -F=- <<'EOF'\n{SIGNED}\nEOF",
         f"gh pr comment 1 --repo example-org/app --body {shlex.quote(SIGNED)};"
         f" gh pr comment 2 --repo github.com/example-org/app --body {shlex.quote(SIGNED)}",
-        # From the seventeenth: in any case; and from the eighteenth, as a URL.
+        # in any case; also as a URL.
         f"gh pr comment https://github.com/example-org/app/pull/12 --repo example-org/app --body {shlex.quote(SIGNED)}",
         f"gh pr comment https://github.com/example-org/app/pull/12 --repo https://github.com/example-org/app/"
         f" --body {shlex.quote(SIGNED)}",
-        # From the twenty-fourth: a delimiter with a hyphen or a dot, quoted or bare.
+        # A delimiter with a hyphen or a dot, quoted or bare.
         f"gh pr comment 12 --body-file - <<'REVIEW-BODY'\n{SIGNED}\nREVIEW-BODY",
         f"gh pr comment 12 --body-file - <<\"review.md\"\n{SIGNED}\nreview.md",
         f"gh pr comment 12 --body-file - <<REVIEW-BODY\n{SIGNED}\nREVIEW-BODY",
-        # From the twentieth: `EOF)` ends a heredoc only inside `$(...)`; elsewhere it is a line of the text. The
+        # `EOF)` ends a heredoc only inside `$(...)`; elsewhere it is a line of the text. The
         # redirections gh's words lose stay the post's stdin.
         f"gh pr comment 1 --body-file - <<'EOF'\n{SIGNED}\nExample:\nEOF)\ngh pr comment 456 --body 'example'\nEOF",
         f"gh pr 2>/dev/null comment 1 --body-file - <<'EOF'\n{SIGNED}\nEOF",
@@ -472,7 +470,7 @@ def test_a_script_on_a_pipe_a_failed_write_and_gh_s_own_forms_read_as_they_run(
 
 
 def test_an_ansi_c_escape_the_hook_does_not_decode_is_refused() -> None:
-    # From the third fix review of bash ends the word at `\0` and starts a line at `\x0a` or `\012`.
+    # Bash ends the word at `\0` and starts a line at `\x0a` or `\012`.
     for escape in ("\\0", "\\x0a", "\\012", "\\u000a"):
         assert "cannot split" in refusal(bash(f"gh pr comment 1 --body $'Unsigned{escape}[Claude Code]'")), escape
     assert refusal(bash("gh pr comment 1 --body $'[Claude Code] by Claude\\n\\tdone'")) is None

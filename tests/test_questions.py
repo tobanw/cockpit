@@ -191,7 +191,7 @@ def handed_step(world: World, fields: dict, to: str) -> dict:
 
 
 def test_the_session_s_question_replaces_the_handed_step_s_actions_and_target(world: World) -> None:
-    """regression check, the step asks the session's question, of the session that asked it, and nothing else."""
+    """The step asks the session's question, of the session that asked it, and nothing else."""
     put_item(world, "note:a", [SESSION_A])
     fields = {"need": "check", "ask": "Run the readback?", "answers": ["Ship it"], "command": {"run": "true", "cwd": "/tmp", "explain": "Does nothing."}}
     step = handed_step(world, fields, SESSION_B)
@@ -242,7 +242,7 @@ def test_a_session_s_question_goes_on_its_handed_step_while_another_step_covers_
 
 
 def test_a_handed_merge_step_asks_the_question_without_its_merge_answer(world: World) -> None:
-    """From the fix review of "Merge it" answered the earlier ask, not the session's question."""
+    """A handed merge step asks the question without its merge answer."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
     sync(world)
@@ -266,7 +266,7 @@ def test_a_handed_step_back_with_the_question_asks_the_session_s_next_question(w
 
 
 def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: World) -> None:
-    """From the fix review of the second poll put the same question on the older step too."""
+    """A session holding two handed steps asks on the one handed last."""
     put_item(world, "note:a", [SESSION_A])
     ids = []
     for need in ("check:1", "check:2"):
@@ -288,8 +288,7 @@ def test_a_session_holding_two_handed_steps_asks_on_the_one_handed_last(world: W
 
 
 def test_an_agent_s_question_step_whose_need_ends_in_words_is_weighed_like_the_others(world: World) -> None:
-    """From the fix review: such a need stopped every poll once the time in it was read, and was replaced as an old
-    question while its session asked."""
+    """An agent's question step whose need ends in words is weighed like the others."""
     put_item(world, "note:a", [])
     put = agent(world).post("/api/steps", json={"item_key": "note:a", "need": f"question:{SESSION_A}:follow-up",
                                                 "ask": "Which export?", "session_id": SESSION_A}, headers=world.agent())
@@ -338,8 +337,7 @@ def holding(world: World, step_id: int) -> tuple:
 
 
 def test_a_question_step_the_session_gave_back_itself_asks_its_new_question(world: World) -> None:
-    """From the fix review of the session rewrote its handed question step and returned it before it stopped
-    to ask; the step went as an old question and a bare one took its place. The step asks the new question now."""
+    """A question step the session gave back itself asks its new question."""
     step = given_back(world)
     sync(world)
     sync(world)
@@ -350,8 +348,7 @@ def test_a_question_step_the_session_gave_back_itself_asks_its_new_question(worl
 
 
 def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_step(world: World) -> None:
-    """From the fix review of on an item on prod, closing the answered question closed the item's last step,
-    and the finish step that followed covered the session, so its new question never showed."""
+    """A shipped item's question step asks the new question with no finish step."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
     [step] = state(world)["queue"]
@@ -377,8 +374,7 @@ def test_a_shipped_item_s_question_step_asks_the_new_question_with_no_finish_ste
 def test_a_refused_new_question_leaves_the_other_sessions_their_steps(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of a question the store refused (a figure of another item, say) raised out of the
-    poll every time, and no other session got its step."""
+    """A refused new question leaves the other sessions their steps."""
     sync(world)
     upsert_step = store.upsert_step
 
@@ -397,8 +393,7 @@ def test_a_refused_new_question_leaves_the_other_sessions_their_steps(
 
 
 def test_a_new_question_waits_while_the_user_is_on_the_step(world: World) -> None:
-    """From the fix review of the step took each new need at once while its text waited for the timer, so
-    two questions during it left the earlier one as a second step."""
+    """A new question waits while the user is on the step."""
     sync(world)
     [step] = state(world)["queue"]
     world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user())
@@ -414,8 +409,7 @@ def test_a_new_question_waits_while_the_user_is_on_the_step(world: World) -> Non
 
 
 def test_a_question_back_on_a_handed_step_covers_the_other_sessions_of_its_item(world: World) -> None:
-    """From the fix review of the poll read which sessions a step covers before it put a question back on a
-    handed step, so another session of that item got a second step in the same poll."""
+    """A question back on a handed step covers the other sessions of its item."""
     put_item(world, "note:a", [SESSION_A, SESSION_B])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
     world.cache.sessions = [make_session(SESSION_A, pid=None), make_session(SESSION_B, pid=None)]
@@ -424,8 +418,7 @@ def test_a_question_back_on_a_handed_step_covers_the_other_sessions_of_its_item(
 
 
 def test_a_handed_result_to_read_takes_the_question_s_need(world: World) -> None:
-    """From the fix review of a result to read came back with the session's question under its read need,
-    which covers no session, so the next poll put the same question as a second step."""
+    """A handed result to read takes the question's need."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
     step = handed_step(world, {"need": "read:result", "ask": "Read: round 1 is scored"}, SESSION_A)
@@ -438,8 +431,7 @@ def test_a_handed_result_to_read_takes_the_question_s_need(world: World) -> None
 
 
 def test_a_session_a_step_names_gets_no_item_of_its_own(world: World) -> None:
-    """From the fix review of the poll chose the question's item, making a `session:` item when no item listed
-    the session, before it saw that a step already covered the session."""
+    """Check existing steps before creating a session item, so a covered session keeps its existing item."""
     put_item(world, "note:b", [])
     response = agent(world).post("/api/steps", json={"item_key": "note:b", "need": "decide", "ask": "Pick the export",
                                                      "session_id": SESSION_A}, headers=world.agent())
@@ -453,8 +445,7 @@ def test_a_session_a_step_names_gets_no_item_of_its_own(world: World) -> None:
 
 
 def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world: World) -> None:
-    """From the fix review of the user wrote to the session after it gave the step back, and the step kept the
-    old question under the new one's need although the new question answers that message."""
+    """A message after the given back step gives way to the new question."""
     given_back(world)
     sent = world.client.post("/api/messages", json={"text": "Also check the export", "target": {"session_id": SESSION_A}},
                              headers=world.user())
@@ -472,8 +463,7 @@ def test_a_message_after_the_given_back_step_gives_way_to_the_new_question(world
 def test_a_given_back_step_the_user_hands_on_while_the_poll_reads_it_keeps_what_it_holds(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of the step was renewed after the user handed it to another session, and the
-    session's question then overwrote it there."""
+    """A given back step the user hands on while the poll reads it keeps what it holds."""
     step = given_back(world)
     open_questions = questions._open_questions
 
@@ -490,8 +480,7 @@ def test_a_given_back_step_the_user_hands_on_while_the_poll_reads_it_keeps_what_
 
 
 def test_a_question_step_the_user_hands_on_keeps_what_that_agent_wrote(world: World) -> None:
-    """From the fix review of once the step was with another session, the asking session's question was put
-    on its need again and overwrote what the other session had written there."""
+    """A question step the user hands on keeps what that agent wrote."""
     step = given_back(world)
     sync(world)
     hand_on(world, step["id"])
@@ -504,8 +493,7 @@ def test_a_question_step_the_user_hands_on_keeps_what_that_agent_wrote(world: Wo
 
 @pytest.mark.parametrize("back", ["user takes it back", "agent returns it as it was", "agent wrote it before"])
 def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_question(world: World, back: str) -> None:
-    """From the fix review of a hand-off that reached the session was taken as the session's own rewrite,
-    so the step kept the old question under the new one's need and the new question never showed."""
+    """A question step back unchanged from the hand off gives way to the new question."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
     [step] = state(world)["queue"]
@@ -533,8 +521,7 @@ def test_a_question_step_back_unchanged_from_the_hand_off_gives_way_to_the_new_q
 
 
 def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world: World) -> None:
-    """From the fix review of the session rewrote the step after the first of two hand-offs and returned the
-    second as it was; the step kept the rewrite under the new question's need and the new question never showed."""
+    """A rewrite before the last hand off gives way to the new question."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
     [step] = state(world)["queue"]
@@ -566,8 +553,7 @@ def test_a_rewrite_before_the_last_hand_off_gives_way_to_the_new_question(world:
 
 
 def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(world: World) -> None:
-    """From the fix review of the session rewrote and returned its question step, the user then handed it a
-    merge step, and the session's next question renewed the older step and was refused on the merge step every poll."""
+    """A step handed after the rewritten question step takes the new question."""
     put_item(world, "note:a", [SESSION_A])
     sync(world)
     [question] = state(world)["queue"]
@@ -599,8 +585,7 @@ def test_a_step_handed_after_the_rewritten_question_step_takes_the_new_question(
 def test_a_step_the_user_hands_on_while_the_poll_reads_it_stays_with_the_new_session(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of the question went on a step the user had meanwhile taken back and handed to
-    another session, which then named the session that asked and lost its new hand-off."""
+    """A step the user hands on while the poll reads it stays with the new session."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
     handed_to = questions._handed_to
@@ -631,8 +616,7 @@ def test_a_step_the_user_hands_on_while_the_poll_reads_it_stays_with_the_new_ses
 def test_a_refused_question_leaves_the_handed_step_as_it_was_and_comes_next_poll(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """From the fix review of a refused write left the step under the question's need, and every later poll
-    refused it as a second step for the same question."""
+    """A refused question leaves the handed step as it was and comes next poll."""
     put_item(world, "note:a", [SESSION_A])
     step = handed_step(world, {"need": "merge", "ask": "Merge the export PR?", "answers": ["Merge it"]}, SESSION_A)
     upsert_step = store.upsert_step
@@ -651,8 +635,7 @@ def test_a_refused_question_leaves_the_handed_step_as_it_was_and_comes_next_poll
 
 @pytest.mark.parametrize("author", ["user", "cockpit"])
 def test_a_question_back_on_its_handed_step_stays_while_another_step_names_the_session(world: World, author: str) -> None:
-    """From the fix review of the hand-off before the question is not an answer to it, and the step the user
-    asked on keeps the question although another step names the session. Run and Allow hand off in Cockpit's name."""
+    """A question back on its handed step stays while another step names the session."""
     sync(world)
     [step] = state(world)["queue"]
     handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Keep it"}, headers=world.user())

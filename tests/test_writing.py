@@ -187,7 +187,7 @@ def _shown_verdict(world: World, step_id: int) -> str | None:
 
 
 def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world: World) -> None:
-    """: a press that seemed not to land was pressed again, and each press was kept as its own example."""
+    """Keep the latest writing verdict for unchanged text, including repeated presses."""
     _, step_id = _item_and_step(world)
     assert _shown_verdict(world, step_id) is None
     _mark(world, kind="step", step_id=step_id)
@@ -205,7 +205,7 @@ def test_a_step_marked_again_on_the_same_text_keeps_only_the_last_verdict(world:
 
 
 def test_pressing_the_pressed_key_again_clears_the_mark_on_the_current_text(world: World) -> None:
-    """: a mark "can easily just be reclicked", so a second press on the pressed key clears it."""
+    """Pressing the selected writing mark again clears it for the current text."""
     _, step_id = _item_and_step(world)
     _mark(world, kind="step", step_id=step_id)
     rewritten = _agent(world).post("/api/steps", json={"item_key": ITEM, "need": "decide", "ask": "Keep the new model?"},

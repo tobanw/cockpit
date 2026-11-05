@@ -1,4 +1,4 @@
-// Close these tasks (SPEC CONTROL-23). On a copy of the live data, at 1440 px, on the page with the list at its left:
+// Close these tasks (SPEC CONTROL-23). On a synthetic data, at 1440 px, on the page with the list at its left:
 // - the list at the left has no key of its own that closes finished tasks;
 // - a session's step that lists tasks to close shows each with the session's why, all ticked;
 // - a tick keeps keyboard focus when Space toggles it, and an unticked task stays open;
@@ -9,7 +9,7 @@
 // - no page errors.
 // Saves screenshots of the step at 1440 and 390 px in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs) and
 // drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/close_finished.cjs
@@ -18,12 +18,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 

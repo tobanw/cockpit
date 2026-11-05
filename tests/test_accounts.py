@@ -274,10 +274,7 @@ def test_the_account_whose_week_ends_first_gets_new_work(claude_accounts: tuple[
 
 
 def test_the_score_has_no_steps() -> None:
-    """"Aren't those too hardcoded sudden values? [...] Jsut no cliffs seems
-    better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
-    session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
-    stays below a week with room that runs out early."""
+    """Small changes in use or time produce small score changes, while preserving room for a session."""
     for tenths in range(0, 1000):
         for hours in (2, 6, 30):
             assert abs(score(None, ((tenths + 1) / 10, hours)) - score(None, (tenths / 10, hours))) < 0.13
@@ -297,8 +294,7 @@ def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
 
 
 def test_a_week_ending_much_sooner_counts_for_more() -> None:
-    """"if it only experes one day before the other it matters less than if 6
-    days like now"."""
+    """The difference between weekly reset times influences which account takes new work."""
     soon = score(None, (50, 24))
     one_day, six_days = soon / score(None, (50, 48)), soon / score(None, (50, 168))
     assert 1.4 < one_day < 2 and six_days > 15
@@ -309,8 +305,7 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
 
 
 def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, Account]) -> None:
-    """"at 96 it should still be very favoried if we use it normally". To-do 257
-    : personal was 91 % used with its week resetting in 4.4 hours, and new work went to work."""
+    """Prefer a nearly used account when its weekly allowance resets soon and still has room for new work."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (1, 3), (91, 4.4), NOW.timestamp()),
@@ -327,9 +322,7 @@ def test_a_nearly_used_week_still_gets_new_work(claude_accounts: tuple[Account, 
 
 
 def test_the_sessions_running_on_an_account_count_against_its_week(claude_accounts: tuple[Account, Account]) -> None:
-    """ : "with the account htis close and so many sessions running should use the first
-    one instead". Work's week was 98 % used, resetting in 6 hours, with six sessions running on it; personal's was
-    43 % used, six days from its reset, and new work still went to work."""
+    """Count running sessions against an account's remaining weekly allowance."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (15, 1.5), (43, 144), NOW.timestamp()),
@@ -356,9 +349,7 @@ def test_the_sessions_running_on_an_account_count_against_its_week(claude_accoun
 def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_elsewhere(
     claude_accounts: tuple[Account, Account],
 ) -> None:
-    """ : "now very
-    obviously we should be choosing the second account". Personal's week reset 30 hours before work's, so it won,
-    although at its rate so far it would run out days before its reset."""
+    """Send new work to the account with room when the other is on course to exhaust its week early."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (2, 4), (43, 125.15), NOW.timestamp()),
@@ -384,9 +375,7 @@ def test_a_week_on_course_to_run_out_long_before_its_reset_sends_new_sessions_el
 
 
 def test_a_five_hour_window_on_course_to_run_out_sends_new_sessions_elsewhere(claude_accounts: tuple[Account, Account]) -> None:
-    """ : the work account's 5-hour window was 78 % used with 15 % of it gone, and
-    new sessions still went there for its weekly room. : "we should keep doing that
-    unless we are very close to the 5h limit and likely to run out"."""
+    """Send new sessions elsewhere when the five-hour window is on course to run out."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (7, 3.4), (60, 87), NOW.timestamp()),
@@ -530,8 +519,7 @@ def test_a_banked_reset_adds_no_room_and_ranks_its_account_first_once_all_are_at
 def test_the_account_the_user_prefers_gets_new_work_until_its_time_ends(
     claude_accounts: tuple[Account, Account], tmp_path: Path,
 ) -> None:
-    """ : "maybe it should be possible to prioritize it manually for like 30 min or 2h
-    or 1day"."""
+    """A timed account preference takes precedence until its expiry."""
     personal, work = claude_accounts
     found = {
         "personal": record(NOW, (40, 3), (20, 100), NOW.timestamp()),

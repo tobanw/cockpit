@@ -146,7 +146,9 @@ Keep backups private: a board can contain conversations, links and shared report
 
 Background workers deliver queued messages, refresh session state, collect
 history, resume sessions after usage limits clear and schedule sweeps and checks.
-They share persisted state with HTTP handlers. Errors surface in server logs;
+They share persisted state with HTTP handlers. At startup and daily, a version
+check reads installed versions and release metadata for enabled providers. A
+problem lasting a day warns the sweeper; the user installs tool updates. Errors surface in server logs;
 failed delivery is recorded so the user or sweeper can act on it.
 
 ## 5. Sessions, messages and delivery
@@ -174,7 +176,12 @@ work was handed off.
 
 Codex threads use one private `codex app-server` subprocess. Cockpit initializes
 its newline-delimited JSON protocol, correlates requests and receives notifications
-on a reader thread. It uses the CLI's existing sign-in and model settings.
+on a reader thread. It uses the CLI's existing sign-in and managed restrictions,
+and explicitly starts and resumes threads with `workspace-write` and `on-request`
+approvals. New Claude sessions use Opus 5.5 at high effort; new Codex sessions use
+Sol at high effort. `config.MAIN_MODEL` and `config.SESSION_OPTIONS` define these
+defaults; `delivery.py` passes the selected model and effort explicitly. The
+new-session menu can override them, and saved Codex threads retain those choices.
 
 ### Waiting, Interrupt and send, Take back
 

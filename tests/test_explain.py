@@ -18,15 +18,15 @@ from tests.test_api import agent_client
 from tests.test_block_cause import typed, write_transcript
 from tests.test_permission_requests import state
 
-NOW = datetime(2026, 10, 10, 17, 19, tzinfo=UTC)
+NOW = datetime(2030, 1, 15, 17, 19, tzinfo=UTC)
 REFUSAL = {
     "command": "cd ~/jobs/wt/libs/scripts && bash -c 'set -a; MYSQL_PORT=3307; timeout 200 node run-script.js"
-    " clear-iq-scores 2>&1 | head -8'",
+    " clear-old-logs 2>&1 | head -8'",
     "description": "Show the refusal of a live run without confirmation",
 }
 ANSWER = {
-    "heading": "Check the score cleanup refuses a live run",
-    "plain": "The session is building the cleanup of old IQ scores on dev and checks that its script refuses to run"
+    "heading": "Check the log cleanup refuses a live run",
+    "plain": "The session is building the cleanup of old log rows on dev and checks that its script refuses to run"
     " without its safety flag. Nothing can change: the script stops before it reaches the dev database.",
     "sentence": "Sessions may run a dev database script without its safety flag to check that it refuses.",
     "moved_on": "",
@@ -44,16 +44,16 @@ def stamp(at: datetime) -> str:
 
 
 def scripts_folder(home: Path) -> Path:
-    """scheduling's libs/scripts in a session's worktree: a dispatcher that runs src/<name>/index.ts."""
+    """An application's libs/scripts in a session's worktree: a dispatcher that runs src/<name>/index.ts."""
     folder = home / "jobs/wt/libs/scripts"
-    target = folder / "src/clear-iq-scores"
+    target = folder / "src/clear-old-logs"
     target.mkdir(parents=True)
     (folder / "run-script.js").write_text("#!/usr/bin/env node\n/**\n * Runs src/<name> with ts-node.\n */\n")
     (target / "index.ts").write_text(
-        "/**\n * Clear legacy IQ scores from example_algo.user_attrs, with a restore.\n */\n"
+        "/**\n * Clear expired log rows from example_app.request_logs, with a restore.\n */\n"
         "if (!config.isDryRun) assertDatabaseTarget(config.confirmDatabase, dbConfig);\n"
     )
-    (target / "README.md").write_text("# clear-iq-scores\n\nRun the dry run first.\n")
+    (target / "README.md").write_text("# clear-old-logs\n\nRun the dry run first.\n")
     return folder
 
 
@@ -71,18 +71,18 @@ def result(at: str, tool_use_id: str, text: str) -> dict[str, Any]:
     }
 
 
-DRY_RUN = {"command": "node run-script.js clear-iq-scores --dry-run", "description": "Dry-run against dev"}
-DRY_RUN_OUTPUT = "Legacy IQ scores to clear: 428 (425 on active members)\nWOULD CLEAR 428 row(s)."
+DRY_RUN = {"command": "node run-script.js clear-old-logs --dry-run", "description": "Dry-run against dev"}
+DRY_RUN_OUTPUT = "Expired log rows to clear: 36 (30 from completed requests)\nWOULD CLEAR 36 row(s)."
 
 
 def session_transcript(folder: Path) -> None:
     write_transcript(
         folder,
-        typed("2026-10-10T16:00:00.000Z", "Write the script that clears legacy IQ scores on dev (ENG-3274)."),
-        call("2026-10-10T17:17:00.000Z", "toolu_dry", DRY_RUN, says="Next, a dry run against dev."),
-        result("2026-10-10T17:17:27.000Z", "toolu_dry", DRY_RUN_OUTPUT),
-        call("2026-10-10T17:17:33.000Z", "toolu_1", REFUSAL),
-        call("2026-10-10T17:19:00.000Z", "toolu_later", {"command": "git commit -m done"}),
+        typed("2030-01-15T16:00:00.000Z", "Write the script that clears expired log rows on dev (ENG-123)."),
+        call("2030-01-15T17:17:00.000Z", "toolu_dry", DRY_RUN, says="Next, a dry run against dev."),
+        result("2030-01-15T17:17:27.000Z", "toolu_dry", DRY_RUN_OUTPUT),
+        call("2030-01-15T17:17:33.000Z", "toolu_1", REFUSAL),
+        call("2030-01-15T17:19:00.000Z", "toolu_later", {"command": "git commit -m done"}),
     )
 
 
@@ -100,7 +100,7 @@ def test_the_scripts_a_command_runs_follow_cd_bash_c_and_a_dispatcher(tmp_path: 
     home = tmp_path
     folder = scripts_folder(home)
     found = permissions.call_scripts(REFUSAL, str(home / "dev/example"), home)
-    assert found == [folder / "run-script.js", folder / "src/clear-iq-scores/index.ts", folder / "src/clear-iq-scores/README.md"]
+    assert found == [folder / "run-script.js", folder / "src/clear-old-logs/index.ts", folder / "src/clear-old-logs/README.md"]
     # A first argument that names nothing beside the script, or a flag, adds nothing.
     assert permissions.call_scripts({"command": f"node {folder}/run-script.js --help"}, str(home), home) == [folder / "run-script.js"]
     assert permissions.call_scripts({"command": f"cd {folder} && node run-script.js other"}, "/", home) == [folder / "run-script.js"]
@@ -123,7 +123,7 @@ def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(
 
 
 def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
-    # From the fix review of a credential file that is a link, a credential folder that is one, and a link
+    # a credential file that is a link, a credential folder that is one, and a link
     # to a key under another name.
     home = tmp_path
     (home / "dotfiles/aws").mkdir(parents=True)
@@ -136,7 +136,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
     for name in (".npmrc", "dotfiles/npm-config", ".aws/credentials", "dotfiles/aws/credentials", "server.key"):
         assert permissions.showable(home / name, home) is None, name
     assert permissions.showable(home / "deploy/server-key", home) == home / "deploy/server-key"
-    # From the eleventh: a link inside a credential folder closes the file it points to.
+    # A link inside a credential folder closes the file it points to.
     (home / ".kube").mkdir()
     (home / "dotfiles/kube.yaml").write_text("token: kube-0123456789")
     (home / ".kube/config").symlink_to(home / "dotfiles/kube.yaml")
@@ -144,11 +144,11 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
     (home / "dotfiles/docker").mkdir()
     (home / ".docker/contexts/meta").symlink_to(home / "dotfiles/docker")
     (home / "dotfiles/docker/config.json").write_text("{}")
-    # From the fourteenth: at any depth.
+    # At any depth.
     (home / "dotfiles/aws/sso/cache").mkdir(parents=True)
     (home / "dotfiles/aws-sso.json").write_text('{"accessToken": "sso-0123456789"}')
     (home / "dotfiles/aws/sso/cache/session.json").symlink_to(home / "dotfiles/aws-sso.json")
-    # From the fifteenth: inside a folder a link leads to, and through a link loop that ends.
+    # Inside a folder a link leads to, and through a link loop that ends.
     (home / "vault").mkdir()
     (home / "vault/token.json").write_text('{"accessToken": "sso-0123456789"}')
     (home / "aws-cache").mkdir()
@@ -157,7 +157,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
     (home / "dotfiles/aws/cache").symlink_to(home / "aws-cache")
     for name in ("dotfiles/kube.yaml", "dotfiles/docker/config.json", "dotfiles/aws-sso.json", "vault/token.json"):
         assert permissions.showable(home / name, home) is None, name
-    # From the twenty-second: a hard link is another name for a credential file, a place's own or one in its folder.
+    # A hard link is another name for a credential file, a place's own or one in its folder.
     (home / ".config/git").mkdir(parents=True)
     (home / ".config/git/credentials").write_text("https://sam:ghp_0123456789@github.com")
     (home / ".ssh").mkdir()
@@ -172,7 +172,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
     assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
     os.link(home / "dotfiles/aws/credentials", home / "aws.py")
     assert permissions.showable(home / "aws.py", home) is None
-    # From the sixteenth: a credential folder it cannot list closes every file.
+    # A credential folder it cannot list closes every file.
     assert permissions.showable(home / "notes.md", home) == home / "notes.md"
     (home / "aws-cache").chmod(0o111)
     try:
@@ -182,7 +182,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
 
 
 def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
-    # From the second fix review of a project's.npmrc holds a token as much as the home folder's does.
+    # A project's.npmrc holds a token as much as the home folder's does.
     home = tmp_path
     for name in ("dev/app/.npmrc", "dev/app/.pypirc", "dev/app/.git-credentials", "dev/app/.netrc"):
         (home / name).parent.mkdir(parents=True, exist_ok=True)
@@ -191,7 +191,7 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
         assert f"**/{Path(name).name}" in sidechat.SECRET_FILES
     (home / "dev/app/npmrc.md").write_text("notes")
     assert permissions.showable(home / "dev/app/npmrc.md", home) == home / "dev/app/npmrc.md"
-    # From the fifth fix review: a link loop among the credential places keeps the file closed, and raises nothing.
+    # a link loop among the credential places keeps the file closed, and raises nothing.
     (home / ".npmrc").symlink_to(home / ".npmrc")
     assert permissions.showable(home / "dev/app/npmrc.md", home) is None
 
@@ -259,20 +259,20 @@ def test_the_card_shows_what_the_script_a_dispatcher_runs_says(tmp_path: Path) -
     changes = permissions.call_changes("Bash", REFUSAL, str(home / "dev/example"), home, "2030-01-01T00:00:00Z")
     assert [change["title"] for change in changes] == [
         "Runs ~/jobs/wt/libs/scripts/run-script.js, which says:",
-        "Runs ~/jobs/wt/libs/scripts/src/clear-iq-scores/index.ts, which says:",
+        "Runs ~/jobs/wt/libs/scripts/src/clear-old-logs/index.ts, which says:",
     ]
-    assert changes[1]["text"] == "Clear legacy IQ scores from example_algo.user_attrs, with a restore."
+    assert changes[1]["text"] == "Clear expired log rows from example_app.request_logs, with a restore."
 
 
 def test_the_transcript_before_a_call_ends_with_it_and_starts_with_the_instruction(transcripts: Path) -> None:
     session_transcript(transcripts)
     parts = sessions.transcript_before(SESSION_A, "toolu_1", 10_000)
     assert [(part["at"], part["kind"]) for part in parts] == [
-        ("2026-10-10T16:00:00Z", "instruction"),
-        ("2026-10-10T17:17:00Z", "says"),
-        ("2026-10-10T17:17:00Z", "call"),
-        ("2026-10-10T17:17:27Z", "result"),
-        ("2026-10-10T17:17:33Z", "call"),
+        ("2030-01-15T16:00:00Z", "instruction"),
+        ("2030-01-15T17:17:00Z", "says"),
+        ("2030-01-15T17:17:00Z", "call"),
+        ("2030-01-15T17:17:27Z", "result"),
+        ("2030-01-15T17:17:33Z", "call"),
     ]
     assert parts[0]["author"] == "user"
     assert parts[3]["text"] == DRY_RUN_OUTPUT
@@ -296,8 +296,8 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
         conn.execute("UPDATE permission_requests SET cwd = ? WHERE id = ?", (str(home / "dev/example"), request["id"]))
         conn.execute(
             "INSERT INTO items (key, title, summary, sessions, created_at, updated_at, updated_by)"
-            " VALUES ('linear:ENG-3274', 'IQ: clear legacy scores', 'Dry runs done', ?, ?, ?, 'agent:test')",
-            (json.dumps([SESSION_A]), "2026-10-10T16:00:00Z", "2026-10-10T16:00:00Z"),
+            " VALUES ('linear:ENG-123', 'Logs: delete expired rows', 'Dry runs done', ?, ?, ?, 'agent:test')",
+            (json.dumps([SESSION_A]), "2030-01-15T16:00:00Z", "2030-01-15T16:00:00Z"),
         )
         stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())
         text = explain.material(conn, stored, home, [])
@@ -318,8 +318,8 @@ def test_claude_reads_the_call_its_files_the_session_and_the_global_instructions
     assert "Show the refusal of a live run without confirmation" in text
     assert "assertDatabaseTarget(config.confirmDatabase, dbConfig)" in text
     assert "Run the dry run first." in text
-    assert "- IQ: clear legacy scores: Dry runs done" in text
-    assert "] Instruction from Sam:\nWrite the script that clears legacy IQ scores on dev (ENG-3274)." in text
+    assert "- Logs: delete expired rows: Dry runs done" in text
+    assert "] Instruction from Sam:\nWrite the script that clears expired log rows on dev (ENG-123)." in text
     assert DRY_RUN_OUTPUT in text
     # What the session did after the call comes after it, under its own heading (PERM-18).
     assert text.index("# The session's transcript after the call") < text.index("git commit -m done")

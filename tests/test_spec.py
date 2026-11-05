@@ -191,7 +191,7 @@ def test_a_spec_edit_lands_on_top_of_code_pushed_elsewhere_and_is_pushed(world: 
 
 
 def test_a_spec_edit_refuses_uncommitted_work_in_the_deploy_checkout_and_leaves_it_there(world: World) -> None:
-    """CODE-8: on 29 Oct a spec edit's pull set another session's uncommitted migration aside in git's stash."""
+    """CODE-8: spec edits preserve uncommitted changes in their checkout."""
     # A name that is not UTF-8, and a rename only the work tree knows of.
     odd = os.fsdecode(b"caf\xff.md")
     (world.spec_repo / odd).write_text("one\n")

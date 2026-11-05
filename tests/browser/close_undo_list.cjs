@@ -1,16 +1,15 @@
-// A close's Undo sits in Finished this week. On a copy of the live data, on the page with the list at its left, at
+// A close's Undo sits in Finished this week. On a synthetic data, on the page with the list at its left, at
 // 1440 px: - after Task done no notice shows at the foot
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -40,7 +39,7 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${text}`);
       return JSON.parse(text);
     };
-    // The copied database's open steps are snoozed, so this run's step is the queue's first.
+    // The fixture database's open steps are snoozed, so this run's step is the queue's first.
     const copied = await call("GET", "/api/state", user);
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call("POST", `/api/steps/${step.id}/snooze`, user, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:close-undo-${Date.now()}`;

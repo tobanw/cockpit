@@ -1,4 +1,4 @@
-"""SPEC NEXT-42 (item 349): an early look, a session's early result or question while its work goes on, takes a place
+"""SPEC NEXT-42: an early look, a session's early result or question while its work goes on, takes a place
 in the user's queue only while no other step waits for one, and gives the place up when another step does."""
 
 from __future__ import annotations

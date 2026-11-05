@@ -3,24 +3,23 @@
 // rather than with a history placeholder that the history then pushes down, and images and frames that grow. Checks,
 // at 1440 px, after Send on Next up's reply box: - the next card's first drawing shows no history placeholder, and
 // each figure image in it has its height; - for 3 s after, while the same step holds the card, none of its parts
-// changes top or height by more than 2 px.  The copied database's open steps are snoozed, and the test puts two steps
+// changes top or height by more than 2 px.  The fixture database's open steps are snoozed, and the test puts two steps
 // of its own: the one it sends on, and the next, whose body holds a paragraph, a figure page 420 px high and an
 // image, so each would push the reply box down as it arrived. Starts serve_preview.py (this checkout's Cockpit on a
-// copy of the live database; README.md says what it needs) and drives a headless Chromium. Exits 1 when a check
+// synthetic database; README.md says what it needs) and drives a headless Chromium. Exits 1 when a check
 // failed. A run takes about half a minute.  Usage, from the checkout: node tests/browser/smooth_next.cjs
 
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const STILL_MS = 3000;

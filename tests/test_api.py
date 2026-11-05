@@ -951,7 +951,7 @@ def test_user_controls_are_theirs(world: World) -> None:
     step = put_step(world)["step"]
     client = agent_client(world)
     assert client.post(f"/api/steps/{step['id']}/snooze", json={}, headers=world.agent()).status_code == 403
-    for gone in ("pin", "unpin", "move", "active"):  # removed on 2026-10-11 (SPEC NEXT-16)
+    for gone in ("pin", "unpin", "move", "active"):  # Held-step replacement is handled separately (SPEC NEXT-16).
         assert world.client.post(f"/api/steps/{step['id']}/{gone}", json={}, headers=world.user()).status_code == 404
     assert client.post(f"/api/steps/{step['id']}/done", json={}, headers=world.agent()).status_code == 200
     assert client.post(f"/api/steps/{step['id']}/reopen", json={}, headers=world.agent()).status_code == 403

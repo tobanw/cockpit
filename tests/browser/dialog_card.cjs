@@ -1,17 +1,16 @@
 // Run with node tests/browser/dialog_card.cjs (PLAYWRIGHT_MODULE and BROWSER_EXECUTABLE choose the browser).
-// A copy of the live database through serve_slow.py; nothing reaches a real session.
+// A synthetic database through serve_slow.py; nothing reaches a real session.
 //
-// To-do 564: a dialog that never reached Cockpit gets a card headed in words, with its command apart, at desktop and
+// A dialog that never reached Cockpit gets a card headed in words, with its command apart, at desktop and
 // phone width: not one headed with Claude Code's whole "approve Bash: ..." line.
 "use strict";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const { spawn } = require("node:child_process");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 const work = workFolder("cockpit-dialog-card-");
 const COMMAND = 'cd /tmp/job; TOK=$(cat ~/.config/cockpit/token); curl -s "http://127.0.0.1:8790/api/spend?period=day" > spend.json';
@@ -21,7 +20,7 @@ let log = "";
 server.stdout.on("data", (data) => { log += data; });
 server.stderr.on("data", (data) => { log += data; });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 let browser;
 
 (async () => {

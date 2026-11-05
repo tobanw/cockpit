@@ -1163,7 +1163,7 @@ ITEM_ID_WORD = re.compile(r"#\d+")
 
 
 def find_closed(conn: sqlite3.Connection, query: str, now: datetime) -> list[dict[str, Any]]:
-    """The closed items whose title, summary, key or project hold every word of `query` ("#253" is item 253), for search with Include
+    """The closed items whose title, summary, key or project hold every word of `query` (a leading # selects an item ID), for search with Include
     closed (SPEC VIEW-21): archived ones, and done ones All work no longer shows, the latest change first, at most
     CLOSED_FOUND_MAX. Each in the shape of Finished this week's entries (`_closed_recently`), with `ended` for a
     done one, so the page shows how it ended the same way."""
@@ -4712,8 +4712,8 @@ def merged_closes(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any
     """The items an agent closed because their PR merged (SPEC CONTROL-15), or because it finished a fire-and-forget
     to-do (CONTROL-24; `pull` null), after the user last acted
     on a step (any `step.*` event of the user's, or Task done), in the last day, oldest first, each by its latest
-    such close and the PR GitHub confirmed then: the user's next step names them in one line, as the user asked
-    . Events order by id, since two in one second share
+    such close and the PR GitHub confirmed then: the user's next step names them in one line, so the user sees the outcome.
+    Events order by id, since two in one second share
     their time."""
     merges = db.rows(
         conn.execute(

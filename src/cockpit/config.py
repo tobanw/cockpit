@@ -55,7 +55,7 @@ CLAUDE_COMMAND = HOME / ".local" / "bin" / "claude"
 MAIN_MODEL = "claude-opus-5-5"
 # What the user may pick for a new session (SPEC SESSION-22), per provider: its models as (full name, label), the
 # default first, and its reasoning efforts, the default named apart. Claude's default is MAIN_MODEL at high effort
-# (SESSION-2); Codex's is the model the user's own `codex` runs, at the same high effort.
+# (SESSION-2); Codex's is the first model listed below, also at high effort.
 SESSION_OPTIONS: dict[str, dict[str, Any]] = {
     "claude": {
         "models": [(MAIN_MODEL, "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5"),

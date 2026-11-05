@@ -30,7 +30,7 @@ def _open_needs(world: World) -> list[str]:
 def _write_finish(world: World, need: str = "complete", ask: str = "PR renamed: the title now matches the change") -> int:
     """The finish step the session that closes the task writes before its close (SPEC CONTROL-19)."""
     body = {
-        "item_key": ITEM, "need": need, "ask": ask, "body": "You asked on 27 Oct to rename the PR. Done; CI is green.",
+        "item_key": ITEM, "need": need, "ask": ask, "body": "The pull request has its new title, and CI is green.",
         "size": "small", "answers": [{"text": "Looks good", "closes": True}],
     }
     response = _agent(world).post("/api/steps", json=body, headers=world.agent())
@@ -61,7 +61,7 @@ def test_an_agent_s_close_needs_the_finish_step_it_wrote(world: World) -> None:
     assert (item["stage"], item["archived"], item["summary"]) == ("review", False, "Merged and live on prod")
     # The session's text stays as it wrote it.
     step = _step_state(world, finish)
-    assert (step["ask"], step["body"]) == ("PR renamed: the title now matches the change", "You asked on 27 Oct to rename the PR. Done; CI is green.")
+    assert (step["ask"], step["body"]) == ("PR renamed: the title now matches the change", "The pull request has its new title, and CI is green.")
     # A second close finds the same step; nothing is closed in the Closed group.
     assert _put(world, stage="done", note="still merged")["finish_step"] == finish
     assert _open_needs(world) == ["complete"]
@@ -145,8 +145,7 @@ def test_an_agent_s_done_on_a_handed_finish_step_returns_it_to_the_user(world: W
 
 
 def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world: World) -> None:
-    """SPEC CONTROL-15: the user asked on finish step 634 to get a PR reviewed and on prod, and the
-    step came back while the PR was still open."""
+    """SPEC CONTROL-15: return a finish step while its pull request remains open."""
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
     hand_off(world, finish["id"], text="Please get it reviewed by review-bot and in prod asap")
@@ -200,9 +199,7 @@ def test_a_note_on_the_return_of_another_handed_step_is_its_check_note(world: Wo
 
 
 def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(world: World) -> None:
-    """SPEC NEXT-37: on finish step 676 the user wrote "Don't hand them to Alex"; the session's reply
-    went only into the check note and the step came back reading as before, still naming Alex: "the answer is
-    totally in the wrong place"."""
+    """SPEC NEXT-37: put the session's answer on the returned step so the user sees it before acting."""
     item_id = _item(world)
     finish = _step_state(world, _write_finish(world, ask="Tickets handed to Alex, Alex and Alex"))
     _put(world, stage="done", summary="Tickets handed over", note="Tickets handed over.")
@@ -242,7 +239,7 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
 
 
 def test_a_returned_finish_step_shows_a_reply_too_long_for_its_why_whole(world: World) -> None:
-    """Item 350: a reply that fits in the ask and why is not said again in the body; one that the why cuts is."""
+    """A short reply belongs in the ask and why; repeat it in the body only when the why truncates it."""
     _item(world)
     finish = _write_finish(world)
     hand_off(world, finish, text="What is left?")
@@ -416,8 +413,7 @@ def test_an_agent_s_refused_close_is_refused_while_the_user_is_on_the_step(world
 
 
 def test_a_held_close_counts_as_closed(world: World) -> None:
-    """From the fix review: with the close of step A held while the user is on it, the close of step B, the other
-    open step, would leave no next move once A's close replays. B's close is refused, and A's close applies later."""
+    """A held close counts as closed."""
     _item(world)
     first = _step(world, "try:prod", [])
     second = _step(world, "decide:docs", [])
@@ -632,9 +628,7 @@ def _put_finish(world: World, **fields: Any) -> Any:
 
 
 def test_a_finish_step_put_closes_the_handed_last_step_it_replaces(world: World) -> None:
-    """Item 524, step 1098: the agent held the last open step of an item on prod. Closing it first was refused for
-    leaving no next move, and the finish step was refused for being a new step while one was handed. One put of the
-    finish step by the session that holds the step now does both, with nothing put in waiting_on."""
+    """Replace the last handed step with a finish step in one update, preserving a next move throughout."""
     step = _handed_on_prod(world)
     refused = _agent(world).post(f"/api/steps/{step['id']}/done", json={"note": "moved"}, headers=world.agent())
     assert refused.status_code == 400
@@ -757,8 +751,7 @@ def test_where_the_close_alone_goes_through_the_finish_step_still_waits_for_it(w
 
 
 def test_a_handed_finish_step_on_prod_goes_back_on_its_own_return(world: World) -> None:
-    """Item 545, step 1107: a handed finish step that is the last open step is no deadlock. The session returns it,
-    and the refusal of a further finish step says so with the note a return needs."""
+    """Return the last handed finish step with a reply before accepting another finish step."""
     _item(world)
     finish = _write_finish(world)
     assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None

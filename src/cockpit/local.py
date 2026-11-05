@@ -165,7 +165,7 @@ def deploy() -> str:
     installed last.
 
     The fast-forward lets a session in a worktree of its own deploy what it merged on origin: Claude Code refuses
-    such a session any git command in the deploy checkout (CODE-10). It runs only while the checkout is on the
+    such a session any git command in the deploy checkout. It runs only while the checkout is on the
     deploy branch with no uncommitted changes to tracked files (CODE-8). A branch that split from origin's is
     refused, and so is a push origin rejects (the branch is behind or split from origin's), both before the service's
     venv changes.
@@ -295,8 +295,10 @@ def main(argv: list[str]) -> int:
                             time.sleep(0.5)
                             continue
                         raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
-                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code):
-                    raise ValueError("could not open your browser; check your default browser and run cockpit login again")
+                address = setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code
+                if not webbrowser.open(address):
+                    print(f"Open this one-time address within two minutes:\n{address}")
+                    return 0
             print("Opened Cockpit in your browser.")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"cockpit: {exc}", file=sys.stderr)

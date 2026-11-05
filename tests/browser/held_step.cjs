@@ -1,4 +1,4 @@
-// A step the user opened or started answering keeps its place. On a copy of the live database, with the copied steps
+// A step the user opened or started answering keeps its place. On a synthetic database, with the seeded steps
 // snoozed, puts four steps on a normal item, presses Next up without starting its timer, and types in a queue row's
 // reply box. Then urgent steps scored 95 arrive: Next up and the row keep their places on the page and on the server,
 // and Next up shows Resorted, whose press shows the urgent step first. Then an opened row shows Resorted while urgent
@@ -10,13 +10,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 

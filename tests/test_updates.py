@@ -1,4 +1,4 @@
-"""Keeping Codex's CLI up to date (SPEC SESSION-15): the newest release out for three days, installed with npm."""
+"""Provider version warnings (SPEC SESSION-15), with read-only checks for enabled providers."""
 
 from __future__ import annotations
 
@@ -25,59 +25,9 @@ PUBLISHED = {
 }
 
 
-class FakeNpm:
-    def __init__(self, package_json: Path, install_fails: bool) -> None:
-        self.package_json = package_json
-        self.install_fails = install_fails
-        self.calls: list[list[str]] = []
-
-    def __call__(self, args: list[str]) -> subprocess.CompletedProcess[str]:
-        self.calls.append(args)
-        if args[:2] == ["npm", "view"]:
-            return subprocess.CompletedProcess(args, 0, json.dumps(PUBLISHED), "")
-        if self.install_fails:
-            return subprocess.CompletedProcess(args, 1, "", "npm error code EACCES")
-        self.package_json.write_text(json.dumps({"version": args[-1].rsplit("@", 1)[1]}))
-        return subprocess.CompletedProcess(args, 0, "", "")
-
-
 def test_the_newest_release_out_for_three_days_wins_by_publish_time() -> None:
     assert updates.newest_ready(PUBLISHED, NOW) == "0.161.1"
     assert updates.newest_ready({"0.163.0": "2026-10-15T10:00:00.000Z"}, NOW) is None
-
-
-def test_an_older_cli_is_updated_and_a_current_one_is_left(tmp_path: Path) -> None:
-    package_json = tmp_path / "package.json"
-    package_json.write_text(json.dumps({"version": "0.159.2"}))
-    npm = FakeNpm(package_json, install_fails=False)
-    assert updates.update_codex(npm, package_json, NOW) == "0.161.1"
-    assert npm.calls[-1] == ["npm", "install", "--global", "@openai/codex@0.161.1"]
-
-    npm.calls.clear()
-    assert updates.update_codex(npm, package_json, NOW) is None
-    assert npm.calls == [["npm", "view", "@openai/codex", "time", "--json"]]
-
-
-def test_a_cli_newer_than_the_ready_release_stays(tmp_path: Path) -> None:
-    package_json = tmp_path / "package.json"
-    package_json.write_text(json.dumps({"version": "0.163.0"}))
-    npm = FakeNpm(package_json, install_fails=False)
-    assert updates.update_codex(npm, package_json, NOW) is None
-    assert len(npm.calls) == 1
-
-
-def test_a_cli_not_installed_with_npm_is_left_alone(tmp_path: Path) -> None:
-    # A Mac's Codex can come with its app: no npm package to read, so neither a lookup nor an install runs.
-    npm = FakeNpm(tmp_path / "package.json", install_fails=False)
-    assert updates.update_codex(npm, tmp_path / "package.json", NOW) is None
-    assert npm.calls == []
-
-
-def test_a_failed_install_raises(tmp_path: Path) -> None:
-    package_json = tmp_path / "package.json"
-    package_json.write_text(json.dumps({"version": "0.159.2"}))
-    with pytest.raises(RuntimeError, match="EACCES"):
-        updates.update_codex(FakeNpm(package_json, install_fails=True), package_json, NOW)
 
 
 class FakeViews:
@@ -149,7 +99,7 @@ def test_a_claude_code_from_another_installer_is_left_alone(tmp_path: Path) -> N
         updates.claude_behind(channel("2.1.315"), link, settings)
 
 
-def test_codex_is_behind_when_the_release_its_daily_update_installs_is_newer(tmp_path: Path) -> None:
+def test_codex_is_behind_when_a_release_out_for_three_days_is_newer(tmp_path: Path) -> None:
     package_json = tmp_path / "package.json"
     package_json.write_text(json.dumps({"version": "0.159.2"}))
     installed, problem = updates.codex_behind(FakeViews(), package_json, NOW)
@@ -174,10 +124,20 @@ def test_a_check_that_fails_is_reported_like_a_tool_that_fell_behind(tmp_path: P
         raise OSError("connection refused")
 
     problems = updates.behind(FakeViews(fails=True), channel_down, claude_link(tmp_path, "2.1.314"), settings,
-                              package_json, NOW)
+                              package_json, NOW, ("claude", "codex"))
     assert [(tool, installed) for tool, installed, _ in problems] == [("claude", None), ("codex", None)]
     assert problems[0][2] == ("Cockpit could not check whether Claude Code is up to date for a day (connection refused)."
                               " Check by hand: `claude update` installs a newer release if its channel has one.")
     assert "ETIMEDOUT" in problems[1][2] and "Check by hand" in problems[1][2]
     assert updates.behind(FakeViews(), channel("2.1.314"), claude_link(tmp_path, "2.1.314"), settings, package_json,
-                          NOW) == []
+                          NOW, ("claude", "codex")) == []
+
+
+@pytest.mark.parametrize("providers", [("claude",), ("codex",), ("claude", "codex"), ()])
+def test_only_enabled_providers_are_checked(tmp_path: Path, monkeypatch, providers):
+    seen = []
+    monkeypatch.setattr(updates, "claude_behind", lambda *args: seen.append("claude"))
+    monkeypatch.setattr(updates, "codex_behind", lambda *args: seen.append("codex"))
+    assert updates.behind(FakeViews(), channel("2.1.314"), tmp_path / "claude", tmp_path / "settings.json",
+                          tmp_path / "package.json", NOW, providers) == []
+    assert seen == list(providers)

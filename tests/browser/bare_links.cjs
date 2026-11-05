@@ -2,13 +2,12 @@
 
 "use strict";
 
-const os = require("node:os");
 const path = require("node:path");
-const { startPreview, screenshotRedrawn } = require("./work.cjs");
+const { startPreview } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -16,12 +15,12 @@ const { chromium } = require(PLAYWRIGHT);
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "bare-links-test", "content-type": "application/json" };
 const DEV_LINK = "https://app.example.test/reports?user=123&compare=456";
-const SCREENSHOT = "https://github.com/example-org/dashboard/blob/175fcab6fc35cd11888fc971c3c700446d1f5567/14-pair-no-rated-photos.png?raw=true";
-const SCREENSHOT_WORDS = "Pair view: Alice rated none of Bob's photos";
-// Markdown links, a screenshot, and a bare address that ends its sentence, as step 415 had
+const SCREENSHOT = "https://github.com/example-org/dashboard/blob/0123456789abcdef0123456789abcdef01234567/blog-search-results.png?raw=true";
+const SCREENSHOT_WORDS = "Blog search results with no matching posts";
+// Markdown links, a screenshot, and a bare address that ends its sentence, with sentence punctuation
 const BODY = [
-  "**The scatter** ([dashboard#2093](https://github.com/example-org/dashboard/pull/2093)) plots the two percentiles;"
-    + " [app#1805](https://github.com/example-org/app/pull/1805) sends them.",
+  "**The search page** ([dashboard#42](https://github.com/example-org/dashboard/pull/42)) shows matching blog posts;"
+    + " [app#87](https://github.com/example-org/app/pull/87) adds the search endpoint.",
   `![${SCREENSHOT_WORDS}](${SCREENSHOT})`,
   `**Dev test, after both are on dev:** ${DEV_LINK}. Staging is then the place to compare.`,
 ].join("\n\n");
@@ -41,7 +40,7 @@ async function main() {
       if (!response.ok) throw new Error(`${method} ${url}: HTTP ${response.status}: ${await response.text()}`);
       return response.json();
     };
-    // The copied database's open steps are snoozed, so this run's step takes Next up.
+    // The fixture database's open steps are snoozed, so this run's step takes Next up.
     const copied = await call("GET", "/api/state", headers);
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((one) => call("POST", `/api/steps/${one.id}/snooze`, headers, { until: "2099-01-01T08:00:00Z" })));
     const key = `note:bare-links-${Date.now()}`;
@@ -59,6 +58,7 @@ async function main() {
       await context.route((url) => url.origin !== info.origin, (route) => route.fulfill({ status: 200, contentType: "text/html", body: "" }));
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
@@ -93,8 +93,7 @@ async function main() {
         `opened ${opened.length} of ${links.length}: ${hrefs.filter((href) => !opened.includes(href)).join(", ")}`);
 
       const shot = path.join(work, `bare-links-${width}.png`);
-      await body.locator(`a[href="${DEV_LINK}"]`).scrollIntoViewIfNeeded();
-      await screenshotRedrawn(card, { path: shot });
+      await page.screenshot({ path: shot });
       console.error(`  screenshot ${shot}`);
       check(`${width} px: no page errors`, errors.length === 0, errors.join(" | "));
       await context.close();

@@ -4,13 +4,12 @@
 
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -19,7 +18,7 @@ const SESSION_B = "22222222-2222-4222-8222-222222222222";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "history-refresh-test", "content-type": "application/json" };
 // Longer than the 140 characters past which a text shows its summary; the answer is at its end.
 const REPLY = `${"I looked through the notes and the goals page for what you asked about. ".repeat(6)}Your weekly goal is THE-ANSWER.`;
-// Runs one SQL statement on the copied database; `:now` and `:before` are now and two seconds ago, to the second.
+// Runs one SQL statement on the fixture database; `:now` and `:before` are now and two seconds ago, to the second.
 // The harness's fake sessions never confirm a delivery, and its server reads no transcripts, so the test writes
 // what Cockpit would: the message as sent, and the turn as `history.read_turns` keeps it.
 const RUN_SQL = `
@@ -53,7 +52,7 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
@@ -90,7 +89,7 @@ async function main() {
     const history = card.locator("section.history");
     await history.waitFor();
     check("the step card shows its history", await history.count() === 1, "no history on the card");
-    // Note who asks for each redraw: the copied database's state changes between polls on its own, so `refresh`
+    // Note who asks for each redraw: the fixture database's state changes between polls on its own, so `refresh`
     // redraws whatever this test does; a redraw asked by anything else here came from the history refetch.
     await page.evaluate(() => {
       window.redrawsBy = [];
@@ -107,7 +106,7 @@ async function main() {
     check("an unchanged history does not redraw the page", others.length === 0, others.join(" | "));
 
     const added = sql(work, "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (:a, :before, :now, :b)", SESSION_B, REPLY);
-    check("the turn went into the copied database", added.status === 0, added.stderr);
+    check("the turn went into the fixture database", added.status === 0, added.stderr);
     const shown = await page.waitForFunction((stepId) => {
       const whole = document.querySelector(`[data-step="${stepId}"] .hist-text.whole`);
       return whole && whole.textContent.includes("THE-ANSWER");

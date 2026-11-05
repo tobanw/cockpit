@@ -1,4 +1,4 @@
-// Regression checks for the 3 November page review (P1–P9). Uses the isolated keyboard fixture: no live data
+// Page action ordering and recovery checks (P1–P9). Uses the isolated keyboard fixture: no live data
 // or agents. Requests are held at named boundaries, so races do not depend on network timing.
 // PLAYWRIGHT_MODULE=/path/to/playwright node tests/browser/page_review.cjs [P1..P9]
 "use strict";
@@ -28,7 +28,7 @@ let browser;
 
 (async () => {
   browser = await chromium.launch({ headless: true,
-    ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}) });
+    executablePath: process.env.BROWSER_EXECUTABLE || undefined });
   server = spawn(path.join(root, ".venv/bin/python"), [path.join(__dirname, "serve_keyboard.py"), work], {
     cwd: root, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -175,6 +175,8 @@ let browser;
       await page.unrouteAll({ behavior: "wait" });
     }
   });
+
+  // P3: persistent warning snoozes are covered by warning_snooze.cjs.
 
   await check("P4", "Add more typing guards leaving until cancel or the send settles", async (page) => {
     await main(page);

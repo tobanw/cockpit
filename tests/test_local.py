@@ -104,6 +104,24 @@ def test_local_codes_are_private_single_use_and_expire_after_two_minutes(world, 
     assert browser.post("/auth/local", json={"code": fresh}, headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("browser_result", [False, True])
+def test_login_prints_a_one_time_address_when_no_browser_opens(monkeypatch, capsys, browser_result):
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=ORIGIN)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", lambda request, timeout: BytesIO(b'{"code": "one-time-test-code"}'))
+    monkeypatch.setattr(local.webbrowser, "open", lambda address: browser_result)
+
+    assert cli.main(["login"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert LOGIN_TOKEN not in captured.out
+    if browser_result:
+        assert captured.out == "Opened Cockpit in your browser.\n"
+    else:
+        assert captured.out == f"Open this one-time address within two minutes:\n{ORIGIN}/auth/local#one-time-test-code\n"
+
+
 @pytest.mark.parametrize("origin", ["http://0.0.0.0:8790", "http://127.0.0.1.evil.test:8790", "http://localhost:8790/",
                                     "https://localhost:8790", "http://localhost:8790@evil.test"])
 def test_local_setup_allows_only_exact_loopback_origin(tmp_path, origin):
@@ -385,7 +403,7 @@ def deployed(calls):
 
 
 def test_deploy_first_brings_the_branch_up_to_origin(tmp_path, monkeypatch):
-    """CODE-10: a session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
+    """A session in a worktree of its own may run no git in the deploy checkout, so deploy pulls itself."""
     calls = deploy_world(tmp_path, monkeypatch)
     origin = with_origin(tmp_path)
     try:

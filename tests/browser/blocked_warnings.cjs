@@ -10,11 +10,10 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const { spawn } = require("node:child_process");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright"));
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 const work = workFolder("cockpit-blocked-warnings-");
 const python = path.join(root, ".venv/bin/python");
@@ -28,7 +27,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The fixture's session (tests/conftest.py) and agent token.
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "permission-hook", "content-type": "application/json" };
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 let browser;
 
 (async () => {

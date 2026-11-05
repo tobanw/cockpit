@@ -4,13 +4,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -55,7 +54,7 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
   const copied = await call(user, "GET", "/api/state");
   // Steps the copy has snoozed already are snoozed for longer too, so none wakes during the round.
   await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-  // A blocked call copied from the live database would show on Next up above the queue.
+  // A blocked call seeded in the fixture database would show on Next up above the queue.
   await Promise.all(copied.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${round}-${Date.now()}`;
@@ -103,7 +102,7 @@ async function closeRound({ browser, info, user, call, check, work, round, focus
     if (response.request().method() === "POST" && response.url().endsWith(`/api/items/${finish.item_id}/finish`)) times.closeAnswered = Date.now();
   });
   try {
-    // The copy of the live data takes a while to draw on a loaded host.
+    // The synthetic data takes a while to draw on a loaded host.
     await page.goto(`${info.origin}/`, { timeout: 60000 });
     await page.locator(`#next [data-step="${finish.id}"]`).waitFor({ timeout: 30000 });
     if (opened) {

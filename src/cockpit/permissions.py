@@ -437,7 +437,7 @@ LABEL_MEANINGS = {
     "Unrequested Commit in a Connected App": "a commit or post in a connected app that nobody asked for",
 }
 # Labels for work that auto mode lets through when the user asked for it: the user's own words to the session
-# answer them. Production, credentials and destruction stay with rules and the user's release process.
+# answer them. Production, credentials and destruction stay with rules and the user's decision.
 REQUEST_LABELS = frozenset({
     "Auto-Mode Bypass", "External System Writes", "Feature Flag Writes", "Merge Without Review",
     "Modify Shared Resources", "Unrequested Commit in a Connected App",

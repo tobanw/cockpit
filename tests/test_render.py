@@ -90,7 +90,7 @@ def test_the_figures_a_put_checks_are_the_ones_that_show() -> None:
 
 
 def test_a_bare_web_address_is_a_link_without_the_punctuation_after_it() -> None:
-    # Step 415's dev link ended its sentence with a full stop and showed as plain text.
+    # A bare address links without the full stop that ends its sentence.
     address = "https://app.example.test/reports?user=123&amp;compare=456"
     html = step_markdown_html("Dev link: https://app.example.test/reports?user=123&compare=456. (user 123)", {}, NO_REFS)
     assert f'<a href="{address}" target="_blank" rel="noopener noreferrer">{address}</a>. (user 123)' in html

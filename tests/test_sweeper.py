@@ -372,7 +372,7 @@ def test_urgent_and_high_work_that_stalls_wakes_the_sweeper_once_per_stall(world
 
 
 def test_a_tool_behind_for_a_day_wakes_the_sweeper_once_a_day_while_it_lasts(world: World) -> None:
-    """SPEC SESSION-15: an updater that stops writes nothing, so Cockpit's daily check records it for the wake-up."""
+    """SPEC SESSION-15: record a persistent version problem daily so the sweeper can report it."""
     behind = ("claude", "2.1.314", "Claude Code on this machine is 2.1.314, but its latest channel serves 2.1.315.")
     failed = ("claude", None, "Cockpit could not check whether Claude Code is up to date for a day (ETIMEDOUT).")
     codex = ("codex", "0.165.0", "Codex's CLI on this machine is 0.165.0, but 0.166.0 has been out since 2026-10-29.")
@@ -463,7 +463,7 @@ def test_images_wake_the_sweeper_only_on_an_item_still_waiting_for_it(world: Wor
 
 
 def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: World) -> None:
-    """20 Oct (SPEC MSG-5): a failed message stayed on the user's page until the user asked the sweeper to fix it."""
+    """SPEC MSG-5: the sweeper resolves failed delivery so the user does not need to clear it."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
     agent.put("/api/items", json={"key": "note:a", "title": "Fix the thing", "sessions": [SESSION_A]}, headers=world.agent("app-1"))
     item = agent.get("/api/items", params={"key": "note:a"}, headers=world.agent()).json()
@@ -496,9 +496,7 @@ def test_a_message_that_failed_wakes_the_sweeper_to_resend_or_dismiss_it(world: 
 
 
 def test_cockpits_own_failure_on_an_item_and_a_refused_call_wake_the_sweeper(world: World) -> None:
-    """30 Oct : a Run's result that a restart cut off showed only as the header's red
-    count, and a call auto mode refused only as a card; both reach the sweeper first now. Cockpit's sweep launch,
-    on no item, still waits its gap."""
+    """Send interrupted command results and refused calls to the sweeper; keep the gap for launches without an item."""
     from tests.test_permission_requests import report
 
     agent = TestClient(world.client.app, base_url=ORIGIN)
@@ -772,8 +770,7 @@ def mark_sent(world: World, message: dict, minutes_ago: int = 0) -> None:
 
 
 def test_a_restart_starts_with_a_reorder_and_the_wake_up_follows_with_what_changed(world: World) -> None:
-    """Step 1093, 4 Nov: "activating sweeping should start with a quick reordering". On 4 Nov the restart at 00:22 woke
-    the sweeper only at 00:28, after its quiet time and its gap."""
+    """Start with a quick reorder when sweeping resumes, before the usual quiet period and sweep gap."""
     restarted(world)
 
     # At the first poll, with no quiet time, though the wake-up still waits for its own.

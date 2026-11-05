@@ -14,7 +14,8 @@ Use Google authentication with HTTPS for access through a forwarding proxy.
 
 `cockpit login` sends the private mode-0600 `local-login-token` to
 `/auth/local/code` over loopback. The returned code works once and expires after
-two minutes. The CLI opens `/auth/local#<code>`. The page removes the fragment
+two minutes. The CLI opens `/auth/local#<code>`; if no browser opens, it prints
+that one-time address with the two-minute deadline and exits successfully. The page removes the fragment
 before exchanging it for a signed `cockpit_local_session` cookie with HttpOnly,
 SameSite=Strict and Path=/. Google mode uses Secure cookies. Neither mode accepts
 the agents' bearer token as browser sign-in.
@@ -79,8 +80,15 @@ provider selection persists across message retries.
 newline-delimited JSON over standard input and output. It correlates request IDs,
 reads notifications on a dedicated thread and routes interactive requests to
 user-only endpoints. It opens no network listener. The child inherits the CLI's
-login, model and managed restrictions, with the installed environment on PATH so
-agents can invoke `cockpit`.
+login and managed restrictions, with the installed environment on PATH so agents
+can invoke `cockpit`. Cockpit explicitly starts and resumes threads with
+`workspace-write` and `on-request` approvals.
+
+New Claude sessions default to Opus 5.5 at high effort; new Codex sessions default
+to Sol at high effort. These defaults come from `MAIN_MODEL` and `SESSION_OPTIONS`
+in `config.py`, and `delivery.py` passes the selected model and effort explicitly.
+The new-session menu can override them. Registered Codex threads retain their
+model and effort when resumed.
 
 Command and file approvals apply to the current call. Permission grants cover at
 most the requested permissions for a turn. Structured answers return against

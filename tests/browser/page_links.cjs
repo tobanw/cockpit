@@ -5,13 +5,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -39,7 +38,7 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed, so this run's two steps take the user's places.
+    // The fixture database's open steps are snoozed, so this run's two steps take the user's places.
     const copied = await user("GET", "/api/state");
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
@@ -50,7 +49,7 @@ async function main() {
       const item = await agent("PUT", "/api/items", { key, title: `Links test: ${name}`, priority: "urgent" });
       const page = await agent("POST", `/api/items/${item.id}/pages`, { title: `Plan page ${name}`, html: "<p>plan</p>" });
       pages[name] = page;
-      // As on item 172: the item's links name its page too, and the step's text links both.
+      // the item's links name its page too, and the step's text links both.
       await agent("PUT", "/api/items", { key, links: [{ label: `Plan (page ${page.id})`, url: page.url }, { label: "app#1540", url: GITHUB }] });
       const answer = await agent("POST", "/api/steps", {
         item_key: key, need: `links-${name}-${run}`, ask: `Links test: ${name}`, score: name === "next" ? 100 : 90, session_id: SESSION_B,
@@ -66,6 +65,7 @@ async function main() {
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);

@@ -9,8 +9,8 @@
 const path = require("node:path");
 const { startPreview } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(require("os").homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(require("os").homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 let failures = 0;

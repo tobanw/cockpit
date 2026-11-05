@@ -3,7 +3,7 @@
 // their new places, and the card stays on the user's step with Resorted. A press on Resorted shows the queue's first
 // step on the card, also when the user had picked another item in the list.
 //
-// On a copy of the live database, with the copied steps snoozed, puts one step on each of three items (scores 60, 50,
+// On a synthetic database, with the seeded steps snoozed, puts one step on each of three items (scores 60, 50,
 // 40), presses the first on the card, then puts a step scored 95 on a fourth item. Then picks the third item in the
 // list, puts a step scored 99 on a fifth item, and presses Resorted. Saves screenshots to the work folder.
 //
@@ -15,12 +15,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -58,7 +57,7 @@ async function main() {
     };
     const steps = [
       await putStep("Debug 99% performance", "Change the batch job order?", 60),
-      await putStep("Photo fix", "Merge the export fix?", 50),
+      await putStep("Export fix", "Merge the export fix?", 50),
       await putStep("Holdout result", "Read the holdout result", 40),
     ];
 

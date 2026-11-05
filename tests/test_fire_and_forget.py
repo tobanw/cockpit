@@ -12,7 +12,7 @@ from tests.test_delivery import send
 
 
 def _add(world: World, fire_and_forget: bool) -> dict[str, Any]:
-    body = {"text": "Fix the photo cropper\nIt cuts heads off", "part": None, "pinned": False, "fire_and_forget": fire_and_forget}
+    body = {"text": "Fix the CSV exporter\nIt drops the last row", "part": None, "pinned": False, "fire_and_forget": fire_and_forget}
     response = world.client.post("/api/items/add", json=body, headers=world.user())
     assert response.status_code == 200, response.text
     return response.json()

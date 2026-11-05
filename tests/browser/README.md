@@ -6,14 +6,14 @@ Each test makes its work folder with `workFolder(prefix)` from `work.cjs`, under
 test ends, after a pass, a failure, Ctrl-C or SIGTERM, everything in it goes except the screenshots (`*.png`), and the
 folder goes too when it held none. The servers (`serve_slow.py`, `serve_preview.py`, `serve_keyboard.py`) stop
 within a second of the process that started them ending (`parent_watch.py`), and clear what they wrote after it.
-`serve_slow.py` removes its copy of the live database whenever it stops. A server needs its work
+`serve_slow.py` removes its temporary database whenever it stops. A server needs its work
 folder to exist when it starts, and a preview started by hand runs as long as the command that started it. A new
 test uses `workFolder` too, so repeated runs leave only their screenshots.
 
 ## Reopening a finished task by message
 
 `reopen_by_message.cjs` sends a message on a task in Finished this week at desktop light, desktop dark and phone
-width, on a copy of the live database through `serve_preview.py` (nothing reaches a real session), and checks the box's
+width, on a synthetic database through `serve_preview.py` (nothing reaches a real session), and checks the box's
 hint, Busy's lit heading and rolled count, Finished's count, the notice, the row's place in Busy and the server's
 state. At desktop light it also checks that a refused Send leaves the task finished with the words back in the box, and
 that a Send behind a finish still on its way reaches the server after it (SPEC CONTROL-28).
@@ -42,11 +42,17 @@ Delete retries and 404 responses, Run/Allow ordering with Take back, and retryin
 It runs without a server or account files: `node tests/browser/reviewed_defects_state.cjs`. An optional static
 source directory argument runs the same checks against an earlier copy of the JavaScript.
 
-`page_review.cjs` uses the isolated keyboard fixture to check the 3 November page findings (P1–P9 but P3, whose
-warning snooze fix the deploy branch made another way): queued finishes and choices guard leaving, answers wait
-for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the
-server's unsent words and recovers them after reload, Narrower terminates on stale picks, and overlapping briefing
-loads keep the latest.
+`page_review.cjs` uses the isolated keyboard fixture for these behavior cases:
+
+- P1: queued finishes guard leaving and send the latest words.
+- P2: answers wait for comment deletion and stop when deletion is refused.
+- P3: warning snoozes persist (covered by `warning_snooze.cjs`).
+- P4: Add more typing guards leaving until cancellation or completion.
+- P5: coalesced page choices guard leaving until the latest value saves.
+- P6: Take back restores unsent words in Pages after reload.
+- P7: Take back uses the server's words and explains an already delivered answer.
+- P8: Narrower terminates for detached selections and equal-size ancestors.
+- P9: overlapping briefing loads preserve the latest article and navigation.
 
 ```bash
 PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node tests/browser/page_review.cjs
@@ -55,7 +61,7 @@ node tests/browser/page_review_state.cjs
 
 The companion state script executes the page's functions with controlled requests and DOM/storage substitutes,
 so queue and recovery checks also run where the sandbox blocks Chromium. An optional static-source directory
-argument runs those checks against an earlier copy of the JavaScript. The browser script accepts a finding id
+argument runs those checks against an earlier copy of the JavaScript. The browser script accepts a case id
 (for example `P6`) to run that check alone and supports `BROWSER_EXECUTABLE` as the keyboard check does.
 
 ## Keyboard navigation
@@ -85,7 +91,7 @@ server answers. It starts `serve_slow.py`, which serves this checkout's Cockpit 
 the change it should make is on the page within 1000 ms of the click: the step leaves the queue, Next
 up changes, the toast appears, Update shows busy, and so on. A change that waits for the server comes
 after about 2000 ms and fails. A change after 300 ms passes and its line says slow: the page's redraw on
-the copy of the live data takes about that long on a loaded host.
+the synthetic data takes about that long on a loaded host.
 
 Run it from the checkout:
 
@@ -106,21 +112,20 @@ about 2000 ms whatever the load.
 
 - The checkout's virtualenv (`uv sync`), which `serve_slow.py` runs in as `.venv/bin/python`.
 - Node 18 or later, for `fetch`.
-- Playwright and its Chromium, at the two paths at the top of `instant_update.cjs`. These are where
-  `npx playwright install chromium` put them on the host. The repo gains no dependency.
-- Read access to the live database, `~/.local/share/cockpit/cockpit.db`, and to
-  `~/.claude/settings.json` and `~/.claude/rate-limits.json`. The harness copies all three into a
-  fresh work dir (the database through SQLite's backup, with the live file opened read-only) and
-  serves the copies. Nothing writes to the live files or reaches a real session: delivery goes to
-  `FakeRunner`, and the two sessions on the page are fakes from `tests/conftest.py`.
+- Playwright and Chromium installed as described under Keyboard navigation. Every check
+  uses `PLAYWRIGHT_MODULE` (default `playwright`) and `BROWSER_EXECUTABLE` (default
+  Playwright's downloaded browser).
+- The harness builds a temporary database, settings, account records and rate limits
+  from synthetic fixtures. Transcripts come only from the temporary work folder.
+  `FakeRunner` handles delivery; the sessions on the page are fakes.
 
 The work dir is a new `cockpit-instant-*` folder under `$TMPDIR` (or `/tmp`); the run prints its path. Only its
 screenshots stay after the run (see Work folders).
 
 ### What it presses
 
-Each run snoozes the copied database's open steps and seeds its own items, steps and permission
-requests through the agent API, so it does not depend on what the copied database holds. Its first
+Each run snoozes the fixture database's open steps and seeds its own items, steps and permission
+requests through the agent API, so it does not depend on the initial fixture records. Its first
 step starts with its timer running, as a step the user is on. The run presses:
 
 - Resorted on that step, once an agent lowered its item's priority (the step keeps Next up until then);
@@ -170,7 +175,7 @@ It prints one line per check and exits 0 when all passed. A run takes about half
 ## Usage page with Codex
 
 `usage_codex.cjs` checks the Usage page with Codex beside Claude (SPEC SESSION-10). It starts `serve_preview.py`
-and opens `/usage` at 1280 and 390 px in both themes, once Cockpit has counted the live transcripts:
+and opens `/usage` at 1280 and 390 px in both themes, once Cockpit has counted synthetic transcripts:
 
 - Codex's weekly meter, its chart in the last 30 days, its tile and its card under "Where it went";
 - the "Of its week" column in the Codex table;
@@ -182,8 +187,8 @@ and opens `/usage` at 1280 and 390 px in both themes, once Cockpit has counted t
 node tests/browser/usage_codex.cjs
 ```
 
-It prints one line per check and exits 0 when all passed. The first count of the live transcripts takes several
-minutes, so a run takes up to about ten.
+It prints one line per check and exits 0 when all passed. The test seeds two Codex session transcripts and weekly readings before startup;
+it uses no installed account files.
 
 ## Page errors: every error reaches the log, and a loop stays cheap
 
@@ -214,7 +219,7 @@ It prints one line per check and exits 0 when all passed. A run takes about five
 ## A page older than the running Cockpit
 
 `stale_page.cjs` covers a page left open across a deploy (page error 9, SPEC CODE-2 and UI-13). It starts
-`serve_preview.py`, loads the main page, then answers its polls with the live state less the queue steps'
+`serve_preview.py`, loads the main page, then answers its polls with the fixture state less the queue steps'
 `details`. Under the page's own version, the error it meets is logged as the running code's. Under a newer
 version, the page shows Reload, its status says it is older and to press Reload, and its error reaches the
 log with ", on a page older than the running Cockpit" in its place. Once the state is whole again, the page
@@ -396,7 +401,7 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 `history_refresh.cjs` checks that a reply reaches a returned step's card with no other change to the page
 , against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
-test writes the sent message and the turn into the copied database itself:
+test writes the sent message and the turn into the fixture database itself:
 
 - an idle page refetches the shown history within 20 s, and an unchanged history asks for no redraw;
 - the reply, written as a turn meanwhile, shows on the card within 20 s, whole, not as a summary;
@@ -410,10 +415,10 @@ It prints one line per check and exits 0 when all passed. A run takes about a mi
 
 ## A step the user opened keeps its place
 
-`held_step.cjs` starts `serve_preview.py` on a copy of the live database, snoozes the copied steps and
+`held_step.cjs` starts `serve_preview.py` on a synthetic database, snoozes the seeded steps and
 puts four steps on a new item. It presses Next up's ask without starting the timer, checks that J moves
 the highlight without holding a step and that O opens a row and holds it, and types in the second step's
-reply box, then puts four urgent steps (SPEC NEXT-16, item 318). It checks that the touched steps keep
+reply box, then puts four urgent steps (SPEC NEXT-16). It checks that the touched steps keep
 their places on the server and on the page, that the untouched steps give way, that Next up shows the
 accent Resorted key whose tooltip names the urgent item, that nothing on Next up runs past its edge at
 390 px, that a press on Resorted brings the urgent step to Next up while the pressed step stays in the

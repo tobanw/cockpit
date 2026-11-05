@@ -18,7 +18,7 @@ const { spawn } = require("node:child_process");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = path.resolve(__dirname, "../..");
 
-// Step 631's command
+// A command with its explanation on a step
 const RUN = "systemd-run --user --unit api-prod-forward -p Restart=always -p RestartSec=5 /snap/bin/kubectl"
   + " --context gke_example_us-east1_primary port-forward svc/api-prod 18080:80 -n api --address 127.0.0.1"
   + " && sleep 10 && systemctl --user is-active api-prod-forward"

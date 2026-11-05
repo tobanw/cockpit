@@ -9,13 +9,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -36,8 +35,8 @@ async function main() {
     const cookie = `${info.name}=${info.value}`;
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const item = state.items.find((each) => each.ball === "agents" && !each.archived);
-    if (!item) throw new Error("the copied database has no item whose next move is the agents'");
-    if (!state.sessions.length) throw new Error("the copied database lists no sessions");
+    if (!item) throw new Error("the fixture database has no item whose next move is the agents'");
+    if (!state.sessions.length) throw new Error("the fixture database lists no sessions");
     const linked = state.sessions[0].session_id;
 
     browser = await chromium.launch({ executablePath: CHROMIUM });

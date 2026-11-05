@@ -10,7 +10,7 @@
 // - the image shows in the body and opens full size on a click.
 // Saves a screenshot of the step per width in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what
 // it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
 // A run takes about half a minute.
 //
@@ -20,14 +20,13 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 const zlib = require("node:zlib");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -63,7 +62,7 @@ async function main() {
     const user = (method, url, body) => call(info.origin, { ...cookie, "content-type": "application/json" }, method, url,
       body === undefined ? undefined : JSON.stringify(body));
 
-    // The copied database's open steps are snoozed, so this run's step is Next up.
+    // The fixture database's open steps are snoozed, so this run's step is Next up.
     const copied = await user("GET", "/api/state");
     await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
     const run = Date.now();
@@ -87,7 +86,8 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: "dark" });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(30000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${info.origin}/classic`);
@@ -102,8 +102,8 @@ async function main() {
       check(`${width} px: the words under the frame say what it shows`,
         (await card.locator(".figure-caption").first().textContent()) === "Signups by week, last five weeks", await card.locator(".figure-caption").first().textContent());
 
-      const inChart = () => page.frames().find((each) => each.url().includes(`/pages/${chart.id}/figure?`));
-      const inside = inChart();
+      const inChart = async () => (await frame.elementHandle()).contentFrame();
+      const inside = await inChart();
       const reach = await inside.evaluate(() => {
         const tries = {};
         try { tries.parent = String(parent.document.title); } catch (error) { tries.parent = "blocked"; }
@@ -161,12 +161,15 @@ async function main() {
       const grown = await waitFor(() => growFrame.evaluate((el) => el.getBoundingClientRect().height), (value) => value === 240);
       check(`${width} px: content growing in a fixed-height body grows the frame`, grown === 240, `${grown} px`);
 
+      // Keep the chart in view so its lazy frame loads the new revision.
+      await frame.scrollIntoViewIfNeeded();
+
       // The second of two updates to the page within a second shows in the frame once the poll brings it.
       const words = `Updated at ${width} px`;
       await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Signups by week", html: CHART.replace("Signups by week", "First update") });
       await agent("PUT", `/api/item-pages/${chart.id}`, { title: "Signups by week", html: CHART.replace("Signups by week", words) });
       const updated = await waitFor(async () => {
-        const now = inChart();
+        const now = await inChart();
         return now ? now.evaluate(() => document.body.textContent).catch(() => "") : "";
       }, (text) => text.includes(words), 12000);
       check(`${width} px: the second of two quick updates shows in the frame`, updated.includes(words), updated.slice(0, 80));

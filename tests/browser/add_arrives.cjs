@@ -5,8 +5,8 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs"); const os = require("node:os"); const path = require("node:path");
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 const ROOT = path.join(__dirname, "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,7 +58,7 @@ async function up(work, server) {
       } else {
         await page.evaluate(() => window.scrollTo(0, 1100));
       }
-      // The copy of the live database can hold the user's open "Back after" question, whose dialog covers the page.
+      // The fixture can hold the user's open "Back after" question, whose dialog covers the page.
       if (await page.locator("dialog#idle[open]").count()) await page.locator("dialog#idle button", { hasText: "Return" }).click();
       // When each Add reached the network; a request the route below holds counts once.
       const sentAt = new Map();
@@ -333,7 +333,7 @@ async function up(work, server) {
     if (browser) await browser.close();
     server.kill();
     await new Promise((done) => (server.exitCode !== null || server.signalCode !== null ? done() : server.once("exit", done)));
-    // The copy of the live database takes 200 MB a run; the screenshots stay.
+    // Clear temporary records while keeping the screenshots.
     for (const name of fs.readdirSync(work)) if (!name.endsWith(".png")) fs.rmSync(path.join(work, name), { recursive: true, force: true });
   }
   process.exitCode = fails.length ? 1 : 0;

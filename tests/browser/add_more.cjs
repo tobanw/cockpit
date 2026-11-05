@@ -4,13 +4,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -52,7 +51,7 @@ async function main() {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle; answer it
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle; answer it
       // with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         // The test may close its page while an answer is under way.
@@ -63,12 +62,12 @@ async function main() {
       await page.goto(`${info.origin}/classic`);
       await page.locator(".layout > .primary").waitFor();
       const dialog = page.locator("#add-box");
-      const title = `Reranker trial ${width}`;
+      const title = `Blog search trial ${width}`;
       const item = () => page.evaluate(async (title) => (await (await fetch("/api/state")).json()).items.find((one) => one.title === title) || null, title);
 
       // The Add sent too soon.
       await page.locator("#add").click();
-      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith summarized profiles and`);
+      await page.locator('#add-box textarea[data-key="add:new"]').fill(`${title}\nwith archived posts and`);
       await page.keyboard.press("Enter");
       const notice = page.locator("#toast");
       const words = await notice.innerText();
@@ -89,11 +88,11 @@ async function main() {
       });
       check(`${width} px: the Add more box fits, no sideways scroll`, fits, "overflows");
       await page.screenshot({ path: path.join(work, `add-more-${width}-${scheme}.png`) });
-      await more.fill("a cheaper model than Luna");
+      await more.fill("a short title filter");
       await more.press("Enter");
       check(`${width} px: Enter adds the words and closes the box`, await dialog.isHidden(), "still open");
-      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na cheaper model than Luna"));
-      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith summarized profiles and\n\na cheaper model than Luna`,
+      const joined = await waitFor(item, (one) => one && one.summary.endsWith("\n\na short title filter"));
+      check(`${width} px: the words join the end of the item's text`, joined && joined.summary === `${title}\nwith archived posts and\n\na short title filter`,
         joined && JSON.stringify(joined.summary));
 
       // Later: the Add box opens bare; the to-do just added is not repeated above the text box.

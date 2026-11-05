@@ -335,3 +335,26 @@ def test_send_names_the_session_it_comes_from(monkeypatch) -> None:
     monkeypatch.setenv("CODEX_THREAD_ID", SESSION_B)
     assert cli.main(["send", "--session", SESSION_A, "--as", "todo-222", "Is it live?"]) == 0
     assert [body.get("from_session") for body in posted] == [SESSION_A, None, SESSION_B]
+
+
+def test_readme_example_creates_an_item_and_step_and_reads_them(world, monkeypatch, capsys):
+    from io import StringIO
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    bodies = re.findall(r"<<'JSON'\n(.*?)\nJSON", readme, re.DOTALL)
+    assert len(bodies) == 2
+
+    def call(method, path, body, agent):
+        response = world.client.request(method, path, json=body, headers=world.agent(agent or "example"))
+        response.raise_for_status()
+        return response.json()
+
+    monkeypatch.setattr(cli, "call", call)
+    for kind, body in zip(("item", "step"), bodies, strict=True):
+        monkeypatch.setattr(cli.sys, "stdin", StringIO(body))
+        assert cli.main([kind, "put", "--as", "helper"]) == 0
+    capsys.readouterr()
+    assert cli.main(["item", "get", "note:blog-search"]) == 0
+    stored = json.loads(capsys.readouterr().out)
+    assert stored["title"] == "Blog search"
+    assert stored["steps"][0]["ask"] == "Ship the search page?"

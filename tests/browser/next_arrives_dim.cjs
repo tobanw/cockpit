@@ -1,5 +1,5 @@
 // After a close or a Send on Next up, the step that comes next starts a shade darker under the leaving card's
-// animation and lightens into place. On a copy of the live database, each round snoozes the steps there, puts three
+// animation and lightens into place. On a synthetic database, each round snoozes the steps there, puts three
 // queued steps and, in light and in dark, presses Task done on the first (a close: Tear, which builds its pieces late
 // and keeps them in sight longest), then a one-press answer on the second (a Send). Checks: - the shade comes on at
 // full strength over the whole window, with the leaving copy over it and the   next step under it; - clicks go
@@ -7,20 +7,19 @@
 // out of sight; - it darkens the pixels of the card, the margin beside the column and the header, and a press
 // anywhere lifts it   at once; - the page threw no errors. Saves screenshots of the page about 100 ms and 500 ms into
 // the shade, and after it, in the test's work folder.  Starts serve_slow.py (this checkout's Cockpit on a copy of the
-// live database, every non-GET /api/ request held 2 s; README.md says what it needs) and drives a headless Chromium
+// a synthetic database, every non-GET /api/ request held 2 s; README.md says what it needs) and drives a headless Chromium
 // at 1280 px on the page at /. Prints one line per check and exits 1 when one failed.  Usage, from the checkout: node
 // tests/browser/next_arrives_dim.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -63,7 +62,7 @@ async function round({ browser, info, user, call, check, work, scheme }) {
   const named = (words) => `${scheme}: ${words}`;
   const copied = await call(user, "GET", "/api/state");
   await Promise.all([...copied.queue, ...copied.ready_next, ...copied.snoozed].map((step) => call(user, "POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
-  // A blocked call copied from the live database would show on Next up above the queue.
+  // A blocked call seeded in the fixture database would show on Next up above the queue.
   await Promise.all(copied.permission_requests.map((request) =>
     call(AGENT, "POST", `/api/permissions/requests/${request.id}/withdraw`, { session_id: request.session_id })));
   const stamp = `${scheme}-${Date.now()}`;
@@ -72,7 +71,7 @@ async function round({ browser, info, user, call, check, work, scheme }) {
   await call(AGENT, "PUT", "/api/items", { key: keys.work, title: "Folder on blocked-call cards", stage: "building", sessions: [SESSION_B] });
   const put = async (body) => (await call(AGENT, "POST", "/api/steps", { session_id: SESSION_B, ...body })).step;
   const finish = await put({ item_key: keys.finish, need: "complete", ask: "Priorities sit above Search: confirm it is done", score: 90,
-    body: "On 30 Oct you asked for the priorities box above Search. It shows there on the page since Friday." });
+    body: "The priorities box appears above Search. It stays visible while you move between projects." });
   const send = await put({ item_key: keys.work, need: "n1", ask: "Show the folder on blocked-call cards?", score: 70,
     body: "A blocked call's card names the command but not the folder it runs in. Showing the folder tells you where it would run.",
     answers: [{ text: "Show it", closes: false }] });

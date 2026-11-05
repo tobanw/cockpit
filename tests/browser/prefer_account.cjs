@@ -4,13 +4,13 @@
 // window, and the header's usage card has no line explaining the bars.
 // The header's hover card makes the same choice: the card stays open while the pointer moves from the
 // usage bars onto it, "30 min" for personal there makes personal the choice and shows pressed in another colour,
-// "2 h" changes it, pressing the chosen "2 h" again undoes it (todo 346), the chosen length carries a bar for how
+// "2 h" changes it, pressing the chosen "2 h" again undoes it, the chosen length carries a bar for how
 // much of it has passed, and the card closes once the pointer leaves it.
 // In a 390 × 400 window the card fits in the window and scrolls inside itself, staying open, so its last button, "1 day"
 // for work, can be pressed (regression check). Of two choices made in a row on the Usage page, the first slow to reach Cockpit,
 // the later one stays (regression check).
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives a headless Chromium. Prints one line per check, saves the row at each width as prefer-<width>.png in
 // the work folder, and exits 1 when one failed.
 //
@@ -20,15 +20,14 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const PYTHON = path.join(path.resolve(__dirname, "..", ".."), ".venv", "bin", "python");
-// Cockpit's first count of the live transcripts, before the page shows the limits.
+// Cockpit's first count of the fixture transcripts, before the page shows the limits.
 const COUNTED_MS = 30 * 60e3;
 
 const { chromium } = require(PLAYWRIGHT);
@@ -55,7 +54,7 @@ async function main() {
       page.on("pageerror", (error) => pageErrors.push(error.message));
       await page.goto(`${info.origin}/usage`);
       await page.waitForSelector(".prefer", { timeout: COUNTED_MS });
-      // The copy of the live database may hold a choice already.
+      // The fixture may hold a choice already.
       if (await page.getByRole("button", { name: "Back to the usual order" }).count()) {
         await page.getByRole("button", { name: "Back to the usual order" }).click();
         await page.waitForFunction(() => /usual order/.test(document.querySelector(".prefer-status").textContent), null, { timeout: 30e3 }).catch(() => {});
@@ -105,7 +104,7 @@ async function main() {
         });
         await page.getByRole("group", { name: "Prefer work for" }).getByRole("button", { name: "2 h" }).click();
         await page.getByRole("group", { name: "Prefer personal for" }).getByRole("button", { name: "30 min" }).click();
-        // The later choice waits behind the first, in no outbox yet, so leaving asks first (CODE-3 round 1).
+        // The later choice waits behind the first, in no outbox yet, so leaving asks first (CODE-3).
         const asks = await page.evaluate(() => {
           const leaving = new Event("beforeunload", { cancelable: true });
           dispatchEvent(leaving);
@@ -148,7 +147,7 @@ async function chooseInCard(page, check, work) {
     /You chose personal for new sessions until \d\d:\d\d/.test(await cardText()), await cardText());
   const starts = await page.locator(".tip.tip-card .uc-account.starts .uc-folder").textContent().catch(() => "");
   check("the card marks personal as where new sessions start", starts === "Claude, personal", starts);
-  // The length chosen shows pressed in another colour (todo 346); another length changes it, and pressing the
+  // The length chosen shows pressed in another colour; another length changes it, and pressing the
   // chosen one again undoes the choice.
   const chosen = () => page.evaluate(() => [...document.querySelectorAll(".tip.tip-card .uc-chosen")].map((button) => ({
     label: button.getAttribute("aria-label"), pressed: button.getAttribute("aria-pressed"),
@@ -242,7 +241,7 @@ async function shortWindow(browser, info, check, work, pageErrors) {
   await context.close();
 }
 
-// The copy of the live database may hold a timer running while the user was away: its dialog asks once per stretch
+// The fixture may hold a timer running while the user was away: its dialog asks once per stretch
 // away and covers the header; closing it leaves it closed for that stretch. A timer that ran on without activity
 // brings the "No activity" dialog, which comes back until answered: Return answers it on the copy.
 async function closeAway(page) {

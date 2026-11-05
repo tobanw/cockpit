@@ -4,12 +4,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "reopen-test", "content-type": "application/json" };
 // The harness's fake session that keeps working, so the task stays in Busy as it does while a real session answers.
 const WORKING_SESSION = "22222222-2222-4222-8222-222222222222";
@@ -40,11 +39,22 @@ async function main() {
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const busy = "#sidebar details.sidebar-group.busy";
     const done = "#sidebar details.sidebar-group.done";
+    // Seed a finished task per viewport and refusal/ordering case, plus an active task for the Busy count.
+    const userHeaders = { cookie, origin: info.origin, "content-type": "application/json" };
+    for (let n = 0; n < LOOKS.length + 3; n++) {
+      const key = `note:reopen-fixture-${n}`;
+      await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
+        body: JSON.stringify({ key, title: `Blog footer ${n}` }) });
+      await fetch(`${info.origin}/api/items`, { method: "PUT", headers: userHeaders,
+        body: JSON.stringify({ key, stage: "done" }) });
+    }
+    await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
+      body: JSON.stringify({ key: "note:reopen-busy", title: "Blog search", stage: "building", sessions: [WORKING_SESSION] }) });
     const used = new Set();
     for (const look of LOOKS) {
       const state = await readState();
       const target = state.items.find((item) => item.group === "done" && item.stage === "done" && !used.has(item.id));
-      if (!target) throw new Error("no finished task left in the copy");
+      if (!target) throw new Error("no finished task left in the fixture");
       used.add(target.id);
       const put = await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT,
         body: JSON.stringify({ key: target.key, sessions: [WORKING_SESSION] }) });
@@ -56,7 +66,8 @@ async function main() {
       const page = await context.newPage();
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
-      page.setDefaultTimeout(8000);
+      page.setDefaultTimeout(30000);
+      page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const say = (name, ok, detail) => check(`${look.name}: ${name}`, ok, detail);
@@ -134,7 +145,7 @@ async function main() {
 async function refusedAndInTurn(page, say, reopened, state, used, { done, busy, openIt, closeIt, countOf }) {
   const pick = () => {
     const next = state.items.find((item) => item.group === "done" && item.stage === "done" && !used.has(item.id));
-    if (!next) throw new Error("no finished task left in the copy");
+    if (!next) throw new Error("no finished task left in the fixture");
     used.add(next.id);
     return next;
   };

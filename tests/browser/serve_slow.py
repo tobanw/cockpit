@@ -1,32 +1,13 @@
-"""Serve this checkout's Cockpit with a slow server, for instant_update.cjs.
+"""Serve synthetic Cockpit records with delayed writes for browser checks.
 
-Every non-GET request to /api/ waits SLOW_SECONDS before the app handles it, so a page change that
-waits for the server shows up late. The app runs on a free port on 127.0.0.1, on a copy of the live
-database (read with SQLite's backup, the live file is opened read-only) and copies of the user's Claude
-settings and rate limits. Session transcripts come from <work>/projects, which a check fills itself.
-Each address in the copied rate limits gets an account folder under <work>/accounts, signed in with it
-until 30 days on (preview_accounts), so the usage shows a line per account; a check may rewrite a
-folder's .credentials.json, and <work>/banked-resets.json ({address: resets.py's answer}) sets the
-accounts' banked resets.
-Two fake sessions: SESSION_A reports its work done, SESSION_B is working, or waits at a dialog in its
-terminal when the check wrote <work>/dialog.json before the start ({"needs", "updated_at"}).
-When the check wrote <work>/sessions.json before the start (a list of sessions as /api/state lists them), those sessions
-are listed after the two fakes, so a check of the Sessions list sees as many as the live page.
-The page shows the account problems in <work>/account-problems.json when the check wrote it before the start
-([{"text", "detail"}], as accounts.link_problems makes them), and none without it.
-Claude is the only agent offered, or the ones in <work>/providers.json when the check wrote it before the start
-(["claude", "codex"]; Claude stays the default).
-The spec is a copy of this checkout's docs/SPEC.md in a git repo of its own, <work>/spec-repo, so a spec edit commits
-there and never into the checkout.
-Nothing reaches a real session (FakeRunner); Ask's copy is a fake that answers after FAKE_COPY_SECONDS
-(fake_copy). The harness writes <work>/cookie.json with the signed-in
-cookie and the origin once it listens.
-The database copy lives only as long as the server: the server removes it when it stops, also on SIGTERM, SIGHUP,
-Ctrl-C, a failed start or its lifetime, and it stops within a second of the process that started it ending
-(parent_watch.py), so start it from the test or a background command that waits for it, not with `&` from a
-shell that exits.
+Every non-GET /api/ request waits SLOW_SECONDS. All databases, settings, account records and
+transcripts live under the temporary work folder. FakeRunner handles delivery; fake_copy answers Ask.
+Checks can supply dialog.json, sessions.json, account-problems.json, providers.json and codex-homes.json
+before startup, then edit the generated rate-limits.json or banked-resets.json. The spec is copied from
+this checkout into an isolated git repository. cookie.json holds the test cookie and loopback origin.
+The server stops with its parent and removes its database on exit.
 
-Usage: <checkout>/.venv/bin/python tests/browser/serve_slow.py <work-dir>, a folder that exists (its contents go)
+Usage: .venv/bin/python tests/browser/serve_slow.py <temporary-work-folder>
 """
 
 from __future__ import annotations
@@ -37,12 +18,12 @@ import json
 import os
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import uvicorn
@@ -53,10 +34,11 @@ sys.path.insert(0, str(ROOT))
 
 from parent_watch import stop_with_parent, stopped
 
-from cockpit import auth, codex, config, db, delivery, emergency, resets, sessions, sidechat, spend
+from cockpit import auth, codex, config, db, delivery, emergency, projects, resets, sessions, sidechat, spend, store
 from cockpit.accounts import Problem
 from cockpit.app import Settings, create_app
 from tests.conftest import (
+    CLAUDE_SETTINGS_TEXT,
     COOKIE_KEY,
     EMAIL,
     SESSION_A,
@@ -67,7 +49,6 @@ from tests.conftest import (
     make_session,
 )
 
-LIVE_DB = Path.home() / ".local" / "share" / "cockpit" / "cockpit.db"
 SLOW_SECONDS = 2.0
 FAKE_COPY_SECONDS = 2.0
 
@@ -133,9 +114,26 @@ def spec_repo(work: Path) -> Path:
 
 
 def remove_copy(work: Path) -> None:
-    """Removes the database copy (about 200 MB): kept copies filled the host disk"""
+    """Remove the fixture database and its journal files on exit."""
     for name in ("cockpit.db", "cockpit.db-wal", "cockpit.db-shm"):
         (work / name).unlink(missing_ok=True)
+
+
+def seed_board(path: Path) -> None:
+    """Give general layout checks a queue and finished work; focused checks seed their own cases."""
+    with db.connect(path) as conn:
+        db.migrate(conn)
+        projects.put(conn, "agent:fixture", "blog", "The example blog", None)
+        for at, title in enumerate(("Review the blog search", "Approve the CSV export", "Check the deploy")):
+            item = store.upsert_item(conn, {
+                "key": f"note:fixture-{at}", "title": title, "project": "blog", "stage": "building",
+                "summary": "Synthetic application work for browser checks.", "sessions": [SESSION_B],
+            }, "agent:fixture")
+            store.upsert_step(conn, {
+                "item_id": item["id"], "need": "review", "ask": title, "score": 80 - at,
+                "session_id": SESSION_B, "body": "Check the change and reply to the session.",
+            }, "agent:fixture")
+        store.upsert_item(conn, {"key": "note:fixture-done", "title": "Fix the blog footer", "stage": "done"}, "user")
 
 
 def main(work: Path) -> None:
@@ -151,13 +149,13 @@ def main(work: Path) -> None:
 
 
 def serve(work: Path) -> None:
+    codex_usage = json.loads((work / "codex-usage.json").read_text()) if (work / "codex-usage.json").exists() else []
     dialog = json.loads((work / "dialog.json").read_text()) if (work / "dialog.json").exists() else None
     problems_file = work / "account-problems.json"
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
     providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
-    # A real `codex login` deletes a folder's sign-in. A test that presses it names scratch folders in codex-homes.json
-    # and gets the stand-in; otherwise the folders are the real ones, read only, and the sign-in command does nothing.
+    # Sign-in checks supply scratch account folders and use a stand-in executable.
     scratch_codex = json.loads((work / "codex-homes.json").read_text()) if (work / "codex-homes.json").exists() else None
     # Emptied, not removed and made again: a folder its test removed meanwhile stays gone (parent_watch.py).
     for entry in work.iterdir():
@@ -166,39 +164,44 @@ def serve(work: Path) -> None:
         else:
             entry.unlink()
     (work / "checkouts").mkdir()
-    # The app's settings and config.setup() both say which agents are on.
+    # Configuration and every data reader use only this run's temporary files.
     setup_copy = work / "setup.toml"
-    setup_copy.write_text(config.SETUP_PATH.read_text() + f"providers = {json.dumps(list(providers))}\n")
+    setup_copy.write_text(
+        (ROOT / "tests" / "setup.toml").read_text()
+        + f"providers = {json.dumps(list(providers))}\n"
+    )
     config.SETUP_PATH = setup_copy
-    live = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)
-    copy = sqlite3.connect(work / "cockpit.db")
-    # In steps with a progress call, so a SIGTERM stops the copy between steps, also while it waits on a lock.
-    live.backup(copy, pages=4096, progress=lambda status, remaining, total: None)
-    live.close()
-    # A sweep running on the live page at copy time would keep the copy's Update busy, so Full sweep
-    # now and Update could not be pressed; in the copy it has finished.
-    copy.row_factory = sqlite3.Row
-    sweep = db.kv_get(copy, "last_sweep")
-    if sweep is not None and not sweep.get("finished_at"):
-        db.kv_set(copy, "last_sweep", sweep | {"finished_at": db.now_iso()})
-        copy.commit()
-    # A timer running on the live page would start the copy's page counting toward "No activity" from its start,
-    # which covers the page and catches every click; in the copy the user paused it now.
-    copy.execute("UPDATE time_spans SET ended_at = ?, ended_by = 'pause' WHERE ended_at IS NULL", (db.now_iso(),))
-    # The live page's question after a stop for no activity (SPEC TRACK-5, kv `away`) would cover the copy's page
-    # and catch every click; in the copy the user answered it.
-    db.kv_set(copy, "away", None)
-    copy.commit()
-    copy.close()
-    shutil.copy(Path.home() / ".claude" / "settings.json", work / "claude-settings.json")
-    shutil.copy(Path.home() / ".claude" / "rate-limits.json", work / "rate-limits.json")
+    config.setup.cache_clear()
+    config.DB_PATH = work / "cockpit.db"
+    config.CLAUDE_SETTINGS = work / "claude-settings.json"
+    config.CLAUDE_RATE_LIMITS = work / "rate-limits.json"
+    config.CLAUDE_SETTINGS.write_text(CLAUDE_SETTINGS_TEXT)
+    now = datetime.now(UTC)
+    rates = {address: {
+        "account": {"emailAddress": address, "displayName": "Test account", "organizationType": "claude_max"},
+        "captured_at": now.timestamp(), "session_id": SESSION_A, "config_dir": str(work / "accounts"),
+        "rate_limits": {
+            "five_hour": {"used_percentage": 20, "resets_at": (now + timedelta(hours=3)).timestamp()},
+            "seven_day": {"used_percentage": 40, "resets_at": (now + timedelta(days=4)).timestamp()},
+        },
+    } for address in ("sam@example.test", "alex@example.test")}
+    config.CLAUDE_RATE_LIMITS.write_text(json.dumps({"accounts": rates}))
+    seed_board(config.DB_PATH)
     accounts = preview_accounts(work)
+    config.ACCOUNTS = accounts
     banked = work / "banked-resets.json"
     resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
-    # The Usage page counts the real transcripts, read only, so it shows what the live page would.
-    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(tuple(Path(home) for home in scratch_codex) if scratch_codex else config.CODEX_HOMES)
     sessions.PROJECTS_DIR = work / "projects"
+    spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
+    config.CODEX_HOMES = tuple(Path(home) for home in scratch_codex) if scratch_codex else (work / "codex", work / "codex-2")
+    for home, entries in zip(config.CODEX_HOMES, codex_usage, strict=False):
+        folder = home / "sessions"
+        folder.mkdir(parents=True)
+        session_id = entries[0]["payload"]["id"]
+        (folder / f"rollout-{session_id}.jsonl").write_text(
+            "".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in entries)
+        )
+    codex_index = codex.CodexIndex(config.CODEX_HOMES)
     # The emergency page's session and turns stay in the work folder; a check puts its own `claude` on PATH.
     emergency.STATE_PATH = work / "emergency.json"
     emergency.OUTPUT_DIR = work / "emergency"

@@ -4,13 +4,12 @@
 
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
@@ -23,7 +22,7 @@ const HINT = "Tell what to change on the page";
 const SUMMARY = "The user asked for a calmer step card, and the session rebuilt its head.";
 // Longer than the 24 words the card shows of it.
 const MESSAGE = "Please make the head of each step much shorter and keep my last message in view, so that I still remember what I asked for when I come back to it later in the day after meetings.";
-// Runs one SQL statement on the copied database; `:now` is now, to the second.
+// Runs one SQL statement on the fixture database; `:now` is now, to the second.
 const RUN_SQL = `
 import sqlite3, sys
 from datetime import datetime, timezone
@@ -54,7 +53,7 @@ async function main() {
     const agent = (method, url, body) => call(info.origin, AGENT, method, url, body);
     const user = (method, url, body) => call(info.origin, cookie, method, url, body);
 
-    // The copied database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
+    // The fixture database's open steps are snoozed and its timer paused, so this run's step is the one on the page.
     const copied = await user("GET", "/api/state");
     if (copied.timer) await user("POST", `/api/steps/${copied.timer.step_id}/timer/pause`);
     await Promise.all([...copied.queue, ...copied.ready_next].map((step) => user("POST", `/api/steps/${step.id}/snooze`, { until: "2099-01-01T08:00:00Z" })));
@@ -80,7 +79,7 @@ async function main() {
     // A story the summary model would write, newer than any other on the item.
     const story = `Summary: ${SUMMARY}\n2026-11-02 13:24: The user asked for a calmer step card.`;
     const stored = sql(work, "INSERT INTO summaries (ref, at, text, summary, asked_at, made_at) VALUES (:a, '2099-01-01T00:00:00Z', '', :b, :now, :now)", `story:${item.id}:test`, story);
-    check("the story went into the copied database", stored.status === 0, stored.stderr);
+    check("the story went into the fixture database", stored.status === 0, stored.stderr);
     await user("POST", `/api/steps/${id}/timer/start`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });

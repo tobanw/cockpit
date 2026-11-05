@@ -4,13 +4,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder, screenshotRedrawn } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -32,7 +31,7 @@ async function main() {
     const state = await fetch(`${info.origin}/api/state`, { headers }).then((response) => response.json());
     // The bar shows on queue rows; Next up's card, the first step, has none.
     const step = state.queue[1];
-    if (!step) throw new Error("the copied database has fewer than two steps in the queue");
+    if (!step) throw new Error("the fixture database has fewer than two steps in the queue");
     const put = await fetch(`${info.origin}/api/steps`, { method: "POST", headers,
       body: JSON.stringify({ item_id: step.item_id, need: step.need, size: "medium", progress: 60 }) });
     check("the step takes a size and progress", put.ok, `HTTP ${put.status}: ${await put.text()}`);
@@ -50,6 +49,7 @@ async function main() {
         await context.setExtraHTTPHeaders({ cookie: headers.cookie });
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
+      page.setDefaultNavigationTimeout(60000);
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         await page.route("**/api/state*", async (route) => {

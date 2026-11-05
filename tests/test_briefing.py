@@ -217,7 +217,7 @@ def _read_step(world: World, day: str) -> dict | None:
 
 @pytest.mark.usefixtures("team")
 def test_each_briefing_comes_in_as_a_high_priority_step_to_read(world: World) -> None:
-    """"reading briefing should be very high priority tasks that come in daily"."""
+    """Give each daily briefing a high-priority reading step."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
     put = lambda day, body: agent.post("/api/briefings", json={"day": day, "body": body}, headers=world.agent("briefing"))
     launch(world, SEVEN)
@@ -361,8 +361,7 @@ def test_a_briefing_opened_before_its_step_was_put_gets_none(world: World) -> No
 
 @pytest.mark.usefixtures("team")
 def test_a_briefing_arriving_while_sweeps_are_paused_has_a_logo_and_a_place(world: World) -> None:
-    """"it has no log, and not sure why it has lowers
-    priority". No sweep ranks the step or tidies the item at that hour, so the first put does both."""
+    """Set the briefing logo and queue place on arrival while sweeps are paused."""
     agent = TestClient(world.client.app, base_url=ORIGIN)
     project = agent.put("/api/projects", json={"name": briefing.PROJECT, "about": "The team."}, headers=world.agent("projects"))
     assert project.status_code == 200, project.text

@@ -23,7 +23,7 @@
 //   layer open;
 // - no page errors and no Content Security Policy errors.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs)
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database; README.md says what it needs)
 // and drives headless Chromium. Prints one line per check, saves screenshots in SHOTS_DIR (default: a temporary
 // directory) and exits 1 when one failed.
 //
@@ -37,8 +37,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 const SESSION_B = "22222222-2222-4222-8222-222222222222";
@@ -100,7 +100,7 @@ async function main() {
       // A cookie the browser keeps, so a new tab is signed in too.
       await context.addCookies([{ name: info.name, value: info.value, domain: new URL(info.origin).hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
       const page = await context.newPage();
-      // The live database's copy can open the "Back after" dialog over the page while the user's timer is idle;
+      // The fixture can open the "Back after" dialog over the page while the user's timer is idle;
       // answer it with Return whenever it shows, so it never takes the test's clicks.
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
@@ -115,7 +115,7 @@ async function main() {
       const at = `${label} (${scheme}, ${home})`;
 
       // On `/` the main page shows one inbox entry at a time; the test's own item is the one it opens, whatever else
-      // the live database's copy has waiting (a permission request comes first).
+      // the fixture has waiting (a permission request comes first).
       await page.goto(`${info.origin}${home}${home === "/" ? `#home/item/${item.id}` : ""}`);
       const card = page.locator(`#next [data-step="${stepId}"]`).first();
       await card.waitFor();

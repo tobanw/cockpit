@@ -297,7 +297,7 @@ def test_a_finish_s_own_last_message_is_no_reopening(world: World) -> None:
 
 
 def test_adding_more_to_a_finished_to_do_takes_it_back_to_busy(world: World) -> None:
-    item = add_item(world, "Run the reranker test")
+    item = add_item(world, "Test the blog search")
     run_sql(world, "UPDATE items SET sessions = ?, stage = 'done' WHERE id = ?", (f'["{SESSION_A}"]', item["id"]))
     added = add_more(world, item["id"], "and on a small sample")
     assert added.status_code == 200, added.text

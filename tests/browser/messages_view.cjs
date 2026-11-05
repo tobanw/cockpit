@@ -3,13 +3,12 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-// Playwright and its Chromium as `npx playwright install chromium` put them on the host.
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+// Browser dependencies can be selected through the environment (README.md).
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 
 const { chromium } = require(PLAYWRIGHT);
 
@@ -33,7 +32,7 @@ async function main() {
     const state = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json());
     const since = new Date(Date.now() - DAY_MS).toISOString().slice(0, 19);
     const mine = state.messages.filter((message) => message.author === "user" && message.created_at >= since).map((message) => message.id);
-    if (mine.length < 5) throw new Error(`the copied database has ${mine.length} messages of the user's from the last day; the check needs 5`);
+    if (mine.length < 5) throw new Error(`the fixture database has ${mine.length} messages of the user's from the last day; the check needs 5`);
 
     browser = await chromium.launch({ executablePath: CHROMIUM });
     for (const width of [1280, 390]) {

@@ -678,9 +678,7 @@ def test_restart_keeps_messages_that_wait_for_a_turn(world: World) -> None:
 
 
 def test_stopping_waits_for_the_deliveries_under_way(world: World, monkeypatch) -> None:
-    """30 Oct : `cockpit deploy` restarts Cockpit 3 s after it ends, and the result of the
-    Run that started it, still on its way to the session, was marked failed at the next start. The app's shutdown
-    waits for a counted thread also before it reaches its send, as a Run's does while its command runs."""
+    """Wait for counted delivery threads during shutdown, including command results whose send has not started."""
     world.cache.sessions = [live("working", "busy")]
     run_sql(world, "INSERT INTO messages (author, session_id, text, state, created_at) VALUES ('cockpit', ?, 'x', 'queued', ?)",
             (SESSION_A, db.now_iso()))
@@ -1422,7 +1420,7 @@ def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_p
     assert agent.post(f"/api/items/{item['id']}/fork", json={"session_id": SESSION_A, "text": "x"},
                       headers=world.agent()).status_code == 403
     response = world.client.post(f"/api/items/{item['id']}/fork",
-                                 json={"session_id": SESSION_A, "text": "Try the rescoring on staging"}, headers=world.user())
+                                 json={"session_id": SESSION_A, "text": "Try the search on staging"}, headers=world.user())
     assert response.status_code == 200, response.text
     forked = response.json()
     new_item = forked["item"]
@@ -1433,7 +1431,7 @@ def test_fork_starts_a_new_item_whose_session_forks_this_one(world: World, tmp_p
     assert args[:6] == ["claude", "--bg", "--resume", SESSION_A, "--fork-session", "--name"]
     assert args[-3:-1] == ["--effort", "high"] and cwd == tmp_path
     prompt = args[-1]
-    assert prompt.startswith("Message from Sam via Cockpit:\n\nTry the rescoring on staging")
+    assert prompt.startswith("Message from Sam via Cockpit:\n\nTry the search on staging")
     assert f"You are a fork: a new session started just now from the conversation of session {SESSION_A}." in prompt
     assert f"You work in the same folder as that session, {tmp_path}." in prompt
     state = world.client.get("/api/state").json()

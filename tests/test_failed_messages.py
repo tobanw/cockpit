@@ -47,8 +47,7 @@ def failed_count(world: World) -> int:
 def test_an_agent_s_message_to_a_session_not_on_this_machine_is_refused_and_names_the_ids_alike(
     world: World,
 ) -> None:
-    """20 Oct: an agent sent to an id with the right first 8 characters and the rest made up, which failed on
-    delivery and stayed on the user's page as a failed message; it is now refused before it is queued."""
+    """Reject fabricated session IDs before queuing a message, including IDs with a valid short prefix."""
     agent = agent_client(world)
     made_up = SESSION_A[:8] + "-d4b8-4a18-98c3-0c69b5bb8c8a"
     refused = agent.post(
@@ -216,8 +215,7 @@ def test_a_dismissed_failure_leaves_the_state_once_30_newer_messages_came(world:
 
 
 def test_the_user_s_messages_of_the_last_day_all_stay_however_many_came_after(world: World) -> None:
-    """27 Oct, step 718: the user finds what they sent in the work list sorted by Your latest message, so every
-    message of theirs from the last day stays in the state, also past the newest 30."""
+    """Keep every user message from the last day in state so sorting by latest message includes messages beyond the newest thirty."""
     first = world.client.post(
         "/api/messages", json={"text": "Is the export done?", "target": {"session_id": SESSION_A}}, headers=world.user()
     ).json()

@@ -1,7 +1,7 @@
 // The brand (SPEC UI-28): Graphite marker, the amber marker on a graphite tile. Checks, in both schemes at
 // desktop width and on a phone:
 // - the header key shows the marker (icons.js's brand mask) on the graphite tile;
-// - the key keeps the logo's colours while steps wait for the user: the copy of the live database has
+// - the key keeps the logo's colours while steps wait for the user: the synthetic database has
 //   some, and the check says so;
 // - on the rail, pointing at the key turns it into the menu's three lines on the same tile;
 // - on a phone the list screen's key is the menu's three lines in amber on the graphite tile;
@@ -10,7 +10,7 @@
 // - no page errors.
 // Saves a close-up screenshot of the key in each state in the work dir.
 //
-// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database) and drives a headless Chromium.
+// Starts serve_preview.py (this checkout's Cockpit on a synthetic database) and drives a headless Chromium.
 // Prints one line per check and exits 1 when one failed.
 //
 // Usage, from the checkout: node tests/browser/brand_logo.cjs
@@ -19,12 +19,11 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
 
-const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modules/playwright");
-const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
+const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
+const CHROMIUM = process.env.BROWSER_EXECUTABLE || undefined;
 const { chromium } = require(PLAYWRIGHT);
 
 const GRAPHITE = "rgb(44, 41, 38)";

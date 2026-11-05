@@ -143,8 +143,7 @@ class Session:
         """A live session whose turn has ended with nothing left to wake it, so stopping it cuts nothing off
         (SPEC MSG-3). Background work shows as status busy with state done, and a scheduled prompt as status
         idle with state working; both live only in the running process, and the job file lists both in flight.
-        A turn can also end with state working while its job file says idle and lists nothing in flight (the
-        training session"""
+        A turn can also end with state working while its job file says idle and lists nothing in flight."""
         if not self.alive or self.status != "idle" or self.waits_on_dialog:
             return False
         return self.state in ("done", "blocked") or (self.tempo == "idle" and not self.in_flight)
