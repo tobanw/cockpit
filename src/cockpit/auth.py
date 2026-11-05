@@ -228,3 +228,21 @@ def session_cookie_valid(value: str | None, key: bytes, email: str, now: float) 
     if expires <= now:
         return False
     return hmac.compare_digest(session_cookie_value(key, email, expires), value)
+
+
+def local_session_cookie_value(key: bytes, email: str, expires: int) -> str:
+    """A signed local session with a fresh nonce on each sign-in."""
+    nonce = secrets.token_hex(16)
+    return nonce + "." + session_cookie_value(key, f"local:{email}:{nonce}", expires)
+
+
+def local_session_cookie_valid(value: str | None, key: bytes, email: str, now: float) -> bool:
+    if not value or not re.fullmatch(r"[0-9a-f]{32}\.[0-9]{1,12}\.[0-9a-f]{64}", value):
+        return False
+    nonce, signed = value.split(".", 1)
+    return session_cookie_valid(signed, key, f"local:{email}:{nonce}", now)
+
+
+def local_page_secret(key: bytes, session: str) -> str:
+    """The origin-scoped browser credential, derived separately from the cookie signature."""
+    return hmac.new(key, b"cockpit-local-page\0" + session.encode(), hashlib.sha256).hexdigest()

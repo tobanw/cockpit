@@ -488,7 +488,19 @@ def upsert_item(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
             moment = datetime.now(UTC)
             _resort_after_close(conn, moment, any(_in_queue(other, moment) for other in steps))
         else:
-            fill_queue(conn, datetime.now(UTC))
+            moment = datetime.now(UTC)
+            if existing and existing["archived"] and not item["archived"]:
+                restored = [row[0] for row in conn.execute(
+                    "SELECT id FROM steps WHERE item_id = ? AND status = 'open'", (item_id,)
+                )]
+                archived_at = conn.execute(
+                    "SELECT MAX(at) FROM events WHERE item_id = ? AND kind = 'item.edited'"
+                    " AND json_extract(data, '$.archived') = 1", (item_id,)
+                ).fetchone()[0]
+                left = rank.parse_time(archived_at or existing["updated_at"])
+                assert left is not None
+                _give_back_places(conn, restored, left, moment)
+            fill_queue(conn, moment)
         if finish_step:  # a new or returned finish step takes a place by its score, as a step put does
             _swap_places(conn, datetime.now(UTC))
     if stopped:
@@ -2614,7 +2626,8 @@ def step_action(
                 raise Conflict(f"step {step_id} is no longer waiting for a place in Inbox")
             _take_place(conn, step_id, now_moment)
         elif action == "yield":
-            if step["queued_at"] is None:
+            queued = _ranked_open(conn, _unarchived_items(conn), now_moment)["queue"]
+            if step_id not in {other["id"] for other in queued}:
                 raise Conflict(f"step {step_id} has no place in {user_name()}'s queue")
             if step["snoozed_until"]:
                 raise Conflict(f"step {step_id} has {user_name()}'s snooze; it keeps its place")
@@ -3622,9 +3635,14 @@ def restore_goal(conn: sqlite3.Connection, goal_id: int) -> dict[str, Any]:
 
 def checkouts(checkouts_dir: Path) -> list[str]:
     """Where a new session may start: the checkouts directory itself first, then each git checkout in it."""
-    return [str(checkouts_dir)] + sorted(
-        str(path) for path in checkouts_dir.iterdir() if path.is_dir() and (path / ".git").exists()
-    )
+    found = []
+    for path in checkouts_dir.iterdir():
+        try:
+            if path.is_dir() and (path / ".git").exists():
+                found.append(str(path))
+        except OSError as exc:
+            log.error("checking checkout %s failed: %s", path, exc)
+    return [str(checkouts_dir)] + sorted(found)
 
 
 START_OPTION_KEYS = ("model", "effort", "account")
@@ -4375,14 +4393,14 @@ def ball_holder(
         return "you"
     if item["id"] in handed_items:
         return "agents"
+    if item["stage"] == "done":
+        return "done"
     kinds = {entry["kind"] for entry in item["waiting_on"]}
     for kind in ("agent", "bot", "person"):
         if kind in kinds:
             return _WAITING_BALL[kind]
     if "release" in kinds or item["stage"] in ("dev", "staging"):
         return "merge"
-    if item["stage"] == "done":
-        return "done"
     reading = item["id"] in reading_items
     if reading:
         return "agents" if item["id"] in working_items else "you"

@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -48,6 +49,9 @@ def claude_env(account: Account) -> list[str]:
 
 
 def signed_in(account: Account) -> bool:
+    # macOS keeps normal Claude logins in the Keychain; Claude reports a missing login when called.
+    if sys.platform == "darwin":
+        return account.default or account.folder.is_dir()
     return (account.folder / ".credentials.json").is_file()
 
 

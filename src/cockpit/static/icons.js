@@ -211,7 +211,7 @@
     if (project && project.has_logo) {
       const logo = document.createElement("img");
       logo.className = "project-logo";
-      logo.src = `/api/projects/${encodeURIComponent(project.name)}/logo.svg?v=${encodeURIComponent(project.logo_at)}`;
+      logo.src = `/projects/${encodeURIComponent(project.name)}/logo.svg?v=${encodeURIComponent(project.logo_at)}`;
       logo.alt = "";
       logo.width = 14;
       logo.height = 14;

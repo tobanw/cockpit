@@ -10,7 +10,7 @@ from cockpit.store import DONE_RECENT_DAYS
 from tests.conftest import World
 from tests.test_api import run_sql
 from tests.test_complete_task import CLOSING, ITEM, _finish, _item, _step
-from tests.test_only_user_closes import _put
+from tests.test_only_user_closes import LOOK_AGAIN, _put
 
 
 def _step_on_done(world: World) -> dict[str, Any]:
@@ -173,7 +173,7 @@ def test_a_done_item_still_waiting_on_someone_keeps_who_closed_it(world: World, 
     merged_pulls.add("Keeper-Dating/algo#9")
     _put(world, stage="done", note="algo#9 merged")
     item = _board(world, item_id)
-    assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("people", "agent:sweep", "algo#9 merged")
+    assert (item["ball"], item["ended"]["by"], item["ended"]["note"]) == ("done", "agent:sweep", "algo#9 merged")
 
 
 def test_undo_of_task_done_gives_the_agent_s_close_back(world: World, merged_pulls: set[str]) -> None:
@@ -230,3 +230,11 @@ def test_a_put_on_old_done_work_does_not_bring_it_back_to_all_work(world: World)
     run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
     _put(world, key="note:other", summary="Shipped long ago")
     assert item_id not in [item["id"] for item in _state(world)["items"]]
+def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World, merged_pulls: set[str]) -> None:
+    item_id = _item(world)
+    _put(world, waiting_on=[{"kind": "bot", "who": "reviewer", "until": LOOK_AGAIN}])
+    merged_pulls.add("Keeper-Dating/algo#9")
+    _put(world, stage="done", note="merged")
+    item = _board(world, item_id)
+    assert [(entry["kind"], entry["who"]) for entry in item["waiting_on"]] == [("bot", "reviewer")]
+    assert (item["ball"], item["group"]) == ("done", "done")

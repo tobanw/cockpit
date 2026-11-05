@@ -988,7 +988,7 @@ def _validation_detail(exc: RequestValidationError) -> str:
 def _page(title: str, body_html: str, status: int) -> HTMLResponse:
     return HTMLResponse(
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-        f"<title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
+        f"<script src='/static/local-auth.js'></script><title>{html.escape(title)}</title><link rel=stylesheet href='/static/style.css'>"
         f"<link rel=stylesheet href='/static/look.css'>"
         f"<body class=plain><main>{body_html}</main>",
         status_code=status,
@@ -1084,7 +1084,13 @@ def create_app(
     def caller(request: Request) -> str | None:
         if auth.bearer_matches(request.headers.get("authorization"), settings.token):
             return "agent"
-        if auth.session_cookie_valid(request.cookies.get(session_cookie), key, settings.email, time.time()):
+        value = request.cookies.get(session_cookie)
+        valid = auth.local_session_cookie_valid if local else auth.session_cookie_valid
+        if value is not None and valid(value, key, settings.email, time.time()):
+            if local and request.url.path.startswith("/api/"):
+                expected = auth.local_page_secret(key, value)
+                if not hmac.compare_digest(request.headers.get("x-cockpit-local", "").encode(), expected.encode()):
+                    return None
             return "user"
         return None
 
@@ -1103,10 +1109,13 @@ def create_app(
             return _error(403, "local mode accepts only direct loopback requests to its configured host")
         me = caller(request)
         request.state.me = me
+        if local and path.startswith("/api/") and me is None:
+            return JSONResponse({"detail": "sign in first"}, status_code=401,
+                                headers={"X-Cockpit-Auth": "local", "Cache-Control": "no-store"})
         # Cookie-carrying writes (sign-out included) must come from Cockpit's own page.
         if request.method not in SAFE_METHODS and me != "agent" and request.headers.get("origin") != settings.origin:
             return _error(403, "writes from the browser must come from Cockpit's own page")
-        public = (path in PUBLIC_PATHS or (local and path == auth.LOCAL_SIGN_IN_PATH)
+        public = (path in PUBLIC_PATHS or (local and path in {auth.LOCAL_SIGN_IN_PATH, auth.LOCAL_SIGN_IN_PATH + "/code"})
                   or path == "/auth/sign-out" or path.startswith("/static/"))
         if not public and me is None:
             if path.startswith("/api/"):
@@ -1247,26 +1256,44 @@ def create_app(
         response.headers["Set-Cookie"] = f"{session_cookie}=; Max-Age=0; {cookie_attributes}"
         return response
 
-    @app.get(auth.LOCAL_SIGN_IN_PATH)
-    def local_sign_in() -> Response:
-        if not local:
-            return _error(404, "local sign-in is disabled")
-        return _page("Local sign-in", "<h1>Sign in on this Mac</h1>"
-                     "<p id='status'>Run <code>cockpit login</code> in your terminal to open Cockpit.</p>"
-                     "<script src='/static/local-login.js'></script>", 200,
-                     )
+    if local:
+        # Codes live only in this process. The async routes consume them without yielding between checks.
+        local_codes: dict[str, float] = {}
 
-    @app.post(auth.LOCAL_SIGN_IN_PATH)
-    def local_sign_in_finish(body: dict[str, str]) -> Response:
-        if not local or not hmac.compare_digest(body.get("token", ""), settings.local_login_token):
-            return _error(403, "invalid local sign-in token; run cockpit login")
-        expires = int(time.time()) + auth.SESSION_MAX_AGE
-        response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
-        response.headers["Set-Cookie"] = (
-            f"{session_cookie}={auth.session_cookie_value(key, settings.email, expires)}; "
-            f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
-        )
-        return response
+        @app.get(auth.LOCAL_SIGN_IN_PATH)
+        def local_sign_in() -> Response:
+            return _page("Local sign-in", "<h1>Sign in on this Mac</h1>"
+                         "<p id='status'>Run <code>cockpit login</code> in your terminal to open Cockpit.</p>"
+                         "<script src='/static/local-login.js'></script>", 200,
+                         )
+
+        @app.post(auth.LOCAL_SIGN_IN_PATH + "/code")
+        async def local_sign_in_code(request: Request) -> Response:
+            if not auth.bearer_matches(request.headers.get("authorization"), settings.local_login_token):
+                return _error(403, "invalid local sign-in token; run cockpit login again")
+            now = time.monotonic()
+            for code, expires in list(local_codes.items()):
+                if expires <= now:
+                    del local_codes[code]
+            code = secrets.token_urlsafe(32)
+            local_codes[code] = now + 120
+            return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+        @app.post(auth.LOCAL_SIGN_IN_PATH)
+        async def local_sign_in_finish(body: dict[str, str]) -> Response:
+            supplied = body.get("code", "").encode()
+            code = next((code for code in local_codes if hmac.compare_digest(code.encode(), supplied)), None)
+            if code is None or local_codes.pop(code) <= time.monotonic():
+                return _error(403, "local sign-in code used or expired; run cockpit login again")
+            expires = int(time.time()) + auth.SESSION_MAX_AGE
+            session = auth.local_session_cookie_value(key, settings.email, expires)
+            response = JSONResponse({"ok": True, "page_secret": auth.local_page_secret(key, session)},
+                                    headers={"Cache-Control": "no-store"})
+            response.headers["Set-Cookie"] = (
+                f"{session_cookie}={session}; "
+                f"Max-Age={auth.SESSION_MAX_AGE}; {cookie_attributes}"
+            )
+            return response
 
     # Page
 
@@ -1384,6 +1411,12 @@ def create_app(
         except OSError as exc:
             log.exception("emergency session: could not close it")
             return _error(500, f"Cockpit could not close the session: {exc}")
+
+    @app.get("/static/local-auth.js")
+    def local_auth_script() -> Response:
+        # Google pages load the same HTML; their fetch and sign-out behaviour stays native.
+        script = (STATIC_DIR / "local-auth.js").read_text() if local else ""
+        return Response(script, media_type="text/javascript")
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -1585,6 +1618,7 @@ def create_app(
             conn, item_id, request.headers.get("content-type", ""), content, request.state.actor
         )
 
+    @app.get("/item-images/{image_id}")
     @app.get("/api/item-images/{image_id}")
     def get_item_image(image_id: int, conn: Conn) -> Response:
         image = store.item_image(conn, image_id)
@@ -2393,6 +2427,7 @@ def create_app(
         return projects.remove(conn, name)
 
     # The page shows a logo as an <img>, which runs nothing; the policy keeps it from loading anything either.
+    @app.get("/projects/{name}/logo.svg")
     @app.get("/api/projects/{name}/logo.svg")
     def project_logo(name: str, conn: Conn) -> Response:
         return Response(

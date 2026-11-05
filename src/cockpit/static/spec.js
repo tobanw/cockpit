@@ -384,12 +384,12 @@ async function removeExample(example) {
 
 function cell(block, name) {
   const index = block.columns.indexOf(name);
-  return index < 0 ? "" : block.cells[index];
+  return index < 0 ? "" : block.cells[index] ?? "";
 }
 
 function cellHtml(block, name) {
   const index = block.columns.indexOf(name);
-  return index < 0 ? "" : block.cells_html[index];
+  return index < 0 ? "" : block.cells_html[index] ?? "";
 }
 
 function isRequirement(block) {
@@ -409,7 +409,13 @@ function holdEditors() {
   for (const box of document.querySelectorAll("#doc .spec-box, #doc .row-edit")) box.inert = true;
 }
 
-async function save(work, done) {
+function save(work, done) {
+  const saving = finishSave(work, done);
+  holdLeave(saving);
+  return saving;
+}
+
+async function finishSave(work, done) {
   if (ui.busy) return;
   ui.busy = true;
   holdEditors();
@@ -659,7 +665,7 @@ function rowEditor(block, requirement) {
   const columns = block.columns
     .map((name, index) => ({ name: name || `Column ${index + 1}`, index }))
     .filter(({ name }) => !(requirement && UNEDITED_COLUMNS.has(name)));
-  const texts = columns.filter(({ name }) => !CHOICES[name]);
+  const texts = columns.filter(({ name }) => !Object.hasOwn(CHOICES, name));
   let focusNext = true;
   const field = ({ name, index }, labelled) => {
     const value = values[index] ?? "";
@@ -676,7 +682,7 @@ function rowEditor(block, requirement) {
   const lead = requirement ? texts.find(({ name }) => name === "Requirement") : null;
   const folded = requirement ? texts.filter((column) => column !== lead && !SHOWN_COLUMNS.has(column.name)) : [];
   const shown = texts.filter((column) => column !== lead && !folded.includes(column));
-  const choices = columns.filter(({ name }) => CHOICES[name]);
+  const choices = columns.filter(({ name }) => Object.hasOwn(CHOICES, name));
   const saveWords = requirement
     ? "Saves and commits; the row's Last change notes your edit."
     : DOC.saveWords;

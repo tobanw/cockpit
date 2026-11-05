@@ -32,6 +32,9 @@ from cockpit import attach, config, moves, permissions, rank, removals, sessions
 from cockpit.auth import read_or_create_secret
 from cockpit.config import user_name
 
+# Requests to Cockpit stay on loopback even when the shell configures an HTTP proxy.
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 # How long `cockpit send` waits for the delivery outcome. A resume can take the
 # command timeout (60 s) plus the wait for its process (30 s); a new session the
 # command timeout plus the UUID lookup window (30 s) plus a last `claude agents`
@@ -194,9 +197,9 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
         content, headers["Content-Type"] = data
     if agent is not None:
         headers["X-Cockpit-As"] = agent
-    request = urllib.request.Request(config.API_BASE + path, data=content, headers=headers, method=method)
+    request = urllib.request.Request(config.api_base() + path, data=content, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with LOCAL_OPENER.open(request, timeout=60) as response:
             return response.read(), response.headers.get("Content-Type", "")
     except urllib.error.HTTPError as exc:
         try:
@@ -206,7 +209,7 @@ def fetch(method: str, path: str, data: tuple[bytes, str] | None, agent: str | N
         raise CockpitError(f"{method} {path}: HTTP {exc.code}: {detail}") from exc
     except OSError as exc:
         raise CockpitError(
-            f"Cockpit is not reachable at {config.API_BASE}: {exc}. Check whether cockpit.service is running."
+            f"Cockpit is not reachable at {config.api_base()}: {exc}. Check whether cockpit.service is running."
         ) from exc
 
 
@@ -785,7 +788,7 @@ def _blocks(entry: Any) -> list[dict[str, Any]]:
 
 def _transcript_blocks(data: bytes) -> list[dict[str, Any]]:
     blocks = []
-    for line in data.splitlines():
+    for line in data.split(b"\n"):
         try:
             blocks += _blocks(json.loads(line))
         except ValueError:
@@ -999,6 +1002,10 @@ def main(argv: list[str] | None = None) -> int:
         from cockpit import local
 
         return local.main(argv)
+    try:
+        help_user = user_name()
+    except config.SetupError:
+        help_user = "the user"
     agent = argparse.ArgumentParser(add_help=False)
     agent.add_argument("--as", dest="agent", required=True, metavar="NAME", help="who is writing, e.g. sweep")
     raw = argparse.RawTextHelpFormatter
@@ -1012,28 +1019,28 @@ def main(argv: list[str] | None = None) -> int:
     item_commands = item.add_subparsers(dest="action", required=True)
     item_commands.add_parser(
         "put", parents=[agent], help="create or update an item by its key; reads JSON on stdin",
-        epilog=Template(ITEM_FIELDS).substitute(user=user_name()), formatter_class=raw,
+        epilog=Template(ITEM_FIELDS).substitute(user=help_user), formatter_class=raw,
     )
-    item_get = item_commands.add_parser("get", help=f"one item with all its steps, open and closed, and {user_name()}'s messages on it, as JSON")
+    item_get = item_commands.add_parser("get", help=f"one item with all its steps, open and closed, and {help_user}'s messages on it, as JSON")
     item_get.add_argument("key")
 
     step = commands.add_parser("step", help="create, update or close a step")
     step_commands = step.add_subparsers(dest="action", required=True)
     step_commands.add_parser(
         "put", parents=[agent], help="create or update a step by its (item, need); reads JSON on stdin",
-        epilog=Template(STEP_FIELDS).substitute(user=user_name()), formatter_class=raw,
+        epilog=Template(STEP_FIELDS).substitute(user=help_user), formatter_class=raw,
     )
     step_actions = {
         "done": "the need is gone; the (item, need) stays closed",
         "dismiss": "drop it; the (item, need) stays closed",
         "withdraw": "take it out of the queue until it is ready again; a later put brings it back as new",
         "yield": (
-            f"give the step's place in {user_name()}'s queue to the strongest ready-next step. The step keeps its"
+            f"give the step's place in {help_user}'s queue to the strongest ready-next step. The step keeps its"
             " text and waits as ready next"
         ),
         "return": (
-            f"give a step {user_name()} handed you back to their queue. First rewrite it with your answer at the"
-            f" top, or give your reply with --note, which goes first on the step under {user_name()}'s message"
+            f"give a step {help_user} handed you back to their queue. First rewrite it with your answer at the"
+            f" top, or give your reply with --note, which goes first on the step under {help_user}'s message"
         ),
     }
     for action, help_text in step_actions.items():
@@ -1041,12 +1048,12 @@ def main(argv: list[str] | None = None) -> int:
         step_action.add_argument("step_id", type=int)
         if action in ("done", "dismiss"):
             step_action.add_argument(
-                "--note", help=f'one line: why, e.g. "merged"; {user_name()} sees it in the list of what agents closed'
+                "--note", help=f'one line: why, e.g. "merged"; {help_user} sees it in the list of what agents closed'
             )
         if action == "return":
             step_action.add_argument(
                 "--note",
-                help=f"your reply to {user_name()}'s message, shown first on the step under it. A finish step needs it"
+                help=f"your reply to {help_user}'s message, shown first on the step under it. A finish step needs it"
                 " once everything the message asked is done. Cockpit then writes the step again from it, with its"
                 ' first sentence as the ask, such as "algo-eval#87 is merged and on prod. Nameer knows."',
             )
@@ -1057,7 +1064,7 @@ def main(argv: list[str] | None = None) -> int:
     checked.add_argument("--note", required=True, help="one line: what you checked")
 
     commands.add_parser(
-        "goals", help=f"print {user_name()}'s goals, most important first: what matters and in which order"
+        "goals", help=f"print {help_user}'s goals, most important first: what matters and in which order"
     )
 
     image = commands.add_parser(
@@ -1074,13 +1081,13 @@ def main(argv: list[str] | None = None) -> int:
     image_add.add_argument("item", metavar="ITEM", help="the item's key or id")
     image_add.add_argument("--file", required=True, type=Path, metavar="PATH")
     image_remove = image_commands.add_parser(
-        "remove", parents=[agent], help=f"remove an image you added ({user_name()} can remove any)"
+        "remove", parents=[agent], help=f"remove an image you added ({help_user} can remove any)"
     )
     image_remove.add_argument("image_id", type=int, metavar="ID")
 
     page = commands.add_parser(
         "page",
-        help=f"add, replace, save or remove an item's HTML pages, which {user_name()} opens from the item; their ids"
+        help=f"add, replace, save or remove an item's HTML pages, which {help_user} opens from the item; their ids"
         " are in the item's `pages`",
     )
     page_commands = page.add_subparsers(dest="action", required=True)
@@ -1100,12 +1107,12 @@ def main(argv: list[str] | None = None) -> int:
     page_get.add_argument("page_id", type=int, metavar="ID")
     page_get.add_argument("--out", required=True, type=Path, metavar="PATH", help="the file to write")
     page_remove = page_commands.add_parser(
-        "remove", parents=[agent], help=f"remove a page you added ({user_name()} can remove any)"
+        "remove", parents=[agent], help=f"remove a page you added ({help_user} can remove any)"
     )
     page_remove.add_argument("page_id", type=int, metavar="ID")
     page_choices = page_commands.add_parser(
         "choices",
-        help=f"print what {user_name()} chose on a page (its named form controls or `cockpit.choose`) as JSON: each"
+        help=f"print what {help_user} chose on a page (its named form controls or `cockpit.choose`) as JSON: each"
         " choice's name, value, the words the page shows for it, and whether it went with an answer yet",
     )
     page_choices.add_argument("page_id", type=int, metavar="ID")
@@ -1118,7 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
         "dismiss", parents=[agent],
         help=(
             "set a message aside: a failed one whose work was done another way, or one that waits for its session's"
-            f" turn whose text reached the session another way. It leaves {user_name()}'s failure count"
+            f" turn whose text reached the session another way. It leaves {help_user}'s failure count"
         ),
     )
     dismiss.add_argument("message_id", type=int, metavar="ID")
@@ -1150,7 +1157,7 @@ def main(argv: list[str] | None = None) -> int:
     move = session_commands.add_parser(
         "move", parents=[agent],
         help=(
-            f"move a Claude session to another Claude account, only when {user_name()} asked for that move. The"
+            f"move a Claude session to another Claude account, only when {help_user} asked for that move. The"
             " sweeper never moves one. A move asked while the session's turn runs waits, exits 0 and says so;"
             " Cockpit moves the session once its turn is over. A session the usage limit stopped continues on the"
             " new account"
@@ -1183,7 +1190,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     shown.add_argument("session", help="the session's short id, as `claude agents` prints it")
 
-    feedback = commands.add_parser("feedback", help=f"{user_name()}'s unread feedback")
+    feedback = commands.add_parser("feedback", help=f"{help_user}'s unread feedback")
     feedback_mode = feedback.add_mutually_exclusive_group()
     feedback_mode.add_argument(
         "--mark-read", metavar="NAME", help="mark feedback read, writing as NAME (needs --through or --ids)"
@@ -1220,7 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     uses.add_argument("--json", action="store_true")
 
     flashed = commands.add_parser(
-        "flashes", help=f"cards that left {user_name()}'s page within a minute of showing, and what took them away"
+        "flashes", help=f"cards that left {help_user}'s page within a minute of showing, and what took them away"
     )
     flashed.add_argument("--days", type=int, required=True, help="how many days back, 1-365")
 
@@ -1235,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
     errors_take.add_argument("--note", required=True, help="who fixes them, e.g. the session's name")
 
     writing = commands.add_parser(
-        "writing", help=f"writing {user_name()} marked as good or as hard to understand, to learn from"
+        "writing", help=f"writing {help_user} marked as good or as hard to understand, to learn from"
     )
     writing_commands = writing.add_subparsers(dest="action", required=True)
     writing_list = writing_commands.add_parser(
@@ -1268,10 +1275,10 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser(
         "inbox-settings",
-        help=f"{user_name()}'s Inbox settings: how their inbox is ranked, and what to check for new work",
+        help=f"{help_user}'s Inbox settings: how their inbox is ranked, and what to check for new work",
     )
 
-    briefing = commands.add_parser("briefing", help=f"{user_name()}'s morning briefing on their team")
+    briefing = commands.add_parser("briefing", help=f"{help_user}'s morning briefing on their team")
     briefing_commands = briefing.add_subparsers(dest="action", required=True)
     briefing_put = briefing_commands.add_parser(
         "put", parents=[agent],
@@ -1281,7 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
     briefing_commands.add_parser("get", help="print the newest briefing's Markdown")
 
     progress = commands.add_parser(
-        "progress", help=f"the sweeper's list of the work in progress that matters most, beside {user_name()}'s queue",
+        "progress", help=f"the sweeper's list of the work in progress that matters most, beside {help_user}'s queue",
     )
     progress_commands = progress.add_subparsers(dest="action", required=True)
     progress_commands.add_parser(
@@ -1311,7 +1318,7 @@ def main(argv: list[str] | None = None) -> int:
 
     permission = commands.add_parser(
         "permission", formatter_class=raw,
-        help=f"tool calls waiting for {user_name()}: hooks report them, and a session lists, withdraws or proposes"
+        help=f"tool calls waiting for {help_user}: hooks report them, and a session lists, withdraws or proposes"
              " rules for its own",
         epilog="report and ask read the hook's JSON on stdin. They are installed in ~/.claude/settings.json as\n"
                "the PermissionDenied and PermissionRequest hooks. list, withdraw and propose are for the session\n"
@@ -1324,10 +1331,10 @@ def main(argv: list[str] | None = None) -> int:
     permission_commands.add_parser(
         "ask", parents=[agent],
         help=f"PermissionRequest hook: record the call and wait up to {permissions.ASK_WAIT_SECONDS} s for"
-             f" {user_name()}'s answer on Cockpit. Give the hook a longer timeout",
+             f" {help_user}'s answer on Cockpit. Give the hook a longer timeout",
     )
     listed = permission_commands.add_parser(
-        "list", help=f"your session's open calls with their request ids, and the calls {user_name()} allowed it once"
+        "list", help=f"your session's open calls with their request ids, and the calls {help_user} allowed it once"
     )
     listed.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")
     withdraw = permission_commands.add_parser(
@@ -1342,7 +1349,7 @@ def main(argv: list[str] | None = None) -> int:
     propose = permission_commands.add_parser(
         "propose", parents=[agent],
         help="propose the auto-mode sentence that would allow your session's call. Make it firm and general:"
-             f" \"Sessions may <the kind of work> in <where>.\" {user_name()} sees it first among the suggestions",
+             f" \"Sessions may <the kind of work> in <where>.\" {help_user} sees it first among the suggestions",
     )
     propose.add_argument("request_id", type=int, metavar="ID")
     propose.add_argument("--session", required=True, metavar="UUID", help="your session's UUID")

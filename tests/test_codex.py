@@ -49,6 +49,26 @@ def indexed(*homes: Path) -> codex.CodexIndex:
     return index
 
 
+def test_account_switch_drops_cached_week_until_a_new_reading(tmp_path, monkeypatch):
+    address = "first@example.test"
+    monkeypatch.setattr(codex, "email", lambda _home: address)
+    rollout(tmp_path, SESSION, [meta(3, "exec"), count(3, 100, 0, 10, used=70)])
+    index = codex.AccountIndex(tmp_path)
+    index.refresh(NOW)
+    assert index.week(NOW)["used"] == 70
+    index.refresh(NOW)
+    assert index.week(NOW)["used"] == 70
+    address = "second@example.test"
+    index.refresh(NOW)
+    assert index.email == address
+    assert index.week(NOW) is None
+    index.refresh(NOW)
+    assert index.week(NOW) is None
+    rollout(tmp_path, SESSION, [count(1, 200, 0, 20, used=12)])
+    index.refresh(NOW)
+    assert index.week(NOW)["used"] == 12
+
+
 def test_each_count_adds_what_grew_since_the_last(tmp_path: Path) -> None:
     rollout(tmp_path, SESSION, [
         meta(3, "exec"),

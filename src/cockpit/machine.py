@@ -64,6 +64,8 @@ def measure(loadavg: str, meminfo: str, cores: int, disk_total: int, disk_free: 
 
 def read() -> dict[str, Any]:
     """The devbox now. A reading that fails shows its error on the rack, and the rest of the page still loads."""
+    if not Path("/proc/loadavg").exists():
+        return {"unavailable": "Load readings are not available on this system"}
     try:
         disk = os.statvfs("/")
         return measure(

@@ -1,5 +1,5 @@
 """A snooze time the user typed in their own words (SPEC VIEW-29): "Friday morning", "after lunch", "in 40 minutes".
-One short `claude -p` run with no tools reads the words as a time in the user's timezone; the page then snoozes the
+One short run with an enabled provider reads the words as a time in the user's timezone; the page then snoozes the
 step until that time as it does for the fixed choices. Reading the words changes nothing, so a reading the user does
 not want costs only the run."""
 
@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from cockpit import accounts, config, sessions
+from cockpit import accounts, codex_agent, config, sessions
 from cockpit.config import Account
 
 log = logging.getLogger(__name__)
@@ -53,9 +55,11 @@ class Unread(Exception):
 
 
 def read(text: str, zone: ZoneInfo, now: datetime) -> datetime:
-    """The moment `text` names, in UTC, read on the first account in use that answers."""
+    """The moment `text` names, in UTC, read by an enabled provider."""
     local = now.astimezone(zone)
     prompt = f"Now: {local:%A %d %B %Y, %H:%M} ({zone.key}).\nThe words: {text}"
+    if "claude" not in config.setup().providers:
+        return moment(ask_codex(prompt), zone, now)
     chosen = accounts.usable(accounts.in_use(config.ACCOUNTS, []), now)
     if not chosen:
         raise Unread("every Claude account is signed out")
@@ -116,3 +120,43 @@ def ask(account: Account, prompt: str) -> dict[str, str]:
         log.error("%s: reading snooze words failed (exit %d): %s", account.name, done.returncode, (done.stderr or done.stdout)[-400:])
         raise Unread(f"Claude's run on the {account.name} account failed")
     return {"at": answer["at"].strip(), "unclear": answer["unclear"].strip()}
+
+
+def ask_codex(prompt: str) -> dict[str, str]:
+    """One ephemeral, read-only app-server thread using the existing Codex sign-in and model."""
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    events: queue.Queue = queue.Queue()
+    rpc = codex_agent.AppServer(config.setup().codex_command, events.put)
+    try:
+        thread = rpc.request("thread/start", {
+            "cwd": str(WORK_DIR), "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never",
+            "baseInstructions": SYSTEM_PROMPT + " Answer directly from the supplied words. Use no tools.",
+            "config": {"web_search": "disabled"},
+        })["thread"]["id"]
+        rpc.request("turn/start", {"threadId": thread, "input": [{"type": "text", "text": prompt}],
+                                   "outputSchema": SCHEMA})
+        answer = ""
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while True:
+            event = events.get(timeout=max(0, deadline - time.monotonic()))
+            method, params = event.get("method"), event.get("params", {})
+            if method == "cockpit/disconnected":
+                raise codex_agent.CodexError("Codex disconnected")
+            if params.get("threadId") != thread:
+                continue
+            item = params.get("item", {})
+            if method == "item/completed" and item.get("type") == "agentMessage":
+                answer = item.get("text", "")
+            if method == "turn/completed":
+                turn = params.get("turn", {})
+                if turn.get("status") != "completed":
+                    raise codex_agent.CodexError(str(turn.get("error") or "Codex did not complete the answer"))
+                result = json.loads(answer)
+                if not isinstance(result, dict) or not all(isinstance(result.get(f), str) for f in ("at", "unclear")):
+                    raise ValueError("Codex returned no time fields")
+                return {f: result[f].strip() for f in ("at", "unclear")}
+    except (codex_agent.CodexError, queue.Empty, ValueError, KeyError) as exc:
+        log.error("reading snooze words with Codex failed: %s", exc)
+        raise Unread("Codex could not read that time; try again") from exc
+    finally:
+        rpc.close()

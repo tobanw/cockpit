@@ -14,11 +14,14 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import IO
 
-from cockpit import auth, config
+from cockpit import auth, cli, config
 
 LABEL = "com.keeper.cockpit"
 
@@ -55,7 +58,7 @@ def initialize(repo: Path, provider: str, name: str, timezone: str) -> Path:
         "deploy_branch": branch, "gcloud": "", "attach": "cockpit attach {session}", "timezone": timezone,
     }
     # Validate before writing a durable setup or any credentials.
-    text = "".join(f"{key} = {json.dumps(value)}\n" for key, value in values.items())
+    text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
     with tempfile.TemporaryDirectory() as folder:
         trial = Path(folder) / "setup.toml"
         trial.write_text(text)
@@ -273,7 +276,26 @@ def main(argv: list[str]) -> int:
                 webbrowser.open(setup.origin)
             else:
                 token = auth.read_or_create_secret(config.LOCAL_LOGIN_PATH)
-                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + token):
+                request = urllib.request.Request(
+                    config.API_BASE + auth.LOCAL_SIGN_IN_PATH + "/code", method="POST",
+                    headers={"Authorization": f"Bearer {token}", "Origin": setup.origin,
+                             "Host": setup.origin.removeprefix("http://")},
+                )
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        with cli.LOCAL_OPENER.open(request, timeout=10) as response:
+                            code = json.load(response)["code"]
+                        break
+                    except urllib.error.HTTPError as exc:
+                        raise ValueError(f"Cockpit refused local sign-in (HTTP {exc.code}); run cockpit login again") from exc
+                    except OSError as exc:
+                        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+                        if isinstance(reason, ConnectionRefusedError) and time.monotonic() < deadline:
+                            time.sleep(0.5)
+                            continue
+                        raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
+                if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code):
                     raise ValueError("could not open your browser; check your default browser and run cockpit login again")
             print("Opened Cockpit in your browser.")
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

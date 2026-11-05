@@ -330,7 +330,6 @@
         if (!response.ok) throw new Error(`Cockpit answered ${response.status}`);
         closedFound = { query: term, items: (await response.json()).items };
       } catch (error) {
-        closedFound = { query: term, items: [] };
         status.textContent = `Closed work could not be searched: ${error.message}`;
         return;
       }

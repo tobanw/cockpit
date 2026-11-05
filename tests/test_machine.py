@@ -41,3 +41,19 @@ def test_memory_and_disk_turn_orange_then_red() -> None:
 def test_the_devbox_reads() -> None:
     reading = machine.read()
     assert reading["level"] in machine.LEVELS
+
+
+def test_system_without_proc_has_no_error_or_load_rack(monkeypatch, caplog):
+    from pathlib import Path
+
+    exists, read_text = Path.exists, Path.read_text
+
+    def read(path, *args, **kwargs):
+        if str(path) == "/proc/loadavg":
+            raise FileNotFoundError("/proc/loadavg is absent")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(Path, "exists", lambda path: False if str(path) == "/proc/loadavg" else exists(path))
+    assert machine.read() == {"unavailable": "Load readings are not available on this system"}
+    assert not caplog.records

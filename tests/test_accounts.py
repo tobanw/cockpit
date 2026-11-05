@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -26,6 +27,18 @@ from tests.test_delivery import effort_claude, send
 NOW = datetime(2026, 10, 19, 9, 0, tzinfo=UTC)
 HOUR = 3600.0
 DAY = 24 * HOUR
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_missing_secondary_account_folder_is_unused(claude_accounts, monkeypatch, platform):
+    personal, work = claude_accounts
+    monkeypatch.setattr(sys, "platform", platform)
+    assert not work.folder.exists()
+    assert not accounts.signed_in(work)
+    assert accounts.signed_in(personal) == (platform == "darwin")
+    assert accounts.in_use(claude_accounts, []) == [personal]
+    work.folder.mkdir(parents=True)
+    assert accounts.signed_in(work) == (platform == "darwin")
 
 
 def sign_in(account: Account, email: str) -> None:
@@ -87,6 +100,34 @@ def test_sessions_of_both_folders_are_listed_each_with_its_account(
     listed = sessions.list_sessions((personal, work), {}, [])[0]
     assert [(session.session_id, session.account) for session in listed] == [(SESSION_A, "personal"), (SESSION_B, "work")]
     assert ["-u", "CLAUDE_CONFIG_DIR"] == commands[0][commands[0].index("env") + 1:][:2]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_accounts_without_credentials_files_can_use_the_macos_keychain(claude_accounts, monkeypatch, platform):
+    personal, work = claude_accounts
+    for account in claude_accounts:
+        account.folder.mkdir(parents=True)
+    monkeypatch.setattr(sys, "platform", platform)
+    fake_agents(monkeypatch, {"": [row(SESSION_A)], str(work.folder): [row(SESSION_B)]})
+    warnings = []
+    listed = sessions.list_sessions(claude_accounts, {}, warnings)[0]
+    assert [session.account for session in listed] == (["personal", "work"] if platform == "darwin" else ["personal"])
+    assert accounts.signed_in(personal) == (platform == "darwin")
+    assert not accounts.signed_out(personal, NOW)
+    assert accounts.usable(accounts.in_use(claude_accounts, []), NOW) == (
+        [personal, work] if platform == "darwin" else [personal]
+    )
+    assert bool(warnings) == (platform == "linux")
+
+
+@pytest.mark.parametrize("oauth", [{"refreshToken": ""}, {"refreshTokenExpiresAt": 1}])
+def test_macos_still_respects_an_explicitly_signed_out_file(claude_accounts, monkeypatch, oauth):
+    personal, _ = claude_accounts
+    sign_in(personal, "sam@example.test")
+    (personal.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert accounts.signed_out(personal, NOW)
+    assert accounts.usable([personal], NOW) == []
 
 
 def test_without_a_signed_in_work_folder_cockpit_runs_on_personal_alone(

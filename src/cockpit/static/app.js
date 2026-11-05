@@ -3234,6 +3234,8 @@ function releaseHandOff(handing, mark) {
 // Run and Allow (NEXT-18): the server does the work as the user and hands the step to its session
 // with a message of its own; the step leaves for You handed these at once and comes back if refused.
 function pressStepButton(step, path, body, handoffText, refusal, pressed, after) {
+  const before = ui.inFlight.get(step.id);
+  if (before && !before.undoing) return Promise.resolve(false);
   followQueue(step);
   const now = new Date().toISOString();
   const handoff = {
@@ -3244,17 +3246,24 @@ function pressStepButton(step, path, body, handoffText, refusal, pressed, after)
   const shown = path === "run" ? { ...step, run: { started_at: now, finished_at: null, exit_code: null, output: "" } } : step;
   const fromRect = flightStart(step, pressed);
   ui.removedByUser.set(step.id, Date.now());
-  const pressing = run(`${path}:${step.id}`, async () => {
+  let answered;
+  const sent = new Promise((resolve) => { answered = resolve; });
+  const pressing = run(`${path}:${step.id}:${++ui.sendCount}`, async () => {
     try {
       await optimistic((state) => handedOff(state, shown, handoff),
         async () => {
+          if (before) await before.request;
           await choicesSaved(step);
           return api("POST", `/api/steps/${step.id}/${path}`, body);
         });
+      answered(true);
     } catch (error) {
+      answered(false);
       throw refused(refusal, error);
     }
   }, after);
+  track(step.id, sent, false);
+  if (before) holdLeave(sent);
   flyToAgents(step, fromRect);
   return pressing;
 }
@@ -5465,7 +5474,7 @@ function warmNext(state) {
     warmHistory(step.item_id, state);
     for (const id of figureImages(step)) {
       const image = warmImages.get(id) || new Image();
-      if (!image.src) image.src = `/api/item-images/${id}`;
+      if (!image.src) image.src = `/item-images/${id}`;
       images.set(id, image);
     }
     const holder = document.createElement("template");
@@ -5519,7 +5528,7 @@ const BODY_LABELS = {
 };
 
 function isLabel(node) {
-  return Boolean(node) && node.nodeName === "STRONG" && node.textContent.trim() in BODY_LABELS;
+  return Boolean(node) && node.nodeName === "STRONG" && Object.hasOwn(BODY_LABELS, node.textContent.trim());
 }
 
 // A label that starts a line of a paragraph or a list item, after a single line break. Markdown keeps such a line
@@ -7017,11 +7026,12 @@ function preferPassed(account, cls) {
 }
 
 // The toast shows at once; a refusal replaces it with the reason (run).
+let preferring = Promise.resolve();
 function preferAccount(account, minutes, words) {
-  // A press while the last one is on its way is dropped (run drops it too), so it shows no toast either.
-  if (ui.busy.has("prefer")) return Promise.resolve(false);
   toast(account ? `New sessions start on ${account} for the next ${words}, unless it is at its usage limit` : "New sessions start by the usual order again");
-  return run("prefer", () => api("POST", "/api/accounts/prefer", { account, minutes }));
+  preferring = preferring.then(() => run("prefer", () => api("POST", "/api/accounts/prefer", { account, minutes })));
+  holdLeave(preferring);
+  return preferring;
 }
 
 function renderUsage(state) {
@@ -7077,7 +7087,7 @@ function usageCaps(accounts, codex, machine) {
 // own hover card, which the tooltip picks over the lanes' as the innermost, holds the numbers. A reading that failed
 // shows the rack empty and grey.
 function machineLamp(machine) {
-  if (!machine) return null;
+  if (!machine || machine.unavailable) return null;
   const rows = machine.error ? [] : machineRows(machine);
   const said = machine.error ? `could not be read: ${machine.error}` : rows.map(([, words]) => words).join("; ");
   const shares = machine.error ? null : machineShares(machine);
@@ -9918,7 +9928,7 @@ function localImage(file) {
 function shownImages(item) {
   const savedIds = new Set(item.images.map((image) => image.id));
   const saved = item.images.filter((image) => !ui.removedImages.has(image.id))
-    .map((image) => ({ id: image.id, url: `/api/item-images/${image.id}`, saved: true, by: image.added_by }));
+    .map((image) => ({ id: image.id, url: `/item-images/${image.id}`, saved: true, by: image.added_by }));
   const local = (ui.uploading.get(item.id) || []).filter((entry) => !savedIds.has(entry.savedId))
     .map((entry) => ({ id: entry.id, url: entry.url, saved: false, by: "user" }));
   return [...saved, ...local];
@@ -9927,7 +9937,7 @@ function shownImages(item) {
 // The item images a step's text shows as figures (SPEC NEXT-17), which its card leaves out of the strip.
 function figureImages(step) {
   const html = [step.body_html, ...step.details.map((detail) => detail.body_html)].join("");
-  return new Set([...html.matchAll(/class="figure-image" src="\/api\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
+  return new Set([...html.matchAll(/class="figure-image" src="\/item-images\/(\d+)"/g)].map((match) => Number(match[1])));
 }
 
 // The item images a step's card shows besides the figures its text places (feedback 343): the user's own
@@ -11487,28 +11497,35 @@ const RULE_LISTS = {
 
 // Rule changes show in the lists at once; if the settings file refuses one, the
 // lists go back, `undo` (or null) puts back what else changed, and the toast says why.
+let ruleChanges = Promise.resolve();
+
 function changeRules(list, rule, change, words, undo) {
-  const before = ui.permissions;
-  const loaded = before && before !== "loading";
-  if (loaded) {
-    const rules = change === "add" ? [...before[list].filter((other) => other !== rule), rule] : before[list].filter((other) => other !== rule);
-    ui.permissions = { ...before, [list]: rules };
-    renderPermissions();
-  }
-  return run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
-    try {
-      const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
-      const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
-      ui.permissions = answer;
-      ui.pendingRender = true;
-      if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
-    } catch (error) {
-      if (loaded) ui.permissions = before;
-      if (undo) undo();
+  const changing = ruleChanges.then(() => {
+    const before = ui.permissions;
+    const loaded = before && before !== "loading";
+    if (loaded) {
+      const rules = change === "add" ? [...before[list].filter((other) => other !== rule), rule] : before[list].filter((other) => other !== rule);
+      ui.permissions = { ...before, [list]: rules };
       renderPermissions();
-      throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
     }
-  }, null);
+    return run(`perm:${change}:${list}:${++ui.sendCount}`, async () => {
+      try {
+        const path = change === "add" ? "/api/permissions/rules" : "/api/permissions/rules/remove";
+        const answer = await (words ? apiWritten("POST", path, { list, rule }, words) : api("POST", path, { list, rule }));
+        ui.permissions = answer;
+        ui.pendingRender = true;
+        if (change === "add" && !answer.added) toast(`Already there: ${answer.rule}`);
+      } catch (error) {
+        if (loaded) ui.permissions = before;
+        if (undo) undo();
+        renderPermissions();
+        throw new Error(`${change === "add" ? "Not added" : "Not removed"}: ${error.message}`, { cause: error });
+      }
+    }, null);
+  });
+  ruleChanges = changing.catch(() => {});
+  holdLeave(changing);
+  return changing;
 }
 
 // The new rule shows in its list in place; an empty box adds nothing (its Add is hidden).
@@ -11524,22 +11541,27 @@ function addRule(list) {
 // `announce`: a toast with Undo (× in the panel), or none (Undo of a toast that added the rule).
 // Undo of a rule changed from a blocked call's card (PERM-11): the server changes it back where it stands.
 function changeRuleBack(list, rule, old) {
-  const before = ui.permissions;
-  const loaded = before && before !== "loading";
-  if (loaded) {
-    ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
-    renderPermissions();
-  }
-  return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
-    try {
-      ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
-      ui.pendingRender = true;
-    } catch (error) {
-      if (loaded) ui.permissions = before;
+  const changing = ruleChanges.then(() => {
+    const before = ui.permissions;
+    const loaded = before && before !== "loading";
+    if (loaded) {
+      ui.permissions = { ...before, [list]: before[list].map((other) => other === rule ? old : other) };
       renderPermissions();
-      throw new Error(`Not changed back: ${error.message}`, { cause: error });
     }
-  }, null);
+    return run(`perm:edit:${list}:${++ui.sendCount}`, async () => {
+      try {
+        ui.permissions = await api("POST", "/api/permissions/rules/edit", { list, old: rule, rule: old });
+        ui.pendingRender = true;
+      } catch (error) {
+        if (loaded) ui.permissions = before;
+        renderPermissions();
+        throw new Error(`Not changed back: ${error.message}`, { cause: error });
+      }
+    }, null);
+  });
+  ruleChanges = changing.catch(() => {});
+  holdLeave(changing);
+  return changing;
 }
 
 function removeRule(list, rule, announce) {
@@ -11954,7 +11976,10 @@ document.addEventListener("keydown", (event) => {
   if (timeDialog().open) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
-  if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
+  if (!document.getElementById("lightbox").hidden) {
+    if (event.key === "Escape") closeLightbox();
+    return;
+  }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }
