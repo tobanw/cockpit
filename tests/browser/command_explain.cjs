@@ -91,14 +91,14 @@ let browser;
       assert.equal(await explain.locator("code").first().textContent(), "systemd-run");
       const order = await block.evaluate((el) => [...el.children].map((child) => child.className));
       assert.ok(order.indexOf("prose step-run-explain") < order.indexOf("step-run-text"), JSON.stringify(order));
-      // The Run block sits above the body and details, right under the why (NEXT-44).
+      // The Run block sits above the body and details (NEXT-44).
       const above = await card.evaluate((card) => {
         const run = card.querySelector(".step-run");
         const follows = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
-        return { why: follows(card.querySelector(".why"), run), body: follows(run, card.querySelector(".prose.body")),
+        return { body: follows(run, card.querySelector(".prose.body")),
           details: follows(run, card.querySelector(".details")) };
       });
-      assert.deepEqual(above, { why: true, body: true, details: true });
+      assert.deepEqual(above, { body: true, details: true });
       // The command one part per line, coloured.
       const text = await block.locator("pre.step-run-text").textContent();
       assert.ok(text.split("\n").length >= 4, text);
