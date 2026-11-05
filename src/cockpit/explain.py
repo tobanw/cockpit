@@ -427,7 +427,7 @@ def explain_next(
             (since, held_since, retry_before),
         ).fetchall()
     )
-    request = next((row for row in candidates if permissions.on_page(row, now, dialogs)), None)
+    request = next((row for row in candidates if permissions.on_page(conn, row, now, dialogs)), None)
     if request is None:
         return None
     try:

@@ -23,6 +23,7 @@ The index reads each session file once and then only what was appended since, wi
 
 The session files do not say how many usage-limit resets an account has banked. Codex's own app-server does, in its
 answer to `account/rateLimits/read`, so a thread asks one for each signed-in account every RESETS_EVERY_SECONDS (read_resets).
+That answer also gives the weekly meter, which, unlike a session file's reading, is known to be the signed-in account's.
 """
 
 from __future__ import annotations
@@ -118,6 +119,25 @@ def _week(window: dict[str, Any], limits: dict[str, Any], stamp: str) -> dict[st
         "resets_at": datetime.fromtimestamp(window["resets_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "plan": str(limits.get("plan_type") or ""), "captured_at": stamp,
     }
+
+
+def _week_answered(answer: dict[str, Any], stamp: str, home: Path) -> dict[str, Any] | None:
+    """The weekly meter in Codex's answer to `account/rateLimits/read`, as _week keeps one; None when it holds none."""
+    block = (answer.get("result") or {}).get("rateLimits")
+    if not block:
+        return None
+    try:
+        limits = {"limit_id": block.get("limitId"), "plan_type": block.get("planType")} | {
+            name: block[name] and {
+                "used_percent": block[name]["usedPercent"], "window_minutes": block[name]["windowDurationMins"],
+                "resets_at": block[name]["resetsAt"],
+            } for name in ("primary", "secondary")
+        }
+        weeks = [_week(window, limits, stamp) for window in _weekly(limits)]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        log.error("Codex's answer on %s's weekly meter is not in the shape Cockpit reads: %r", home.name, exc)
+        return None
+    return weeks[-1] if weeks else None
 
 
 def _heaviest(row: dict[str, Any]) -> tuple[float, int]:
@@ -230,8 +250,10 @@ class AccountIndex:
         self._refused_file: float | None = None
         self._lock = threading.Lock()
         self._files: dict[Path, Session] = {}
-        # The latest weekly meter: {used, resets_at, plan, captured_at}.
+        # The latest weekly meter: {used, resets_at, plan, captured_at}, and the account it belongs to, which outlives
+        # a sign-in that has not finished yet.
         self._week: dict[str, Any] | None = None
+        self._week_email = self.email
         # The last banked resets read for each address (read_resets), so a folder signed in to another account starts
         # without the old account's.
         self._resets: dict[str, dict[str, Any]] = {}
@@ -279,11 +301,7 @@ class AccountIndex:
 
     def refresh(self, now: datetime) -> None:
         """Read what was appended to every session file written within HORIZON_DAYS."""
-        address = email(self.home)
-        with self._lock:
-            if address != self.email:
-                self._week = None
-            self.email = address
+        self._note_address(email(self.home))
         oldest = (now - timedelta(days=HORIZON_DAYS)).timestamp()
         for path in self.sessions_dir.glob("**/rollout-*.jsonl"):
             try:
@@ -297,6 +315,14 @@ class AccountIndex:
                 self._read(path, known or Session(session_id=path.stem[-36:]), stat.st_size)
             except OSError as exc:
                 log.error("reading %s for Codex use failed: %s", path, exc)
+
+    def _note_address(self, address: str) -> None:
+        """The account the folder holds now. A folder signed in to another account starts without the old account's
+        meter: a session file names no account, so its readings cannot say whose they are."""
+        with self._lock:
+            self.email = address
+            if address and address != self._week_email:
+                self._week, self._week_email = None, address
 
     def _read(self, path: Path, known: Session, size: int) -> None:
         if size < known.offset:
@@ -431,8 +457,8 @@ class AccountIndex:
                 "week_percent": round(sum(row["week_percent"] for row in rows), 3), "weeks": len(weeks)}
 
     def ask(self, command: str, now: datetime) -> None:
-        """Note whether Codex's answer refuses this account's sign-in, and its banked resets; a failed read keeps what
-        was known. The refusal holds for the sign-in file as it was before the question, so a sign-in made meanwhile,
+        """Note whether Codex's answer refuses this account's sign-in, its banked resets and its weekly meter; a failed
+        read keeps what was known. The refusal holds for the sign-in file as it was before the question, so a sign-in made meanwhile,
         or Codex renewing its access, ends it."""
         file = _changed(self.home)
         # Read before the question: a sign-in made meanwhile must not get this account's banked resets.
@@ -451,8 +477,16 @@ class AccountIndex:
         if "error" not in answer:
             self._refused_file = None
         resets = _resets_of(answer, self.home, now)
-        if resets is not None and address and address == email(self.home):
+        if not address or address != email(self.home):
+            return
+        self._note_address(address)
+        if resets is not None:
             self.set_resets(address, resets)
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        week = _week_answered(answer, stamp, self.home)
+        with self._lock:
+            if week and (self._week is None or stamp >= self._week["captured_at"]):
+                self._week = week
 
     def refused(self) -> bool:
         """Whether Codex last refused the sign-in the folder holds now."""

@@ -913,3 +913,48 @@ def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
     finally:
         conn.close()
         os.umask(mask)
+
+
+def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Path, monkeypatch) -> None:
+    number = next(index for index, script in enumerate(db.MIGRATIONS, 1) if "ADD COLUMN archived_at" in script)
+    monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
+    conn = db.connect(tmp_path / "old.db")
+    db.migrate(conn)
+    insert = (
+        "INSERT INTO items (id, key, title, archived, created_at, updated_at, updated_by) VALUES"
+        " (?, ?, 'Work', ?, '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z', 'agent:late')"
+    )
+    conn.execute(insert, (1, "note:closed", 1))
+    conn.execute(insert, (2, "note:edited", 1))
+    conn.execute(insert, (3, "note:bare", 1))
+    conn.execute(insert, (4, "note:open", 0))
+    conn.execute(insert, (5, "note:reclosed", 1))
+    conn.execute(insert, (6, "note:legacy", 1))
+    conn.execute(
+        "INSERT INTO events (at, actor, kind, item_id, data) VALUES"
+        " ('2026-10-02T00:00:00Z', 'user', 'item.closed', 1, '{}'),"
+        " ('2026-10-03T00:00:00Z', 'user', 'item.edited', 1, '{\"fields\": [\"summary\"]}'),"
+        " ('2026-10-04T00:00:00Z', 'user', 'item.edited', 2, '{\"archived\": true}'),"
+        " ('2026-10-05T00:00:00Z', 'user', 'item.closed', 5, '{}'),"
+        " ('2026-10-06T00:00:00Z', 'user', 'item.closed', 6, '{}'),"
+        " ('2026-10-07T00:00:00Z', 'user', 'item.edited', 6, '{\"fields\": [\"archived\"]}')"
+    )
+    # Closed by the user, reopened, then archived by an agent: the agent's close is the one that holds.
+    conn.execute(
+        "INSERT INTO closures (kind, ref_id, item_id, action, closed_by, closed_at) VALUES"
+        " ('item', 5, 5, 'archived', 'agent:later', '2026-10-08T00:00:00Z')"
+    )
+    conn.close()
+    monkeypatch.undo()
+    conn = db.connect(tmp_path / "old.db")
+    db.migrate(conn)
+    rows = [tuple(row) for row in conn.execute("SELECT id, archived_at, archived_by FROM items ORDER BY id")]
+    conn.close()
+    assert rows == [
+        (1, "2026-10-02T00:00:00Z", "user"),
+        (2, "2026-10-04T00:00:00Z", "user"),
+        (3, "2026-11-01T00:00:00Z", "agent:late"),
+        (4, None, None),
+        (5, "2026-10-08T00:00:00Z", "agent:later"),
+        (6, "2026-10-07T00:00:00Z", "user"),
+    ]

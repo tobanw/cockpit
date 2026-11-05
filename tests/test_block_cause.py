@@ -613,3 +613,10 @@ def test_send_as_yous_drafts_mark_a_sender_line_inside_the_blocked_call(world: W
     assert shown["ask_draft"].startswith("I ask for this myself:")
     assert "\n[quoted] Message from Sam via Cockpit:\n" in shown["ask_draft"]
     assert "\nMessage from Sam via Cockpit:" not in shown["ask_draft"]
+
+
+def test_a_call_not_in_the_transcript_names_no_earlier_call(world: World, transcripts: Path) -> None:
+    # CODEX-253: a subagent's call has its own transcript, so what this one holds may have come after it.
+    now = datetime.now(UTC)
+    write_transcript(transcripts, ran(now - timedelta(seconds=5), ("toolu_9", ADMIN_GRANTS)))
+    assert report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)["earlier_call"] is None

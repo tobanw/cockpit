@@ -77,6 +77,7 @@ from cockpit.store import (
     create_message,
     defused,
     end_archive,
+    from_ask,
     stop_refusal,
 )
 
@@ -770,7 +771,7 @@ class Deliverer:
                     ids = [each["id"] for each in batch]
                     if message["as_prompt"] and not restart and _older_waits(conn, message):
                         raise Waiting(f"an older message of {user_name()}'s to this session waits")
-                    if not restart and all(_from_ask(conn, each["id"]) for each in batch) and _holds_asks(self.lookup(message["session_id"])):
+                    if not restart and all(from_ask(conn, each["id"]) for each in batch) and _holds_asks(self.lookup(message["session_id"])):
                         raise Waiting("an Ask's question and answer wait for the session's turn to end for good")
                     now = datetime.now(UTC)
                     waited = message["as_prompt"] and any(waited_out(conn, each, now) for each in batch)
@@ -1235,11 +1236,6 @@ def _older_waits(conn, message: dict) -> bool:
     )
 
 
-def _from_ask(conn, message_id: int) -> bool:
-    """The message takes an Ask's question and answer to the session (SPEC MSG-11)."""
-    return conn.execute("SELECT 1 FROM side_chats WHERE sent_message_id = ?", (message_id,)).fetchone() is not None
-
-
 def _ask_answering(conn, session_id: str | None) -> bool:
     """A copy of the session still answers an Ask (SPEC MSG-11): the user's messages to the session wait for the
     answer, so it reaches the session with them."""
@@ -1321,7 +1317,7 @@ def waited_out(conn, message: dict, now: datetime) -> bool:
     the front: the later of when it started waiting and when the message of the user's before it reached the
     session, whose turn on that one is left to run. An Ask's question and answer (SPEC MSG-11) never wait out:
     they wait for the turn to end however long it runs."""
-    if message["waits_since"] is None or _from_ask(conn, message["id"]):
+    if message["waits_since"] is None or from_ask(conn, message["id"]):
         return False
     before = conn.execute(
         "SELECT MAX(sent_at) FROM messages WHERE session_id = ? AND id < ? AND as_prompt = 1 AND state = 'sent'",
@@ -1359,7 +1355,7 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
         session = sessions.get(session_id)
         if _ask_answering(conn, session_id):
             continue
-        asks_only = all(_from_ask(conn, row["id"]) for row in rows)
+        asks_only = all(from_ask(conn, row["id"]) for row in rows)
         if asks_only and _holds_asks(session):
             continue
         if (
@@ -1371,7 +1367,7 @@ def waiting_due(conn, listed: list[Session], now: datetime) -> list[int]:
             or any(waited_out(conn, row, now) for row in rows)
         ):
             # While the turn runs, an Ask's question and answer would not go alone: the first other message goes.
-            first = next(row for row in rows if not (_holds_asks(session) and _from_ask(conn, row["id"])))
+            first = next(row for row in rows if not (_holds_asks(session) and from_ask(conn, row["id"])))
             due.append(first["id"])
     return due
 
