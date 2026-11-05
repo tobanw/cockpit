@@ -223,7 +223,11 @@ HTTPS `origin` in `setup.toml`. Store the OAuth client JSON privately at
 redirect URI to `<origin>/auth/google/callback`.
 
 Run the server on loopback behind a TLS reverse proxy. Only the configured Google
-account may sign in. See [docs/TECH.md](docs/TECH.md#13-deployment) for deployment
+account may sign in. The `email` must be a Gmail or Googlemail address, or an
+address in a Google Workspace domain. A personal Google account created with
+another address, such as an Outlook one, is refused: Cockpit requires an
+address outside Gmail to sign in through its own Workspace, so that a personal
+account made with a Workspace address cannot pass as it. See [docs/TECH.md](docs/TECH.md#13-deployment) for deployment
 and file permissions.
 
 ## Keyboard and editing
