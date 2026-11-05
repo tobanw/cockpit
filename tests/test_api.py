@@ -741,7 +741,7 @@ def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
     assert response.status_code == 200, response.text
     state = world.client.get("/api/state").json()
     listed = world.client.get("/api/listed").json()
-    ids = lambda key: [entry["id"] for entry in state[key]]  # noqa: E731
+    ids = lambda key: [entry["id"] for entry in state[key]]
     assert listed["steps"] == {key: ids(key) for key in ("queue", "ready_next", "snoozed", "with_agents")}
     assert steps[2]["id"] in listed["steps"]["snoozed"] and listed["steps"]["ready_next"]
     for key in ("permission_requests", "settled_requests", "moved_past", "held_requests", "codex_requests"):
@@ -2030,7 +2030,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     """SPEC VIEW-4: the Closed group shows who closed each step or item and the closer's note. An item an
     agent moved to stage done is listed at that close, though a later put moves its updated_at; an item
     The user moved there is not listed."""
-    item = put_item(world)
+    _item = put_item(world)
     agent = agent_client(world)
     merged, replied, withdrawn, users = (put_step(world, need=need, answers=["Go ahead"])["step"] for need in ("merge", "reply", "decide", "own"))
     assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("algo-1")).status_code == 200

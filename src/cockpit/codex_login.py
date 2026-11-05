@@ -157,7 +157,7 @@ class SignIn:
         """The folder's sign-in that waits for the user: OpenAI's link, the code and when the code ends."""
         with self._lock:
             login = self._logins.get(folder)
-        return login and {"url": login.url, "code": login.code, "ends_at": login.ends_at}
+        return {"url": login.url, "code": login.code, "ends_at": login.ends_at} if login is not None else None
 
     def failure(self, folder: str) -> str:
         with self._lock:

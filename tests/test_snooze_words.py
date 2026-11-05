@@ -86,6 +86,7 @@ def test_only_the_user_reads_snooze_words(world: World) -> None:
 def test_codex_only_install_reads_words_in_an_ephemeral_thread(tmp_path, monkeypatch):
     import dataclasses
     import json
+
     from cockpit import config
 
     setup = dataclasses.replace(config.setup(), providers=("codex",), default_provider="codex")
@@ -124,6 +125,7 @@ def test_codex_only_install_reads_words_in_an_ephemeral_thread(tmp_path, monkeyp
 
 def test_claude_stays_preferred_when_both_providers_are_enabled(monkeypatch):
     import dataclasses
+
     from cockpit import config
 
     setup = dataclasses.replace(config.setup(), providers=("codex", "claude"))

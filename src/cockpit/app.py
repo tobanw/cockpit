@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -168,7 +168,7 @@ _PREAMBLE = re.compile(rf"\A﻿?(?:\s|<!--.*?-->)*(?:<!doctype{_TAG_REST})?(?:\s
 def with_pick_guard(page_html: str) -> str:
     """The page with PAGE_PICK_GUARD_SCRIPT at the start of its head: after the doctype, so the page keeps its mode,
     and after the html and head tags, so they keep their attributes."""
-    at = _PREAMBLE.match(page_html).end()
+    at = _PREAMBLE.match(page_html).end()  # ty: ignore[unresolved-attribute]  # The preamble also matches an empty string.
     return page_html[:at] + PAGE_PICK_GUARD_SCRIPT + page_html[at:]
 
 
@@ -1053,7 +1053,7 @@ def create_app(
         setup.close()
 
     @contextlib.asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         yield
         # Stopping, such as for a deploy's restart: the deliveries under way finish first (SPEC MSG-5). Here, since
         # uvicorn raises the stop signal again once it has stopped, so nothing after `uvicorn.run` runs.
@@ -1364,7 +1364,7 @@ def create_app(
             return _error(400, "provider, model and effort go together")
         provider, model, effort = picks
         try:
-            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)
+            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)  # ty: ignore[invalid-argument-type]  # All three picks are set above.
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))

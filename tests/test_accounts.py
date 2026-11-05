@@ -4,8 +4,8 @@ the account for new work, waking limit stops per account, trust per account and 
 from __future__ import annotations
 
 import json
-import os
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -326,7 +326,7 @@ def test_the_score_has_no_steps() -> None:
     better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
     session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
     stays below a week with room that runs out early."""
-    for tenths in range(0, 1000):
+    for tenths in range(1000):
         for hours in (2, 6, 30):
             assert abs(score(None, ((tenths + 1) / 10, hours)) - score(None, (tenths / 10, hours))) < 0.13
         assert abs(score((((tenths + 1) / 10), 2.5), (50, 30)) - score((tenths / 10, 2.5), (50, 30))) < 0.05
@@ -336,11 +336,11 @@ def test_the_score_has_no_steps() -> None:
 
 def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
     # More used, later reset, a fuller 5-hour window: never a higher score.
-    for week_used in range(0, 100):
+    for week_used in range(100):
         assert score(None, (week_used + 1, 30)) <= score(None, (week_used, 30))
     for hours in range(1, 168):
         assert score(None, (50, hours + 1)) < score(None, (50, hours))
-    for five_used in range(0, 100):
+    for five_used in range(100):
         assert score((five_used + 1, 2.5), (50, 30)) <= score((five_used, 2.5), (50, 30))
 
 
@@ -352,7 +352,7 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
     assert 1.4 < one_day < 2 and six_days > 15
     # It takes a fuller 5-hour window to move work off a week ending six days sooner than off one a day sooner.
     def moves_at(other_hours: float) -> int:
-        return next(used for used in range(0, 101) if score((used, 2.5), (50, 24)) < score(None, (10, other_hours)))
+        return next(used for used in range(101) if score((used, 2.5), (50, 24)) < score(None, (10, other_hours)))
     assert moves_at(48) < moves_at(168)
 
 
@@ -973,7 +973,7 @@ def test_a_retired_account_shares_nothing_worth_a_warning(
 def test_a_stopped_session_of_a_retired_account_is_listed_on_the_default_one(
     claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    personal, work = claude_accounts
+    _personal, work = claude_accounts
     sign_in(work, "me@work.example")
     fake_agents(monkeypatch, {"": [], str(work.folder): [{**row(SESSION_A), "state": "stopped"}]})
     retire_work(monkeypatch)

@@ -1079,8 +1079,9 @@ class Deliverer:
         """Start a background session with the model, effort and account the user picked (`options`, SPEC
         SESSION-22), each left out for the default: NEW_SESSION_MODEL, NEW_SESSION_EFFORT and the account the picker
         names. The session stays on that account. Its UUID is looked up in that account's list."""
-        if options.get("account"):
-            account = config.account(options["account"])
+        account_name = options.get("account")
+        if account_name:
+            account = config.account(account_name)
             if accounts.retired(account):
                 raise DeliveryError(f"the {account.name} Claude account you picked is retired; pick another")
             if not accounts.signed_in(account) or accounts.signed_out(account, datetime.now(UTC)):

@@ -41,7 +41,7 @@ def _state(world: World) -> dict:
 
 
 def test_a_step_starts_paused_until_user_presses_play(world: World) -> None:
-    (step,) = _steps(world, "review@a1")
+    (_step,) = _steps(world, "review@a1")
     assert _spans(world) == []
     assert _state(world)["timer"] is None
 

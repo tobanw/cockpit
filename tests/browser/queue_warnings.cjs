@@ -54,7 +54,7 @@ const WARNINGS = {
     session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
     first: AGO, last: AGO, calls: 12, back: false,
   }],
-  // Blocked calls are warnings too (PERM-25, tests/browser/blocked_warnings.cjs); none here, whatever the live copy holds.
+  // This fixture leaves blocked calls empty; tests/browser/blocked_warnings.cjs covers those warnings (PERM-25).
   permission_requests: [], settled_requests: [], waiting_sessions: [], codex_requests: [],
 };
 // Each row's words, top to bottom.

@@ -158,7 +158,7 @@ class _Tail:
         self.failure = ""
         self.stopped = False
         self.stdout = process.stdout
-        self.thread = threading.Thread(target=self._read, args=(self.stdout.fileno(),), daemon=True)  # ty: ignore[possibly-missing-attribute]
+        self.thread = threading.Thread(target=self._read, args=(self.stdout.fileno(),), daemon=True)  # ty: ignore[unresolved-attribute]  # Popen uses stdout=PIPE.
         self.thread.start()
 
     def _read(self, fd: int) -> None:
@@ -204,7 +204,7 @@ class _Tail:
             failure = "a process it started still holds its output open"
             self.stopped = True
             self.thread.join()
-        self.stdout.close()  # ty: ignore[possibly-missing-attribute]
+        self.stdout.close()  # ty: ignore[unresolved-attribute]
         return self.kept, self.cut, failure
 
 

@@ -247,7 +247,7 @@ def test_one_refusal_then_an_answer_is_no_refusal(tmp_path, monkeypatch):
 
 def test_the_stand_in_refuses_the_real_folders():
     for home in config.CODEX_HOMES:
-        done = subprocess.run([str(FAKE), "login", "--device-auth"], env=os.environ | {"CODEX_HOME": str(home)}, capture_output=True, text=True)
+        done = subprocess.run([str(FAKE), "login", "--device-auth"], env=os.environ | {"CODEX_HOME": str(home)}, capture_output=True, text=True, check=False)
         assert done.returncode == 2 and "refuses" in done.stdout
 
 

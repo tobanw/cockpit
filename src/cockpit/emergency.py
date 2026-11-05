@@ -324,8 +324,10 @@ def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
             continue
         if not isinstance(event, dict):
             continue
-        message = event.get("message") if isinstance(event.get("message"), dict) else {}
-        blocks = message.get("content") if isinstance(message.get("content"), list) else []
+        message = event.get("message")
+        message = message if isinstance(message, dict) else {}
+        blocks = message.get("content")
+        blocks = blocks if isinstance(blocks, list) else []
         if event.get("type") == "assistant":
             for block in blocks:
                 if not isinstance(block, dict):

@@ -114,10 +114,10 @@ def due(conn: sqlite3.Connection, reached: Callable[[str], str | None], now: dat
                 continue
             record = known.get(key) or {"failures": 0, "error": ""}
             woke_at = rank.parse_time(record.get("woke_at"))
-            if woke_at is not None and now - woke_at < WAKE_AGAIN:  # ty: ignore[unsupported-operator]
+            if woke_at is not None and now - woke_at < WAKE_AGAIN:
                 continue
             until = rank.parse_time(wait.get("until"))
-            if until is not None and until <= now:  # ty: ignore[unsupported-operator]
+            if until is not None and until <= now:
                 found[item["id"]] = Wake(item, wait, "time")
                 continue
             if not wait.get("check"):
