@@ -96,11 +96,12 @@ class Account:
         return self.folder / "jobs"
 
 
-# Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
-# folder holds a sign-in; scripts/second-account.sh sets the work folder up.
+# Personal is Claude's default folder. Secondary accounts join once signed in, unless the setup retires them;
+# scripts/second-account.sh takes the secondary config folder to set up.
 ACCOUNTS = (
     Account(name="personal", letter="N", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
     Account(name="work", letter="K", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+    Account(name="personal-2", letter="2", folder=HOME / ".claude-2", state=HOME / ".claude-2" / ".claude.json", default=False),
 )
 # What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the

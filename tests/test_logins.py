@@ -278,3 +278,30 @@ def test_user_signs_an_account_in_from_the_page(
     assert finished.status_code == 200 and finished.json() == {"account": "work", "signed_out": False}
     assert world.client.get("/api/state").json()["claude_sign_ins"] == []
     assert world.client.post("/api/claude/nobody/sign-in", headers=world.user()).status_code == 404
+
+
+def test_user_signs_a_third_account_in_for_the_first_time_from_the_existing_card(
+    claude_accounts: tuple[config.Account, config.Account], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+) -> None:
+    folder = claude_accounts[0].folder.parent / ".claude-2"
+    third = config.Account(name="personal-2", letter="2", folder=folder, state=folder / ".claude.json", default=False)
+    monkeypatch.setattr(config, "ACCOUNTS", (*claude_accounts, third))
+    world: World = request.getfixturevalue("world")
+    assert world.client.get("/api/state").json()["claude_sign_ins"] == []
+    folder.mkdir(parents=True)
+    [entry] = world.client.get("/api/state").json()["claude_sign_ins"]
+    assert entry["account"] == third.name and entry["signed_out"] and not entry["waiting"]
+    assert entry["text"] == "The personal-2 Claude account has not been signed in yet."
+    assert world.client.post("/api/claude/personal-2/sign-in", headers=world.agent()).status_code == 403
+    started = world.client.post("/api/claude/personal-2/sign-in", headers=world.user())
+    assert started.status_code == 200 and started.json()["url"] == LINK
+    assert world.client.get("/api/state").json()["claude_sign_ins"][0]["waiting"]
+    finished = world.client.post(
+        "/api/claude/personal-2/code",
+        json={"code": GOOD_CODE, "attempt": started.json()["attempt"]}, headers=world.user(),
+    )
+    assert finished.status_code == 200 and finished.json() == {"account": third.name, "signed_out": False}
+    assert accounts.signed_in(third)
+    assert world.client.get("/api/state").json()["claude_sign_ins"] == []
+    assert not (claude_accounts[0].folder / ".credentials.json").exists()
+    assert not claude_accounts[1].folder.exists()

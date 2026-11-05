@@ -124,7 +124,8 @@ def usable(accounts: list[Account], now: datetime) -> list[Account]:
 
 
 def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any]]:
-    """For the top of the page, each account that is signed out (signed_out), or whose sign-in ends within
+    """For the top of the page, each existing account folder awaiting its first sign-in, account that is signed out
+    (signed_out), or whose sign-in ends within
     SIGN_IN_WARNING (SPEC UI-37, UI-40): its name, whether it is signed out, when its sign-in ends or ended, what that
     means in words, and the command that signs it in again from a terminal."""
     found = []
@@ -134,7 +135,12 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
             continue
         expires = sign_in_expires(account)
         command = " ".join([*claude_env(account), "claude", "auth", "login"])
-        if signed_out(account, now):
+        first_sign_in = account.folder.is_dir() and (
+            not signed_in(account) or (sys.platform == "darwin" and not email(account))
+        )
+        if first_sign_in:
+            text = f"The {account.name} Claude account has not been signed in yet."
+        elif signed_out(account, now):
             goes = "go to the other account" if others else "start nowhere until one is signed in"
             text = (
                 f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
@@ -146,7 +152,7 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
             continue
         found.append({
             "account": account.name,
-            "signed_out": signed_out(account, now),
+            "signed_out": first_sign_in or signed_out(account, now),
             "ends_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ") if expires else None,
             "text": text,
             "command": command,

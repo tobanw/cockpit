@@ -50,6 +50,53 @@ def sign_in(account: Account, email: str) -> None:
     account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("readiness", ["missing", "first_sign_in", "retired", "signed_in"])
+def test_a_third_accounts_first_sign_in_appears_only_once_its_folder_is_ready(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, readiness: str, platform: str,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    personal, _ = claude_accounts
+    folder = personal.folder.parent / ".claude-2"
+    third = Account(name="personal-2", letter="2", folder=folder, state=folder / ".claude.json", default=False)
+    configured = (*claude_accounts, third)
+    if readiness != "missing":
+        folder.mkdir(parents=True)
+    if readiness == "signed_in":
+        sign_in(third, "me@second.example")
+    if readiness == "retired":
+        setup = replace(config.setup(), retired_accounts=(third.name,))
+        monkeypatch.setattr(config, "setup", lambda: setup)
+    shown = accounts.sign_ins(configured, NOW)
+    if readiness == "first_sign_in":
+        assert shown == [{
+            "account": "personal-2", "signed_out": True, "ends_at": None,
+            "text": "The personal-2 Claude account has not been signed in yet.",
+            "command": f"env CLAUDE_CONFIG_DIR={folder} claude auth login",
+        }]
+        if platform == "linux":
+            assert third not in accounts.in_use(configured, [])
+    else:
+        assert shown == []
+        assert (third in accounts.in_use(configured, [])) == (readiness == "signed_in")
+
+
+@pytest.mark.parametrize("target", [None, ".claude", ".", "..", "nested/account", "account/", "with space", "symlink", "outside"])
+def test_account_setup_rejects_invalid_targets_before_changing_anything(tmp_path: Path, target: str | None) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "symlink").symlink_to(tmp_path / "elsewhere")
+    args = [] if target is None else [str(tmp_path / "outside") if target == "outside" else f"{home}/{target}"]
+    result = subprocess.run(
+        ["sh", str(Path(__file__).parents[1] / "scripts/second-account.sh"), *args],
+        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True,
+    )
+    assert result.returncode == 1
+    assert "direct child of HOME" in result.stderr or "directly under HOME" in result.stderr
+    assert set(home.iterdir()) == {home / "symlink"}
+    assert not (tmp_path / "outside").exists()
+
+
 def link_shared(personal: Account, work: Account) -> None:
     """What scripts/second-account.sh sets up. A test cannot bind-mount, so for a mounted entry the link runs the other
     way: the work entry is a real folder and the personal one links to it, which gives the same folder at both paths."""
