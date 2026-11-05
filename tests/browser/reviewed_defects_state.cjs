@@ -34,6 +34,31 @@ const tests = [];
 const check = (name, body) => tests.push([name, body]);
 
 for (const action of ["sendToItem", "addAsItem"]) {
+  check(`${action} reads the rebuilt column after waiting`, async () => {
+    const deletion = gate(), sent = [];
+    const w = commentsWorld(() => deletion.promise);
+    w.run(`
+      const PageComments = { settled };
+      const oldComments = [...comments];
+      let column = { stepId: null, mine: () => oldComments };
+      const pages = [{id:9, item_title:"Report"}]; const shown = 9;
+      let busy = false, replyError = "";
+      const state = {checkouts:["/test"]};
+      const replyKey = () => "draft", savedReply = () => "answer";
+      const keepReply = () => {}, renderReply = () => {}, notice = () => {};
+      const reload = async () => {};
+    `);
+    const removing = w.run("remove({id:1})");
+    w.context.write = async (url, body) => { sent.push({ url, body }); return { id: 10, summary: "New item" }; };
+    w.run(part("pages.js", `async function ${action}()`, action === "sendToItem" ? "// Add as new item:" : "function notice(text)"));
+    const sending = w.run(`${action}()`);
+    await tick();
+    w.run("column = {stepId:null, mine:() => comments}");
+    deletion.resolve({});
+    await Promise.all([removing, sending]);
+    assert.equal(JSON.stringify(sent[0].body.comment_ids), "[2]");
+  });
+
   check(`${action} waits for deletion and keeps only remaining comments`, async () => {
     for (const outcome of ["deleted", "failed", "all deleted"]) {
       const deletion = gate(), sent = [];
@@ -72,6 +97,55 @@ for (const action of ["sendToItem", "addAsItem"]) {
     }
   });
 }
+
+check("settled waits for a deletion started during its first wait", async () => {
+  const first = gate(), second = gate();
+  const w = commentsWorld((method, url) => url.endsWith("/1") ? first.promise : second.promise);
+  const removingFirst = w.run("remove({id:1})");
+  let finished = false;
+  const waiting = w.run("settled(null)").then(() => { finished = true; });
+  const removingSecond = w.run("remove({id:2})");
+  first.resolve({});
+  await removingFirst;
+  await tick();
+  const finishedEarly = finished;
+  second.resolve({});
+  await Promise.all([removingSecond, waiting]);
+  assert.equal(finishedEarly, false, "settled overtook the second deletion");
+  assert.equal(finished, true);
+});
+
+check("body labels accept only the declared paragraph labels", () => {
+  const w = world({ Node: {TEXT_NODE: 3} });
+  w.run(part("app.js", "const BODY_LABELS =", "function labelledBody("));
+  w.run(part("app.js", "function labelledBody(", "// The words a menu's summary"));
+  w.run(`
+    const strong = {nodeName:"STRONG", nodeType:1, textContent:"constructor"};
+    const body = {children:[{tagName:"P", childNodes:[strong, {nodeType:3, textContent:" details"}]}],
+      querySelectorAll:() => []};
+    const prose = () => body;
+  `);
+  assert.equal(w.run('labelledBody("test", "<p><strong>constructor</strong> details</p>") === body'), true);
+  for (const text of ["constructor", "toString", "__proto__", "hasOwnProperty", "ordinary words"]) {
+    w.context.text = text;
+    assert.equal(w.run('isLabel({nodeName:"STRONG", textContent:text})'), false, text);
+  }
+  assert.equal(w.run('isLabel({nodeName:"STRONG", textContent:" What changes. "})'), true);
+  assert.equal(w.run('isLabel({nodeName:"SPAN", textContent:"Ready."})'), false);
+});
+
+check("usage measures reject inherited names from the URL and storage", () => {
+  for (const text of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    for (const fromUrl of [true, false]) {
+      const w = world({ URLSearchParams, location: {search: fromUrl ? `?measure=${text}` : ""},
+        localStorage: {getItem: () => fromUrl ? "api" : text} });
+      w.run('const percent = () => {}, dollars = () => {};');
+      w.run(part("usage.js", "const MEASURES =", "const ui ="));
+      w.run(part("usage.js", "function measureChosen()", "function fill("));
+      assert.equal(w.run("measureChosen()"), fromUrl ? "api" : "week");
+    }
+  }
+});
 
 check("duplicate Delete shares one request, including across column redraws", async () => {
   const held = gate();

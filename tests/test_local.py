@@ -5,6 +5,7 @@ import fcntl
 import plistlib
 import subprocess
 import time
+import urllib.error
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,6 +155,52 @@ def test_launch_agent_keeps_paths_with_spaces_as_arguments(tmp_path):
     plist = plistlib.loads(local.launch_agent(python, tmp_path, "/usr/bin:/bin"))
     assert plist["ProgramArguments"] == [str(python), "-m", "cockpit.server"]
     assert plist["KeepAlive"] and plist["RunAtLoad"]
+
+
+@pytest.mark.parametrize("refusals", [3, 30, 31])
+def test_login_retries_connection_refused_for_fifteen_seconds(monkeypatch, capsys, refusals):
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=ORIGIN)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    clock, attempts, opened = [0.0], [], []
+
+    def sleep(seconds):
+        assert seconds == 0.5
+        clock[0] += seconds
+
+    monkeypatch.setattr(local, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep), raising=False)
+    monkeypatch.setattr(local.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    def issue(request, timeout):
+        attempts.append(clock[0])
+        if len(attempts) <= refusals:
+            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        return BytesIO(b'{"code": "one-time-test-code"}')
+
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", issue)
+    assert cli.main(["login"]) == (1 if refusals > 30 else 0)
+    assert attempts == [number * 0.5 for number in range(min(refusals + 1, 31))]
+    assert opened == ([] if refusals > 30 else [ORIGIN + "/auth/local#one-time-test-code"])
+    if refusals > 30:
+        assert "Cockpit is not running" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [urllib.error.HTTPError(ORIGIN, 403, "Forbidden", {}, None),
+                                       urllib.error.URLError(TimeoutError("timed out"))])
+def test_login_reports_other_failures_without_retrying(monkeypatch, capsys, error):
+    setup = dataclasses.replace(config.setup(), auth_mode="local", origin=ORIGIN)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+    monkeypatch.setattr(local.auth, "read_or_create_secret", lambda path: LOGIN_TOKEN)
+    attempts = []
+
+    def issue(request, timeout):
+        attempts.append(request.full_url)
+        raise error
+
+    monkeypatch.setattr(cli.LOCAL_OPENER, "open", issue)
+    assert cli.main(["login"]) == 1
+    assert len(attempts) == 1
+    assert ("HTTP 403" if isinstance(error, urllib.error.HTTPError) else "Cockpit is not running") in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("origin", [ORIGIN, "http://localhost:8790"])
