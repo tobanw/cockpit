@@ -102,6 +102,10 @@ async function main() {
       const takeBack = page.locator("#toast button", { hasText: "Take back" });
       await takeBack.waitFor();
       check(`${width}: Send hands the step off and the notice offers Take back`, true, "");
+      // The pointer keeps the notice up, so Cockpit's wait starts again before its limit ends under it.
+      const holding = page.waitForRequest((request) => /\/api\/messages\/\d+\/hold$/.test(request.url()), { timeout: 25000 }).catch(() => null);
+      await page.locator("#toast").hover();
+      check(`${width}: a notice the pointer rests on holds the message on Cockpit`, (await holding) !== null, "no hold in 25 s");
       await takeBack.click();
 
       await card.waitFor();

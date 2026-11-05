@@ -514,7 +514,10 @@ function sendComment(block) {
       ui.drafts.delete(`comment:${block.key}`);
       ui.commenting = null;
       toast(DOC.commentSent, false);
-    }, (error) => toast(error.message, true))
+    }, (error) => {
+      logError("sending a comment", error);
+      toast(error.message, true);
+    })
     .finally(async () => {
       ui.fingerprint = "";
       try { await load(); } finally { ui.busy = false; }

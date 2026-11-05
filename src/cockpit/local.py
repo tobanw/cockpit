@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -280,13 +281,20 @@ def main(argv: list[str]) -> int:
                     headers={"Authorization": f"Bearer {token}", "Origin": setup.origin,
                              "Host": setup.origin.removeprefix("http://")},
                 )
-                try:
-                    with cli.LOCAL_OPENER.open(request, timeout=10) as response:
-                        code = json.load(response)["code"]
-                except urllib.error.HTTPError as exc:
-                    raise ValueError(f"Cockpit refused local sign-in (HTTP {exc.code}); run cockpit login again") from exc
-                except OSError as exc:
-                    raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
+                deadline = time.monotonic() + 15
+                while True:
+                    try:
+                        with cli.LOCAL_OPENER.open(request, timeout=10) as response:
+                            code = json.load(response)["code"]
+                        break
+                    except urllib.error.HTTPError as exc:
+                        raise ValueError(f"Cockpit refused local sign-in (HTTP {exc.code}); run cockpit login again") from exc
+                    except OSError as exc:
+                        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+                        if isinstance(reason, ConnectionRefusedError) and time.monotonic() < deadline:
+                            time.sleep(0.5)
+                            continue
+                        raise ValueError("Cockpit is not running; start cockpit-server and run cockpit login again") from exc
                 if not webbrowser.open(setup.origin + auth.LOCAL_SIGN_IN_PATH + "#" + code):
                     raise ValueError("could not open your browser; check your default browser and run cockpit login again")
             print("Opened Cockpit in your browser.")

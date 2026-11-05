@@ -467,3 +467,27 @@ def test_cockpit_get_shows_request_ids_and_proposals(world: World, monkeypatch, 
     shown = json.loads(capsys.readouterr().out)
     assert [entry["id"] for entry in shown["permission_requests"]] == [blocked["id"]]
     assert "tool_input" not in shown["permission_requests"][0]
+
+
+def test_a_withdrawal_while_allow_saves_its_rule_sends_no_retry(world: World, monkeypatch) -> None:
+    # the session takes the call back after Allow read the request and while it saves the rule.
+    request = report(world, "denied", PUSH)
+    assert on_card(world, request["id"]).status_code == 200
+    add_rule = permissions.add_rule
+
+    def saved_then_withdrawn(*args: Any) -> Any:
+        added = add_rule(*args)
+        conn = db.connect(world.db_path)
+        try:
+            with db.transaction(conn):
+                permissions.withdraw(conn, "agent:fixer", request["id"], SESSION_A, datetime.now(UTC))
+        finally:
+            conn.close()
+        return added
+
+    monkeypatch.setattr(permissions, "add_rule", saved_then_withdrawn)
+    response = answer(world, request["id"], "allow", {"rule": RULE, "list": "allow"})
+    assert response.status_code == 200, response.text
+    answered = response.json()
+    assert (answered["state"], answered["rule"], answered["message_id"]) == ("withdrawn", RULE, None)
+    assert messages(world) == 0

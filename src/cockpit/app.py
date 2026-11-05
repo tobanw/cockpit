@@ -1460,7 +1460,7 @@ def create_app(
             "steps": store.listed_steps(conn, now),
             # The items the state lists: All work's (store.on_all_work).
             "items": [
-                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, pinned_at FROM items WHERE archived = 0")
+                row["id"] for row in conn.execute("SELECT id, archived, stage, updated_at, done_at, pinned_at FROM items WHERE archived = 0")
                 if store.on_all_work(row, now)
             ],
             **{key: [card["id"] for card in cards] for key, cards in blocked.items()},
@@ -2041,7 +2041,7 @@ def create_app(
         if permissions.hook_waits(request, datetime.now(UTC)):
             return None
         session = deliverer.lookup(request["session_id"])
-        if session is None or not permissions.at_dialog(request, store.open_dialogs([session])):
+        if session is None or not permissions.at_dialog(conn, request, store.open_dialogs([session])):
             raise store.Conflict("the session no longer waits at this dialog: it was answered in its terminal, or the session moved on")
         return session
 

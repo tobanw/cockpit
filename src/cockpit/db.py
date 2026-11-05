@@ -1249,6 +1249,28 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (item_id, wait)
     );
     """,
+    # When and by whom an archived item was archived (SPEC VIEW-20): `updated_at` and `updated_by` move with every later
+    # put, such as an agent's summary. Stored items take it from the newest close or archive on record, the user's or an
+    # agent's, or else their last update. An edit of `archived` from before 2026-10-17 lacks the value; the item is
+    # archived now, so the newest record of an archive is the one that holds.
+    """
+    ALTER TABLE items ADD COLUMN archived_at TEXT;
+    ALTER TABLE items ADD COLUMN archived_by TEXT;
+    CREATE TEMP TABLE item_closes AS
+        SELECT e.item_id, e.at, e.actor AS who FROM events e WHERE e.kind = 'item.closed'
+            OR (e.kind = 'item.edited' AND (json_extract(e.data, '$.archived') = 1
+                OR (json_extract(e.data, '$.archived') IS NULL
+                    AND EXISTS (SELECT 1 FROM json_each(e.data, '$.fields') WHERE value = 'archived'))))
+        UNION ALL
+        SELECT c.ref_id, c.closed_at, c.closed_by FROM closures c WHERE c.kind = 'item' AND c.action = 'archived';
+    UPDATE items SET
+        archived_at = COALESCE(
+            (SELECT c.at FROM item_closes c WHERE c.item_id = items.id ORDER BY c.at DESC LIMIT 1), updated_at),
+        archived_by = COALESCE(
+            (SELECT c.who FROM item_closes c WHERE c.item_id = items.id ORDER BY c.at DESC LIMIT 1), updated_by)
+        WHERE archived = 1;
+    DROP TABLE item_closes;
+    """,
 ]
 
 JSON_COLUMNS = frozenset(

@@ -75,7 +75,8 @@ def reacher(
     def reached(ref: str) -> str | None:
         if ref not in answers:
             merge = ask(ref)
-            answers[ref] = None if merge is None else stages.reached(ref.split("#")[0], merge, holds_once).stage
+            stage = None if merge is None else stages.reached(ref.split("#")[0], merge, holds_once)
+            answers[ref] = None if stage is None else stage.stage
         return answers[ref]
 
     return reached

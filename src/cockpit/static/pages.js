@@ -660,7 +660,7 @@ async function sendToItem() {
   renderReply();
   try {
     await PageComments.settled(comments.stepId);
-    const ids = comments.mine().map((comment) => comment.id);
+    const ids = column.mine().map((comment) => comment.id);
     if (!ids.length) return;
     const message = await write(`/api/item-pages/${page.id}/comments/send`, { comment_ids: ids, text: savedReply(key) }, null);
     keepReply(key, "");
@@ -685,7 +685,7 @@ async function addAsItem() {
   renderReply();
   try {
     await PageComments.settled(comments.stepId);
-    const ids = comments.mine().map((comment) => comment.id);
+    const ids = column.mine().map((comment) => comment.id);
     if (!ids.length) return;
     // The new item's session starts in Cockpit's first checkout, which Cockpit's state names.
     if (!state) await loadState();

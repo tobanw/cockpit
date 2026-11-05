@@ -222,7 +222,7 @@ def read_setup(path: Path) -> Setup:
     if (not isinstance(last_use, dict)
             or any("@" not in address or not isinstance(end, datetime) or end.tzinfo is None for address, end in last_use.items())):
         raise SetupError(f"{path}: last_use must give each address a time with its offset, such as "
-                         '{"you@example.com" = 2026-11-06T12:00:00Z}')
+                         '{"you@example.com" = 2030-01-31T12:00:00Z}')
     checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),
                                "last_use": {address: end.timestamp() for address, end in last_use.items()}}
     return Setup(**checked)

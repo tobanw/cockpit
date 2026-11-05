@@ -85,10 +85,10 @@ def test_closed_as_not_needed_stays_listed_for_the_week_with_the_user_s_reason(w
     # Closed in All work, with no reason, two days ago: still listed, past the day the closed steps keep.
     other = _put(world, key="note:other", title="Other work", stage="review")["id"]
     world.client.patch(f"/api/items/{other}", json={"archived": True}, headers=world.user())
-    run_sql(world, "UPDATE items SET updated_at = ? WHERE id = ?", (_ago(days=2), other))
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=2), other))
     old = _put(world, key="note:old", title="Old work", stage="review")["id"]
     world.client.patch(f"/api/items/{old}", json={"archived": True}, headers=world.user())
-    run_sql(world, "UPDATE items SET updated_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), old))
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), old))
     closed = _state(world)["closed_recently"]["items"]
     assert [(entry["id"], entry["note"]) for entry in closed] == [(item_id, "Alex took it over"), (other, "")]
     # Unarchived, it leaves the list and is open work again.
@@ -209,3 +209,34 @@ def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World,
     item = _board(world, item_id)
     assert [(entry["kind"], entry["who"]) for entry in item["waiting_on"]] == [("bot", "reviewer")]
     assert (item["ball"], item["group"]) == ("done", "done")
+
+
+def test_a_put_on_an_archived_item_leaves_when_and_who_closed_it(world: World) -> None:
+    # an agent's summary on a closed task goes through, and is not the close.
+    item_id = _item(world)
+    step = _step(world, "complete", [])
+    assert _finish(world, item_id, step["id"], "close", None, "Sam took it over").status_code == 200
+    closed_at = _state(world)["closed_recently"]["items"][0]["closed_at"]
+    at = _ago(days=2)
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (at, item_id))
+    run_sql(world, "UPDATE events SET at = ? WHERE item_id = ? AND kind = 'item.closed'", (at, item_id))
+    run_sql(world, "UPDATE item_finishes SET at = ? WHERE item_id = ?", (at, item_id))
+    assert closed_at > at
+    _put(world, summary="Handed to Sam, who ships it Friday")
+    assert [(entry["id"], entry["closed_at"], entry["closed_by"], entry["note"]) for entry in _state(world)["closed_recently"]["items"]] == [
+        (item_id, at, "user", "Sam took it over")
+    ]
+    # Past the week, the same put does not bring it back.
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
+    _put(world, summary="Shipped")
+    assert _state(world)["closed_recently"]["items"] == []
+
+
+def test_a_put_on_old_done_work_does_not_bring_it_back_to_all_work(world: World) -> None:
+    # All work shows what was done this week, not what an agent last wrote on.
+    item_id = _put(world, key="note:other", title="Other work", stage="review")["id"]
+    world.client.patch(f"/api/items/{item_id}", json={"stage": "done"}, headers=world.user())
+    assert _board(world, item_id)["stage"] == "done"
+    run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
+    _put(world, key="note:other", summary="Shipped long ago")
+    assert item_id not in [item["id"] for item in _state(world)["items"]]

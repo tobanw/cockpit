@@ -657,6 +657,20 @@ def test_a_reworded_goal_keeps_its_id_and_items_and_a_dropped_one_takes_none(wor
     assert response.status_code == 400 and "was dropped" in response.text
 
 
+def test_a_goal_dropped_while_a_put_asks_github_takes_no_item(world: World, monkeypatch) -> None:
+    # the put asks GitHub before its transaction, and that takes seconds.
+    goal = world.client.post("/api/goals", json={"text": "Ship A"}, headers=world.user()).json()
+
+    def dropped_meanwhile(*args: object) -> None:
+        run_sql(world, "UPDATE goals SET dropped_at = '2026-11-04T00:00:00Z' WHERE id = ?", (goal["id"],))
+
+    monkeypatch.setattr(store, "_merged_pull", dropped_meanwhile)
+    response = agent_client(world).put(
+        "/api/items", json={"key": "note:b", "title": "B", "goal_id": goal["id"]}, headers=world.agent()
+    )
+    assert response.status_code == 400 and "was dropped" in response.text
+
+
 def test_feedback_is_user_only(world: World) -> None:
     put_item(world)
     step = put_step(world)["step"]

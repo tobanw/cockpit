@@ -3104,6 +3104,20 @@ function handedNotice(step, label, sent, gone, reopens) {
 // The notice waits while the box is open, and so does the message on the server (FOLLOW_HOLD_MS). The follow-up
 // joins the first message while that waits for the notice; once the first went, it goes after it.
 const FOLLOW_HOLD_MS = 20 * 1000;
+// A notice stays while the box is open, the pointer rests on it or focus is in it (runToast), and Take back keeps its
+// promise only while the server's wait runs (MSG-8), so the wait starts again for as long as the notice stays.
+function holdWhileNoticeStays(shown, mark) {
+  if (mark.holdsFor === shown) return;
+  mark.holdsFor = shown;
+  const el = document.getElementById("toast");
+  const holding = setInterval(() => {
+    if (shown !== ui.toastShown || el.hidden) { clearInterval(holding); return; }
+    if (el.matches(":hover, :focus-within, .following")) holdMessage(mark);
+  }, FOLLOW_HOLD_MS);
+}
+function holdMessage(mark) {
+  if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
+}
 // This box belongs to the notice and has no stored draft. Leaving asks while it holds words still being written.
 addEventListener("beforeunload", (event) => {
   const box = document.querySelector("#toast:not([hidden]) .toast-follow textarea");
@@ -3117,6 +3131,7 @@ function offerFollowUp(shown, handing, mark, label, stepId) {
   }
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
+  holdWhileNoticeStays(shown, mark);
   el.insertBefore(h("button", { type: "button", class: "toast-more",
     onclick: () => openFollowUp(shown, handing, mark, label, stepId) }, "Add more"), el.querySelector(".toast-time"));
 }
@@ -3125,14 +3140,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   const el = document.getElementById("toast");
   if (shown !== ui.toastShown || el.hidden) return;
   const box = h("textarea", { rows: 3, "aria-label": `More for ${label}`, placeholder: `More for ${label}…` });
-  const hold = () => {
-    // The notice went (Take back, another notice, or its time ran out) or the box closed: nothing to hold.
-    if (shown !== ui.toastShown || el.hidden || !form.isConnected) { clearInterval(holding); return; }
-    if (typeof mark.id === "number") api("POST", `/api/messages/${mark.id}/hold`).catch((error) => logError("hold message", error));
-  };
-  const holding = setInterval(hold, FOLLOW_HOLD_MS);
   const close = () => {
-    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     offerFollowUp(shown, handing, mark, label, stepId);
@@ -3142,7 +3150,6 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   const send = () => {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
-    clearInterval(holding);
     form.remove();
     el.classList.remove("following");
     sendFollowUp(shown, handing, mark, label, stepId, text);
@@ -3158,7 +3165,7 @@ function openFollowUp(shown, handing, mark, label, stepId) {
   el.querySelector(".toast-more")?.remove();
   el.classList.add("following");
   el.insertBefore(form, el.querySelector(".toast-time"));
-  hold();
+  holdMessage(mark);
   holdToast();
   box.focus();
 }
@@ -5451,7 +5458,7 @@ const BODY_LABELS = {
 };
 
 function isLabel(node) {
-  return Boolean(node) && node.nodeName === "STRONG" && node.textContent.trim() in BODY_LABELS;
+  return Boolean(node) && node.nodeName === "STRONG" && Object.hasOwn(BODY_LABELS, node.textContent.trim());
 }
 
 // A label that starts a line of a paragraph or a list item, after a single line break. Markdown keeps such a line
@@ -8694,7 +8701,7 @@ function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
   const restarting = restartUnderWay(session, state);
-  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const { heading: needs, command } = dialogAsk(session);
   const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "Terminal dialog" }, icon("shield"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
@@ -8710,6 +8717,7 @@ function waitingCard(session, state) {
         }, icon("retry"), "Restart"),
       itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Reply", { class: "button small ghost", onclick: () => toggle(key) })),
+    command && clampedText(`call:session:${session.session_id}`, [shellCall(command)], command),
     h("p", {
       class: "dialog-note",
       text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
@@ -8718,6 +8726,14 @@ function waitingCard(session, state) {
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }));
+}
+
+// What a dialog in a session's terminal asks, as a heading in words, with the shell command apart: Claude Code's own
+// line is "approve Bash:" and then the whole command (to-do 564).
+function dialogAsk(session) {
+  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const bash = needs.match(/^approve Bash: ([\s\S]*)$/);
+  return bash ? { heading: "The session asks to run a command", command: bash[1] } : { heading: needs, command: null };
 }
 
 // A restart is under way from the user's press until its message has gone out, and for 20 s after: the
@@ -8902,7 +8918,7 @@ function blockedWarnings(state) {
     };
   });
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session)).map((session) => {
-    const needs = session.needs || session.detail || "A dialog waits for an answer";
+    const needs = dialogAsk(session).heading;
     return {
       key: `session:${session.session_id}`, tone: "fail", mark: "shield", tip: `${needs}\n${who(session, session.session_id)}`,
       short: needs, title: needs, more: null, fix: null, close: null, extra: null, row: { "data-session": session.session_id },
@@ -11847,7 +11863,10 @@ document.addEventListener("keydown", (event) => {
   if (timeDialog().open) return;
   if (event.key === "Escape" && ui.picking) { stopPicking(); return; }
   if (event.key === "Escape" && ui.pick) { closePick(); return; }
-  if (event.key === "Escape" && !document.getElementById("lightbox").hidden) { closeLightbox(); return; }
+  if (!document.getElementById("lightbox").hidden) {
+    if (event.key === "Escape") closeLightbox();
+    return;
+  }
   if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable]")) return;
   if (event.key !== "Escape" && (document.querySelector("details.menu[open]") || window.getSelection()?.toString())) return;
   if (event.key === "Escape" && ui.adding) { if (!closeStartPicks(document.getElementById("add-box"))) closeAddBox(); return; }

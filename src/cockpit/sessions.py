@@ -367,12 +367,15 @@ def _tool_calls(entry: Any) -> list[dict[str, Any]]:
 def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str, Any]]:
     """The session's tool calls from `since` (ISO UTC) up to the call `tool_use_id`, newest first, each
     {at, tool_name, tool_input}, from the end of its transcript (SPEC PERM-13). Calls after `tool_use_id`, which a
-    message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`."""
+    message can make beside it, are left out. The search widens as in last_instruction until it reaches `since`. Empty
+    when `tool_use_id` is not there, as for a subagent's call, which has its own transcript: the calls found then may
+    have come after it, and a later call cannot be what auto mode judged it by."""
     size = TRANSCRIPT_TAIL_BYTES
     read = -1
     while True:
         entries = _tail_entries(session_id, size)
         calls: list[dict[str, Any]] = []
+        found = False
         reached = False
         for entry in entries:
             at = _text(entry.get("timestamp")) if isinstance(entry, dict) else ""
@@ -382,11 +385,12 @@ def calls_before(session_id: str, tool_use_id: str, since: str) -> list[dict[str
             for call in reversed(_tool_calls(entry)):
                 if call["id"] == tool_use_id:
                     calls = []
+                    found = True
                 else:
                     calls.append({key: call[key] for key in ("at", "tool_name", "tool_input")})
         # The whole transcript is read once a wider read finds no more entries.
         if reached or size >= INSTRUCTION_SEARCH_BYTES or len(entries) == read:
-            return calls
+            return calls if found else []
         read = len(entries)
         size *= 4
 

@@ -124,9 +124,9 @@ def ask_holds(repo: str, branch: str, commit: str) -> bool:
     return result.stdout.strip() in ("behind", "identical")
 
 
-def reached(repo: str, merge: Merge, holds: Callable[[str, str, str], bool]) -> Reached:
+def reached(repo: str, merge: Merge, holds: Callable[[str, str, str], bool]) -> Reached | None:
     """The furthest stage `merge` reached, asking about the furthest stage first. A pull request into another
-    branch, such as a feature branch, counts as dev until a stage branch holds it."""
+    branch, such as a feature branch, returns None until a stage branch holds it."""
     staged = merge.base in STAGES
     start = STAGES.index(merge.base) if staged else 0
     # Only a pull request into a later stage carries the change on: a later one into the same stage may hold
@@ -144,7 +144,7 @@ def reached(repo: str, merge: Merge, holds: Callable[[str, str, str], bool]) -> 
         held = next((via for commit, via in commits if holds(repo, branch, commit)), None)
         if held is not None:
             return Reached(branch, held, "")
-    return Reached(STAGES[start], "", merge.merged_at)
+    return Reached(STAGES[start], "", merge.merged_at) if staged else None
 
 
 def pull_refs(item: dict[str, Any]) -> list[str]:
