@@ -67,9 +67,9 @@ def test_a_step_shows_its_item_s_pages_and_images_as_figures_and_no_other_image(
     assert ('<span class="figure"><iframe class="figure-frame" src="/pages/12/figure?v=3" sandbox="allow-scripts allow-popups '
             'allow-popups-to-escape-sandbox" loading="lazy" title="Weekly &lt;b&gt;signups&lt;/b&gt;"></iframe>'
             '<span class="figure-caption">Weekly &lt;b&gt;signups&lt;/b&gt;</span></span>') in html
-    assert '<img class="figure-image" src="/api/item-images/7" alt="The &quot;old&quot; page" loading="lazy">' in html
+    assert '<img class="figure-image" src="/item-images/7" alt="The &quot;old&quot; page" loading="lazy">' in html
     # An image from anywhere else is not loaded: its words open it. A link to a page opens it.
-    assert '<img' not in html.replace('<img class="figure-image" src="/api/item-images/7"', "")
+    assert '<img' not in html.replace('<img class="figure-image" src="/item-images/7"', "")
     assert '<a href="https://example.com/x.png" target="_blank" rel="noopener noreferrer">x</a>' in html
     assert '<a href="/pages/12" target="_blank" rel="noopener noreferrer">open</a>' in html
     # Other text, such as a draft or a briefing, shows no figures.

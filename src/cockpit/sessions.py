@@ -244,7 +244,7 @@ def _read_tail(path: Path, size: int) -> list[Any] | None:
         log.error("could not read %s: %s", path, exc)
         return None
     entries = []
-    for line in reversed(tail.splitlines()):
+    for line in reversed(tail.split("\n")):
         try:
             entries.append(json.loads(line))
         except ValueError:

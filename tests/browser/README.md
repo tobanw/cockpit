@@ -37,6 +37,11 @@ editing its source, run `npm ci && npm run build` in `frontend/` first.
 
 ## Page review races and recovery
 
+`reviewed_defects_state.cjs` checks pending comment deletions before Send and Add as new item, repeated Delete,
+Delete retries and 404 responses, Run/Allow ordering with Take back, and retrying a failed closed-work search.
+It runs without a server or account files: `node tests/browser/reviewed_defects_state.cjs`. An optional static
+source directory argument runs the same checks against an earlier copy of the JavaScript.
+
 `page_review.cjs` uses the isolated keyboard fixture to check the 3 November page findings (P1–P9 but P3, whose
 warning snooze fix the deploy branch made another way): queued finishes and choices guard leaving, answers wait
 for comment deletions (including refusals), Add more typing guards leaving, Pages Take back restores only the
@@ -572,3 +577,19 @@ It prints one line per width and look and the folder of its screenshots, and exi
 ## Codex sign-in
 
 `codex_sign_in.cjs` presses the Codex sign-in (SPEC UI-77) at desktop light and phone dark: on scratch folders named in `codex-homes.json`, which `serve_slow.py` reads before it clears its work folder, with `tests/fake_codex.py` as the command. Without that file the server's sign-in command is `/bin/false`, as a real `codex login` deletes a folder's sign-in. Run it with `node tests/browser/codex_sign_in.cjs`.
+
+
+## Isolated regression checks
+
+`reviewed_fixes.cjs` runs the shipped save, permission-rule and machine-rack functions in Chromium with mocked
+requests. It holds a rule Add while Remove and Change back wait, checks the save's leave warning through a
+refused spec or skill save, and checks that an unavailable machine reading leaves out the rack.
+
+`local_login.cjs` runs the shipped local sign-in and fetch scripts with mocked HTTP responses. It checks storage
+of the page secret, reuse in another page, separation between ports, and return to sign-in when the secret is
+missing. Both checks use test data only and start no server.
+
+```bash
+node tests/browser/reviewed_fixes.cjs
+node tests/browser/local_login.cjs
+```

@@ -12,9 +12,11 @@ Browser writes require the configured Origin, including sign-in and sign-out. Th
 is no CORS allowance for other origins. Do not put a forwarding proxy in front of
 local mode: use Google/HTTPS mode for remote access.
 
-`cockpit login` opens `/auth/local#<private-token>`. A same-origin script removes
-the fragment from history and POSTs it to `/auth/local`. The server checks a separate
-mode-0600 `local-login-token` file and issues a signed `cockpit_local_session` cookie
+`cockpit login` sends the mode-0600 `local-login-token` to `/auth/local/code` in an
+Authorization header over a proxy-free loopback connection. The server returns an
+in-memory code that works once and expires after two minutes. The CLI opens
+`/auth/local#<code>`. A same-origin script removes the fragment from history and
+POSTs the code to `/auth/local`, which issues a signed `cockpit_local_session` cookie
 with HttpOnly, SameSite=Strict and Path=/. Local cookies cannot use the HTTPS-only
 `__Host-` prefix. Google mode continues to use its existing Secure cookies. Neither
 mode accepts the agents' bearer token as a browser sign-in credential.

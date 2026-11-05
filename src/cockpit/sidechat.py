@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import sqlite3
 import subprocess
 from collections.abc import Callable
@@ -177,7 +178,7 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
             f"The session runs on the {account.name} Claude account, which is signed out. Sign it in again first."
         )
     # The copy runs in its own scope, which outlives a Cockpit restart; `timeout` ends it there too.
-    limit = ["timeout", "--kill-after=30", str(TIMEOUT_SECONDS + 30)]
+    limit = ["timeout", "--kill-after=30", str(TIMEOUT_SECONDS + 30)] if shutil.which("timeout") else []
     try:
         done = subprocess.run(
             sessions.claude_command(account, [*limit, *args]), input=text, capture_output=True, text=True,

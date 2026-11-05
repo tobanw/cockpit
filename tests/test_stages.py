@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from cockpit import stages
+from cockpit import stages, wakes
 
 REPO = "Keeper-Dating/algo"
 
@@ -36,13 +36,33 @@ def test_each_later_stage_is_checked_on_its_own_furthest_first() -> None:
     assert stages.reached(REPO, merge("dev", "a1"), lambda r, b, c: b == "prod") == stages.Reached("prod", "", "")
     # A pull request into a feature branch is not on dev until a stage branch holds it.
     feature = stages.Merge("feature/scatter", "f1", "2026-11-01T01:48:05Z", ())
-    assert stages.reached(REPO, feature, lambda r, b, c: False).stage == "dev"
+    assert stages.reached(REPO, feature, lambda r, b, c: False) is None
     assert stages.reached(REPO, feature, lambda r, b, c: b == "staging").stage == "staging"
     # No merge commit from GitHub: only the carriers count, and a carrier without one still names its stage.
     bare = stages.Merge("dev", "", "2026-11-01T01:48:05Z", ())
     assert stages.reached(REPO, bare, lambda r, b, c: True).stage == "dev"
     picked = stages.Carrier(2220, "staging", "", "2026-11-03T00:37:33Z")
     assert stages.reached(REPO, merge("dev", "a1", picked), lambda r, b, c: c == "").stage == "staging"
+
+
+def test_a_feature_branch_merge_waits_until_a_stage_holds_it() -> None:
+    feature = merge("feature/billing", "a1")
+    ref = f"{REPO}#2209"
+    check = {"kind": "reached", "stage": "dev", "pulls": ["https://github.com/Keeper-Dating/algo/pull/2209"]}
+    asked: list[tuple[str, str, str]] = []
+
+    def absent(repo: str, branch: str, commit: str) -> bool:
+        asked.append((repo, branch, commit))
+        return False
+
+    reached = wakes.reacher(lambda ref: feature, absent)
+    assert not wakes.holds(check, reached)
+    assert not wakes.holds(check, reached)
+    assert asked == [(REPO, branch, "a1") for branch in reversed(stages.STAGES)]
+    for stage in stages.STAGES:
+        reached = wakes.reacher(lambda ref: feature, lambda repo, branch, commit: branch == stage)
+        assert reached(ref) == stage
+        assert wakes.holds(check, reached)
 
 
 def answer(stage_branches: bool, merge_commit: dict | None) -> str:

@@ -5,10 +5,65 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import spec
+from cockpit import spec, store
 from tests.conftest import ORIGIN, SPEC_TEXT, World
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_first_document_save_pushes_a_branch_missing_from_remote(tmp_path, monkeypatch, clean):
+    doc = spec.Doc(tmp_path, "SPEC.md", "spec:", "the spec", "Spec", "my-main", clean)
+    calls = []
+
+    def git(repo, args):
+        assert repo == tmp_path
+        calls.append(args)
+        if args[0] == "rev-parse":
+            return True, "my-main"
+        if args[0] == "pull":
+            return False, "couldn't find remote ref my-main"
+        return True, ""
+
+    monkeypatch.setattr(spec, "_git", git)
+    spec._sync(doc)
+    result = spec._save(doc, "before", "after", "Edit the spec")
+    assert result["committed"] and result["pushed"]
+    assert (tmp_path / doc.file).read_text() == "after"
+    assert ["ls-remote", "--heads", "origin", "refs/heads/my-main"] in calls
+    assert sum(args[0] == "ls-remote" for args in calls) == 2
+    assert not any(args[0] == "pull" for args in calls)
+    assert calls[-1] == ["push", "-q", "origin", "HEAD:my-main"]
+
+
+@pytest.mark.parametrize("remote", ["exists", "error", "pull error"])
+@pytest.mark.parametrize("clean", [True, False])
+def test_document_pull_preserves_existing_branch_and_remote_errors(tmp_path, monkeypatch, remote, clean):
+    doc = spec.Doc(tmp_path, "SPEC.md", "spec:", "the spec", "Spec", "my-main", clean)
+    calls = []
+
+    def git(repo, args):
+        calls.append(args)
+        if args[0] == "ls-remote":
+            return (False, "remote unavailable") if remote == "error" else (True, "abc\trefs/heads/my-main")
+        if args[0] == "pull" and remote == "pull error":
+            return False, "pull refused"
+        return True, ""
+
+    monkeypatch.setattr(spec, "_git", git)
+    if remote == "error":
+        with pytest.raises(store.Conflict, match="remote unavailable"):
+            spec._pull(doc)
+        assert not any(args[0] == "pull" for args in calls)
+    elif remote == "pull error":
+        with pytest.raises(store.Conflict, match="pull refused"):
+            spec._pull(doc)
+        assert calls[-1] == ["rebase", "--abort"]
+    else:
+        spec._pull(doc)
+        autostash = "--no-autostash" if clean else "--autostash"
+        assert ["pull", "-q", "--rebase", autostash, "origin", "my-main"] in calls
 
 
 def spec_text(world: World) -> str:

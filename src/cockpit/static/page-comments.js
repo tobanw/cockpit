@@ -14,6 +14,18 @@ window.PageComments = (() => {
   const CONTEXT_MAX = 64;
   const PATH_MAX = 1000;
   const SHOWN_QUOTE = 160;
+  // Keep deletions across column redraws, including refusals, until the comment is successfully deleted.
+  const deletions = new Map();
+
+  async function settled(stepId) {
+    while (true) {
+      const pending = [...deletions.values()].filter((entry) => entry.stepId === stepId);
+      if (!pending.length) return;
+      const failures = await Promise.all(pending.map((entry) => entry.result));
+      const failure = failures.find(Boolean);
+      if (failure) throw failure;
+    }
+  }
 
   function h(tag, props, ...children) {
     const el = document.createElement(tag);
@@ -190,12 +202,23 @@ window.PageComments = (() => {
     }
 
     async function remove(comment) {
+      let entry = deletions.get(comment.id);
+      if (!entry || entry.failed) {
+        const deletion = write("DELETE", `/api/page-comments/${comment.id}`).catch((failure) => {
+          if (failure.status !== 404) throw failure;
+        });
+        entry = { stepId, failed: false, result: deletion.then(() => null, (failure) => failure) };
+        deletions.set(comment.id, entry);
+      }
       try {
-        await write("DELETE", `/api/page-comments/${comment.id}`);
+        const failure = await entry.result;
+        if (failure) throw failure;
+        if (deletions.get(comment.id) === entry) deletions.delete(comment.id);
         writes += 1;
         comments = comments.filter((entry) => entry.id !== comment.id);
         onChange(comments);
       } catch (failure) {
+        entry.failed = true;
         error = `Not deleted: ${failure.message}`;
         logError("deleting a page comment", failure);
       }
@@ -392,5 +415,5 @@ window.PageComments = (() => {
     };
   }
 
-  return { attach, onWords };
+  return { attach, onWords, settled };
 })();

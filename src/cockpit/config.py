@@ -259,3 +259,16 @@ def user_name() -> str:
 def cockpit_skill_folder() -> Path:
     user = setup()
     return user.skills_repo / user.skills_folder / "cockpit"
+
+
+def api_base() -> str:
+    """Reach local mode under its configured Host; Google deployments use the loopback listener."""
+    configured = setup()
+    return configured.origin if configured.auth_mode == "local" else API_BASE
+
+
+def private_data_dirs() -> None:
+    """Create and tighten the two directories that hold private database files."""
+    for path in (DATA_DIR, BACKUP_DIR):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.chmod(0o700)

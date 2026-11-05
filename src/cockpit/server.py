@@ -557,6 +557,7 @@ def explain_ask(session_cache: codex_agent.ProviderSessions, text: str) -> dict[
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     setup = config.setup()
+    config.private_data_dirs()
     settings = Settings(
         db_path=config.DB_PATH,
         token=auth.read_or_create_secret(config.TOKEN_PATH),

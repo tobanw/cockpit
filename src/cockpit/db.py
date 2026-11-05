@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -1354,6 +1355,15 @@ def now_iso_ms() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def _private_file(path: Path) -> None:
+    """Create privately before SQLite opens the file, and tighten an existing file in place."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """One connection per request or worker, in autocommit mode.
 
@@ -1364,6 +1374,7 @@ def connect(path: Path) -> sqlite3.Connection:
     threadpool threads (one at a time), so the same-thread check is off.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    _private_file(path)
     conn = sqlite3.connect(path, timeout=10, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
@@ -1478,6 +1489,7 @@ def kv_set(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 def backup(conn: sqlite3.Connection, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
+    _private_file(target)
     destination = sqlite3.connect(target)
     try:
         conn.backup(destination)
