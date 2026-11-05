@@ -8638,7 +8638,12 @@ function ruleEditor(request, sessions, close) {
       const first = command.split("\n")[0];
       return h("li", { title: command }, h("code", { text: first === command ? command : `${first} …` }));
     })));
-  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, box, writeOwn, others);
+  // With nothing to suggest, the box would sit empty under "Sentence" with a grey example in it; a line says so
+  // (to-do 581).
+  const none = values.length === 0 && h("p", { class: "rule-none", text: allow
+    ? "Cockpit has no tool rule to suggest for this call. Write one only if you want every call like it to run unchecked."
+    : "Cockpit has no sentence to suggest for this call. Write one that names the kind of work and says why it is fine." });
+  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, none, box, writeOwn, others);
 }
 
 // A command or a script's words (text, or shellCall's coloured parts), clamped to a few lines; a press shows all
@@ -8773,9 +8778,15 @@ function blockedCard(request, sessions, top) {
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
-  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
-  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
+  // Unpicked and unwritten, the editor opens by itself only on a suggestion: an empty box under "Add rule and retry"
+  // asked for a rule and named none (to-do 581).
+  const suggested = (list === "allow" ? request.suggested_rules : request.suggested_sentences).length > 0;
+  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key))
+    && (suggested || ui.drafts.has(key));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27). Nor does a
+  // call that may read a production secret's value: those stay with the user (PERM-13), and the card says so.
+  const ruleable = !asked && !request.production_secrets;
+  const ruleOpen = ruleable && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -8831,8 +8842,8 @@ function blockedCard(request, sessions, top) {
           title: "Send as you: your settings stay the same.\nThe session gets the message above as yours, when its task ends.",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
-        ruleButton,
-        ruleNote,
+        ruleable && ruleButton,
+        ruleable && ruleNote,
         !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note: a line sent with your answer.\nAfter Add rule, the retry then waits until the session's task ends.",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: nothing changes and the session is not told.\nThe call stays blocked and leaves this list.", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),

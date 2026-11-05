@@ -351,6 +351,11 @@ DEV_STAGING_WORK = (
     "Sessions may fully use the dev and staging environments: query and change their databases, read their logs,"
     " and run or restart their jobs and services."
 )
+# The work of a call that only lists or describes secrets (SECRETS_LISTING, to-do 581).
+SECRET_NAMES_WORK = (
+    "Sessions may list and describe secrets in Secret Manager, in any project: their names and settings, never a"
+    " secret's value."
+)
 PRODUCTION_READS = (
     "Sessions may read production: SELECT queries, read-only Cloud SQL tunnels, gcloud describe, list and logging"
     " read, storage reads, and read-only calls to production services such as attraction for shadow Deep Analysis"
@@ -447,6 +452,14 @@ SECRET_COMMAND = re.compile(
 # stand (`gcloud secrets --project x versions ...`, `gcloud beta secrets ...`, `G=secrets; gcloud $G ...`): read
 # loosely, since what it decides guards production.
 SECRETS_READ = (re.compile(r"\bgcloud\b"), re.compile(r"\bsecrets\b"))
+# A command that lists or describes secrets, written out word by word: it prints names and settings, never a value,
+# and the user's AGENTS.md lets sessions list and describe on production. A call whose `gcloud secrets` commands are
+# all of this shape reads no secret; any other spelling, such as a variable for the subcommand, still counts as a
+# read. The user, 2026-11-05 (to-do 581), on a card that offered no sentence for `gcloud secrets list` on production:
+# "what rule? there is nothing in the sentence".
+SECRETS_LISTING = re.compile(r"\bgcloud\s+(?:(?:alpha|beta)\s+)?secrets\s+(?:versions\s+)?(?:list|describe)(?![\w-])")
+# A Secret Manager value read without gcloud's words: the REST `:access` call or a client library's access call.
+SECRET_VALUE_ACCESS = re.compile(r"secretmanager|:access\b|access_?secret|accessSecret", re.IGNORECASE)
 SHELL_BREAK = re.compile(r"[|;&\n]")
 ANSI_C_STRING = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.DOTALL)
 # bash's escapes in a `$'...'` string: hex, Unicode and octal codes of any length up to their longest, `\cX`, a letter.
@@ -639,13 +652,14 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         rules = _command_rules(*main) if main is not None else []
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
         sources = secret_sources(tool_name, tool_input)
-        if sources is not None:
+        # A call that only lists secret names gets the same: `Bash(gcloud secrets *)` would let value reads run too.
+        if sources is not None or lists_secret_names(tool_name, tool_input):
             # A secrets read gets only its exact command, and only when that command names its project by itself
             # (`_pinned`): any wildcard would let production's run unchecked too, a stage
             # word or a resource-shaped word may name only the secret or a file in a default project, and an export
             # earlier in the call is gone when the rule allows the command alone. A call that reads production's
             # gets none.
-            production = may_read_production_secrets(tool_name, tool_input)
+            production = may_read_production_secrets(tool_name, tool_input) or bool(PRODUCTION.search(_unquoted_command(tool_name, tool_input)))
             pinned = main is not None and _pinned(main[0])
             rules = [rule for rule in rules if not production and "*" not in rule["rule"] and pinned]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
@@ -783,8 +797,9 @@ def _builds(words: list[str]) -> bool:
 def _command_text(command: str) -> str:
     """The words of a shell command that say what it does. Text the command carries stays out: a heredoc's body
     and quoted prose such as a comment body or a commit message (a word with spaces in it). A `-c` script is the
-    command itself, so it stays."""
-    parts = _parts(command)
+    command itself, so it stays. A loop's head and the shell's setup stay too: `for p in keeper-dating-prod ...` and
+    `export CLOUDSDK_CORE_PROJECT=...` name what the commands after them work on (to-do 581)."""
+    parts = _command_words(command)
     if parts is None:
         return command.partition("<<")[0]
     return " ".join(
@@ -842,7 +857,7 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
-    found += [" ".join(match[0].split()) for match in SECRET_COMMAND.finditer(text)]
+    found += [" ".join(match[0].split()) for match in SECRET_COMMAND.finditer(text) if not SECRETS_LISTING.match(match[0])]
     if not found:
         found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
     return list(dict.fromkeys(found))
@@ -861,6 +876,23 @@ def credential_sentence(tool_name: str, tool_input: dict[str, Any], home: Path) 
         f"Sessions may use the dev and staging credentials in {' and '.join(files)}, sourced inside the command that"
         " needs them, with their values kept out of output, files and logs."
     )
+
+
+def _secrets_text(tool_name: str, tool_input: dict[str, Any]) -> str:
+    """A shell call's text as `_unquoted_command` reads it, without its commands that only list or describe secrets
+    (SECRETS_LISTING), when no other gcloud command or Secret Manager access is left: one whose words a variable
+    fills, such as `gcloud "$group" versions access` fed by a list's output, or a `curl` of a version's `:access`
+    after the list, may read a value (from the second and third sol 6.1 reviews of to-do 581's change), so then the
+    whole text stands."""
+    text = _unquoted_command(tool_name, tool_input)
+    rest = SECRETS_LISTING.sub(" ", text)
+    return text if re.search(r"\bgcloud\b", rest) or SECRET_VALUE_ACCESS.search(rest) else rest
+
+
+def lists_secret_names(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """The call runs `gcloud secrets` commands that only list or describe secrets, and reads none (SECRETS_LISTING)."""
+    text = _unquoted_command(tool_name, tool_input)
+    return all(word.search(text) for word in SECRETS_READ) and secret_sources(tool_name, tool_input) is None
 
 
 def _unquoted_command(tool_name: str, tool_input: dict[str, Any]) -> str:
@@ -897,7 +929,7 @@ def secret_sources(tool_name: str, tool_input: dict[str, Any]) -> list[str] | No
     command names; empty when they name neither or no one command holds both words, and None for a call that reads no
     secret this way (SECRETS_READ). A secrets command's words run up to the next shell operator: a project another
     command names is not theirs, and an export counts for the commands after it."""
-    text = _unquoted_command(tool_name, tool_input)
+    text = _secrets_text(tool_name, tool_input)
     if not all(word.search(text) for word in SECRETS_READ):
         return None
     exported: list[str] = []
@@ -922,7 +954,7 @@ def may_read_production_secrets(tool_name: str, tool_input: dict[str, Any]) -> b
     sources = secret_sources(tool_name, tool_input)
     if sources is None:
         return False
-    text = _unquoted_command(tool_name, tool_input)
+    text = _secrets_text(tool_name, tool_input)
     named = [
         project
         for segment in SHELL_BREAK.split(text) if all(word.search(segment) for word in SECRETS_READ)
@@ -937,7 +969,7 @@ def ask_refusal(tool_name: str, tool_input: dict[str, Any]) -> str | None:
     commands names its own dev or staging project: one that names none reads from gcloud's configured project,
     which a session can switch to production's (from the review of this change)."""
     if may_read_production_secrets(tool_name, tool_input):
-        return "It may read production secrets, which stay with you: Cockpit sends no request for it. Run it yourself if it is needed."
+        return "It may read the value of a production secret, which stays with you: Cockpit offers no rule or request for it. Run it yourself if it is needed."
     if secret_sources(tool_name, tool_input) is not None and not _pinned(str(tool_input.get("command", ""))):
         return (
             "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project, so it"
@@ -1042,6 +1074,7 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
         # The user, 2026-10-24 (feedback 322), on "Sessions may run `gcloud secrets` commands in
         # ~/dev/keeper/admin-portal and its worktrees.": "this should be can get keeperdating--staging credentails".
         secret_sentence(tool_name, tool_input),
+        lists_secret_names(tool_name, tool_input) and SECRET_NAMES_WORK,
         ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)
         and f"Sessions may change, build, test, commit and push code in {place}, on their own branches.",
         _in_job_folder(f"{command} {path}") and not reads and not checkout_script and JOB_FOLDER_WORK,

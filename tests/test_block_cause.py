@@ -261,6 +261,59 @@ def test_a_call_that_reads_production_secrets_is_offered_no_rule(world: World, t
     assert (shown["other_commands"], shown["covered_by"]) == ([], [])
 
 
+def test_a_list_of_production_secret_names_is_a_production_read_with_a_sentence(world: World, transcripts: Path) -> None:
+    # To-do 581: listing secrets prints names, never a value, and the user's AGENTS.md lets sessions list on
+    # production. The card offered an empty sentence box for it: "what rule? there is nothing in the sentence".
+    names = {"command": (
+        "for p in keeper-dating-prod keeper-dating-dev; do echo \"== $p\"; timeout 60 gcloud secrets list --project $p"
+        " --format='value(name)' 2>&1 | grep -i -E 'mix|analytic|segment' | head; done"
+    )}
+    assert permissions.secret_sources("Bash", names) is None
+    assert permissions.may_read_production_secrets("Bash", names) is False
+    assert permissions.credentials_in(names, HOME) == []
+    request = report(world, "denied", names, reason=EXPLORATION)
+    conn = db.connect(world.db_path)
+    try:
+        [shown] = permissions.open_requests(conn, datetime.now(UTC), HOME, [], {})
+    finally:
+        conn.close()
+    assert (shown["production_secrets"], shown["ask_refused"]) == (False, None)
+    assert shown["suggested_sentences"][:2] == [permissions.SECRET_NAMES_WORK, permissions.PRODUCTION_READS]
+    # No tool rule: `Bash(gcloud secrets *)` would let a value read run unchecked.
+    assert (request["id"], shown["suggested_rules"]) == (shown["id"], [])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A subcommand in a variable, flags between the words, or a value read after a list still read secrets
+        # (from the sol 6.1 review of to-do 581's change).
+        'ACTION=access; gcloud secrets versions "$ACTION" latest --secret=db-root --project=keeper-dating-prod',
+        "gcloud secrets versions --quiet access latest --secret=db --project=keeper-dating-prod",
+        "gcloud secrets list --project=keeper-dating-prod | xargs -I{} gcloud secrets versions access latest --secret={}",
+        "gcloud secrets list-versions --project=keeper-dating-prod",
+        "gcloud --project=keeper-dating-prod secrets list",
+        # The list's resource names fill the next command's words (from the second sol 6.1 review).
+        "gcloud secrets list --project=keeper-dating-prod --format='value(name)' | while IFS=/ read -r _ project group"
+        ' secret; do gcloud "$group" versions access latest --secret="$secret" --project="$project"; done',
+        # A REST read of a version's value after the list (from the third sol 6.1 review).
+        "gcloud secrets list --project=keeper-dating-prod; curl -sS -H 'Authorization: Bearer x'"
+        " https://secretmanager.googleapis.com/v1/projects/keeper-dating-prod/secrets/db/versions/latest:access",
+    ],
+)
+def test_only_a_plain_list_or_describe_of_secrets_reads_no_secret(command: str) -> None:
+    tool_input = {"command": command}
+    assert permissions.lists_secret_names("Bash", tool_input) is False
+    assert permissions.may_read_production_secrets("Bash", tool_input) is True
+    assert permissions.suggest_sentences("Bash", tool_input, "/home/sam/dev/keeper", HOME) == []
+
+
+def test_a_list_of_staging_secret_names_gets_its_exact_command_as_its_only_tool_rule() -> None:
+    tool_input = {"command": "gcloud secrets list --project=keeper-dating-staging"}
+    rules = permissions.suggest_rules("Bash", tool_input, "/home/sam/dev/keeper", HOME)["rules"]
+    assert [rule["rule"] for rule in rules] == ["Bash(gcloud secrets list --project=keeper-dating-staging)"]
+
+
 def test_a_secrets_read_that_names_any_project_but_dev_or_staging_may_read_production() -> None:
     # CODEX-89: gcloud takes a resource name's project over --project, and production can go by its number.
     def call(command: str) -> tuple[list[str] | None, bool, str | None]:
@@ -284,7 +337,7 @@ def test_a_secrets_read_that_names_any_project_but_dev_or_staging_may_read_produ
     "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
     # A secrets command that names no project of its own reads from gcloud's configured one.
     "gcloud secrets versions access latest --secret=db",
-    "gcloud secrets list --project=keeper-dating-staging && gcloud secrets versions access latest --secret=db",
+    "gcloud secrets versions access latest --project=keeper-dating-staging && gcloud secrets versions access latest --secret=db",
     "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=db",
     # A redirection's target, a comment or another word's text is no project gcloud takes.
     "gcloud secrets versions access latest --secret=db > /tmp/CLOUDSDK_CORE_PROJECT=keeper-dating-staging",
@@ -316,7 +369,7 @@ def test_send_as_you_is_refused_for_a_secrets_read_that_may_reach_production(com
 @pytest.mark.parametrize("command", [
     "gcloud secrets versions access latest --secret=db --project=keeper-dating-staging",
     "gcloud secrets versions access latest --secret=db --project keeper-dating-staging | head -c 4",
-    "cd /tmp && CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list",
+    "cd /tmp && CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets versions access latest",
 ])
 def test_send_as_you_is_offered_for_a_secrets_read_that_names_dev_or_staging(command: str) -> None:
     assert permissions.ask_refusal("Bash", {"command": command}) is None

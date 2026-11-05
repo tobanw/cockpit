@@ -2259,6 +2259,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others { flex: 1 1 100%; min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others p { margin: 0; }
+.rule-none { flex: 1 1 100%; margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 /* One command per line, cut at the edge (PERM-22, feedback 316); the tooltip holds all of it. */
 .rule-others ul { margin: 2px 0 0; padding: 0; list-style: none; }
 .rule-others li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

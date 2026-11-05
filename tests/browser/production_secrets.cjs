@@ -3,7 +3,8 @@
 //
 // CODEX-86: a blocked call that may read production secrets offers no Send as you, since the user's words would let
 // the session make that read, and says why; so does a secrets read from gcloud's configured project, which can be
-// production's; a card for another call offers it (PERM-13, 2026-10-30), and a card shows a long call whole once opened, a shell command or
+// production's; a card for another call offers it (PERM-13, 2026-10-30). The production read offers no rule either, while
+// a list of production's secret names, which prints no value, gets a card like any other call (to-do 581); and a card shows a long call whole once opened, a shell command or
 // another tool's input (a Write's content too, which its summary leaves out, even when empty, an Edit's replace_all, a NotebookEdit's edit_mode), and a shell call's options, since Allow lets the whole call run, a short call too
 // when the heading is the call itself (the fix reviews of CODEX-86 and CODEX-87). Checked at desktop width in light mode and at phone
 // width in dark mode.
@@ -28,7 +29,9 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The fixture's session (tests/conftest.py) and agent token.
 const SESSION_A = "11111111-1111-4111-8111-111111111111";
 const AGENT = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "secrets-test", "content-type": "application/json" };
-const NOTE = "It may read production secrets, which stay with you: Cockpit sends no request for it.";
+const NOTE = "It may read the value of a production secret, which stays with you: Cockpit offers no rule or request for it.";
+// The card's rule button, as its label reads in each state.
+const RULE_BUTTON = /^(Add rule|Change rule|Retry)/;
 const UNPINNED = "It reads secrets, and Cockpit cannot tell that each gcloud command names a dev or staging project";
 let browser;
 
@@ -72,6 +75,7 @@ function explained(id) {
   for (const [width, height, colorScheme] of [[1280, 900, "light"], [390, 844, "dark"]]) {
     const secret = await block(`gcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod # ${width}`);
     const plain = await block(`echo plain-${width}`);
+    const names = await block(`gcloud secrets list --project=keeper-dating-prod --format=value(name) # ${width}`);
     const unpinned = await block(`gcloud secrets versions access latest --secret=db # ${width}`);
     const long = await block(`echo ${"y".repeat(5_000)} && echo end-of-call-${width}`);
     const comment = await block("", "mcp__claude_ai_Linear__save_comment",
@@ -101,12 +105,18 @@ function explained(id) {
     const card = await open(secret);
     await card.getByText(NOTE).waitFor();
     assert.equal(await card.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: no Send as you`);
+    assert.equal(await card.locator(".actions button", { hasText: RULE_BUTTON }).count(), 0, `${width}: no rule offered`);
+    assert.equal(await card.locator(".rule-draft").count(), 0, `${width}: no rule editor`);
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     assert.equal(fits, true, `${width}: the card fits the page`);
     await screenshotRedrawn(card, { path: path.join(work, `secrets-${width}-${colorScheme}.png`) });
     const other = await open(plain);
     await other.getByRole("button", { name: "Send as you" }).waitFor();
     assert.equal(await other.getByText(NOTE).count(), 0, `${width}: another card has no note`);
+    const namesCard = await open(names);
+    await namesCard.locator(".actions button", { hasText: RULE_BUTTON }).waitFor();
+    assert.equal(await namesCard.getByText(NOTE).count(), 0, `${width}: a list of names has no note`);
+    await screenshotRedrawn(namesCard, { path: path.join(work, `names-${width}-${colorScheme}.png`) });
     const configured = await open(unpinned);
     await configured.getByText(UNPINNED).waitFor();
     assert.equal(await configured.getByRole("button", { name: "Send as you" }).count(), 0, `${width}: unpinned`);
@@ -139,7 +149,8 @@ function explained(id) {
     assert.equal(fitsOptions, true, `${width}: the options fit the page`);
     await screenshotRedrawn(unboxedCard, { path: path.join(work, `options-${width}-${colorScheme}.png`) });
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Send as you and says why;`
+    console.log(`PASS ${width} ${colorScheme}: a production or unpinned secrets read offers no Send as you and says why,`
+      + " a production one no rule; a list of production's secret names offers a rule;"
       + " a long call, shell or not, shows whole");
     await context.close();
   }
