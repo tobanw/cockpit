@@ -40,8 +40,9 @@ const { chromium } = require(PLAYWRIGHT);
     });
     const page = await context.newPage();
     await page.goto(info.origin + "/", { waitUntil: "domcontentloaded" });
-    await page.waitForSelector("body", { timeout: 15000 });
-    await page.waitForTimeout(4000);
+    // The list has drawn once Inbox shows; before that the page holds only placeholders.
+    await page.waitForFunction(() => document.body.textContent.includes("Inbox"), null, { timeout: 90000 });
+    await page.waitForTimeout(2000);
     // The warning's own words and the sidebar's: the copied database's items may well mention the account in their titles.
     const text = await page.evaluate(() => document.body.innerText);
     for (const words of ["Claude work is signed out", "work Claude account is signed out", "Login expired"]) {
