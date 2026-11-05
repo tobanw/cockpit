@@ -81,7 +81,7 @@ def test_an_agents_title_names_the_item_in_a_few_words(world: World) -> None:
     long = "Parser refuses inputs that have no confidence"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": long}, headers=world.agent())
     assert response.status_code == 400
-    assert "7 words and 42 characters. The limit is 5 words and 40 characters" in response.text
+    assert "7 words and 45 characters. The limit is 5 words and 40 characters" in response.text
     too_wide = "Internationalization-and-localization audit"
     response = agent_client(world).put("/api/items", json={"key": "note:x", "title": too_wide}, headers=world.agent())
     assert response.status_code == 400
