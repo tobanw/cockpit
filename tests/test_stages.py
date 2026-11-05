@@ -60,7 +60,7 @@ def test_a_feature_branch_merge_waits_until_a_stage_holds_it() -> None:
     assert not wakes.holds(check, reached)
     assert asked == [(REPO, branch, "aaaa111") for branch in reversed(stages.STAGES)]
     for stage in stages.STAGES:
-        reached = wakes.reacher(lambda ref: feature, lambda repo, branch, commit: branch == stage)
+        reached = wakes.reacher(lambda ref: feature, lambda repo, branch, commit, stage=stage: branch == stage)
         assert reached(ref) == stage
         assert wakes.holds(check, reached)
 

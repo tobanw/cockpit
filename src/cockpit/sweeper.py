@@ -364,7 +364,7 @@ def stall_wakes(conn: sqlite3.Connection, items: list[dict[str, Any]], cwd: Path
     woken = db.kv_get(conn, "stall_wakes") or {}
     woken = {
         item_id: at for item_id, at in woken.items()
-        if now - rank.parse_time(at) < STALL_WAKE_AGAIN  # ty: ignore[operator]
+        if now - rank.parse_time(at) < STALL_WAKE_AGAIN  # ty: ignore[unsupported-operator]
     }
     sent = []
     for item in items:

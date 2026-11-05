@@ -171,7 +171,7 @@ def test_a_hand_off_sent_in_the_second_the_question_came_still_takes_it(world: W
     conn.commit()
     conn.close()
     sync(world)
-    [(step_id, need, status, withdrawn, ask)] = steps(world)
+    [(step_id, _need, status, withdrawn, ask)] = steps(world)
     assert (step_id, status, withdrawn, ask) == (put["id"], "open", 0, "Pick A or B")
 
 

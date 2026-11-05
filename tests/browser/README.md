@@ -222,12 +222,12 @@ It prints one line per check and exits 0 when all passed. A run takes about five
 
 ## A page older than the running Cockpit
 
-`stale_page.cjs` covers a page left open across a deploy (page error 9, SPEC CODE-2 and UI-13). It starts
-`serve_preview.py`, loads the main page, then answers its polls with the fixture state less the queue steps'
-`details`. Under the page's own version, the error it meets is logged as the running code's. Under a newer
-version, the page shows Reload, its status says it is older and to press Reload, and its error reaches the
-log with ", on a page older than the running Cockpit" in its place. Once the state is whole again, the page
-draws it.
+`stale_page.cjs` checks error logging and the Reload prompt on a page left open across a deploy
+(SPEC CODE-2 and UI-13). It starts `serve_preview.py`, loads the main page, then serves fixture state
+with `details` removed from the queue steps. With the page's own version, the error is logged as an error
+of the running code. When the served state reports a newer version, the page shows Reload and says it is older
+and to press Reload. The error log's `place` field includes ", on a page older than the running Cockpit".
+Once the full fixture state is restored, the page displays the queue again.
 
 ```
 node tests/browser/stale_page.cjs
@@ -297,9 +297,9 @@ It prints one line per check and exits 0 when all passed. A run takes about half
 
 ## An unsent draft is marked
 
-`draft_marker.cjs` checks the marks for a step holding words the user did not send (SPEC NEXT-39, feedback
-345, 346, 349, 351, 352, 353, 354) against `serve_preview.py`, at phone and desktop width in the light theme and at
-desktop width in the dark. With the box empty no mark and no triangle show. Typing in Next up's reply box shows
+`draft_marker.cjs` checks the "Unsent draft" marker, blue reply box and corner triangle for a step with
+unsent reply text (SPEC NEXT-39) against `serve_preview.py`. It runs at phone and desktop width in the light theme
+and at desktop width in the dark. With the box empty no mark and no triangle show. Typing in Next up's reply box shows
 "Unsent draft" in the card's head at once, clear of the Next up label, as a chip in the box's blue: the same fill,
 a visible frame and blue words at 4.5:1 or more. The box has no "Not sent yet" line and, as
 the step has a session, no picker of where the words go; Send goes to the step's session. Beside Updated and a

@@ -168,9 +168,9 @@ def ask_limits(home: Path, command: str) -> dict[str, Any] | None:
     limit = threading.Timer(RESETS_TIMEOUT_SECONDS, stop)
     limit.start()
     try:
-        server.stdin.write("".join(json.dumps(question) + "\n" for question in questions))
-        server.stdin.flush()
-        for line in server.stdout:
+        server.stdin.write("".join(json.dumps(question) + "\n" for question in questions))  # ty: ignore[unresolved-attribute]  # Popen uses stdin=PIPE.
+        server.stdin.flush()  # ty: ignore[unresolved-attribute]
+        for line in server.stdout:  # ty: ignore[not-iterable]  # Popen uses stdout=PIPE.
             answer = json.loads(line)
             if answer.get("id") == 2:
                 return answer

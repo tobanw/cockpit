@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-
 from cockpit import db, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client

@@ -78,8 +78,8 @@ def test_a_step_put_while_a_sweep_runs_takes_an_early_look_s_place(world: World)
 def test_a_take_sends_the_early_look_back_rather_than_another_step(world: World) -> None:
     put_item(world)
     early = put_step(world, need="early:numbers", ask="First numbers are in", score=90, early=True)["step"]
-    steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=60 - n)["step"] for n in range(3)]
-    waiting = put_step(world, need="waiting", ask="Waiting step", score=10)["step"]
+    _steps = [put_step(world, need=f"n{n}", ask=f"Step {n}", score=60 - n)["step"] for n in range(3)]
+    _waiting = put_step(world, need="waiting", ask="Waiting step", score=10)["step"]
     later = put_step(world, need="later", ask="Later step", score=5)["step"]
     assert world.client.post(f"/api/steps/{later['id']}/take", json={}, headers=world.user()).status_code == 200
     queue, ready = queue_ids(world)

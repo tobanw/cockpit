@@ -137,9 +137,9 @@ def asks_in(text: str) -> bool:
     lines = text.splitlines()
     last = blocks[-1]
     if last.type in ("bullet_list_open", "ordered_list_open"):
-        candidates = lines[last.map[0]:last.map[1]] + ([lines[blocks[-2].map[1] - 1]] if len(blocks) > 1 else [])
+        candidates = lines[last.map[0]:last.map[1]] + ([lines[blocks[-2].map[1] - 1]] if len(blocks) > 1 else [])  # ty: ignore[not-subscriptable]  # Blocks with no map were filtered out above.
     else:
-        candidates = [lines[last.map[1] - 1]]
+        candidates = [lines[last.map[1] - 1]]  # ty: ignore[not-subscriptable]
     return any(line.rstrip(" *_`\")").endswith("?") for line in candidates)
 
 
@@ -189,14 +189,14 @@ def _only_asks_since(conn: sqlite3.Connection, step: dict[str, Any], session_id:
     leave its question open for the user, whatever it said after them. What counts is when a message reached the
     session, not when it was written: an answer may wait for the question that followed it. `sent_at` holds whole
     seconds, so the stop's second counts whole too."""
-    since = (_stopped_at(step) or rank.parse_time(step["created_at"])).replace(microsecond=0)
+    since = (_stopped_at(step) or rank.parse_time(step["created_at"])).replace(microsecond=0)  # ty: ignore[unresolved-attribute]  # Steps always have a creation timestamp.
     got = [
         bool(from_ask) for sent_at, from_ask in conn.execute(
             "SELECT sent_at, id IN (SELECT sent_message_id FROM side_chats WHERE sent_message_id IS NOT NULL)"
             " FROM messages WHERE session_id = ? AND state IN ('sending', 'sent')",
             (session_id,),
         )
-        if sent_at is None or rank.parse_time(sent_at) >= since
+        if sent_at is None or rank.parse_time(sent_at) >= since  # ty: ignore[unsupported-operator]  # A recorded send time is a timestamp.
     ]
     return bool(got) and all(got)
 

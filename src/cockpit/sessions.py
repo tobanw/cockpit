@@ -506,7 +506,7 @@ def _log_parts(entries: list[Any]) -> list[dict[str, Any]]:
 def _call_words(name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
     """A tool call as one title line and its input, as a terminal shows it."""
     home = str(Path.home())
-    short = lambda value: _text(value).replace(home, "~")  # noqa: E731
+    short = lambda value: _text(value).replace(home, "~")
     if name == "Bash":
         return _text(tool_input.get("description")), short(tool_input.get("command"))
     if name in ("Read", "Write", "Edit"):
@@ -569,7 +569,7 @@ def _skill_version(folder: str, loaded_at: str, text: str) -> str:
     if real.is_dir():
         found = subprocess.run(
             ["git", "-C", str(real), "log", "-1", "--format=%h", f"--before={loaded_at}", "--", "."],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         if found.returncode == 0 and found.stdout.strip():
             return found.stdout.strip()
@@ -810,7 +810,7 @@ def limit_resets(words: str, stopped: datetime) -> datetime | None:
 
 def _parse_iso(value: str) -> datetime | None:
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         return None
 

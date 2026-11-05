@@ -323,7 +323,7 @@ def read(
         log.error("reading Claude usage from %s failed: %s", path, exc)
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
     seconds = now.timestamp()
-    listed = []
+    listed: list[dict[str, Any]] = []
     keys: dict[str, tuple[int, int, float]] = {}
     try:
         saved = data["accounts"]
