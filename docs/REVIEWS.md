@@ -636,7 +636,7 @@ Each pattern names the findings behind it and the rule that keeps it from coming
 
 ## Review before open-sourcing, 2026-11-04 to 05
 
-Fela asked for a Sol review of the whole code, with fixes, until Sol found nothing more (CODE-11). Seven rounds of parallel Sol reviewers ran on gpt-6.1-sol at high effort, the last on the fixes alone: 12, 7, 7, 8, 9, 8 and 1 findings. Sol did not reach zero. The security and core reviewers were clean by round 4 (core found one defect again in round 6), and later findings were narrow cases in the page and in races.
+The user asked for a Sol review of the whole code, with fixes, until Sol found nothing more (CODE-11). Seven rounds of parallel Sol reviewers ran on gpt-6.1-sol at high effort, the last on the fixes alone: 12, 7, 7, 8, 9, 8 and 1 findings. Sol did not reach zero. The security and core reviewers were clean by round 4 (core found one defect again in round 6), and later findings were narrow cases in the page and in races.
 
 Declined, with the reason in each case that the effect is visible or small: an offline Inbox settings edit lost on replay; the old account's Codex meter after an account switch and a restart with no new reading; subagent spend attributed to the later prompt (totals stay right); seven very long queued messages passing Linux's argument limit, which fail visibly; a Pages comment list rebuilt during a pending deletion, whose Send then answers 404 and sends nothing wrong; Claude usage meters unknown on a macOS Keychain login; a Take back notice hovered past the server's 60-second hold; a comment deleted while Send waits for a page choice to save.
 
