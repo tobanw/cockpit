@@ -5523,7 +5523,7 @@ const BODY_LABELS = {
 };
 
 function isLabel(node) {
-  return Boolean(node) && node.nodeName === "STRONG" && node.textContent.trim() in BODY_LABELS;
+  return Boolean(node) && node.nodeName === "STRONG" && Object.hasOwn(BODY_LABELS, node.textContent.trim());
 }
 
 // A label that starts a line of a paragraph or a list item, after a single line break. Markdown keeps such a line

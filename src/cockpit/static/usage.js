@@ -120,10 +120,10 @@ function periodFromUrl() {
 // The link's measure, else the one picked last in this browser, else the share of a week.
 function measureChosen() {
   const linked = new URLSearchParams(location.search).get("measure");
-  if (linked in MEASURES) return linked;
+  if (Object.hasOwn(MEASURES, linked)) return linked;
   try {
     const stored = localStorage.getItem(MEASURE_KEY);
-    if (stored in MEASURES) return stored;
+    if (Object.hasOwn(MEASURES, stored)) return stored;
   } catch { /* storage blocked */ }
   return "week";
 }

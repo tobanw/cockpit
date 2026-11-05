@@ -18,10 +18,13 @@ window.PageComments = (() => {
   const deletions = new Map();
 
   async function settled(stepId) {
-    const pending = [...deletions.values()].filter((entry) => entry.stepId === stepId);
-    const failures = await Promise.all(pending.map((entry) => entry.result));
-    const failure = failures.find(Boolean);
-    if (failure) throw failure;
+    while (true) {
+      const pending = [...deletions.values()].filter((entry) => entry.stepId === stepId);
+      if (!pending.length) return;
+      const failures = await Promise.all(pending.map((entry) => entry.result));
+      const failure = failures.find(Boolean);
+      if (failure) throw failure;
+    }
   }
 
   function h(tag, props, ...children) {
