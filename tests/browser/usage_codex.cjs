@@ -24,7 +24,7 @@ const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chr
 const ROOT = path.resolve(__dirname, "..", "..");
 const PYTHON = path.join(ROOT, ".venv", "bin", "python");
 // The Codex accounts signed in on the devbox (config.CODEX_HOMES), each with its own meter.
-const CODEX_ACCOUNTS = [".codex", ".codex-2"].filter((folder) => fs.existsSync(path.join(os.homedir(), folder, "auth.json"))).length;
+const CODEX_ACCOUNTS = [".codex", ".codex-2", ".codex-3"].filter((folder) => fs.existsSync(path.join(os.homedir(), folder, "auth.json"))).length;
 // Cockpit's first count of the live transcripts.
 const COUNTED_MS = 15 * 60e3;
 

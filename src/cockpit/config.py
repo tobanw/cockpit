@@ -114,7 +114,7 @@ MOUNTED_ENTRIES = ("projects",)
 # The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
 # session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
 # counts no use.
-CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2")
+CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2", HOME / ".codex-3")
 
 
 def account(name: str) -> Account:

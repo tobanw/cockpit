@@ -608,8 +608,8 @@ def test_the_copy_runs_read_only_on_the_sessions_account_and_model(monkeypatch, 
     assert "--allowedTools" not in claude and "--add-dir" not in claude and "--strict-mcp-config" in claude
     denied = claude[claude.index("--disallowedTools") + 1].split(",")
     assert {"Read(~/.keeper/**)", "Read(~/.config/**)", "Read(**/.env)"} <= set(denied)
-    # CODEX-52: both Codex accounts' sign-in files, as permissions.SECRET_PLACES lists them.
-    assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)"} <= set(denied)
+    # CODEX-52: every Codex account's sign-in file, as permissions.SECRET_PLACES lists them.
+    assert {"Read(~/.codex/auth.json)", "Read(~/.codex-2/auth.json)", "Read(~/.codex-3/auth.json)"} <= set(denied)
     # CODEX-88: every credential place the card keeps closed.
     assert {"Read(~/.npmrc)", "Read(~/.netrc)", "Read(~/.aws/**)", "Read(~/.git-credentials)", "Read(~/.gnupg/**)"} <= set(denied)
     # From the twenty-sixth fix review: a credential place's link into the session's folder is closed where it leads.

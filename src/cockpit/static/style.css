@@ -471,6 +471,9 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .fam-sep { flex: none; width: 1px; height: 18px; background: var(--margin-line); }
 .lane { position: relative; display: grid; flex: none; align-content: center; row-gap: 2px; width: var(--lane); height: 18px; }
 .wk { position: relative; width: var(--w); height: 6px; margin-left: var(--x); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--pace); }
+/* Three accounts' bars still fit the lane's 18 px. */
+.lane:has(> .wk:nth-child(3)) { row-gap: 1px; }
+.lane:has(> .wk:nth-child(3)) > .wk { height: 5px; }
 .wk.unused { --pace: var(--etch); }
 .wk.under { --pace: var(--lamp-green); }
 .wk.near { --pace: var(--lamp-orange-fill); }
