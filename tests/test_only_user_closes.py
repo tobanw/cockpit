@@ -239,6 +239,7 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     # The same holds when the agent gives it back by closing the item again, and a one-sentence reply has a why
     # of its own.
     hand_off(world, finish["id"], text="And Dawid?")
+    all_reached(world)
     _put(world, stage="done", note="Dawid has WEB-13196 and knows it")
     shown = _step_state(world, finish["id"])
     assert (shown["ask"], shown["why"]) == (
@@ -359,6 +360,7 @@ def test_an_agent_s_new_close_returns_a_finish_step_the_user_sent_back(world: Wo
     item_id = _item(world)
     first = _write_finish(world)
     hand_off(world, first, text="Not done yet: the release is still to go")
+    all_reached(world)
     again = _put(world, stage="done", note="released to prod")
     assert again["finish_step"] == first
     step = _step_state(world, first)
@@ -500,6 +502,7 @@ def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World,
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
     hand_off(world, finish["id"], text="Merge it, get it to prod and warn Nameer")
+    all_reached(world)
     merged_pulls.add("Keeper-Dating/algo#9")
     refused = _agent(world).put("/api/items", json={"key": ITEM, "stage": "done"}, headers=world.agent())
     assert refused.status_code == 400 and "warn Nameer" in refused.json()["detail"]

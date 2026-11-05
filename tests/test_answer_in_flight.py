@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 
 from cockpit import db, history
 from tests.conftest import SESSION_A, World
-from tests.test_api import agent_client, put_item, put_step, run_sql
+from tests.test_api import agent_client, all_reached, hand_off, put_item, put_step, run_sql
+from tests.test_complete_task import ITEM, _agent, _item, _step
 from tests.test_delivery import message
 
 
@@ -90,3 +91,16 @@ def test_a_rewrite_made_before_the_message_arrived_does_not_answer_it(world: Wor
     finally:
         conn.close()
     assert "Codex moves to ff-run-2" in body
+
+
+def test_an_item_close_waits_while_the_message_that_handed_its_finish_step_is_on_its_way(world: World) -> None:
+    """CODEX-264: the hold covered only a step's return or withdraw, so an item put that returns a handed finish step
+    took it back to the user before the message arrived, answering the earlier question."""
+    _item(world)
+    finish = _step(world, "complete", [])
+    asked = hand_off(world, finish["id"], text="Also warn Nameer")
+    close = {"key": ITEM, "stage": "done", "note": "tickets in Done; Nameer warned"}
+    refused = _agent(world).put("/api/items", json=close, headers=world.agent())
+    assert refused.status_code == 409 and f"message {asked['id']}" in refused.json()["detail"], refused.text
+    all_reached(world)
+    assert _agent(world).put("/api/items", json=close, headers=world.agent()).status_code == 200

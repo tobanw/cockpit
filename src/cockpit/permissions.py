@@ -882,11 +882,14 @@ def _secrets_text(tool_name: str, tool_input: dict[str, Any]) -> str:
     """A shell call's text as `_unquoted_command` reads it, without its commands that only list or describe secrets
     (SECRETS_LISTING), when no other gcloud command or Secret Manager access is left: one whose words a variable
     fills, such as `gcloud "$group" versions access` fed by a list's output, or a `curl` of a version's `:access`
-    after the list, may read a value (from the second and third sol 6.1 reviews of to-do 581's change), so then the
-    whole text stands."""
+    after the list, may read a value (from the second and third sol 6.1 reviews of to-do 581's change), and so may a
+    `secrets` command group whose gcloud a variable names, such as `"$CLOUDSDK" secrets versions access` or
+    `"$CLOUDSDK" secrets --quiet versions access` (CODEX-263 and its fix review), so then the whole text stands. A file or resource name that holds the word (`> secrets.json`,
+    `projects/x/secrets/db`, `> /tmp/secrets`) is no command group; a bare file named `secrets` reads as one, which
+    errs toward refusing."""
     text = _unquoted_command(tool_name, tool_input)
     rest = SECRETS_LISTING.sub(" ", text)
-    return text if re.search(r"\bgcloud\b", rest) or SECRET_VALUE_ACCESS.search(rest) else rest
+    return text if re.search(r"\bgcloud\b|(?<![/\w.-])secrets\s", rest) or SECRET_VALUE_ACCESS.search(rest) else rest
 
 
 def lists_secret_names(tool_name: str, tool_input: dict[str, Any]) -> bool:

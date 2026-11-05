@@ -299,6 +299,20 @@ def test_a_list_of_production_secret_names_is_a_production_read_with_a_sentence(
         # A REST read of a version's value after the list (from the third sol 6.1 review).
         "gcloud secrets list --project=keeper-dating-prod; curl -sS -H 'Authorization: Bearer x'"
         " https://secretmanager.googleapis.com/v1/projects/keeper-dating-prod/secrets/db/versions/latest:access",
+        # A value read after the list through a gcloud a variable names (CODEX-263).
+        (
+            'gcloud secrets list --project=keeper-dating-prod; "$CLOUDSDK" secrets versions access latest --secret=db'
+            " --project=keeper-dating-prod"
+        ),
+        # ... also with a flag between the group and its subcommand (from the fix review of CODEX-263).
+        (
+            'gcloud secrets list --project=keeper-dating-prod; "$CLOUDSDK" secrets --quiet versions access latest'
+            " --secret=db --project=keeper-dating-prod"
+        ),
+        (
+            'gcloud secrets list --project=keeper-dating-prod; "$CLOUDSDK" secrets --project=keeper-dating-prod'
+            " versions access latest --secret=db"
+        ),
     ],
 )
 def test_only_a_plain_list_or_describe_of_secrets_reads_no_secret(command: str) -> None:
@@ -306,6 +320,24 @@ def test_only_a_plain_list_or_describe_of_secrets_reads_no_secret(command: str) 
     assert permissions.lists_secret_names("Bash", tool_input) is False
     assert permissions.may_read_production_secrets("Bash", tool_input) is True
     assert permissions.suggest_sentences("Bash", tool_input, "/home/sam/dev/keeper", HOME) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # A list saved to a file, and a describe by resource name, name the word but read no value (from the review
+        # of CODEX-263's fix).
+        "gcloud secrets list --project=keeper-dating-prod > /tmp/secrets.json",
+        "gcloud secrets describe projects/keeper-dating-prod/secrets/db",
+        # ... and a list saved to a path without an extension, then read (from the third review round).
+        "gcloud secrets list --project=keeper-dating-prod > /tmp/secrets && wc -l /tmp/secrets",
+        "gcloud secrets list --project=keeper-dating-prod > /tmp/secrets\n",
+    ],
+)
+def test_a_listing_whose_file_or_resource_names_secrets_still_lists_names(command: str) -> None:
+    tool_input = {"command": command}
+    assert permissions.lists_secret_names("Bash", tool_input) is True
+    assert permissions.may_read_production_secrets("Bash", tool_input) is False
 
 
 def test_a_list_of_staging_secret_names_gets_its_exact_command_as_its_only_tool_rule() -> None:

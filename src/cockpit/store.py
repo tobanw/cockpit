@@ -852,6 +852,7 @@ def _ask_to_finish(conn: sqlite3.Connection, item: dict[str, Any], actor: str, n
         if rank.finishing(step)
     )
     if shown["handoff_message_id"] is not None:
+        _hold_while_handing(conn, shown, actor, "return")
         _require_done_note(conn, shown, note)
         _answer_on_step(conn, shown, actor, note, now)
         conn.execute(
@@ -1590,6 +1591,19 @@ IN_FLIGHT = (
     " message is answered: read it when it arrives, rewrite the step so it answers it, then {action} it. A step put"
     " still goes through meanwhile."
 )
+
+
+def _hold_while_handing(conn: sqlite3.Connection, step: dict[str, Any], actor: str, action: str) -> None:
+    """Refuse a return or withdraw of a step the user handed off, by anyone but the user, while the user's handing
+    message is still queued or sending (SPEC NEXT-52, IN_FLIGHT): the step would come back answering an earlier
+    question. This holds for a step action and for an item put that returns a handed finish step (CODEX-264). A close
+    takes the step away without answering, and the close of an item's last step waits for the message on its own
+    (UNREACHED)."""
+    if actor == "user" or step["handoff_message_id"] is None:
+        return
+    asked = get_message(conn, step["handoff_message_id"])
+    if asked["author"] == "user" and asked["state"] in ("queued", "sending") and asked["dismissed_at"] is None:
+        raise Conflict(IN_FLIGHT.format(user=user_name(), step=step["id"], message=asked["id"], action=action))
 
 
 def _handed_steps(conn: sqlite3.Connection, item_id: int) -> list[dict[str, Any]]:
@@ -2584,10 +2598,8 @@ def step_action(
                     " closes a task. Withdraw the step when work is left."
                 )
             action, returned = "return", True
-        if actor != "user" and action in ("return", "withdraw") and step["handoff_message_id"] is not None:
-            asked = get_message(conn, step["handoff_message_id"])
-            if asked["author"] == "user" and asked["state"] in ("queued", "sending") and asked["dismissed_at"] is None:
-                raise Conflict(IN_FLIGHT.format(user=user_name(), step=step_id, message=asked["id"], action=action))
+        if action in ("return", "withdraw"):
+            _hold_while_handing(conn, step, actor, action)
         if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
             _require_done_note(conn, step, body.get("note", ""))
         if actor != "user" and action == "return" and step["handoff_message_id"] is not None and step["status"] == "open":
