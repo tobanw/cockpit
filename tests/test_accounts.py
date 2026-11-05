@@ -960,6 +960,12 @@ def test_a_retired_account_leaves_the_usage_display(
     retire_work(monkeypatch)
     shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
     assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+    # The folder lost the address it held; the record still names the folder.
+    work.state.write_text("{}")
+    saved["accounts"]["me@work.example"]["config_dir"] = str(work.folder)
+    path.write_text(json.dumps(saved))
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
 
 
 def test_removal_keeps_the_flags_of_the_newest_job_when_a_retired_account_holds_one(

@@ -349,9 +349,12 @@ def read(
         # The file's order first, so records reported at the same moment keep it.
         emails = [*saved, *(email for email in folders if email not in saved)]
         records = {email: record for email in emails if (record := latest(email, saved.get(email))) is not None}
-        retired = {accounts.email(each) for each in config.ACCOUNTS if accounts.retired(each)}
+        gone = [each for each in config.ACCOUNTS if accounts.retired(each)]
+        retired_emails = {accounts.email(each) for each in gone}
+        retired_folders = {str(each.folder) for each in gone}
         for email, record in records.items():
-            if email in retired:
+            # By folder too: a signed-out folder can lose the address it held.
+            if email in retired_emails or record.get("config_dir") in retired_folders:
                 continue
             account = record["account"]
             limits = record["rate_limits"]
