@@ -29,6 +29,11 @@ Cockpit reports unavailable sources rather than treating them as checked.
 
 You need Python 3.12, Git, [uv](https://docs.astral.sh/uv/), and a signed-in
 [Codex CLI](https://developers.openai.com/codex/cli/) or Claude Code installation.
+On Linux you also need a systemd user manager: Cockpit starts each `claude`
+command, and each agent run it launches itself, in its own scope with
+`systemd-run --user`. Check it with `systemctl --user status`; on a server you
+log in to over SSH, run `loginctl enable-linger "$USER"` once so the user
+manager keeps running. macOS does not need it.
 The browser assets are included; running Cockpit needs no frontend build.
 The checkout's `.python-version` selects the tested Python 3.12 series for `uv`.
 
