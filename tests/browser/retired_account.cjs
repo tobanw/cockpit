@@ -49,7 +49,7 @@ const { chromium } = require(PLAYWRIGHT);
       if (text.includes(words)) failures.push(`${width}px: the page still says "${words}"`);
     }
     const shot = path.join(work, `retired-${width}.png`);
-    await page.screenshot({ path: shot, clip: { x: 0, y: 0, width: Math.min(width, 280), height } });
+    await page.screenshot({ path: shot, clip: { x: 0, y: 0, width: width === 1280 ? 280 : width, height } });
     console.log(shot);
     await context.close();
   }
