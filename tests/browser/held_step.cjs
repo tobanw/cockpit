@@ -87,7 +87,7 @@ async function main() {
     await sleep(500);
 
     const urgentKey = `note:held-step-urgent-${stamp}`;
-    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Prod login broken", stage: "prod", sessions: [SESSION_B] });
+    await call(AGENT, "PUT", "/api/items", { key: urgentKey, title: "Prod login broken", stage: "building", sessions: [SESSION_B] });
     const urgentItem = (await call(user, "GET", "/api/state")).items.find((item) => item.key === urgentKey);
     await call(user, "PATCH", `/api/items/${urgentItem.id}`, { priority: "urgent" });
     const urgent = [];
