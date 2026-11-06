@@ -246,7 +246,7 @@ Start a session in the project's checkout only when no owner exists. Preserve ac
 
 **Prepare in two depths.** Up to four further items get a quick step from existing knowledge, in about ten minutes.
 Ask owners to use "Asked for a quick step". The body opens "Quickly prepared: <what remains unchecked>".
-Upgrade quick steps when they enter the four places or spares, or when fewer than four fully prepared steps remain.
+Cockpit gives a quick step a queue place as soon as one frees, with no separate preparation state. Ask for quick steps only where the ask stays right from what is already known, and never a quick `merge` or `approve` step. Upgrade quick steps when they enter the four places or spares, or when fewer than four fully prepared steps remain.
 Ask these owners before searching for more work. Remove the quick-preparation line after verification.
 
 Bring work forward in full sweeps and low queues: unfinished idle work, resolvable blocks, PR preparation, delayed reviews and assigned tasks.
@@ -336,7 +336,7 @@ Create a planning item saying the sweeper suggests it. Start a session in its ch
 Prepare reversible work up to one concrete user action: read, research, review, test, build an isolated change or draft a message.
 Keep preparation to about an hour, or prepare the first useful piece. Follow existing permissions for shared actions and posting.
 Put an ordinary step opening "The sweeper prepared this because your queue ran low."
-State the goal, work done, result, user's action and follow-through. Offer that action plus "Not now" as a closing answer.
+State the goal, work done, result, user's action and follow-through. Offer that action plus "Not now" as a closing answer. A `merge…` step refuses closing answers: offer the merge alone, and the owner closes the suggestion item if the user declines in a reply.
 The user can also reply with questions. Score suggestions below every step something already waits on.
 Finish with `Fill:` and source yields, owners asked and `prepared: N`. Cockpit manages later fills; finish without a polling loop.
 

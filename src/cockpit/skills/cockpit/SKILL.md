@@ -159,7 +159,7 @@ Cockpit compares estimates with timer time to calibrate the displayed bar and si
 Omitted fields keep stored values. A withdrawn step restarts using only fields in the new put.
 Supply its complete text when restoring it. A score-only put cannot restore its earlier body.
 Lists replace whole lists. Read `sessions`, `links` and `waiting_on` before adding entries.
-Clear lists with `[]` and text with `""`. Clear nullable actions such as `command` or `permission` with `null`.
+Clear lists with `[]` and text with `""`. Clear `closes`, `command` and `permission` with `null`; `closes: []` is refused.
 
 ## The CLI
 
@@ -255,6 +255,7 @@ Where supported, add a `check` that wakes it sooner:
 ```
 
 A `reached` check holds when all listed PRs reach the stage, including through a promotion or linked cherry-pick.
+It works only in repositories with branches named exactly `dev`, `staging` and `prod`. Elsewhere it never holds, so rely on `until` alone.
 Use `staging` or `prod` for these release checks. Cockpit checks every ten minutes.
 It wakes the session when time comes, the condition holds, or the check fails three consecutive times.
 An item without a session gets a new one in its project's checkout.
@@ -326,7 +327,7 @@ Save the message and previous step for the reader check. Do the requested work a
 | What remains | Action |
 | --- | --- |
 | Nothing on this step; the task continues | Close the step with `cockpit step done STEP_ID --as NAME --note "..."`. |
-| The task is finished | Put its `complete` step. Close the handed non-finish step when allowed. At `prod`, with nothing waiting, the complete put closes the last handed step through `closed_handed`. Supply your `session_id`. |
+| The task is finished | Close the handed step first with `cockpit step done`, then put the `complete` step; a new step is refused while a step stays handed. One exception: when it is the last open step at `prod` with nothing waiting, its close is refused, so put the `complete` step alone, with your `session_id`. That put closes the handed step and names it in `closed_handed`. |
 | The user will do it themselves | Rewrite the same item and need as their to-do, with the facts they need. Return it. |
 | The user still has a decision | Rewrite the same step as that decision and return it. Explain any change in the ask. |
 | The user asked questions | Put direct answers first on that same step, in the order asked, then return it. |
@@ -334,8 +335,8 @@ Save the message and previous step for the reader check. Do the requested work a
 Answer on the step the user asked on, including `read:` and `complete` steps.
 Quote exact wording when requested. A terminal reply can repeat the answer after delivery on the step.
 When several questions arrive, answer the latest delivered message and cover every point.
-Cockpit refuses premature returns or withdrawals while delivery is pending. End the turn, receive the message, then answer.
-A rewrite made before delivery answers an earlier message and does not satisfy the return protocol.
+The user's message arrives when your current turn ends. Cockpit does not check delivery for you, so make sure it reached you before you return or withdraw.
+End the turn, read the message, answer it on the step, then return. A rewrite made before the message arrived answers an earlier question.
 
 After rewriting an ordinary step, return it without `--note` to preserve your prepared decision.
 To return without rewriting, provide `--note "<your reply>"`. Cockpit puts the reply first, beneath the user's message.
@@ -505,7 +506,7 @@ The user supplies judgment. Finish the mechanics within their authorization:
   Tell the user who holds it, in the step or summary. Respect existing requests and working hours.
 - Follow an authorized change through its actual deployment stages. Check it and update the stage at each stop.
   Keep a handed merge step while promised follow-up remains. Set a release wait with the appropriate `reached` check.
-  Keep all change and release PR links. On waking, put the next trial step with links, or the finish step.
+  Keep all change and release PR links. On waking, rewrite that handed merge step as the next trial and return it, or put the finish step as under "Handed a step". A new step on the item is refused while the merge step stays handed.
   If the user closes an item early, move ongoing follow-up to an open linked item with its own wake condition.
 - Carry out the follow-up implied by the user's answer in the same turn. Update the summary with what you did.
   Use the team's configured workflow and keep the next owner explicit.
@@ -627,7 +628,7 @@ The body gives direct answers and one action. It needs no separate `why`.
 
 ### Fields
 
-Visible limits count link labels. URLs, Markdown emphasis, backticks and quoted `>` lines do not count.
+Visible limits count link labels. URLs, Markdown emphasis, backticks and quoted `>` lines do not count. `reply_hint` is plain text: its limit counts every character.
 Raw source caps still apply: 300 characters for ask and why; 20,000 for body, draft and each details body.
 Keep commit hashes and session UUIDs in details. The server refuses them in ask, why and body.
 
@@ -635,7 +636,7 @@ Keep commit hashes and session UUIDs in details. The server refuses them in ask,
 | --- | --- | --- |
 | `ask` | Aim for 70 characters; server allows 120 visible | Lowercase short line: rough outcome, semicolon, next decision. Use familiar names and keep links in the body. |
 | `why` | 160 visible characters | Usually empty. The ask and opening sentence explain why the step is here. |
-| `reply_hint` | 80 visible characters | Describe the expected kind of answer. Supply it whenever typed words are expected. |
+| `reply_hint` | 80 characters | Describe the expected kind of answer. Supply it whenever typed words are expected. |
 | `body` | 1,800 visible characters | Result, direct answers and recommendation. For replies, quote the full message with author, place and time. |
 | `details` | Three sections; 2,500 visible characters each | Situation, numbers, limits and reviewer evidence. Give each a plain title and opening explanation. |
 | `draft` | Exact text to post, within the raw source cap | Prepare it while writing. Use the user's required agent attribution and keep it understandable to the user. |
