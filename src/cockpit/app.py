@@ -1949,6 +1949,15 @@ def create_app(
         sweeper.resume(conn, "completed an item" if body.how == "complete" else "closed an item")
         return finish(conn, item_id, body.step_id, body.how, body.answer, body.note, body.reason, body.session_id, background)
 
+    # Reopen on a finished task (SPEC CONTROL-29): back to Busy as a message would take it, with no words to write.
+    @app.post("/api/items/{item_id}/take-up", dependencies=[Depends(user_only)])
+    def take_up_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
+        sweeper.resume(conn, "reopened a task")
+        reopened = store.reopen_plainly(conn, item_id, settings.checkouts_dir)
+        if reopened["send"] is not None:
+            background.add_task(deliverer.send, reopened["send"]["id"])
+        return reopened
+
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:
         reopened = store.reopen_item(conn, item_id, settings.checkouts_dir)
