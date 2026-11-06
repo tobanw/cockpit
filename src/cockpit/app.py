@@ -491,6 +491,11 @@ class FollowUp(Body):
     text: Text
 
 
+class ItemReopen(Body):
+    # Why the session reopens the task; Busy shows it on hover as the task's `doing`.
+    why: Line
+
+
 class ItemFinish(Body):
     nullable = frozenset({"answer", "session_id"})
 
@@ -1957,6 +1962,11 @@ def create_app(
         if reopened["send"] is not None:
             background.add_task(deliverer.send, reopened["send"]["id"])
         return reopened
+
+    # A session reopens a completed task it must still post on, with no step for the user (SPEC CONTROL-29).
+    @app.post("/api/items/{item_id}/agent-reopen", dependencies=[Depends(session_only)])
+    def agent_reopen_item(item_id: int, body: ItemReopen, request: Request, conn: Conn) -> dict[str, Any]:
+        return store.reopen_by_agent(conn, item_id, request.state.actor, body.why)
 
     @app.post("/api/items/{item_id}/reopen", dependencies=[Depends(user_only)])
     def reopen_item(item_id: int, background: BackgroundTasks, conn: Conn) -> dict[str, Any]:

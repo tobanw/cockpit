@@ -64,7 +64,6 @@ async function main() {
       const context = await browser.newContext({ viewport: { width: look.width, height: look.height }, colorScheme: look.colorScheme,
         isMobile: Boolean(look.phone), hasTouch: Boolean(look.phone) });
       await context.setExtraHTTPHeaders({ cookie });
-      context._workDir = work;
       const page = await context.newPage();
       await page.addLocatorHandler(page.locator("dialog#idle[open]"), (dialog) => dialog.locator("button", { hasText: "Return" }).click()
         .catch((error) => { if (!/has been closed/.test(error.message)) throw error; }));
@@ -110,7 +109,6 @@ async function main() {
       await sleep(1500);
       const stillReopen = await page.locator(`.item-card[data-item="${target.id}"] .button.reopen-task`).count();
       say("the open task's card shows no Reopen", stillReopen === 0, `${stillReopen} Reopen buttons`);
-      if (look === LOOKS[0]) await agentStep(page, info, readState, used, say);
       say("no page errors", errors.length === 0, errors.join(" | "));
       await context.close();
     }
@@ -121,46 +119,6 @@ async function main() {
   const failed = results.filter((result) => !result.ok).length;
   console.error(`${results.length - failed} passed, ${failed} failed; screenshots in ${work}`);
   if (failed) process.exitCode = 1;
-}
-
-// An agent that must still post on a completed task puts one `reopen` step; its card offers "Reopen it" and no Task
-// done, and the press takes the task back to Busy.
-async function agentStep(page, info, readState, used, say) {
-  const done = "#sidebar details.sidebar-group.done";
-  const state = await readState();
-  const target = state.items.find((item) => item.group === "done" && item.stage === "done" && !item.archived && !used.has(item.id));
-  if (!target) throw new Error("no finished task left in the copy");
-  used.add(target.id);
-  await fetch(`${info.origin}/api/items`, { method: "PUT", headers: AGENT, body: JSON.stringify({ key: target.key, sessions: [WORKING_SESSION] }) });
-  const put = await fetch(`${info.origin}/api/steps`, { method: "POST", headers: AGENT, body: JSON.stringify({
-    item_key: target.key, need: "reopen", ask: "the test run still posts here; reopen it?", size: "small",
-    session_id: WORKING_SESSION, answers: [{ text: "Reopen it", closes: false }] }) });
-  say("Cockpit takes the agent's reopen step on the completed task", put.ok, `${put.status} ${await put.text()}`);
-  await page.reload();
-  await page.locator(done).waitFor({ state: "attached", timeout: 30e3 });
-  // With a step for the user on it, the task lists where its step is, not in Finished this week.
-  const group = await page.locator(`#sidebar li[data-item="${target.id}"]`).first()
-    .evaluate((li) => li.closest("details.sidebar-group")?.className || "none").catch(() => "not listed");
-  say("the task with the reopen step lists in the Inbox (the queue group)", /\bqueue\b/.test(group), group);
-  const row = page.locator(`#sidebar li[data-item="${target.id}"] .side-row`).first();
-  if (await row.count()) {
-    const holder = page.locator(`#sidebar li[data-item="${target.id}"]`).first().locator("xpath=ancestor::details[1]");
-    if (!(await holder.evaluate((el) => el.open))) await holder.locator("> summary").click();
-    await row.click();
-  }
-  const card = page.locator(`.next-card[data-step]`).first();
-  const answer = card.locator(".button.answer", { hasText: "Reopen it" });
-  await answer.waitFor({ state: "visible" });
-  say("the step's card offers no Task done", (await card.locator(".task-done").count()) === 0, "Task done shown");
-  await page.screenshot({ path: path.join(work(page), "agent-step.png") });
-  await answer.click();
-  const after = (await waitFor(readState, (now) => now.items.find((item) => item.id === target.id)?.stage === "building", 20e3))
-    .items.find((item) => item.id === target.id);
-  say("its press takes the task back to Busy", after?.stage === "building" && after?.group === "busy", JSON.stringify({ stage: after?.stage, group: after?.group }));
-}
-
-function work(page) {
-  return page.context()._workDir;
 }
 
 async function waitFor(read, done, ms = 5000) {
