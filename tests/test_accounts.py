@@ -89,7 +89,7 @@ def test_account_setup_rejects_invalid_targets_before_changing_anything(tmp_path
     args = [] if target is None else [str(tmp_path / "outside") if target == "outside" else f"{home}/{target}"]
     result = subprocess.run(
         ["sh", str(Path(__file__).parents[1] / "scripts/second-account.sh"), *args],
-        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True,
+        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 1
     assert "direct child of HOME" in result.stderr or "directly under HOME" in result.stderr

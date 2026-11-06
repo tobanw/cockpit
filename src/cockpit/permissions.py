@@ -26,6 +26,7 @@ answer still adds its rule (SPEC PERM-9).
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -1004,7 +1005,7 @@ def _pinned(command: str) -> bool:
         if not (
             any(re.fullmatch(rf"CLOUDSDK_CORE_PROJECT={project}", word) for word in assignments)
             or any(re.fullmatch(rf"--project={project}", word) for word in args)
-            or any(word == "--project" and re.fullmatch(project, value) for word, value in zip(args, args[1:]))
+            or any(word == "--project" and re.fullmatch(project, value) for word, value in itertools.pairwise(args))
         ):
             return False
     return True
