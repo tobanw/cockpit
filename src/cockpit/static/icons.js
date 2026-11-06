@@ -7,7 +7,7 @@
 // Two uses, one set:
 // - Icons.icon("check") gives an inline <svg> with the classes "icon icon-check". style.css sizes it:
 //   16 px inside keys, 12 px beside text.
-// - Every drawing is also a CSS mask on:root, --mark-NAME, for marks drawn by a stylesheet in a
+// - Every drawing is also a CSS mask on :root, --mark-NAME, for marks drawn by a stylesheet in a
 //   pseudo-element (a section's emblem, a group's mark, a stage). style.css paints the mask in a theme
 //   colour through --glyph. This script loads in <head> without defer, so the masks are there at the
 //   first paint.

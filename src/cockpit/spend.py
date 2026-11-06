@@ -116,7 +116,7 @@ TOP_TURNS = 50
 MISS_TURNS = 10
 # The start of a turn's prompt kept to show it.
 PROMPT_CHARS = 240
-# Claude Code writes an assistant entry's message as {"model", "id",..., "content",..., "usage",...} and its
+# Claude Code writes an assistant entry's message as {"model", "id", ..., "content", ..., "usage", ...} and its
 # timestamp after the message. These read a call without parsing its content, which can run to megabytes; an entry
 # laid out otherwise is parsed whole.
 CALL_HEAD = re.compile(r'"message":\{"model":"([^"]*)","id":"([^"]*)"')

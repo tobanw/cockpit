@@ -12,7 +12,7 @@
    Light is warm paper with dark ink; dark is a warm near-black with light ink.
    Type: Source Serif 4 for the ask and the headings (look.css), Inter for everything else; readouts
    (counts, clocks, ages) take var(--readout).
-   Marks (UI-25, UI-34): icons.js draws each as a line icon on a 16 px grid and sets it on:root as a mask,
+   Marks (UI-25, UI-34): icons.js draws each as a line icon on a 16 px grid and sets it on :root as a mask,
    --mark-NAME; an element picks one through --glyph and paints it in a theme colour (marks.css).
    Motion: nothing moves on its own without end (UI-23), and in Next up nothing moves except in answer to
    the user's own click (UI-16). Lights are still; a change of state may play once, then rest.
@@ -582,7 +582,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 /* The usage stands just left of the buttons, also when the header wraps: Claude's usage windows are one group (look.css sets them 4 px apart). */
 #usage { display: inline-flex; align-items: center; gap: 0; flex-shrink: 0; margin-left: auto; background: var(--shield-well); box-shadow: var(--shield-well-in); }
 #usage:empty { display: none; }
-#usage ~.top-right { margin-left: 0; }
+#usage ~ .top-right { margin-left: 0; }
 /* At 1000 px and below the header has two lines: the brand, the tabs and the keys, then the counts
    with the usage at the line's end. The empty flex item breaks the line. */
 @media (max-width: 1000px) {
@@ -591,14 +591,14 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
   .top-inner > .counts:empty { display: none; }
   /* A margin, so the space stays outside the usage's box. */
   #usage { order: 3; margin: 0 0 8px; }
-  #usage ~.top-right { margin-left: auto; }
+  #usage ~ .top-right { margin-left: auto; }
 }
 @media (max-width: 640px) {
   .usage { height: 32px; }
   /* The second line is as wide as the first (UI-33): the timer at its start and the usage filling the
      rest, each 7-day bar taking the line's free room, so both lines end at Add's right edge. */
   #usage { flex: 1 1 124px; min-width: 0; }
-  #usage >.usage { flex: 1 1 0; min-width: 0; }
+  #usage > .usage { flex: 1 1 0; min-width: 0; }
   .usage.fail { width: auto; }
 }
 
@@ -767,8 +767,8 @@ summary.button::-webkit-details-marker { display: none; }
 .button.ghost { background: transparent; box-shadow: none; color: var(--text-2); }
 /* Add is its plus alone, on every screen; the words are for screen readers and the tooltip. */
 #add { justify-content: center; padding: 0; }
-#add.label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#add.icon { margin: 0; color: currentColor; }
+#add .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#add .icon { margin: 0; color: currentColor; }
 .button.small { height: 24px; padding: 0 8px; font-size: var(--fs-meta); }
 /* A latched key: filled, in a hairline frame. */
 .button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line), inset 0 2px 0 0 var(--line-strong); }
@@ -1658,7 +1658,7 @@ body.pulse-dim .paused-time { opacity: .5; }
   pointer-events: none;
 }
 /* A queue row on the clock: the same stripe, painted over the row's head so hover and an open row keep it,
-   and rounded with the list's corners on its first and last row (phone lists are square). It is the row's::before, since::after
+   and rounded with the list's corners on its first and last row (phone lists are square). It is the row's ::before, since ::after
    carries the change flash (motion.css). */
 .row.on-clock { position: relative; }
 .row.on-clock::before {
@@ -2275,7 +2275,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .group-name[title] { cursor: help; }
 .group > .list, .group > div, .group > .closed-list { margin: 4px 0 8px; }
 /* The work beyond the queue sits a notch quieter than the queue. */
-#work.list { box-shadow: var(--shadow-flat); }
+#work .list { box-shadow: var(--shadow-flat); }
 
 /* An item's controls: priority, goal and stage menus, whose goal it blocks; on a row, Close at the end. */
 .item-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
@@ -2567,7 +2567,7 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 /* On wider screens every row of the queue's lists ends in the same 24 px slot, Reopen's in a closed row
    and empty elsewhere, so the ages share one right edge down Next up's lists and Closed. */
 @media (min-width: 641px) {
-  #queue.row-head::after,.step-row >.row-head::after,.closed-list > li:not(:has(>.reopen))::after { content: ""; flex: none; width: 24px; }
+  #queue .row-head::after, .step-row > .row-head::after, .closed-list > li:not(:has(> .reopen))::after { content: ""; flex: none; width: 24px; }
   .closed-list > li { padding-right: 16px; }
 }
 
@@ -2784,7 +2784,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   :is(.top-inner, .rail-foot) :is(.button, summary.button, .brand)::after { content: ""; position: absolute; inset: -8px -2px; }
   /* Feedback moves into the brand menu and a working connection shows no dot, so the first line fits
      360 px. */
-  #feedback-mode,.live-dot.ok,.key-tray:has(> #feedback-mode:only-child) { display: none; }
+  #feedback-mode, .live-dot.ok, .key-tray:has(> #feedback-mode:only-child) { display: none; }
   .brand-menu .menu-list > .phone-only { display: flex; }
   /* The tabs keep Cockpit, Board and the page the user is on; Briefing, Usage, Spec and Skills move into the brand
      menu with Feedback. An unread briefing lights the brand key's corner, as its menu entry does, since

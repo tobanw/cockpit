@@ -37,7 +37,7 @@ ARTIFACT_READS = frozenset({"read", "list", "open"})
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([\w.-]+)\"|\\?([\w.-]+))")
 # Where `_scan` took out a heredoc's text: the operator's place holds its number between two of these.
 HEREDOC_MARK = "\x00"
-# `$(cat <<'EOF'... EOF)` as a --body value, its heredoc's text taken out.
+# `$(cat <<'EOF' ... EOF)` as a --body value, its heredoc's text taken out.
 CAT_HEREDOC = re.compile(rf"\$\(\s*cat\s*<<{HEREDOC_MARK}(\d+){HEREDOC_MARK}\s*\)")
 # A comment starts at a `#` that starts a word.
 WORD_START = " \t\n;&|()<>"
@@ -258,7 +258,7 @@ def _bash_refusal(command: str, whole: str, earlier: Earlier) -> str | None:
                 one and target is not None and target != "-" and (chain.folder or os.path.isabs(target))
                 and not (searched and relative)
             ):
-                # bash follows the folder's path as written (`cd link && cd..` goes back), its links resolved with -P;
+                # bash follows the folder's path as written (`cd link && cd ..` goes back), its links resolved with -P;
                 # it fails where a folder before a `..` is missing, and stays where it was.
                 folder = os.path.join(chain.folder or "", target)
                 if ".." in target.split("/") and not os.path.isdir(folder):

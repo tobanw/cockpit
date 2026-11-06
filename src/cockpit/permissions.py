@@ -315,7 +315,7 @@ READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
     " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
     " gh pr view, gh api GET calls, cockpit get and list calls, and a python3 or jq one-off that only prints their"
-    " output. Credential files stay out: ~/.ssh, ~/.config/gh,"
+    " output. Credential files stay out: ~/.ssh, ~/.config/gh, ~/.config/gcloud,"
     " ~/.claude/.credentials.json and .env files."
 )
 JOB_FOLDER_WORK = (
@@ -384,7 +384,7 @@ SECRET_NAMES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 # Credential places whose files the card never shows and the explanation never reads, under home: Cockpit's own
 # sign-in secrets among them, and Codex's. The side chat's copy may read none of them either (sidechat.SECRET_FILES).
 SECRET_PLACES = (
-    ".ssh", ".config/gh", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
+    ".ssh", ".config/gh", ".config/gcloud", ".config/git/credentials", ".gnupg", ".aws", ".kube", ".docker",
     *SECRET_NAMES,
     *(str(path.relative_to(config.HOME)) for path in (
         config.TOKEN_PATH, config.LOCAL_LOGIN_PATH, config.COOKIE_KEY_PATH, config.GOOGLE_CLIENT_PATH, config.SECRETS_DIR,
@@ -1077,11 +1077,17 @@ def showable(path: Path, home: Path) -> Path | None:
         return None
 
 
+# Where a credential folder keeps only its command logs, over 100,000 files, which `place_contents` passes by.
+LOG_FOLDERS = (".config/gcloud/logs",)
+
+
 def place_contents(place: Path, home: Path) -> tuple[list[Path], set[tuple[int, int]]]:
     """What the links anywhere in a credential place resolve to (~/.aws/sso/cache/session.json among them), and the
     identity (device, inode) of each file in it, the place itself when it is a file, in the folders links lead to as
-    well, each folder once, including nested folders. A folder it cannot list raises, so `showable` closes every file
+    well, each folder once, outside LOG_FOLDERS. A folder it cannot list raises, so `showable` closes every file
     rather than miss one; a missing place holds nothing."""
+    # By name: a log folder linked to another place leaves that place to be walked.
+    logs = {home / name for name in LOG_FOLDERS}
     passed: set[str] = set()
     targets: list[Path] = []
     files: set[tuple[int, int]] = set()
@@ -1089,7 +1095,7 @@ def place_contents(place: Path, home: Path) -> tuple[list[Path], set[tuple[int, 
     while folders:
         top = folders.pop()
         real = os.path.realpath(top)
-        if real in passed:
+        if top in logs or real in passed:
             continue
         passed.add(real)
         try:

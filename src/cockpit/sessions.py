@@ -100,7 +100,7 @@ class Session:
     tempo: str  # active | idle | blocked, from the job file; empty for a session without one
     job_state: str  # the job file's own state: it stays working while a turn is under way; empty without one
     # The kinds of background work the job file lists as running: local_bash (a command), local_agent (a
-    # subagent), session_cron (a scheduled prompt), artifact_watch,...; empty without a job file.
+    # subagent), session_cron (a scheduled prompt), artifact_watch, ...; empty without a job file.
     in_flight: list[str]
     cwd: str
     detail: str  # the session's own one-line summary of what it is doing

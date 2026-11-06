@@ -1669,7 +1669,7 @@ def test_work_before_dev_is_agent_work_and_prod_with_nothing_waiting_is_no_ones(
     finish = put_step(world, need="complete", ask="Shared lists keep reminders; check it and close")["step"]["id"]
     put_item(world, stage="prod")
     assert state_item(world, item["id"])["ball"] == "you"
-    #...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
+    # ...and once that finish step is withdrawn, the work is no one's until the sweep gives it a next move.
     withdrawn = agent_client(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent())
     assert withdrawn.status_code == 200, withdrawn.text
     assert state_item(world, item["id"])["ball"] == "nobody"

@@ -229,7 +229,7 @@ async function shows(tag, words) {
 }
 
 // Whether exactly one element is there, visible and inside every ancestor that clips it, its tap area too: a
-// phone grows it with an::after of its own size or more, centred on it (style.css).
+// phone grows it with an ::after of its own size or more, centred on it (style.css).
 async function whole(target) {
   if (await target.count() !== 1) return false;
   return target.evaluate((el) => {

@@ -3,7 +3,7 @@
 // Starts serve_slow.py (this checkout's Cockpit on a synthetic database, every non-GET /api/
 // request held 2 s), seeds fresh items, steps and permission requests through the agent API, signs
 // in with the harness's cookie, and presses each control. A control passes when the change it should
-// make (the step leaves, Next up changes, a toast says what happened, Update shows busy,...) is on
+// make (the step leaves, Next up changes, a toast says what happened, Update shows busy, ...) is on
 // the page within LIMIT_MS of the click. With the server held for 2 s, a change that waits for the
 // server shows up after about 2000 ms and fails. A change after SLOW_MS passes and is marked slow: the page's
 // redraw on the synthetic data takes about 300 ms on a loaded host.

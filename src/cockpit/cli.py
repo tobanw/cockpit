@@ -42,8 +42,8 @@ LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SEND_WAIT_SECONDS = 150
 SEND_POLL_SECONDS = 1.0
 # `cockpit get` lists live sessions idle this long for the sweeper to judge (SPEC SESSION-13). Claude Code closes a
-# background session after about an hour idle, but not one that watches an artifact it published or has a queued task
-#, so the ones still running past the hour are those.
+# background session after about an hour idle, but not one that watches an artifact it published or has a queued task,
+# so the ones still running past the hour are those.
 IDLE_LISTED_SECONDS = 60 * 60
 # How often a waiting permission hook checks Cockpit and the transcript, and how much of auto mode's reason it
 # sends. The tool input goes whole, since Allow lets the whole call run. The transcript tail covers the

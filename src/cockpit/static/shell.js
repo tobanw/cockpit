@@ -125,7 +125,7 @@
         wordStart = true;
       } else if ((wordStart && (rest.startsWith("((") || /^\[\[\s/.test(rest)) && commandStart())
           || (rest.startsWith("((") && afterFor())) {
-        // Arithmetic (( )), also a `for ((;; ))` header (written `for((` too), and a test [[ ]] are one part: their
+        // Arithmetic (( )), also a `for (( ; ; ))` header (written `for((` too), and a test [[ ]] are one part: their
         // parentheses, `;` and | are not the shell's.
         const end = rest.startsWith("((") ? closing(s, i + 1) : s.indexOf("]]", i) < 0 ? s.length : s.indexOf("]]", i) + 2;
         const close = rest.startsWith("((") && s[end] === ")" ? end + 1 : end;

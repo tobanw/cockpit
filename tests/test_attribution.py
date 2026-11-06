@@ -277,7 +277,7 @@ def test_a_post_another_program_runs_or_a_side_effect_changes_is_checked(tmp_pat
         "gh pr comment 10 --body-file signed.md $(printf Unsigned > signed.md)",
         # A cd's own output can go to the body file.
         f"cd /nonexistent-cockpit-test 2> {base}/signed.md; gh pr comment 10 --body-file {base}/signed.md",
-        # bash's cd follows the path as written: `cd link && cd..` is back in base, where body.md is unsigned.
+        # bash's cd follows the path as written: `cd link && cd ..` is back in base, where body.md is unsigned.
         "cd link && cd .. && gh pr comment 10 --body-file body.md",
         # A heredoc on descriptor 2 is not gh's stdin, which here is the pipe.
         f"printf Unsigned | gh pr comment 10 --body-file - 2<<'EOF'\n{SIGNED}\nEOF",

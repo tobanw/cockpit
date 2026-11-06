@@ -87,7 +87,7 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
 
 
 # `git bisect run` and git hooks export these, and they outrank `git -C`: under them the spec repo's setup wrote the
-# test identity into the outer checkout's.git/config, so the checkout's commits were authored "Test"
+# test identity into the outer checkout's .git/config, so the checkout's commits were authored "Test"
 OUTER_GIT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 
 

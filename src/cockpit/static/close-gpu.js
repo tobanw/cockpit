@@ -273,7 +273,7 @@ window.GpuCloses = (() => {
 
   // Paint `el` (the copy, on the page where the card was) into a 2D canvas: backgrounds, hairline rings,
   // borders, icons, same-site images, the words in text boxes and each word of text where the browser laid it
-  // out, in the page's own fonts. Soft shadows, gradients and::before/::after content are left out. The key's
+  // out, in the page's own fonts. Soft shadows, gradients and ::before/::after content are left out. The key's
   // flood of light is left out too: the close draws its own light at the key.
   function paint(el) {
     const r = el.getBoundingClientRect();

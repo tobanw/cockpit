@@ -82,7 +82,7 @@ async function main() {
       render(false);
     }, [stepId, crowded, timer]);
 
-    // A label would be the head's::before, leading the item's line: the room from the head's left edge to
+    // A label would be the head's ::before, leading the item's line: the room from the head's left edge to
     // the line's first part, as tall as that part. A tap area is the mark's box grown to 44 px.
     const measure = () => card.evaluate((el) => {
       const head = el.querySelector(".step-context");
@@ -94,7 +94,7 @@ async function main() {
       const strip = head.querySelector(".context-marks").getBoundingClientRect();
       const marks = [...head.querySelectorAll(".context-marks > *")].filter(shown);
       const rects = marks.map((mark) => mark.getBoundingClientRect());
-      // A tap area is the element's box joined with the box its::after draws (the page's 44 px areas). The
+      // A tap area is the element's box joined with the box its ::after draws (the page's 44 px areas). The
       // running timer is no key itself: its pause key is.
       const tapArea = (node) => {
         const rect = node.getBoundingClientRect();

@@ -1,5 +1,5 @@
 /* The Usage page (usage.html, usage.js). It loads after style.css and uses its tokens and shared parts:
-   the header, banners, section headings (.section-head), the segmented control (.seg) and.link-button. */
+   the header, banners, section headings (.section-head), the segmented control (.seg) and .link-button. */
 
 :root {
   /* The four kinds of token, in the working blue: uncached input full, cache writes and reads paler
@@ -30,7 +30,7 @@
 .spend-controls button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-card); }
 .spend-lede { margin: 14px 0 8px; max-width: 72ch; color: var(--text-2); font-size: var(--fs-meta); }
 
-/* The weekly meters and the period's tiles as readouts: a large figure with its label. The:root rules
+/* The weekly meters and the period's tiles as readouts: a large figure with its label. The :root rules
    below make them cards of the page. */
 .meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .meters + .meters { margin-top: 8px; }
@@ -212,16 +212,16 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 :root .meter-tick { top: -2px; height: 7px; background: var(--text); }
 
 /* Section headings: an emblem per section (icons.js). */
-#spend-where.section-head h2::before { --glyph: var(--mark-chart); }
-#spend-misses.section-head h2::before { --glyph: var(--mark-hourglass); }
-#spend-models.section-head h2::before { --glyph: var(--mark-layers); }
-#spend-daily.section-head h2::before { --glyph: var(--mark-flag); }
-#spend-sessions.section-head h2::before { width: 8px; margin-right: 1px; --glyph: var(--mark-bot); }
-#spend-skills.section-head h2::before { --glyph: var(--mark-key); }
-#spend-origins.section-head h2::before { --glyph: var(--mark-mail); }
-#spend-session-kinds.section-head h2::before { --glyph: var(--mark-people); }
-#spend-top.section-head h2::before { --glyph: var(--mark-radar); }
-#spend-limits.section-head h2::before { --glyph: var(--mark-clock); }
+#spend-where .section-head h2::before { --glyph: var(--mark-chart); }
+#spend-misses .section-head h2::before { --glyph: var(--mark-hourglass); }
+#spend-models .section-head h2::before { --glyph: var(--mark-layers); }
+#spend-daily .section-head h2::before { --glyph: var(--mark-flag); }
+#spend-sessions .section-head h2::before { width: 8px; margin-right: 1px; --glyph: var(--mark-bot); }
+#spend-skills .section-head h2::before { --glyph: var(--mark-key); }
+#spend-origins .section-head h2::before { --glyph: var(--mark-mail); }
+#spend-session-kinds .section-head h2::before { --glyph: var(--mark-people); }
+#spend-top .section-head h2::before { --glyph: var(--mark-radar); }
+#spend-limits .section-head h2::before { --glyph: var(--mark-clock); }
 /* Which account new sessions start on, and the user's choice of one for a while. */
 .prefer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; font-size: var(--fs-meta); line-height: 16px; }
 .prefer-status { flex-basis: 100%; color: var(--shield-text); }
@@ -235,7 +235,7 @@ th[aria-sort] > .sort-key { color: var(--text); font-weight: 600; }
 .prefer .seg button.prefer-chosen { position: relative; }
 .prefer-passed { position: absolute; inset: auto 6px 3px 6px; height: 2px; overflow: hidden; border-radius: 1px; background: color-mix(in oklab, var(--surface) 28%, transparent); }
 .prefer-passed::before { content: ""; display: block; width: var(--passed); height: 100%; background: var(--surface); }
-#spend-codex.section-head h2::before { --glyph: var(--mark-bot); }
+#spend-codex .section-head h2::before { --glyph: var(--mark-bot); }
 
 @media (max-width: 900px) {
   .spend-layout { padding-top: 16px; }

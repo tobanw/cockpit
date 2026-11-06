@@ -169,6 +169,9 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
                "tool_input": {"command": "python3 ~/review.py && python3 ~/deploy.py"}}
     assert "ghp_0123456789" not in explain._files(request, home) and permissions.showable(home / "deploy.py", home) is None
     assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
+    # gcloud's log folder, passed by, linked to another place leaves that place walked.
+    (home / ".config/gcloud").mkdir()
+    (home / ".config/gcloud/logs").symlink_to(home / ".aws")
     os.link(home / "dotfiles/aws/credentials", home / "aws.py")
     assert permissions.showable(home / "aws.py", home) is None
     # A credential folder it cannot list closes every file.
@@ -181,7 +184,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
 
 
 def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
-    # A project's.npmrc holds a token as much as the home folder's does.
+    # A project's .npmrc holds a token as much as the home folder's does.
     home = tmp_path
     for name in ("dev/app/.npmrc", "dev/app/.pypirc", "dev/app/.git-credentials", "dev/app/.netrc"):
         (home / name).parent.mkdir(parents=True, exist_ok=True)

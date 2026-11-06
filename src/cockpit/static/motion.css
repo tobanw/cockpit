@@ -166,7 +166,7 @@
 /* After a close or a Send on Next up, the page starts a shade darker under the leaving card's animation
    and lightens into place as the next step comes in; motion.js's dimNext adds this shade and fades it out. It
    covers the whole window, the header, the phone bar and the margins beside the column included, and
-   lets every click through. The toast with its Undo (30) and the leaving card's copies (.close-fx and.tear-piece at
+   lets every click through. The toast with its Undo (30) and the leaving card's copies (.close-fx and .tear-piece at
    39) stay over it. */
 :root { --arrive-dim: oklch(0.25 0.01 65 / .16); }
 @media (prefers-color-scheme: dark) {

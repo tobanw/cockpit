@@ -348,7 +348,7 @@ class AccountIndex:
         payload, stamp = entry["payload"], str(entry["timestamp"])
         if entry.get("type") == "session_meta":
             source = payload.get("source") or ""
-            # A subagent's session names its parent: {"subagent": {"thread_spawn": {"parent_thread_id":...}}}.
+            # A subagent's session names its parent: {"subagent": {"thread_spawn": {"parent_thread_id": ...}}}.
             known.cwd, known.source = str(payload.get("cwd") or ""), source if isinstance(source, str) else "subagent"
             return
         if payload.get("type") != "token_count":

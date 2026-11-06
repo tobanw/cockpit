@@ -1,4 +1,19 @@
-// The step card's head and fold (NEXT-49 to NEXT-53
+// The step card's head and fold. Checks, on the item's one step, which the user handed off and its session
+// rewrote and gave back:
+// - the heading is the task's name, with the ask under it as a short line: the part before the semicolon in a
+//   lighter colour than the next decision after it;
+// - above the content, the story's one-sentence summary and the user's last message, cut after its first words
+//   with a "N more words" button that opens the rest;
+// - the rest of the history sits in a closed fold that opens on a click;
+// - the reply box's placeholder is the step's reply hint;
+// - Task done stands among the answer buttons;
+// - at phone width nothing scrolls sideways, and the page logs no errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a fixture database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed. Screenshots go to the
+// folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/step_head.cjs [screenshot folder]
 
 "use strict";
 
@@ -98,7 +113,7 @@ async function main() {
     check("the heading is the task's name", heading === TITLE, heading);
     const done = (await card.locator(".short-line .short-done").innerText()).trim();
     const next = (await card.locator(".short-line .short-next").innerText()).trim();
-    check("the short line splits at its semicolon", done.startsWith("page rebuilt") && next.includes("check it and close"), `${done} | ${next}`);
+    check("the short line splits at its semicolon", done.startsWith("weekly reminders added") && next.includes("check the sample list"), `${done} | ${next}`);
     const colours = await card.locator(".short-line").evaluate((line) => [".short-done", ".short-next"].map((part) => getComputedStyle(line.querySelector(part)).color));
     check("what happened is lighter than the next decision", colours[0] !== colours[1], colours.join(" vs "));
 
@@ -106,11 +121,11 @@ async function main() {
     check("the story's summary sentence shows above the content", summary === SUMMARY, summary);
     const said = card.locator(".fold-said");
     const short = await said.innerText();
-    check("the user's last message shows cut, with how long ago", short.includes("Please make the head") && !short.includes("after meetings") && /ago|now/.test(short), short);
+    check("the user's last message shows cut, with how long ago", short.includes("Please let me set") && !short.includes("with Ana") && /ago|now/.test(short), short);
     const more = said.locator(".fold-said-more");
     check("a button says how many words are left", /\d+ more words/.test(await more.innerText()), await more.innerText());
     await more.click();
-    check("the button opens the whole message", (await card.locator(".fold-said").innerText()).includes("after meetings"), await card.locator(".fold-said").innerText());
+    check("the button opens the whole message", (await card.locator(".fold-said").innerText()).includes("with Ana"), await card.locator(".fold-said").innerText());
 
     const history = card.locator(".fold-all > .history, .fold-all section.history").first();
     check("the rest of the history starts closed", !(await history.isVisible().catch(() => false)), "it shows");

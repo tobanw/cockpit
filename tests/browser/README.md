@@ -403,8 +403,8 @@ It prints one line per check and exits 0 when all passed. A run takes under a mi
 
 ## A session's reply on the step card
 
-`history_refresh.cjs` checks that a reply reaches a returned step's card with no other change to the page
-, against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
+`history_refresh.cjs` checks that a reply reaches a returned step's card with no other change to the page,
+against `serve_preview.py`. The harness confirms no delivery and reads no transcripts, so the
 test writes the sent message and the turn into the fixture database itself:
 
 - an idle page refetches the shown history within 20 s, and an unchanged history asks for no redraw;

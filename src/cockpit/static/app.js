@@ -6774,7 +6774,7 @@ function drawing(markup, cls) {
   return svg;
 }
 
-// Claude's mark: its rays filled solid in Claude's orange (style.css.fam-mark.claude).
+// Claude's mark: its rays filled solid in Claude's orange (style.css .fam-mark.claude).
 function claudeMark() {
   let rays = "";
   for (let k = 0; k < 8; k++) {
@@ -8542,7 +8542,7 @@ function blockedLine(request, sessions) {
 // the rule. A block auto mode lifts when the user asks for the work in their own words (PERM-13) opens on
 // that message instead, with Send as you as its first answer and the rule editor closed: every blocked call does,
 // but one that may read production's secrets.
-// The folder the call runs in, under the call (PERM-26): a relative path such as `rm.venv` means
+// The folder the call runs in, under the call (PERM-26): a relative path such as `rm .venv` means
 // something only with it. The user's home folder shows as `~`.
 function callFolder(cwd) {
   if (!cwd) return null;
@@ -8946,7 +8946,7 @@ function renderBlocked(state) {
   if (top) openOnSentence(top);
   const shown = ui.showAllBlocked ? requests : requests.slice(0, BLOCKED_TOP);
   const hidden = requests.length - shown.length;
-  // One panel; its heading, "Blocked and waiting", is the panel's::after (marks.css).
+  // One panel; its heading, "Blocked and waiting", is the panel's ::after (marks.css).
   fill("blocked",
     h("div", { class: "blocked-list" },
       codex.map(codexRequestCard),
@@ -9603,8 +9603,8 @@ function renderWork(state) {
   fill("work", head, mattersMost, groups);
 }
 
-// Search's filter on the page (VIEW-21).: "Search should also just jump there and filter those imo.
-// Filtering for closed as well should be an option of search". The command menu's "Show matches on the page"
+// Search's filter on the page (VIEW-21): search jumps to the matches and filters the list, with closed work as
+// an option. The command menu's "Show matches on the page"
 // (keyboard.js) sets `ui.find` to {text, closed, target, found, error}, also through #find/<words> and
 // #find-closed/<words> from another page. The list of work then shows every task holding all the words or with a
 // session that holds them, also one whose step shows above, in its group by who moves next, and every session on

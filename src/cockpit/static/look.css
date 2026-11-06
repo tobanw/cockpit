@@ -2,9 +2,9 @@
    headings and Inter everywhere else. The marks are icons.js's line drawings, one per meaning (UI-25),
    Graphite marker as the brand.
 
-   Only skin lives here. This file loads last and every rule sits under:root, so it wins over
+   Only skin lives here. This file loads last and every rule sits under :root, so it wins over
    style.css's base rules of the same weight. Structure (layout, sizes, what shows when, the no-move
-   rules of UI-16) stays in style.css and marks.css; the tokens, light and dark, are on:root in
+   rules of UI-16) stays in style.css and marks.css; the tokens, light and dark, are on :root in
    style.css. Two parts:
    1. The page, the tooltip (motion.css) among it: overrides for base rules that draw what a token
       cannot undo: grounds behind headings, ledges, capitals and wide tracking, hard-coded lines.
@@ -313,8 +313,8 @@
    While typing, the frame is the full amber, so focus still shows. */
 :root .composer.drafted { background: var(--draft-bg); box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--draft-line); }
 :root .composer.drafted:focus-within { box-shadow: inset 3px 0 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
-/* A step holding words not sent carries a small amber triangle in the top right corner of its whole card or row
-, so a partial answer shows while its reply box is scrolled away or folded. It sits over the
+/* A step holding words not sent carries a small amber triangle in the top right corner of its whole card or row,
+   so a partial answer shows while its reply box is scrolled away or folded. It sits over the
    card's own marks and takes no clicks. */
 :root :is(.next-card, .step-row) > .draft-corner {
   position: absolute; z-index: 5; top: 0; right: 0; width: 16px; height: 16px; pointer-events: none;

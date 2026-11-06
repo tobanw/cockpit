@@ -124,7 +124,7 @@ async function up(work, server) {
             wasOpacity: getComputedStyle(was).display === "none" ? 0 : Number(getComputedStyle(was).opacity),
             // The Undo sits at the heading's right (inside its 18 px padding), after the count, with the bar inside it.
             right: getComputedStyle(button).display !== "none" && box.right >= head.right - 20 && box.left > now.getBoundingClientRect().right,
-            //...and visible there: opaque, in a tint other than the button's own.
+            // ...and visible there: opaque, in a tint other than the button's own.
             barInUndo: Boolean(fill) && fill.parentElement === button && !summary.querySelector(":scope > .undo-add-fill")
               && getComputedStyle(fill).opacity === "1"
               && getComputedStyle(fill).backgroundColor !== getComputedStyle(button).backgroundColor };
