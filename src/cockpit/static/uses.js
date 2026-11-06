@@ -129,7 +129,7 @@
       })
       // A request cut off as the page goes away is sent again from the next page; one that fails while the
       // page is open is an error.
-      .catch((error) => { if (window.logError && document.visibilityState === "visible") window.logError(error, "control uses"); });
+      .catch((error) => { if (window.logError && document.visibilityState === "visible") window.logError("control uses", error); });
   }
 
   const picking = () => document.body.classList.contains("picking");
