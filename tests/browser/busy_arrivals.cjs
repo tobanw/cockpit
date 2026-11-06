@@ -1,4 +1,4 @@
-// Only rows that came into Busy in the last minute are lit  like within hte last 1 minute max"). On the page with the list at
+// Only rows that came into Busy in the last minute are lit. On the page with the list at
 // its left, checks:
 // - when the page opens, no Busy row is lit except one whose item was made in the last minute;
 // - a Busy item moved to Waiting and back comes in lit, first in Busy, and no other row is lit;

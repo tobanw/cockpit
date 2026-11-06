@@ -41,7 +41,7 @@ const SHOTS = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "co
 
 const REPORT = (extra) => `<!doctype html><html><head><style>body{font:16px/1.5 system-ui;margin:24px}td{padding:4px 12px}</style></head><body>
 <h1>Exports report</h1>
-<p>Exports contain completed tasks in March after the list filter changed.</p>
+<p>Exports doubled in March after the list filter changed.</p>
 <svg width="320" height="120" role="img" aria-label="Exports by week"><title>Exports by week</title>
 <rect x="10" y="60" width="40" height="50" fill="#69c"/><rect x="70" y="30" width="40" height="80" fill="#69c"/><text x="10" y="20">Exports by week</text></svg>
 <table><tr><td>February</td><td>10</td></tr><tr><td>March</td><td>20</td></tr></table>
@@ -279,7 +279,7 @@ async function main() {
 
       // A new version: the words of the first comment leave, the chart stays; and the page rebuilds itself.
       const rebuilt = REPORT(`<script>setTimeout(() => { document.body.innerHTML = document.body.innerHTML; }, 300)</script>`)
-        .replace("Exports contain completed tasks in March", "Exports include all tasks in March");
+        .replace("Exports doubled in March", "Exports grew a lot in March");
       await agent("PUT", `/api/item-pages/${report.id}`, { title: "Exports report", html: rebuilt });
       await page.reload();
       const third = await frameOf(page, report.id);

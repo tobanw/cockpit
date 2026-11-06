@@ -176,15 +176,15 @@ async function main() {
         await page.waitForSelector("#next .warn-key", { timeout: 15e3 });
         // Let the card's scroll into place and the phone's screen change settle before the pointer moves.
         await sleep(600);
-        const on = await page.evaluate((id) => {
+        const on = await page.evaluate(([id, warnings]) => {
           const list = [...document.querySelectorAll("#sidebar .sidebar-group.queue .sidebar-list > li")];
           const at = list.findIndex((row) => Number(row.dataset.step) === id);
           const key = document.querySelector("#next .warn-key");
           const style = getComputedStyle(key);
-          return { above: at === 6 && list.slice(0, 6).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
+          return { above: at === warnings && list.slice(0, warnings).every((row) => row.classList.contains("warn-row")), card: document.querySelector("#next > .next-card")?.dataset.step,
             background: style.backgroundColor, color: style.color, pulse: key.getAnimations().map((one) => one.animationName).join(","),
             peekShown: getComputedStyle(document.querySelector("#next .warn-peek")).display !== "none" };
-        }, stepId);
+        }, [stepId, ROWS.length]);
         check(on.above && Number(on.card) === stepId, `${at}: on a step, the warning rows stay above its row ${JSON.stringify(on)}`);
         check(lightness(on.background) < 0.6 && lightness(on.color) > 0.9 && on.pulse === (motion === "reduce" ? "" : "warn-pulse"),
           `${at}: the arrows are dark red with a light icon and pulse ${JSON.stringify([on.background, on.color, on.pulse])}`);

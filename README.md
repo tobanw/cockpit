@@ -37,7 +37,12 @@ manager keeps running. macOS does not need it.
 The browser assets are included; running Cockpit needs no frontend build.
 The checkout's `.python-version` selects the tested Python 3.12 series for `uv`.
 
-Clone this repository, then open its folder. From the fresh checkout:
+Clone this repository, then open its folder. The Spec and Skills pages commit
+your edits and push them to the checkout's `origin`, and `cockpit deploy` pushes
+the branch it installs there too, so clone a fork you can push to, or point
+`origin` at one. Without a writable `origin`, page edits stay committed in the
+checkout with the failed push reported, and `cockpit deploy` stops before it
+installs anything. From the fresh checkout:
 
 ```bash
 uv sync --extra test

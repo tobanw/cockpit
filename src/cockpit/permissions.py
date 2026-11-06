@@ -577,6 +577,10 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
         rules = _command_rules(*main) if main is not None else []
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
+        # A call that reaches for a credential gets only its exact command: a wildcard would let every other read of
+        # that secret run unasked.
+        if credentials_in(tool_input, home):
+            rules = [rule for rule in rules if "*" not in rule["rule"]]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
@@ -773,8 +777,8 @@ def _expanded(path: str, home: Path) -> str:
 
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
-    and folders it names (SECRET_PLACES, shown under ~) and the commands that print a secret or a token; the
-    shell variables named for a secret that it reads only when it names neither."""
+    and folders it names (SECRET_PLACES, shown under ~); the shell variables named for a secret that it reads
+    only when it names none."""
     text = json.dumps(tool_input, ensure_ascii=False)
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)

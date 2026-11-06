@@ -51,7 +51,7 @@ let browser;
     const card = page.locator(".waiting-card").first();
     await card.waitFor();
     assert.equal((await card.locator(".what").textContent()).trim(), "The session asks to run a command");
-    assert.match((await card.locator("pre.call").textContent()).replace(/\s+/g, " "), /curl -s/);
+    assert.match((await card.locator("pre.call").textContent()).replace(/\s+/g, " "), /printf "title,completed/);
     assert.equal(await page.locator("#sidebar").getByText("approve Bash").count(), 0, `${width}: the raw line shows in the row`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `${width}: wider than the window`);
     await card.screenshot({ path: path.join(process.env.SCREENSHOTS || work, `dialog-card-${width}.png`) });

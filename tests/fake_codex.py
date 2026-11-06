@@ -21,7 +21,8 @@ def part(value: dict) -> str:
 
 def main() -> int:
     home = Path(os.environ["CODEX_HOME"]).resolve()
-    if home in (Path.home() / ".codex", Path.home() / ".codex-2"):
+    # Every ~/.codex* folder is a real account's, whether a folder or a link to one.
+    if home in {folder.resolve() for folder in Path.home().glob(".codex*")}:
         print("error: the stand-in refuses a real account folder")
         return 2
     assert sys.argv[1:] == ["login", "--device-auth"], sys.argv

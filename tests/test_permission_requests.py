@@ -280,6 +280,9 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
         ("Bash", {"command": "rm -rf $HOME/x"}, []),
         ("Bash", {"command": "bash -c 'git push'"}, []),
         ("Bash", {"command": "gh api repos/x/y/pulls --jq '.[].title'"}, ["Bash(gh api repos/x/y/pulls --jq '.[].title')"]),
+        # A call that reaches for a credential gets its exact command only.
+        ("Bash", {"command": "kubectl get pods --kubeconfig ~/.kube/config"}, ["Bash(kubectl get pods --kubeconfig ~/.kube/config)"]),
+        ("Bash", {"command": "npm publish --userconfig ~/.npmrc"}, ["Bash(npm publish --userconfig ~/.npmrc)"]),
         ("WebFetch", {"url": "https://docs.example.test/a?b=1", "prompt": "read"}, ["WebFetch(domain:docs.example.test)"]),
         ("Read", {"file_path": "/home/sam/.config/gh/notes.txt"}, ["Read(~/.config/gh/notes.txt)", "Read(~/.config/gh/**)"]),
         ("Read", {"file_path": "/etc/hosts"}, ["Read(//etc/hosts)", "Read(//etc/**)"]),

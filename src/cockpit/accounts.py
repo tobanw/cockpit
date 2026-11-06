@@ -339,20 +339,17 @@ SHARED_WORDS = {
     ),
 }
 # The fix, named in the details so the words stay plain.
-# The script writes a bind mount to /etc/fstab, so it runs on Linux only; elsewhere the details say so.
-SCRIPT = (
-    "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
-    if sys.platform == "linux"
-    else "Repair by hand: scripts/second-account.sh in Cockpit's repo lists what the accounts share, but it runs on"
-    " Linux only, because it sets up a bind mount in /etc/fstab."
-)
+SCRIPT = "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
     """What is wrong with what each account other than the default one shares, at most three problems per account:
     the entries it stopped sharing (a real file or folder, a link that points elsewhere, a missing one, or a mounted
     entry that is not a bind mount of its target), a mounted entry still reached through the link it replaced, and
-    the entries that could not be checked. Only folders that exist are checked."""
+    the entries that could not be checked. Only folders that exist are checked. Sharing is set up by
+    scripts/second-account.sh with a bind mount in /etc/fstab, so it is checked on Linux only."""
+    if sys.platform != "linux":
+        return []
     home = next(account for account in accounts if account.default)
     problems = []
     for account in accounts:

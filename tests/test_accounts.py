@@ -609,7 +609,9 @@ def test_a_limit_stop_wakes_when_its_own_account_has_room(
 # The shared links
 
 
-def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts: tuple[Account, Account]) -> None:
+def test_the_shared_links_are_checked_and_each_problem_is_named(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch
+) -> None:
     personal, work = claude_accounts
     assert accounts.link_problems((personal, work)) == []  # no work folder yet
     link_shared(personal, work)
@@ -637,6 +639,9 @@ def test_the_shared_links_are_checked_and_each_problem_is_named(claude_accounts:
         f"{work.folder / 'agents'} is missing; the script links it to {personal.folder / 'agents'}.",
         accounts.SCRIPT,
     ]
+    # The script that shares them runs on Linux only, so elsewhere nothing is checked.
+    monkeypatch.setattr(accounts.sys, "platform", "darwin")
+    assert accounts.link_problems((personal, work)) == []
 
 
 def test_projects_reached_through_a_link_is_named_as_the_cause_of_memory_dialogs(

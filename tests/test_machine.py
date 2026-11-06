@@ -40,7 +40,8 @@ def test_memory_and_disk_turn_orange_then_red() -> None:
 
 def test_the_host_reads() -> None:
     reading = machine.read()
-    assert reading["level"] in machine.LEVELS
+    # A system without /proc (macOS) says so instead of reading.
+    assert reading["level"] in machine.LEVELS if "unavailable" not in reading else reading["unavailable"]
 
 
 def test_system_without_proc_has_no_error_or_load_rack(monkeypatch, caplog):
