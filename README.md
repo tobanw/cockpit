@@ -48,7 +48,7 @@ The `docs/` folder explains the design:
 
 ## The agent side: the `cockpit` skill
 
-Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for the user, and how to run a sweep. The skill lives with the user's other skills in one checkout, which the setup names (`skills_repo`, `skills_folder`, `skills_branch`). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from the same folder. The Keeper team's copies of these skills are in the [keeper-agents repo](https://github.com/Keeper-Dating/keeper-agents), under `user-skills/`.
+Agents learn to use Cockpit from the `cockpit` skill: the commands, how to write a step for the user, and how to run a sweep. The skill lives with the user's other skills in one checkout, which the setup names (`skills_repo`, `skills_folder`, `skills_branch`). It is kept in one place only, because Cockpit's Skills page edits it there and pushes the change. The skill also uses the `writing-style`, `pr-triage` and `manage-skills` skills from the same folder. The Keeper team's current copies of these skills are in the [keeper-agents repo](https://github.com/Keeper-Dating/keeper-agents) on the [`fela/skills-sync` branch](https://github.com/Keeper-Dating/keeper-agents/tree/fela/skills-sync/user-skills/fela), under `user-skills/fela/`. That repo's `main` holds only an older set without the `cockpit` skill.
 
 ## Running your own copy
 
