@@ -236,9 +236,9 @@ For Codex, use the thread UUID supplied by the session or Cockpit context.
 For work that resumes at a set time, put `until` on its agent entry in `waiting_on`.
 Add `why`, at most 60 characters, explaining the rest. Add `by_user: true` when the user chose the time.
 That work appears under "Snoozed by you"; other rests show "Agent resumes later".
-The wait works while the session is stopped. A future handover needs no continuously running session.
+`until` records the planned rest; it does not wake the session. Set your own wake-up for that time, such as a background job or a scheduled run.
 
-Work becomes stalled 30 minutes after `until`, or after its last activity when no time is set.
+Work becomes stalled 30 minutes after `until`, or after its last activity when no time is set. The sweeper then wakes its session as stalled work.
 End a waiting turn with a step, a planned agent rest, or a bot, person or release wait.
 Rest for a time the work or user chose. Treat a resource limit as a problem to resolve within granted permissions.
 When it needs the user's choice, show the cost, timing and consequence of each feasible option.
@@ -628,7 +628,7 @@ The body gives direct answers and one action. It needs no separate `why`.
 
 ### Fields
 
-Visible limits count link labels. URLs, Markdown emphasis, backticks and quoted `>` lines do not count. `reply_hint` is plain text: its limit counts every character.
+Visible limits count link labels. URLs, `**` bold markers, backticks and quoted `>` lines do not count; single `*`, `_` and `__` markers do. `reply_hint` is plain text: its limit counts every character.
 Raw source caps still apply: 300 characters for ask and why; 20,000 for body, draft and each details body.
 Keep commit hashes and session UUIDs in details. The server refuses them in ask, why and body.
 

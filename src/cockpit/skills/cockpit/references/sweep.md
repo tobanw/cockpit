@@ -336,7 +336,7 @@ Create a planning item saying the sweeper suggests it. Start a session in its ch
 Prepare reversible work up to one concrete user action: read, research, review, test, build an isolated change or draft a message.
 Keep preparation to about an hour, or prepare the first useful piece. Follow existing permissions for shared actions and posting.
 Put an ordinary step opening "The sweeper prepared this because your queue ran low."
-State the goal, work done, result, user's action and follow-through. Offer that action plus "Not now" as a closing answer. A `merge…` step refuses closing answers: offer the merge alone, and the owner closes the suggestion item if the user declines in a reply.
+State the goal, work done, result, user's action and follow-through. Offer that action plus "Not now" as a closing answer. A `merge…` step refuses closing answers: offer the merge alone. If the user declines in a reply, the owner puts a finish step, and the user closes the suggestion item with it.
 The user can also reply with questions. Score suggestions below every step something already waits on.
 Finish with `Fill:` and source yields, owners asked and `prepared: N`. Cockpit manages later fills; finish without a polling loop.
 
