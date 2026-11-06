@@ -687,7 +687,7 @@ Session prompt/reply composers can opt into CodeMirror 6 with `@replit/codemirro
 
 ## 12. Tests
 
-- `uv sync --extra test`; `.venv/bin/python -m pytest -q -p no:warnings`; lint `uvx ruff check src tests`.
+- `uv sync --extra test`; `.venv/bin/python -m pytest -q -p no:warnings`; lint `uvx ruff@0.17.3 check src tests`.
 - One `tests/test_<area>.py` per module or feature. `conftest.py` uses `tests/setup.toml` (a user named Sam); its `world` fixture builds the app on a temporary database with a signed-in `TestClient`, a temporary git `spec_repo`, temporary Claude settings, `FakeCache` sessions, `FakeRunner` for every `claude` command and `fake_gcloud.py`. `world.agent(name)` gives agent headers; `anonymous` has no cookie. No test touches live data or sessions.
 - `test_setup.py` fails when any file in the repo contains the installed user's name or the part of their email before the @ (read from `~/.config/cockpit/setup.toml`), so code, tests and docs say "the user" and take the name from the setup. Without an installed setup it is skipped.
 - `test_history.py`: step versions, turns read once each, pairing actions with answers, the time split, summaries and a failed one, the route.

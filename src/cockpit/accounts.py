@@ -369,11 +369,11 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home.folder / name
             try:
-                if name in MOUNTED_ENTRIES and entry.is_symlink() and entry.resolve() == target.resolve():
+                if name in MOUNTED_ENTRIES and entry.is_symlink() and _link_target(entry) == _link_target(target):
                     linked.append(f"{entry} is a link to {target}; it should be a bind mount of it (SPEC PERM-15).")
                     continue
                 problem = entry_problem(account, name, entry, target)
-            # RuntimeError: a link that loops (Path.resolve on Python 3.12).
+            # Link loops raise RuntimeError on Python 3.12 and OSError on newer versions.
             except (OSError, RuntimeError) as exc:
                 failed.append(f"Checking {entry} failed: {exc}")
                 continue
@@ -410,6 +410,14 @@ def unchecked(account: Account, home: Account, failures: list[str]) -> Problem:
     )
 
 
+def _link_target(path: Path) -> Path:
+    """Resolve loops strictly while allowing shared entries whose target is not there yet."""
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        return path.resolve()
+
+
 def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str | None:
     """What is wrong with one shared entry of `account`, as a line for the details, or None when it is right."""
     if name in MOUNTED_ENTRIES:
@@ -428,7 +436,7 @@ def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str
             return f"{entry} is a file; it should be a bind mount of {target}. Move it aside, then run the script."
         return f"{entry} is missing; the script mounts {target} there."
     if entry.is_symlink():
-        if entry.resolve() != target.resolve():
+        if _link_target(entry) != _link_target(target):
             return f"{entry} links to {entry.readlink()}, not to {target}; point it back, then run the script."
         return None
     if entry.exists():
