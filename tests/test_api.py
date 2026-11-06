@@ -741,7 +741,7 @@ def test_the_quick_list_names_what_the_state_lists(world: World) -> None:
     assert response.status_code == 200, response.text
     state = world.client.get("/api/state").json()
     listed = world.client.get("/api/listed").json()
-    ids = lambda key: [entry["id"] for entry in state[key]]  # noqa: E731
+    ids = lambda key: [entry["id"] for entry in state[key]]
     assert listed["steps"] == {key: ids(key) for key in ("queue", "ready_next", "snoozed", "with_agents")}
     assert steps[2]["id"] in listed["steps"]["snoozed"] and listed["steps"]["ready_next"]
     for key in ("permission_requests", "settled_requests", "moved_past", "held_requests", "codex_requests"):
@@ -1824,7 +1824,7 @@ def test_agent_work_stalls_once_none_of_its_sessions_worked_for_half_an_hour(wor
     assert state_item(world, item["id"])["stalled_since"] is None
     # An agent resting until a set time, its session running or stopped: no stall until half an hour after it.
     idle = replace(working, state="done", status="idle", tempo="idle", job_state="done")
-    later = (datetime.now(UTC) + timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    later = (datetime.now(UTC) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     put_item(world, waiting_on=[{"kind": "agent", "who": SESSION_A, "until": later, "why": "recount the questions"}])
     world.cache.sessions = [idle]
     assert state_item(world, item["id"])["stalled_since"] is None
@@ -2030,7 +2030,7 @@ def test_closed_group_says_who_closed_each_step_and_item_and_why(world: World) -
     """SPEC VIEW-4: the Closed group shows who closed each step or item and the closer's note. An item an
     agent moved to stage done is listed at that close, though a later put moves its updated_at; an item
     The user moved there is not listed."""
-    item = put_item(world)
+    _item = put_item(world)
     agent = agent_client(world)
     merged, replied, withdrawn, users = (put_step(world, need=need, answers=["Go ahead"])["step"] for need in ("merge", "reply", "decide", "own"))
     assert agent.post(f"/api/steps/{merged['id']}/done", json={"note": "merged"}, headers=world.agent("algo-1")).status_code == 200
@@ -2081,6 +2081,13 @@ def test_a_note_goes_only_with_a_closing_action(world: World) -> None:
     assert refused.status_code == 400
     assert put_item(world)["summary"] == ""
     assert world.client.get("/api/state").json()["closed_recently"] == {"steps": [], "items": []}
+
+
+def all_reached(world: World) -> None:
+    """Every message the user handed a step off with has reached its session, so its agent may return the step
+    (SPEC NEXT-52: a return waits while that message is on its way)."""
+    run_sql(world, "UPDATE messages SET state = 'sent', sent_at = COALESCE(sent_at, ?), take_back_until = NULL"
+            " WHERE author = 'user' AND hands_off = 1 AND state IN ('queued', 'sending')", (db.now_iso(),))
 
 
 # An agent's reply on the return of a handed step it left as it was, which goes first on the step (SPEC NEXT-37).
@@ -2140,6 +2147,7 @@ def test_a_new_step_on_an_item_waits_until_the_step_handed_to_an_agent_is_answer
     assert "close it" not in detail
     # The answer goes on the handed step itself.
     put_step(world, need="complete", ask="Release fj-v5 today? fj-v4 is pinned")
+    all_reached(world)
     returned = agent_client(world).post(
         f"/api/steps/{asked['id']}/return", json={"note": "answered: fj-v4 is pinned"}, headers=world.agent()
     )
@@ -2167,6 +2175,7 @@ def test_hand_off_moves_the_step_to_its_agent_until_it_comes_back(world: World) 
     assert [step["id"] for step in world.client.get("/api/state").json()["with_agents"]] == [steps[0]["id"]]
     # Returned, it answers the user, so it leads their queue at once and the weakest step waits again
     # (feedback 251: "why does it keep not answering me?").
+    all_reached(world)
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json={}, headers=world.agent("algo"))
     assert returned.status_code == 200 and returned.json()["handoff_message_id"] is None
     queue, ready = queue_ids(world)
@@ -2187,6 +2196,7 @@ def test_a_returned_step_leaves_a_step_the_user_started_and_paused_in_its_place(
     time.sleep(1.1)
     hand_off(world, steps[0]["id"])
     assert sorted(queue_ids(world)[0]) == sorted([waiting["id"], *(step["id"] for step in steps[1:])])
+    all_reached(world)
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
     assert returned.status_code == 200, returned.text
     queue, ready = queue_ids(world)
@@ -2217,6 +2227,7 @@ def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World
     hand_off(world, steps[1]["id"])
     assert sorted(queue_ids(world)[0]) == sorted([steps[2]["id"], steps[3]["id"], *[step["id"] for step in spare]])
     for step in (steps[1], steps[0]):
+        all_reached(world)
         assert agent.post(f"/api/steps/{step['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
     queue, ready = queue_ids(world)
     assert queue[:2] == [steps[0]["id"], steps[1]["id"]] and len(queue) == 4
@@ -2224,6 +2235,7 @@ def test_returned_steps_come_back_by_score_and_the_queue_keeps_four(world: World
 
     # A weak step handed off from ready next comes back there; the queue still holds four.
     hand_off(world, late["id"])
+    all_reached(world)
     assert agent.post(f"/api/steps/{late['id']}/return", json=ANSWER, headers=world.agent()).status_code == 200
     queue, ready = queue_ids(world)
     assert late["id"] in ready and len(queue) == 4
@@ -2236,6 +2248,7 @@ def test_a_returned_step_the_user_snoozed_stays_snoozed_and_pushes_no_step_out(w
     hand_off(world, steps[0]["id"])
     before = queue_ids(world)
     assert steps[0]["id"] not in before[0] and len(before[0]) == 4
+    all_reached(world)
     returned = agent_client(world).post(f"/api/steps/{steps[0]['id']}/return", json=ANSWER, headers=world.agent())
     assert returned.status_code == 200 and returned.json()["snoozed_until"] == "2099-01-01T08:00:00Z"
     assert queue_ids(world) == before
@@ -2299,16 +2312,18 @@ def test_a_message_that_waited_quotes_the_step_as_user_saw_it(world: World) -> N
     step = put_step(world, need="decide", ask="Pick A or B")["step"]
     message = hand_off(world, step["id"])
     put_step(world, need="decide", ask="Pick C or D")
-    assert agent_client(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
+    # The message has not reached the session, so the step stays with it (to-do 582): the rewrite above answers
+    # something earlier, and the message still hands the step over when it arrives.
+    assert agent_client(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 409
     conn = db.connect(world.db_path)
     try:
-        returned = delivery.compose(conn, store.get_message(conn, message["id"]))
+        waited = delivery.compose(conn, store.get_message(conn, message["id"]))
         store.step_action(conn, step["id"], "done", {}, "user")
         closed = delivery.compose(conn, store.get_message(conn, message["id"]))
     finally:
         conn.close()
-    assert "The step asked: Pick A or B\nThe step has changed since; it now asks: Pick C or D" in returned
-    assert "no longer hands you the step" in returned and "cockpit step done" not in returned
+    assert "The step asked: Pick A or B\nThe step has changed since; it now asks: Pick C or D" in waited
+    assert f"Sam hands you step {step['id']}" in waited and "no longer hands you the step" not in waited
     assert closed.endswith("The step is done now.")
 
 

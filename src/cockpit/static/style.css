@@ -61,9 +61,9 @@
   --margin-line: oklch(0.9 0.02 78);
   --sepia: oklch(0.43 0.045 60);
   --accent: oklch(0.555 0.145 52);
-  /* The brand's dark glass and its amber glow, the same in both themes (UI-28). */
-  --hud-glass: radial-gradient(circle at 50% 42%, #2a251e, #0b0a08 78%);
-  --hud-amber: #ffc46b;
+  /* The logo's graphite tile and amber marker, the same in both themes (UI-28). */
+  --brand-tile: linear-gradient(#2c2926, #171513);
+  --brand-amber: #f7af46;
   --accent-hover: oklch(0.51 0.14 50);
   --accent-text: oklch(0.5 0.125 50);
   --accent-bg: oklch(0.965 0.03 75);
@@ -340,8 +340,7 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .brand-menu { display: flex; align-items: center; flex-shrink: 0; }
 .brand-menu .menu-list form { display: contents; }
 
-/* The brand (UI-28): the head-up display's marker glowing amber on dark glass, a crisp mask over a blurred
-   copy in the tile's background (look.css draws the tile). */
+/* The brand (UI-28): Graphite marker, the amber marker as a mask over the graphite tile (look.css draws the colours). */
 .brand-mark {
   display: inline-grid;
   place-items: center;
@@ -472,6 +471,9 @@ section, #estimates { scroll-margin-top: calc(var(--top-h, var(--header-h)) + 16
 .fam-sep { flex: none; width: 1px; height: 18px; background: var(--margin-line); }
 .lane { position: relative; display: grid; flex: none; align-content: center; row-gap: 2px; width: var(--lane); height: 18px; }
 .wk { position: relative; width: var(--w); height: 6px; margin-left: var(--x); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--pace); }
+/* Three accounts' bars still fit the lane's 18 px. */
+.lane:has(> .wk:nth-child(3)) { row-gap: 1px; }
+.lane:has(> .wk:nth-child(3)) > .wk { height: 5px; }
 .wk.unused { --pace: var(--etch); }
 .wk.under { --pace: var(--lamp-green); }
 .wk.near { --pace: var(--lamp-orange-fill); }
@@ -1254,17 +1256,17 @@ summary.button::-webkit-details-marker { display: none; }
 .chip.waiting { --tag: var(--working); }
 /* An early look (SPEC NEXT-42): quiet grey, as it waits behind every other step. */
 .chip.early { --tag: var(--text-3); flex-shrink: 0; }
-/* Cockpit's own work (SPEC UI-43): the header's key in small, the amber marker on dark glass, in a ruled chip with
+/* Cockpit's own work (SPEC UI-43): the header's key in small, the amber marker on the graphite tile, in a ruled chip with
    the word, unlike every washed tag, so a card about the tool reads apart from one about the work. It never gives way. */
 .chip.cockpit { gap: 4px; padding: 0 6px 0 3px; background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-2); font-weight: 500; flex-shrink: 0; }
-.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--hud-glass); }
+.cockpit-mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: var(--radius-xs); background: var(--brand-tile); }
 .cockpit-mark::after {
   content: "";
-  width: 10px;
-  height: 10px;
-  background: var(--hud-amber);
-  -webkit-mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
-  mask: var(--mark-brand) 0 0 / 100% 100% no-repeat;
+  width: 14px;
+  height: 14px;
+  background: var(--brand-amber);
+  -webkit-mask: var(--mark-brand-small) 0 0 / 100% 100% no-repeat;
+  mask: var(--mark-brand-small) 0 0 / 100% 100% no-repeat;
 }
 .row-line2 .chip.cockpit { display: inline-flex; padding: 0 6px 0 3px; min-width: 0; max-width: none; }
 .closed-list .chip.cockpit { flex: none; }
@@ -2150,23 +2152,24 @@ details.menu:not([open]) > .menu-list { display: none; }
 .tell-title { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 .tell textarea.field { line-height: 1.45; resize: vertical; }
 /* The command: two lines (three on a phone), faded when cut; a press shows all of it. */
-.blocked-card .call {
+:is(.blocked-card, .waiting-card) .call {
   --call-lines: 2;
   margin: 0; padding: 6px 12px; max-height: calc(var(--call-lines) * 18px + 12px); overflow: hidden;
   font: var(--fs-meta)/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); border-radius: 0;
 }
 /* Cut, the box ends at the last whole line and fades there. */
-.blocked-card .call.clipped {
+:is(.blocked-card, .waiting-card) .call.clipped {
   max-height: calc(var(--call-lines) * 18px + 6px);
   padding-bottom: 0;
   cursor: pointer;
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
 }
-.blocked-card .call.expanded { max-height: none; overflow: auto; cursor: pointer; }
+:is(.blocked-card, .waiting-card) .call.expanded { max-height: none; overflow: auto; cursor: pointer; }
 /* A shell command one part per line (PERM-22) shows its first four parts before the fade, on a phone too. */
-.blocked-card .call:has(.sh) { --call-lines: 4; }
+:is(.blocked-card, .waiting-card) .call:has(.sh) { --call-lines: 4; }
+.waiting-card > .call { margin: 6px 0 0 24px; }
 .sh-command { color: var(--text); font-weight: 600; }
 .sh-keyword { color: var(--sh-keyword); font-weight: 600; }
 .sh-operator { color: var(--clay); font-weight: 600; }
@@ -2256,6 +2259,7 @@ details.menu:not([open]) > .menu-list { display: none; }
 .sentence-option .rule-covers { display: block; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others { flex: 1 1 100%; min-width: 0; margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 18px; }
 .rule-others p { margin: 0; }
+.rule-none { flex: 1 1 100%; margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
 /* One command per line, cut at the edge (PERM-22, feedback 316); the tooltip holds all of it. */
 .rule-others ul { margin: 2px 0 0; padding: 0; list-style: none; }
 .rule-others li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2348,10 +2352,9 @@ details.menu:not([open]) > .menu-list { display: none; }
 .panel > details.more[open] > summary { margin-bottom: 8px; }
 .panel details.more > .composer { margin: 4px 0 8px; }
 
-/* The user's priorities (UI-65): the word Priorities and then the list run together, or "[empty]"; a click opens
-   the editor over the page. The words wrap onto up to three lines, so a short list shows whole in the narrow rail,
-   and a longer one ends in an ellipsis (to-do 520). One line is Search's height. It has no white field: it takes the
-   colour of what it sits on and shades on hover, as a row of the list does (to-do 450). */
+/* The user's priorities (UI-65): one row of Search's height, the word Priorities and then their short summary, or
+   "[empty]"; a click opens the editor over the page. It has no white field: it takes the colour of what it sits on
+   and shades on hover, as a row of the list does (to-do 450). */
 .goals-box {
   display: block;
   width: 100%;
@@ -2368,12 +2371,10 @@ details.menu:not([open]) > .menu-list { display: none; }
   cursor: pointer;
 }
 .goals-line {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  display: block;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .goals-label { margin-right: 4px; color: var(--text-2); font-weight: 600; }
 .goals-box.empty .goals-text { color: var(--text-3); }
@@ -2563,7 +2564,6 @@ a.size-bar::after { content: ""; position: absolute; inset: -8px -4px; }
 .closed-icon { display: inline-flex; justify-content: center; flex: 0 0 36px; color: var(--text-3); cursor: help; }
 .closed-icon .icon { width: 12px; height: 12px; padding: 0; }
 .closed-icon.done { color: var(--complete); }
-.closed-icon.allowed { color: var(--accent-text); }
 .closed-icon.failed { color: var(--fail); }
 .closed-list .row-title { flex: 1; min-width: 0; }
 .closed-list > li > .row-sub { flex: 0 1 auto; max-width: 30%; font-size: var(--fs-meta); }
@@ -2824,7 +2824,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .page-tabs a:is([href="/spec"], [href="/skills"], [href="/usage"], [href="/pages"], [href="/briefing"]):not([aria-current="page"]) { display: none; }
   .brand-mark { position: relative; }
   /* The lamp sits inside the key's top right corner, as Update's does, in the marker's amber. */
-  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--hud-amber); }
+  body[data-briefing-unread] .brand-mark::before { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--brand-amber); }
 
   /* Tap targets: 40 px for buttons, 32 px for small ones and the tabs. */
   .button, summary.button { height: 40px; }
@@ -2951,6 +2951,9 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
   .closed-icon { flex-basis: 20px; }
   .closed-list > li > .row-sub { display: none; }
   .blocked-line .who, .waiting-card:not(.open) .blocked-head .who { display: none; }
+  /* The heading takes its own line, the session and the buttons the next. */
+  .waiting-card .blocked-head { flex-wrap: wrap; }
+  .waiting-card .blocked-head .what { flex: 1 1 calc(100% - 32px); white-space: normal; }
   /* The step's first line: the item title wrapping in its own column, the Cockpit key inline after its last
      word, wherever the title wraps; the marks at the right, level with the title's first line. */
   .step-context > .title-line { display: block; flex: 1 1 8em; min-width: 0; text-wrap: pretty; }
@@ -2965,7 +2968,7 @@ body.plain h1 { font-size: var(--fs-ask); margin-bottom: 8px; }
      take two lines. */
   .blocked-card > .actions:has(> .rule-note), .blocked-card.tell-open > .actions { flex-wrap: wrap; }
   .blocked-card > .actions > .rule-note { order: 1; }
-  .blocked-card .call { --call-lines: 3; }
+  :is(.blocked-card, .waiting-card) .call { --call-lines: 3; }
   .rule-draft textarea.field { min-height: 88px; }
   .sentence-option { min-height: 40px; align-items: center; }
   .sentence-option::before { transform: none; }
@@ -3176,6 +3179,12 @@ html:has(#add-box:not([hidden])) { overflow: hidden; }
 .inbox-remove { color: var(--shield-label); }
 /* Signing in to gcloud or a Claude account (UI-53): on the warning's own card, a link to the sign-in page, then the
    code field with Sign in and Cancel beside it; on a phone the keys go under the field. */
+/* The Codex sign-in (UI-77): a code the user reads and types elsewhere, so the code is the largest thing on the card. */
+.codex-sign-in { display: grid; gap: 12px; margin-top: 4px; }
+.codex-sign-in > .codex-code { width: 100%; max-width: 340px; padding: 10px 12px; font: 600 26px/32px var(--mono); letter-spacing: .08em; text-align: left; }
+.codex-sign-in-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.codex-sign-in-note { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 18px; }
+.uc-choice.uc-codex-sign-in { margin-top: 8px; padding-top: 0; box-shadow: none; justify-items: start; }
 .sign-in-form { display: grid; gap: 10px; margin-top: 4px; }
 .sign-in-page { justify-self: start; font-size: var(--fs-body); }
 .sign-in-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

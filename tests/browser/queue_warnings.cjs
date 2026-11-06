@@ -44,6 +44,7 @@ const WARNINGS = {
   warnings: ["The sweep that started at 03:10 UTC last wrote at 03:12 UTC and stopped without finishing."],
   account_problems: [{ text: "The work account has stopped sharing skills with the personal account.", detail: "/home/u/.claude-work/skills\n/home/u/.claude/skills" }],
   team: null,
+  codex_sign_ins: [],
   claude_sign_ins: [
     { account: "personal", signed_out: false, text: "The personal Claude account's sign-in ends Sat 31 Oct 18:00 UTC." },
     { account: "work", signed_out: true, text: "The work Claude account is signed out: its sessions answer \"Login expired\" and new sessions go to the other account." },
@@ -53,7 +54,7 @@ const WARNINGS = {
     session_id: "33333333-3333-4333-8333-333333333333", name: "Scorer fix", model: "claude-sonnet-5-5", intended: "claude-opus-5-5",
     first: AGO, last: AGO, calls: 12, back: false,
   }],
-  // Blocked calls are warnings too (PERM-25, tests/browser/blocked_warnings.cjs); none here, whatever the live copy holds.
+  // This fixture leaves blocked calls empty; tests/browser/blocked_warnings.cjs covers those warnings (PERM-25).
   permission_requests: [], settled_requests: [], waiting_sessions: [], codex_requests: [],
 };
 // Each row's words, top to bottom.
@@ -170,8 +171,8 @@ async function main() {
         group: Boolean(document.querySelector("#sidebar .sidebar-group.ready")),
         more: document.querySelector("#sidebar .sidebar-group.queue li.sidebar-more")?.textContent || null,
       }));
-      check(!waitingNext.group && (waitingNext.more === null || /^\d+ more$/.test(waitingNext.more)),
-        `${at}: the ready-next steps fold into Inbox's "N more" row ${JSON.stringify(waitingNext)}`);
+      check(!waitingNext.group && (waitingNext.more === null || /^Show \d+ more$/.test(waitingNext.more)),
+        `${at}: the ready-next steps fold into Inbox's "Show N more" row ${JSON.stringify(waitingNext)}`);
       await page.screenshot({ path: path.join(work, `queue-warnings-${width}-next.png`) });
 
       if (card.steps === 0) check(false, `${at}: the preview's queue has a step to stand on`);

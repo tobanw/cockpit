@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -422,3 +423,51 @@ def test_a_broken_sign_in_file_logs_no_token(tmp_path: Path, caplog: pytest.LogC
     account = config.Account(name="work", letter="K", folder=tmp_path, state=tmp_path / "state.json", default=False)
     assert resets.fetch(account, NOW) is None
     assert "JSONDecodeError" in caplog.text and "secret" not in caplog.text
+
+
+def last_use(monkeypatch: pytest.MonkeyPatch, ends: dict[str, float]) -> None:
+    """The setup with `ends` as its last_use."""
+    setup = dataclasses.replace(config.read_setup(config.SETUP_PATH), last_use=ends)
+    monkeypatch.setattr(config, "setup", lambda: setup)
+
+
+def test_a_week_counts_to_the_accounts_last_use_while_that_comes_before_its_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two days of a week with five days left, and an end three days from now: 2/5 of the time is gone, not 2/7, so the
+    same use reads as closer to its pace, and the lanes draw the shorter week (SPEC UI-75)."""
+    now = NOW.timestamp()
+    day = 86400
+    last_use(monkeypatch, {"sam@example.com": now + 3 * day})
+    resets = now + 5 * day
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == {
+        "elapsed": 40, "pace": "under", "counted_until": "2026-10-08T08:30:00Z", "span": 71.43, "banked": 0, "room_used": 35,
+    }
+    # Another account, an end after the reset and an end already gone all count to the reset.
+    plain = {"elapsed": 29, "pace": "near", "counted_until": None, "span": 100.0, "banked": 0, "room_used": 35}
+    assert usage.week_counted("other@example.com", 35, resets, now, 0) == plain
+    last_use(monkeypatch, {"sam@example.com": now + 6 * day})
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
+    last_use(monkeypatch, {"sam@example.com": now - day})
+    assert usage.week_counted("sam@example.com", 35, resets, now, 0) == plain
+
+
+def test_only_the_seven_day_window_counts_to_the_last_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    last_use(monkeypatch, {"sam@example.com": NOW.timestamp() + 86400})
+    path = tmp_path / "rate-limits.json"
+    limits = {"five_hour": window_ending(70, 0.16, FIVE_HOURS), "seven_day": window_ending(33, 0.26, SEVEN_DAYS)}
+    save(path, {"sam@example.com": record(ACCOUNT, limits, NOW.timestamp() - 60)})
+    [account] = usage.read(path, NOW, [], None, {})["accounts"]
+    five, seven = account["windows"]
+    assert (five["elapsed"], five["counted_until"], five["span"]) == (16, None, 100)
+    assert seven["counted_until"] == "2026-10-06T08:30:00Z"
+    assert seven["elapsed"] > 26
+    assert seven["used"] == 33
+
+
+def test_a_banked_reset_that_clears_the_week_adds_a_week_of_room(monkeypatch):
+    """A Claude account's banked resets count as Codex's do (SPEC UI-76); one that clears only 5 hours adds none."""
+    now = 1_800_000_000.0
+    grant = {"label": "Free", "left": 1, "total": 1, "ends_at": None, "usable_now": True, "needs_limit": False, "paused": False, "clears": ["seven_day"]}
+    answer = {"read_at": "x", "grants": [grant, grant | {"clears": ["five_hour"]}, grant | {"paused": True}], "cooldown_until": None}
+    monkeypatch.setattr(usage.resets, "known", lambda address: answer)
+    window = usage._window("seven_day", {"used_percentage": 100, "resets_at": now + 86400}, now, "sam@example.com")
+    assert (window["used"], window["banked"], window["room_used"]) == (100, 1, 50)

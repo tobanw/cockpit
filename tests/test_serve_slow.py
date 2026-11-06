@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent / "browser"))
-import serve_slow  # noqa: E402
+import serve_slow
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=serve_slow.own_git_env())
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=serve_slow.own_git_env(), check=False)
 
 
 def test_the_spec_repo_s_identity_stays_out_of_the_repo_git_points_at(tmp_path: Path, monkeypatch) -> None:

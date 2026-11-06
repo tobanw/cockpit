@@ -128,7 +128,7 @@ def test_an_auto_mode_sentence_can_allow_a_denied_call(world: World) -> None:
     assert f'auto-mode sentence "{sentence}"' in text
 
 
-def test_a_waiting_dialog_can_be_allowed_once_or_denied(world: World) -> None:
+def test_a_waiting_dialog_can_run_without_a_rule_or_be_denied(world: World) -> None:
     once = report(world, "asked", PUSH)
     allowed = answer(world, once["id"], "allow", {"rule": None, "list": None}).json()
     assert (allowed["state"], allowed["rule"], allowed["message_id"]) == ("allowed", None, None)
@@ -296,7 +296,7 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
             ["Bash(gcloud secrets versions access latest --secret=db --project=keeper-dating-staging)"],
         ),
         ("Bash", {"command": "gcloud secrets versions access latest --secret=db --project=keeper-dating-prod"}, []),
-        ("Bash", {"command": "gcloud secrets list"}, []),
+        ("Bash", {"command": "gcloud secrets versions access latest"}, []),
         ("Bash", {"command": "gcloud secrets versions access latest --secret=staging"}, []),
         # A call the shell parse cannot split into commands gets no rule.
         ("Bash", {"command": "gcloud secrets versions access latest --secret=$(printf db) --project=keeper-dating-staging"}, []),
@@ -306,8 +306,8 @@ def test_old_requests_drop_off_the_page(world: World) -> None:
             {"command": "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest --secret=keeper-dating-staging-db"},
             [],
         ),
-        # A resource-shaped output path names only a file, and a flags file may name another project: the rule follows
-        # allow once's check (from the fix reviews of CODEX-86).
+        # A resource-shaped output path names only a file, and a flags file may name another project: the rule
+        # requires a project in the command itself (`_pinned`, from the fix reviews of CODEX-86).
         (
             "Bash",
             {"command": "gcloud secrets versions access latest --secret=db --out-file projects/keeper-dating-staging/secrets/output"},
@@ -454,7 +454,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             # ~/dev/keeper/admin-portal and its worktrees."
             "Bash",
             {
-                "command": 'unset CLOUDSDK_AUTH_ACCESS_TOKEN; gcloud secrets list --project keeper-dating-staging'
+                "command": 'unset CLOUDSDK_AUTH_ACCESS_TOKEN; gcloud secrets versions access latest --project keeper-dating-staging'
                 ' --format="value(name)" 2>&1 | grep -i "db\\|mysql" | head -20'
             },
             "/home/sam/dev/keeper/admin-portal",
@@ -482,19 +482,19 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         ),
         (
             "Bash",
-            {"command": "cat <<'EOF'\nhello\nEOF\ngcloud secrets list --project=keeper-dating-staging"},
+            {"command": "cat <<'EOF'\nhello\nEOF\ngcloud secrets versions access latest --project=keeper-dating-staging"},
             "/home/sam/dev/keeper",
             ["Sessions may get keeper-dating-staging credentials."],
         ),
         (
             "Bash",
-            {"command": "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list"},
+            {"command": "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets versions access latest"},
             "/home/sam/dev/keeper",
             ["Sessions may get keeper-dating-dev credentials."],
         ),
         (
             "Bash",
-            {"command": "gcloud secrets list --project=keeper-dating-staging; gcloud logging read x --project=other"},
+            {"command": "gcloud secrets versions access latest --project=keeper-dating-staging; gcloud logging read x --project=other"},
             "/home/sam/dev/keeper",
             ["Sessions may get keeper-dating-staging credentials."],
         ),
@@ -503,14 +503,14 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             ("Bash", {"command": command}, "/home/sam/dev/keeper", ["Sessions may get keeper-dating-staging credentials."])
             for command in (
                 "gcloud secrets --project=keeper-dating-staging versions access latest --secret=db",
-                "gcloud beta secrets list --format=\"value(name)\" --project=keeper-dating-staging",
-                "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets list --project=keeper-dating-staging",
-                "gcloud secrets list --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
+                "gcloud beta secrets versions access latest --format=\"value(name)\" --project=keeper-dating-staging",
+                "CLOUDSDK_CORE_PROJECT=keeper-dating-dev gcloud secrets versions access latest --project=keeper-dating-staging",
+                "gcloud secrets versions access latest --filter='name:\"--project=wrong\"' --project=keeper-dating-staging",
                 "gcloud secrets versions access projects/keeper-dating-staging/secrets/db/versions/latest",
-                "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest",
                 # An export after the read is not its project.
                 (
-                    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets list;"
+                    "export CLOUDSDK_CORE_PROJECT=keeper-dating-staging; gcloud secrets versions access latest;"
                     " export CLOUDSDK_CORE_PROJECT=other-project"
                 ),
             )
@@ -520,14 +520,14 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
         *[
             ("Bash", {"command": command}, "/home/sam/dev/keeper", [])
             for command in (
-                "gcloud secrets list --project=other-project --project=keeper-dating-staging",
-                "gcloud secrets list --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
-                'gcloud secrets list --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
+                "gcloud secrets versions access latest --project=other-project --project=keeper-dating-staging",
+                "gcloud secrets versions access latest --project=keeper-dating-staging --filter='name=projects/other-project/secrets/db'",
+                'gcloud secrets versions access latest --filter "name: projects/other-project/secrets/db" --project=keeper-dating-staging',
                 "gcloud secrets versions access projects/123456789/secrets/db/versions/latest --project=keeper-dating-staging",
             )
         ],
         # A secrets read that names no project or stage gets no sentence: the credentials it reads have no name.
-        ("Bash", {"command": "gcloud secrets list"}, "/home/sam/dev/keeper/admin-portal", []),
+        ("Bash", {"command": "gcloud secrets versions access latest"}, "/home/sam/dev/keeper/admin-portal", []),
         # Production's credentials stay with the user: no sentence at all, not the production-read one either,
         # however the call spells it.
         *[
@@ -535,7 +535,7 @@ CODE_IN_DESK = "Sessions may change, build, test, commit and push code in ~/dev/
             for command in (
                 "gcloud --project keeper-dating-prod secrets versions access latest --secret=db-root",
                 "CLOUDSDK_CORE_PROJECT=keeper-dating-prod gcloud secrets versions access latest --secret=db-root",
-                "export CLOUDSDK_CORE_PROJECT=keeper-dating-prod; gcloud secrets list",
+                "export CLOUDSDK_CORE_PROJECT=keeper-dating-prod; gcloud secrets versions access latest",
                 "cat <<'EOF'\nhello\nEOF\ngcloud secrets versions access latest --secret=db-root --project=keeper-dating-prod",
                 "bash -c '\"gcloud\" secrets versions access latest --secret=db-root --project=keeper-dating-prod'",
                 "g\"cloud\" secrets versions access latest --project=keeper-dating-pr\"od\"",

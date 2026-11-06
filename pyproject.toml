@@ -31,6 +31,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 
+[tool.ruff.lint]
+ignore = ["ISC004"]  # Long UI text and test commands intentionally use implicit string concatenation in collections.
+
 # `uvx ty@0.0.89 check` from the repo root (README, Development). The findings ty reported when it was added are baselined as
 # `# ty: ignore[...]` comments (mostly values that are Optional by type but set in practice);
 # new code should pass without adding more.

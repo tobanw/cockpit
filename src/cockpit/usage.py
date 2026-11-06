@@ -17,8 +17,12 @@ Each window is shown as the share used and the share of the window that has pass
 coloured by pace exactly as the status line colours it.
 
 Each window's share passed counts over the window's own length, also while another account's week is
-used up (SPEC UI-21, dropped on 2026-10-30). The status line script keeps UI-21's rule until the user
-changes it there too.
+used up (SPEC UI-21, dropped on 2026-10-30). The status line script counts the same way.
+
+An account the user can use up before its week resets (`last_use` in the setup file) has its 7-day window counted up to that time instead
+of its reset (SPEC UI-75): share passed, pace and the bar's length. The reset itself, and so the limit and the picker's
+numbers, stay as Claude and Codex report them.
+Each banked usage-limit reset that clears the week adds a week of room to the estimate (week_counted); the new-session pick does not count them as room (Room.banked).
 
 Each record is labelled with the account folder signed in with its address (accounts.py), and carries
 the room the picker weighs (room): when the week resets and how much of it is used, how many sessions run on it
@@ -36,7 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cockpit import accounts, resets
+from cockpit import accounts, config, resets
 from cockpit.config import Account
 
 log = logging.getLogger(__name__)
@@ -103,13 +107,40 @@ def pace(used: float, elapsed_share: float) -> str:
     return "near"
 
 
-def _window(key: str, reported: dict[str, Any] | None, now: float) -> dict[str, Any]:
+def week_counted(email: str, used: float, resets_at: float, now: float, banked: int) -> dict[str, Any]:
+    """A 7-day window's share passed (`elapsed`) and `pace` at `now`, counted to the account's `last_use` (config.Setup) when that falls
+    before the reset and is still ahead, else to the reset. `counted_until` names that earlier end (None without one)
+    and `span` the counted length in percent of seven days, which the weekly lanes draw. Each of the `banked` usage-limit
+    resets adds a full week of room, so `room_used` is `used` as a share of all that room, and the pace goes by it."""
+    length = WINDOWS["seven_day"][2]
+    start = resets_at - length
+    last_use = config.setup().last_use.get(email)
+    ends = last_use if last_use is not None and now < last_use and start < last_use < resets_at else resets_at
+    elapsed_share = min(1.0, max(0.0, (now - start) / (ends - start)))
+    room_used = used / (1 + banked)
+    return {
+        "elapsed": round(elapsed_share * 100),
+        "pace": pace(room_used, elapsed_share),
+        "counted_until": _iso(ends) if ends != resets_at else None,
+        "span": round((ends - start) / length * 100, 2),
+        "banked": banked,
+        "room_used": round(room_used),
+    }
+
+
+def _window(key: str, reported: dict[str, Any] | None, now: float, email: str) -> dict[str, Any]:
     label, name, length = WINDOWS[key]
-    window: dict[str, Any] = {"key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None}
+    window: dict[str, Any] = {
+        "key": key, "label": label, "name": name, "used": None, "elapsed": None, "pace": None, "resets_at": None,
+        "counted_until": None, "span": 100, "banked": 0, "room_used": None,
+    }
     # A window that has reset since the numbers were saved has unknown use.
     if reported is None or reported["resets_at"] <= now:
         return window
     used = float(reported["used_percentage"])
+    if key == "seven_day":
+        banked = resets.weeks_banked(resets.known(email), datetime.fromtimestamp(now, UTC))
+        return window | week_counted(email, used, reported["resets_at"], now, banked) | {"used": round(used), "resets_at": _iso(reported["resets_at"])}
     elapsed_share = min(1.0, max(0.0, 1 - (reported["resets_at"] - now) / length))
     return window | {
         "used": round(used),
@@ -296,7 +327,7 @@ def read(
 ) -> dict[str, Any]:
     """The saved usage, each record labelled with the name of the folder in `in_use` signed in with its address
     (empty for a record no folder is signed in with now), that folder's sign-in end and its banked resets
-    (resets.py). Each record is the account's newest usage (latest). A folder whose address has neither a record
+    (resets.py), leaving out a retired account's record (accounts.retired). Each record is the account's newest usage (latest). A folder whose address has neither a record
     nor a reading yet gets one with unknown use and no report time. The accounts with a folder come first, in the
     order new work picks them (pick_key), then the others, reported most recently first. The account the user
     prefers for now (`preference`) carries when that ends as `preferred_until` and the length chosen as
@@ -311,14 +342,20 @@ def read(
         log.error("reading Claude usage from %s failed: %s", path, exc)
         return {"accounts": [], "error": f"{path} is unreadable: {exc}"}
     seconds = now.timestamp()
-    listed = []
+    listed: list[dict[str, Any]] = []
     keys: dict[str, tuple[int, int, float]] = {}
     try:
         saved = data["accounts"]
         # The file's order first, so records reported at the same moment keep it.
         emails = [*saved, *(email for email in folders if email not in saved)]
         records = {email: record for email in emails if (record := latest(email, saved.get(email))) is not None}
+        gone = [each for each in config.ACCOUNTS if accounts.retired(each)]
+        retired_emails = {accounts.email(each) for each in gone}
+        retired_folders = {str(each.folder) for each in gone}
         for email, record in records.items():
+            # By folder too: a signed-out folder can lose the address it held.
+            if email in retired_emails or record.get("config_dir") in retired_folders:
+                continue
             account = record["account"]
             limits = record["rate_limits"]
             week_start = _week_start(limits.get("seven_day"), seconds)
@@ -341,7 +378,7 @@ def read(
                 "extra_usage": bool(account.get("hasExtraUsageEnabled")),
                 "captured_at": _iso(record["captured_at"]),
                 "session_id": record["session_id"],
-                "windows": [_window(key, limits.get(key), seconds) for key in WINDOWS],
+                "windows": [_window(key, limits.get(key), seconds, email) for key in WINDOWS],
                 "week_start": week_start and _iso(week_start),
             })
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
@@ -368,7 +405,7 @@ def read(
             "extra_usage": False,
             "captured_at": None,
             "session_id": "",
-            "windows": [_window(key, None, seconds) for key in WINDOWS],
+            "windows": [_window(key, None, seconds, email) for key in WINDOWS],
             "week_start": None,
         })
     listed.sort(key=lambda entry: entry["captured_at"] or "", reverse=True)

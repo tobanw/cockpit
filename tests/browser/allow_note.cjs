@@ -4,7 +4,7 @@
 // PERM-7 (feedback 282, "maybe approval can sometimes add a comment to the agent instead"): a blocked call's card
 // takes a short note, at desktop and phone width, and Add rule sends it with the retry as the user's own message; a
 // card with no note sends Cockpit's retry alone. The rule editor opens on Sentence (PERM-11, 2026-10-30), and Send
-// as you is the card's first answer, with no Allow this call beside it (PERM-13).
+// as you is the card's first answer (PERM-13).
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -103,7 +103,6 @@ function explained(id) {
     };
     const card = await open(noted);
     await card.getByRole("button", { name: "Send as you" }).waitFor();
-    assert.equal(await card.getByRole("button", { name: "Allow this call" }).count(), 0, `${width}: no Allow this call`);
     await card.getByRole("button", { name: "Add note" }).click();
     const box = card.getByRole("textbox", { name: "Note for the session" });
     await box.waitFor();

@@ -245,11 +245,12 @@ const SHARE_COLUMNS = [
 
 // One weekly meter: the share used, a bar filled to it with a tick where the clock is, coloured by pace as in
 // the header (usage.py pace), and when it resets.
-function meter({ name, plan, used, elapsed, pace, line, title }) {
+// `used` is the figure the account reports; the bar shows `fill`, its share of all the account's room (SPEC UI-76).
+function meter({ name, plan, used, fill: filled, elapsed, pace, line, title }) {
   const bar = h("span", { class: "meter-bar", "aria-hidden": "true" });
   if (used !== null) {
     const fill = h("span", { class: "meter-used" });
-    fill.style.width = `${Math.min(100, used)}%`;
+    fill.style.width = `${Math.min(100, filled)}%`;
     const tick = h("span", { class: "meter-tick" });
     tick.style.left = `${elapsed}%`;
     bar.append(fill, tick);
@@ -261,19 +262,21 @@ function meter({ name, plan, used, elapsed, pace, line, title }) {
     h("span", { class: "meter-line", text: line }));
 }
 
-// Several accounts' meters added up. Each account allows 100 % a week, so this never passes 100 % per account.
-function sumMeter(name, used, count) {
+// Several accounts' meters added up. Each account allows 100 % a week and each banked reset 100 % more.
+function sumMeter(name, used, count, banked) {
   return h("div", {
     class: "meter sum",
   },
     h("span", { class: "meter-name" }, h("span", { class: "meter-who", text: name })),
     h("span", { class: "spend-figure", text: meterPercent(used) }),
-    h("span", { class: "meter-line", text: `of ${count * 100} % for ${count} accounts` }));
+    h("span", { class: "meter-line", text: `of ${(count + banked) * 100} % for ${count} accounts${banked ? ` and ${banked === 1 ? "1 banked reset" : `${banked} banked resets`}` : ""}` }));
 }
 
-function weekLine(used, elapsed, resetsAt) {
-  if (used === null) return "No use since its week reset";
-  return `${elapsed} % of its week gone · resets ${moment(resetsAt)}, in ${countdown(resetsAt)}`;
+function weekLine(week) {
+  if (week.used === null) return "No use since its week reset";
+  const gone = week.counted_until ? `${week.elapsed} % of the time until ${moment(week.counted_until)} gone` : `${week.elapsed} % of its week gone`;
+  const room = week.banked ? `with ${week.banked === 1 ? "1 banked reset" : `${week.banked} banked resets`}, ${week.room_used} % of all its room · ` : "";
+  return `${room}${gone} · resets ${moment(week.resets_at)}, in ${countdown(week.resets_at)}`;
 }
 
 function renderLimits(data) {
@@ -285,23 +288,23 @@ function renderLimits(data) {
   const codexSum = codex.reduce((total, { week }) => total + (week && week.used !== null ? week.used : 0), 0);
   // Claude's accounts on one row and Codex's on the next, each with its sum first.
   const claudeCards = [
-    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length),
+    accounts.length > 1 && sumMeter("Claude, all accounts", sum, accounts.length, known.reduce((total, { week }) => total + week.banked, 0)),
     ...weeks.map(({ account, week }) => meter({
-      name: account.email, plan: account.plan, used: week.used, elapsed: week.elapsed, pace: week.pace,
-      line: weekLine(week.used, week.elapsed, week.resets_at),
+      name: account.email, plan: account.plan, used: week.used, fill: week.room_used, elapsed: week.elapsed, pace: week.pace,
+      line: weekLine(week),
       title: `Reported ${moment(account.captured_at)}`,
     })),
   ];
   const codexCards = [
-    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length),
+    codex.length > 1 && sumMeter("Codex, all accounts", codexSum, codex.length, codex.reduce((total, { week }) => total + (week ? week.banked : 0), 0)),
     ...codex.map(({ email, folder, week }) => week
       ? meter({
-          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used,
-          elapsed: week.elapsed, pace: week.pace, line: weekLine(week.used, week.elapsed, week.resets_at),
+          name: `Codex · ${email || folder}`, plan: week.plan && `${week.plan[0].toUpperCase()}${week.plan.slice(1)}`, used: week.used, fill: week.room_used,
+          elapsed: week.elapsed, pace: week.pace, line: weekLine(week),
           title: `Codex's own weekly limit\nReported ${moment(week.captured_at)}`,
         })
       : meter({
-          name: `Codex · ${email || folder}`, plan: "", used: null, elapsed: null, pace: null,
+          name: `Codex · ${email || folder}`, plan: "", used: null, fill: null, elapsed: null, pace: null,
           line: "Not reported yet", title: `Codex's own weekly limit\nNo Codex session has read it yet`,
         })),
   ];

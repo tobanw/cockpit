@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,22 @@ def test_the_example_setup_holds_every_key() -> None:
 def test_the_timezone_is_read(tmp_path: Path) -> None:
     read = config.read_setup(write_setup(tmp_path, {}))
     assert read.timezone.key == "Etc/GMT-7"
+
+
+def test_last_use_gives_each_address_its_end_in_seconds(tmp_path: Path) -> None:
+    assert config.read_setup(write_setup(tmp_path, {})).last_use == {}
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + 'last_use = {"sam@work.example" = 2026-11-06T12:00:00Z}\n')
+    assert config.read_setup(path).last_use == {"sam@work.example": datetime(2026, 11, 6, 12, tzinfo=UTC).timestamp()}
+
+
+@pytest.mark.parametrize("value", ['{"sam@work.example" = 2026-11-06T12:00:00}', '{"sam" = 2026-11-06T12:00:00Z}',
+                                   '{"sam@work.example" = "Friday"}', '"Friday"'])
+def test_a_wrong_last_use_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + f"last_use = {value}\n")
+    with pytest.raises(config.SetupError, match="last_use must give each address a time with its offset"):
+        config.read_setup(path)
 
 
 def test_paths_may_start_with_home(tmp_path: Path) -> None:
@@ -106,6 +123,9 @@ def test_the_repo_names_no_user() -> None:
         # Preserve those quotations; product text must still use the setup name.
         if path == ROOT / "docs" / "SPEC.md":
             continue
+        # This script's scan list names what the public tree must not hold, and it stays out of that tree.
+        if path == ROOT / "scripts" / "make-public-repo.sh":
+            continue
         if not path.is_file() or SKIPPED & set(path.relative_to(ROOT).parts):
             continue
         try:
@@ -114,3 +134,18 @@ def test_the_repo_names_no_user() -> None:
             continue
         found += [f"{path.relative_to(ROOT)}:{n}" for n, line in enumerate(lines, 1) if any(w in line for w in words)]
     assert found == []
+
+
+def test_retired_accounts_name_accounts_other_than_the_default(tmp_path: Path) -> None:
+    assert config.read_setup(write_setup(tmp_path, {})).retired_accounts == ()
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + 'retired_accounts = ["work"]\n')
+    assert config.read_setup(path).retired_accounts == ("work",)
+
+
+@pytest.mark.parametrize("value", ['["personal"]', '["nobody"]', '"work"', '[["work"]]'])
+def test_a_wrong_retired_account_stops_with_the_key_it_names(tmp_path: Path, value: str) -> None:
+    path = write_setup(tmp_path, {})
+    path.write_text(path.read_text() + f"retired_accounts = {value}\n")
+    with pytest.raises(config.SetupError, match="retired_accounts must list Claude accounts"):
+        config.read_setup(path)

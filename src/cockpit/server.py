@@ -18,6 +18,7 @@ from cockpit import (
     briefing,
     codex,
     codex_agent,
+    codex_login,
     commands,
     config,
     db,
@@ -74,18 +75,14 @@ def backup_forever() -> None:
         time.sleep(BACKUP_INTERVAL_SECONDS)
 
 
-def expire_permissions_once() -> None:
-    """Remove the temporary auto-mode sentences of calls the user allowed once, when their minute has come,
-    and close the withdrawals that waited while the user worked on a call's card."""
+def finish_withdrawals() -> None:
+    """Close the withdrawals that waited while the user worked on a call's card."""
     conn = db.connect(config.DB_PATH)
     try:
         now = datetime.now(UTC)
-        ended = permissions.expire_once(conn, config.CLAUDE_SETTINGS, now)
         finished = permissions.finish_withdrawals(conn, now)
     finally:
         conn.close()
-    if ended:
-        log.info("ended the temporary sentences of permission requests %s", ", ".join(map(str, ended)))
     if finished:
         log.info("closed the withdrawn permission requests %s", ", ".join(map(str, finished)))
 
@@ -119,7 +116,7 @@ def launch_projects_tidy_once(deliverer: delivery.Deliverer) -> None:
 
 
 def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.SessionCache) -> None:
-    """Every poll: remove expired temporary permission sentences; ask for the morning briefing when it
+    """Every poll: close held permission withdrawals; ask for the morning briefing when it
     is due (briefing.py); put each session's question to
     The user as a step and close the ones answered (questions.py); tell the sessions Claude's usage limit
     stopped to continue once usage is back (limits.py), and the ones a sign-out stopped once their account is
@@ -132,14 +129,13 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
     else wake the sweeper if it is due, else have it check the top of the queue if that is due.
 
     Writes fill the queue themselves; the poll covers startup and a ready-next
-    step whose snooze ended while a place was free. The first poll runs at startup,
-    so sentences that expired while the server was down go at once.
+    step whose snooze ended while a place was free. The first poll runs at startup.
     """
     while True:
         try:
-            expire_permissions_once()
+            finish_withdrawals()
         except Exception:
-            log.exception("removing expired temporary permission sentences failed")
+            log.exception("closing held permission withdrawals failed")
         try:
             launch_briefing_once(deliverer)
         except Exception:
@@ -204,7 +200,9 @@ def wake_sweeper_forever(deliverer: delivery.Deliverer, session_cache: sessions.
                 # Only on full listings: a failed account's sessions are its last good list, which may show work stopped.
                 if not failed:
                     try:
-                        sweeper.note_stalls(conn, store.page_state(conn, "cockpit", listed, [], config.setup().checkouts)["items"])
+                        board = store.page_state(conn, "cockpit", listed, [], config.setup().checkouts)["items"]
+                        sweeper.note_stalls(conn, board)
+                        to_send += sweeper.stall_wakes(conn, board, config.setup().checkouts, datetime.now(UTC))
                     except Exception:
                         log.exception("noting stalled work failed")
 
@@ -341,6 +339,23 @@ def move_waiting(deliverer: delivery.Deliverer, session_cache: sessions.SessionC
     session_cache.invalidate()
     if moved["message_id"] is not None:
         deliverer.send(moved["message_id"])
+
+
+def check_codex_forever(index: codex.CodexIndex, command: str) -> None:
+    """Note the address each Codex folder holds, then ask Codex about each account, every codex.RESETS_EVERY_SECONDS
+    (SPEC UI-77)."""
+    while True:
+        try:
+            conn = db.connect(config.DB_PATH)
+            try:
+                for account in index.accounts:
+                    codex_login.remember(conn, account.home.name, codex.email(account.home))
+            finally:
+                conn.close()
+            index.ask_accounts(command)
+        except Exception:
+            log.exception("checking the Codex accounts failed")
+        time.sleep(codex.RESETS_EVERY_SECONDS)
 
 
 def check_gcloud_forever() -> None:
@@ -563,6 +578,7 @@ def main() -> None:
         claude_accounts=config.ACCOUNTS,
         gcloud=[str(setup.gcloud)] if setup.gcloud else [],
         claude=["claude"],
+        codex=setup.codex_command,
         attach=setup.attach,
         exchange=auth.exchange_code,
         secrets_dir=config.SECRETS_DIR,
@@ -612,6 +628,7 @@ def main() -> None:
     if agent is not None:
         atexit.register(agent.rpc.close)
     threading.Thread(target=spend.refresh_forever, args=(spend_index, codex_index), name="claude-spend", daemon=True).start()
+    threading.Thread(target=check_codex_forever, args=(codex_index, setup.codex_command), name="codex-accounts", daemon=True).start()
     threading.Thread(target=update_tools_forever, name="tool-updates", daemon=True).start()
     uvicorn.run(app, host=config.LISTEN_HOST, port=config.LISTEN_PORT, proxy_headers=False, log_level="info")
 

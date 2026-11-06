@@ -10,7 +10,7 @@ import pytest
 
 from cockpit import db, delivery, github, rank, store
 from tests.conftest import SESSION_A, SESSION_B, World
-from tests.test_api import hand_off, queue_ids
+from tests.test_api import all_reached, hand_off, queue_ids
 from tests.test_complete_task import ITEM, _agent, _finish, _item, _item_state, _step, _step_state
 
 LOOK_AGAIN = "2026-11-05T00:00:00Z"
@@ -135,6 +135,7 @@ def test_an_agent_s_done_on_a_handed_finish_step_returns_it_to_the_user(world: W
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Looks good", "closes": False}])
     hand_off(world, finish["id"], text="Looks good")
+    all_reached(world)
     done = _agent(world).post(f"/api/steps/{finish['id']}/done", json={"note": "the user confirmed it"}, headers=world.agent())
     assert done.status_code == 200, done.text
     assert "back in" in done.json()["returned"]
@@ -150,12 +151,14 @@ def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
     hand_off(world, finish["id"], text="Please get it reviewed by IG-11 and in prod asap")
+    all_reached(world)
     for action, body in (("return", {}), ("done", {}), ("dismiss", {}), ("return", {"note": "  "})):
         refused = _agent(world).post(f"/api/steps/{finish['id']}/{action}", json=body, headers=world.agent())
         assert refused.status_code == 400, refused.text
         detail = refused.json()["detail"]
         assert "Please get it reviewed by IG-11 and in prod asap" in detail and "waiting_on" in detail
     # Withdrawing it and putting it again would bring it back with no note: the session keeps it instead.
+    all_reached(world)
     refused = _agent(world).post(f"/api/steps/{finish['id']}/withdraw", json={}, headers=world.agent())
     assert refused.status_code == 403 and "waiting_on" in refused.json()["detail"]
     # Closing or archiving the item does not hand it back without a note either, and changes nothing on the item.
@@ -169,6 +172,7 @@ def test_a_handed_finish_step_comes_back_only_with_a_note_on_what_was_done(world
     pending = {"item_key": ITEM, "need": "complete", "ask": "algo-eval#87 waits on IG-11's review, then the prod release"}
     assert _agent(world).post("/api/steps", json=pending, headers=world.agent()).status_code == 200
     assert _step_state(world, finish["id"])["handoff_message_id"] is not None
+    all_reached(world)
     returned = _agent(world).post(
         f"/api/steps/{finish['id']}/return", json={"note": "algo-eval#87 merged and on prod"}, headers=world.agent()
     )
@@ -183,10 +187,12 @@ def test_a_note_on_the_return_of_another_handed_step_is_its_check_note(world: Wo
     _item(world)
     step = _step(world, "decide:memo", [])
     hand_off(world, step["id"], text="Which version?")
+    all_reached(world)
     rewrite = {"item_key": ITEM, "need": "decide:memo", "ask": "Send version B, which keeps the export?"}
     assert _agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
     hand_off(world, step["id"], text="And the date?")
+    all_reached(world)
     rewrite["ask"] = "Send version B on Friday, which keeps the export?"
     assert _agent(world).post("/api/steps", json=rewrite, headers=world.agent()).status_code == 200
     assert _agent(world).post(
@@ -208,6 +214,7 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     _put(world, stage="done", summary="Tickets handed over", note="Tickets handed over.")
     hand_off(world, finish["id"], text="Don't hand them to Jake, he is not technical")
     _put(world, summary="Every ticket is with Dawid, Michał or Nameer")
+    all_reached(world)
     returned = _agent(world).post(
         f"/api/steps/{finish['id']}/done",
         json={"note": "Nothing sits with Jake now. His two tickets went to Michał, with a comment."},
@@ -232,6 +239,7 @@ def test_a_returned_finish_step_opens_with_the_user_s_message_and_the_reply(worl
     # The same holds when the agent gives it back by closing the item again, and a one-sentence reply has a why
     # of its own.
     hand_off(world, finish["id"], text="And Dawid?")
+    all_reached(world)
     _put(world, stage="done", note="Dawid has WEB-13196 and knows it")
     shown = _step_state(world, finish["id"])
     assert (shown["ask"], shown["why"]) == (
@@ -247,6 +255,7 @@ def test_a_returned_finish_step_shows_a_reply_too_long_for_its_why_whole(world: 
     finish = _write_finish(world)
     hand_off(world, finish, text="What is left?")
     note = "Nothing is left. " + "Every ticket moved to its new owner with a comment on what it needs. " * 4
+    all_reached(world)
     returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": note}, headers=world.agent())
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
@@ -261,6 +270,7 @@ def test_a_returned_finish_step_drops_what_was_left_while_it_was_handed(world: W
     finish = _write_finish(world)
     hand_off(world, finish, text="Get it on prod first")
     assert _write_finish(world, ask="algo#9 waits on the prod release") == finish
+    all_reached(world)
     returned = _agent(world).post(f"/api/steps/{finish}/return", json={"note": "algo#9 is on prod."}, headers=world.agent())
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
@@ -274,11 +284,13 @@ def test_another_handed_step_comes_back_only_with_its_answer_on_it(world: World)
     _item(world)
     step = _step(world, "decide:memo", [])
     hand_off(world, step["id"], text="Which version keeps the export?")
+    all_reached(world)
     refused = _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent())
     assert refused.status_code == 400, refused.text
     detail = refused.json()["detail"]
     assert "Which version keeps the export?" in detail and "cockpit step put" in detail and "--note" in detail
     assert _step_state(world, step["id"])["handoff_message_id"] is not None
+    all_reached(world)
     returned = _agent(world).post(
         f"/api/steps/{step['id']}/return", json={"note": "Version B keeps it."}, headers=world.agent()
     )
@@ -297,9 +309,11 @@ def test_a_handed_step_rewritten_in_the_second_of_the_hand_off_keeps_its_text(wo
     rewritten = {"item_key": ITEM, "need": "decide:memo", "body": "Version A drops the export."}
     assert _agent(world).post("/api/steps", json=rewritten, headers=world.agent()).status_code == 200
     hand_off(world, step["id"], text="Which version keeps the export?")
+    all_reached(world)
     assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 400
     answered = {"item_key": ITEM, "need": "decide:memo", "body": "Version B keeps the export."}
     assert _agent(world).post("/api/steps", json=answered, headers=world.agent()).status_code == 200
+    all_reached(world)
     assert _agent(world).post(f"/api/steps/{step['id']}/return", json={}, headers=world.agent()).status_code == 200
     assert _step_state(world, step["id"])["body"] == "Version B keeps the export."
 
@@ -346,6 +360,7 @@ def test_an_agent_s_new_close_returns_a_finish_step_the_user_sent_back(world: Wo
     item_id = _item(world)
     first = _write_finish(world)
     hand_off(world, first, text="Not done yet: the release is still to go")
+    all_reached(world)
     again = _put(world, stage="done", note="released to prod")
     assert again["finish_step"] == first
     step = _step_state(world, first)
@@ -487,6 +502,7 @@ def test_a_merge_does_not_close_a_finish_step_the_user_handed_back(world: World,
     item_id = _item(world)
     finish = _step(world, "complete", [{"text": "Task done", "closes": True}])
     hand_off(world, finish["id"], text="Merge it, get it to prod and warn Nameer")
+    all_reached(world)
     merged_pulls.add("Keeper-Dating/algo#9")
     refused = _agent(world).put("/api/items", json={"key": ITEM, "stage": "done"}, headers=world.agent())
     assert refused.status_code == 400 and "warn Nameer" in refused.json()["detail"]
@@ -774,6 +790,7 @@ def test_a_finish_step_put_again_after_a_withdrawal_closes_the_handed_last_step(
     _item(world)
     finish = _write_finish(world)
     step = _step(world, "try:prod", [])
+    all_reached(world)
     assert _agent(world).post(f"/api/steps/{finish}/withdraw", json={}, headers=world.agent()).status_code == 200
     assert _put(world, stage="prod", waiting_on=[])["finish_step"] is None
     _reach(world, hand_off(world, step["id"], text="Those checks pass")["id"])

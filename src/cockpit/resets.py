@@ -88,8 +88,10 @@ def spendable(address: str, now: datetime) -> list[frozenset[str]]:
     clears: one entry per reset left of a grant that is not paused or expired, none while the account's resets are
     on cooldown. Whether one gets its account past a limit is usage.room's to say."""
     answer = known(address)
-    if answer is None:
-        return []
+    return [] if answer is None else _spendable_in(answer, now)
+
+
+def _spendable_in(answer: dict[str, Any], now: datetime) -> list[frozenset[str]]:
     cooldown = answer["cooldown_until"]
     if cooldown is not None and datetime.fromisoformat(cooldown) > now:
         return []
@@ -98,6 +100,12 @@ def spendable(address: str, now: datetime) -> list[frozenset[str]]:
         if not grant["paused"] and (grant["ends_at"] is None or datetime.fromisoformat(grant["ends_at"]) > now)
         for _ in range(grant["left"])
     ]
+
+
+def weeks_banked(answer: dict[str, Any] | None, now: datetime) -> int:
+    """How many more full weeks of use an answer's resets hold: those that clear the week and can be spent at `now`.
+    `answer` is in the shape `known` gives, from Claude or from Codex (codex.parse_resets); None counts as none."""
+    return 0 if answer is None else sum("seven_day" in clears for clears in _spendable_in(answer, now))
 
 
 def refresh_forever(signed_in: Callable[[], list[tuple[Account, str]]]) -> None:

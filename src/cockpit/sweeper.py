@@ -83,6 +83,8 @@ SLOW_AFTER_MINUTES = 60
 SLOW_GAP_MINUTES = 30
 # and from this long, sweeps and checks stop until the user writes on Cockpit again or restarts them.
 PAUSE_AFTER_MINUTES = 120
+# While sweeps are paused Cockpit itself asks a stalled item's session to go on, again after this while it stalls again.
+STALL_WAKE_AGAIN = timedelta(hours=2)
 # Events that say nothing new about the board: delivery and the dismissal of a
 # failed message (and its undo; a failure itself counts, see unseen_changes), sweep bookkeeping (a pause too), an agent rewording a step it
 # already put, permissions (tool calls the hooks report, except a call auto mode refused, see unseen_changes; the user answers on the
@@ -113,7 +115,6 @@ QUIET_KINDS = (
     "permission.dismissed",
     "permission.withdrawn",
     "permission.proposed",
-    "permission.rule_expired",
     "item.image_added",
     "item.image_removed",
     "item.page_added",
@@ -337,6 +338,60 @@ def note_stalls(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> None:
             if noted.get(item_id) != since:
                 patterns.record(conn, "item.stalled", "cockpit", int(item_id), None, None, {"stalled_since": since})
         db.kv_set(conn, "stalls_noted", stalls)
+
+
+def stall_wake_text(item: dict[str, Any], away_since: str) -> str:
+    """What Cockpit tells a stalled item's session while sweeps are paused."""
+    name = user_name()
+    return (
+        f"Item {item['id']} ({item['title']}) stalled: none of its sessions has worked since"
+        f" {item['stalled_since'][11:16]} UTC. {name} has been away since {away_since[11:16]} UTC and sweeps are paused,"
+        f" so this message is the only thing that picks the work up until {name} is back.\n\n"
+        f"Pick the work up again now and carry it as far as you can, making its choices yourself. Where you want {name}'s"
+        " view, put a step with your pick and go on with that pick while it can be undone. Work that rests until a known"
+        " time gets `until` and `why` on its agent entry in `waiting_on`. Work that only"
+        f" {name} can unblock gets a step that says what, and the same in the item's `summary`. Cockpit asks again in"
+        f" {STALL_WAKE_AGAIN.seconds // 3600} hours if the work stalls again."
+    )
+
+
+def stall_wakes(conn: sqlite3.Connection, items: list[dict[str, Any]], cwd: Path, now: datetime) -> list[int]:
+    """While sweeps are paused, wake the session of each stalled item that is not low priority, at most once in
+    STALL_WAKE_AGAIN, since no sweep does it then (SPEC SWEEP-26). Returns the messages to deliver."""
+    pause = paused(conn)
+    if pause is None:
+        return []
+    woken = db.kv_get(conn, "stall_wakes") or {}
+    woken = {
+        item_id: at for item_id, at in woken.items()
+        if now - rank.parse_time(at) < STALL_WAKE_AGAIN  # ty: ignore[unsupported-operator]
+    }
+    sent = []
+    for item in items:
+        if not item["stalled_since"] or item["priority"] == "low" or str(item["id"]) in woken:
+            continue
+        # One item's failure, such as a locked database, leaves the other items' messages to be delivered.
+        try:
+            with db.transaction(conn):
+                # `items` is a snapshot: the user back, or a rest put, a finish or a close since then, keeps the session asleep.
+                fresh = store.get_item(conn, item["id"])
+                if (
+                    paused(conn) is None or fresh["archived"] or fresh["stage"] == "done" or fresh["priority"] == "low"
+                    or fresh["waiting_on"] != item["waiting_on"]
+                ):
+                    continue
+                if store.target_session(conn, item["id"], None) is None:
+                    continue
+                message = store.create_message(
+                    conn, "cockpit", stall_wake_text(item, pause["away_since"]), {"item_id": item["id"]}, cwd
+                )
+                woken[str(item["id"])] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+                db.kv_set(conn, "stall_wakes", woken)
+        except Exception:
+            log.exception("waking stalled item %s during the sweep pause failed", item["id"])
+            continue
+        sent.append(message["id"])
+    return sent
 
 
 def wake_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]] | None:

@@ -9,6 +9,9 @@ picks one (pick).
 The default account is always in use. Another one is in use once its folder holds a sign-in; until then Cockpit
 runs everything on the default one, and the page says so when the folder exists without a sign-in (in_use).
 
+The setup file can retire an account for good (retired, SPEC UI-78): nothing new goes to it and the page stops
+mentioning it. Transcripts are shared, so its stopped sessions resume on the default account (current_name).
+
 What the accounts share lives in the default folder, linked from every other folder (config.SHARED_ENTRIES), or
 for projects bind-mounted there (config.MOUNTED_ENTRIES). Claude Code replaces a file it rewrites instead of
 writing through the link, so a link that became a real file or folder splits the account off: link_problems
@@ -26,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cockpit import db, resets, usage
+from cockpit import config, db, resets, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 
 log = logging.getLogger(__name__)
@@ -46,6 +49,19 @@ def claude_env(account: Account) -> list[str]:
     if account.default:
         return ["env", "-u", "CLAUDE_CONFIG_DIR"]
     return ["env", f"CLAUDE_CONFIG_DIR={account.folder}"]
+
+
+def retired(account: Account) -> bool:
+    """Whether the setup file took the account out of use for good (SPEC UI-78)."""
+    return account.name in config.setup().retired_accounts
+
+
+def current_name(name: str) -> str:
+    """The account a stopped session listed on account `name` resumes on: the default one when the setup file retired
+    `name`, else `name` itself."""
+    if name in config.setup().retired_accounts:
+        return next(account.name for account in config.ACCOUNTS if account.default)
+    return name
 
 
 def signed_in(account: Account) -> bool:
@@ -108,15 +124,23 @@ def usable(accounts: list[Account], now: datetime) -> list[Account]:
 
 
 def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any]]:
-    """For the top of the page, each account that is signed out (signed_out), or whose sign-in ends within
+    """For the top of the page, each existing account folder awaiting its first sign-in, account that is signed out
+    (signed_out), or whose sign-in ends within
     SIGN_IN_WARNING (SPEC UI-37, UI-40): its name, whether it is signed out, when its sign-in ends or ended, what that
     means in words, and the command that signs it in again from a terminal."""
     found = []
     others = usable(in_use(accounts, []), now)
     for account in accounts:
+        if retired(account):
+            continue
         expires = sign_in_expires(account)
         command = " ".join([*claude_env(account), "claude", "auth", "login"])
-        if signed_out(account, now):
+        first_sign_in = account.folder.is_dir() and (
+            not signed_in(account) or (sys.platform == "darwin" and not email(account))
+        )
+        if first_sign_in:
+            text = f"The {account.name} Claude account has not been signed in yet."
+        elif signed_out(account, now):
             goes = "go to the other account" if others else "start nowhere until one is signed in"
             text = (
                 f"The {account.name} Claude account is signed out: its sessions answer \"Login expired\" and new"
@@ -128,7 +152,7 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
             continue
         found.append({
             "account": account.name,
-            "signed_out": signed_out(account, now),
+            "signed_out": first_sign_in or signed_out(account, now),
             "ends_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ") if expires else None,
             "text": text,
             "command": command,
@@ -137,10 +161,12 @@ def sign_ins(accounts: tuple[Account, ...], now: datetime) -> list[dict[str, Any
 
 
 def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
-    """The accounts sessions run on: the default one, and each other one whose folder holds a sign-in. A folder
-    without one adds a line to `warnings`, which the page shows; a missing folder is logged once."""
+    """The accounts sessions run on: the default one, and each other one not retired whose folder holds a sign-in. A
+    folder without one adds a line to `warnings`, which the page shows; a missing folder is logged once."""
     used = []
     for account in accounts:
+        if retired(account):
+            continue
         if account.default or signed_in(account):
             used.append(account)
         elif account.folder.is_dir():
@@ -152,6 +178,13 @@ def in_use(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
             _told_missing.add(account.name)
             log.warning("no folder %s for the %s Claude account; sessions run without it", account.folder, account.name)
     return used
+
+
+def listed(accounts: tuple[Account, ...], warnings: list[str]) -> list[Account]:
+    """The accounts whose `claude agents` lists Cockpit reads: those in use (in_use), and each retired one whose folder
+    remains, since its old sessions stay on the page."""
+    used = in_use(accounts, warnings)
+    return [account for account in accounts if account in used or (retired(account) and account.folder.is_dir())]
 
 
 def email(account: Account) -> str:
@@ -313,7 +346,13 @@ SHARED_WORDS = {
     ),
 }
 # The fix, named in the details so the words stay plain.
-SCRIPT = "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
+# The script writes a bind mount to /etc/fstab, so it runs on Linux only; elsewhere the details say so.
+SCRIPT = (
+    "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
+    if sys.platform == "linux"
+    else "Repair by hand: scripts/second-account.sh in Cockpit's repo lists what the accounts share, but it runs on"
+    " Linux only, because it sets up a bind mount in /etc/fstab."
+)
 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
@@ -324,7 +363,7 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
     home = next(account for account in accounts if account.default)
     problems = []
     for account in accounts:
-        if account.default:
+        if account.default or retired(account):
             continue
         try:
             if not account.folder.is_dir():
@@ -336,11 +375,11 @@ def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
         for name in SHARED_ENTRIES:
             entry, target = account.folder / name, home.folder / name
             try:
-                if name in MOUNTED_ENTRIES and entry.is_symlink() and entry.resolve() == target.resolve():
+                if name in MOUNTED_ENTRIES and entry.is_symlink() and _link_target(entry) == _link_target(target):
                     linked.append(f"{entry} is a link to {target}; it should be a bind mount of it (SPEC PERM-15).")
                     continue
                 problem = entry_problem(account, name, entry, target)
-            # RuntimeError: a link that loops (Path.resolve on Python 3.12).
+            # Link loops raise RuntimeError on Python 3.12 and OSError on newer versions.
             except (OSError, RuntimeError) as exc:
                 failed.append(f"Checking {entry} failed: {exc}")
                 continue
@@ -377,6 +416,14 @@ def unchecked(account: Account, home: Account, failures: list[str]) -> Problem:
     )
 
 
+def _link_target(path: Path) -> Path:
+    """Resolve loops strictly while allowing shared entries whose target is not there yet."""
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        return path.resolve()
+
+
 def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str | None:
     """What is wrong with one shared entry of `account`, as a line for the details, or None when it is right."""
     if name in MOUNTED_ENTRIES:
@@ -395,7 +442,7 @@ def entry_problem(account: Account, name: str, entry: Path, target: Path) -> str
             return f"{entry} is a file; it should be a bind mount of {target}. Move it aside, then run the script."
         return f"{entry} is missing; the script mounts {target} there."
     if entry.is_symlink():
-        if entry.resolve() != target.resolve():
+        if _link_target(entry) != _link_target(target):
             return f"{entry} links to {entry.readlink()}, not to {target}; point it back, then run the script."
         return None
     if entry.exists():

@@ -509,7 +509,7 @@ def _log_parts(entries: list[Any]) -> list[dict[str, Any]]:
 def _call_words(name: str, tool_input: dict[str, Any]) -> tuple[str, str]:
     """A tool call as one title line and its input, as a terminal shows it."""
     home = str(Path.home())
-    short = lambda value: _text(value).replace(home, "~")  # noqa: E731
+    short = lambda value: _text(value).replace(home, "~")
     if name == "Bash":
         return _text(tool_input.get("description")), short(tool_input.get("command"))
     if name in ("Read", "Write", "Edit"):
@@ -572,7 +572,7 @@ def _skill_version(folder: str, loaded_at: str, text: str) -> str:
     if real.is_dir():
         found = subprocess.run(
             ["git", "-C", str(real), "log", "-1", "--format=%h", f"--before={loaded_at}", "--", "."],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
         if found.returncode == 0 and found.stdout.strip():
             return found.stdout.strip()
@@ -813,7 +813,7 @@ def limit_resets(words: str, stopped: datetime) -> datetime | None:
 
 def _parse_iso(value: str) -> datetime | None:
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return datetime.fromisoformat(value)
     except ValueError:
         return None
 
@@ -906,7 +906,7 @@ def list_sessions(
     failed listing failed. A failed listing is logged and named in `warnings`; the other accounts' sessions still
     list."""
     lists, failed = [], []
-    for account in accounts.in_use(all_accounts, warnings):
+    for account in accounts.listed(all_accounts, warnings):
         try:
             lists.append(list_account(account, warnings))
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -920,7 +920,8 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
     """One entry per session from the accounts' lists. A session the user moved shows in the lists of both
     accounts once it has run on the new one; it belongs to the account it ran on last: the one whose process
     runs, else the one that saw its latest change. A move newer than that puts it on the account it was moved
-    to, where its next resume runs. Two live processes of one session are a problem the page shows."""
+    to, where its next resume runs. A stopped session on a retired account resumes on the default one
+    (accounts.current_name). Two live processes of one session are a problem the page shows."""
     by_id: dict[str, list[Session]] = {}
     for listed in lists:
         for session in listed:
@@ -936,6 +937,8 @@ def merge(lists: list[list[Session]], moved: dict[str, Move], warnings: list[str
         move = moved.get(session_id)
         if move is not None and move.account != session.account and move.at > session.updated_at:
             session = replace(session, account=move.account)
+        if not session.alive:
+            session = replace(session, account=accounts.current_name(session.account))
         merged.append(session)
     return merged
 
@@ -1091,7 +1094,7 @@ class SessionCache:
                       "; ".join(f"{problem.text} ({problem.detail})" for problem in problems))
         self._account_problems = problems
         failed: set[str] = set()
-        used = accounts.in_use(self._accounts, warnings)
+        used = accounts.listed(self._accounts, warnings)
         # A failed listing keeps the account's last list; an account no longer in use (its sign-in gone) has none.
         lists = {name: listed for name, listed in self._lists.items() if name in {account.name for account in used}}
         for account in used:

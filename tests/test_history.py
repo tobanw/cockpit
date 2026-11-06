@@ -563,3 +563,74 @@ def test_a_press_after_a_waiting_message_folds_into_the_delivered_exchange_and_s
     delivered = [entry for entry in found["entries"] if entry["answer"]["kind"] != "unsent"]
     told = history.story_text(conn, store.get_item(conn, item["id"]), None, delivered, steps)
     assert "ran the step's command" in told and "Merge it into main" not in told
+
+
+def test_a_list_of_priorities_that_fits_the_line_needs_no_summary(world: World) -> None:
+    conn = connect(world)
+    assert history.goals_summary(conn, ["Groom first", "Ship A"]) is None
+    assert history.goals_summary(conn, []) is None
+    assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0
+
+
+def test_a_longer_list_of_priorities_gets_a_summary_once_and_a_changed_list_a_new_one(world: World) -> None:
+    conn = connect(world)
+    texts = ["get admin portal changes in staging"]
+    assert history.goals_summary(conn, texts) is None
+    assert history.goals_summary(conn, texts) is None
+    asked: list[tuple[str, str]] = []
+
+    def ask(kind: str, text: str) -> str:
+        asked.append((kind, text))
+        return "admin portal to staging"
+
+    while history.summarize_next(conn, ask) is not None:
+        pass
+    assert asked == [("goals", "get admin portal changes in staging")]
+    assert history.goals_summary(conn, texts) == "admin portal to staging"
+    assert history.goals_summary(conn, [*texts, "reviews"]) is None
+
+
+def test_a_priorities_label_too_long_for_the_line_is_not_kept(world: World) -> None:
+    conn = connect(world)
+    texts = ["get admin portal changes in staging"]
+    history.goals_summary(conn, texts)
+    asked: list[str] = []
+
+    def ask(kind: str, text: str) -> str:
+        asked.append(text)
+        return "get the admin portal changes in staging"
+
+    while history.summarize_next(conn, ask) is not None:
+        pass
+    assert len(asked) == history.ATTEMPTS
+    assert history.goals_summary(conn, texts) is None
+    failed = conn.execute("SELECT failed FROM summaries").fetchone()["failed"]
+    assert "over 26 characters" in failed
+
+
+def test_a_failed_priorities_summary_is_asked_for_again_after_an_hour(world: World) -> None:
+    conn = connect(world)
+    texts = ["get admin portal changes in staging"]
+    history.goals_summary(conn, texts)
+
+    def out_of_usage(kind: str, text: str) -> str:
+        raise history.SummaryError("both accounts are at their limit")
+
+    while history.summarize_next(conn, out_of_usage) is not None:
+        pass
+    history.goals_summary(conn, texts)
+    assert history.summarize_next(conn, lambda kind, text: "admin portal in staging") is None
+
+    conn.execute("UPDATE summaries SET asked_at = '2026-01-01T00:00:00Z'")
+    assert history.goals_summary(conn, texts) is None
+    while history.summarize_next(conn, lambda kind, text: "admin portal in staging") is not None:
+        pass
+    assert history.goals_summary(conn, texts) == "admin portal in staging"
+
+
+def test_an_install_without_claude_asks_for_no_priorities_summary(world: World, monkeypatch) -> None:
+    setup = config.setup()
+    monkeypatch.setattr(config, "setup", lambda: dataclasses.replace(setup, providers=("codex",)))
+    conn = connect(world)
+    assert history.goals_summary(conn, ["get admin portal changes in staging"]) is None
+    assert conn.execute("SELECT COUNT(*) FROM summaries").fetchone()[0] == 0

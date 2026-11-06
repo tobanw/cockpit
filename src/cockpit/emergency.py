@@ -324,8 +324,10 @@ def _events(path: Path) -> tuple[list[dict[str, Any]], bool]:
             continue
         if not isinstance(event, dict):
             continue
-        message = event.get("message") if isinstance(event.get("message"), dict) else {}
-        blocks = message.get("content") if isinstance(message.get("content"), list) else []
+        message = event.get("message")
+        message = message if isinstance(message, dict) else {}
+        blocks = message.get("content")
+        blocks = blocks if isinstance(blocks, list) else []
         if event.get("type") == "assistant":
             for block in blocks:
                 if not isinstance(block, dict):
@@ -420,7 +422,7 @@ def view() -> dict[str, Any]:
         "count": len(state["turns"]),
         "cwd": state.get("cwd"),
         "provider": state["provider"],
-        "accounts": [{"name": each.name, "letter": each.letter, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS],
+        "accounts": [{"name": each.name, "letter": each.letter, "signed_in": _signed_in(each, now)} for each in config.ACCOUNTS if not accounts.retired(each)],
         # What a turn may run on, per enabled agent: its models, the default first, its efforts and default effort.
         "options": {
             provider: {
@@ -506,6 +508,8 @@ def send(
     if (provider == "claude") != (account_name is not None):
         raise ValueError("A Claude turn names its account, and a Codex turn none")
     account = config.account(account_name) if account_name is not None else None
+    if account is not None and accounts.retired(account):
+        raise ValueError(f"The {account.name} Claude account is retired; pick another")
     if not _text(text, empty=False):
         raise ValueError("The message holds characters that are not valid text")
     with _lock:

@@ -13,7 +13,8 @@ import functools
 import os
 import sys
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -95,11 +96,12 @@ class Account:
         return self.folder / "jobs"
 
 
-# Both accounts are signed in at once. The personal one is Claude's default folder, used alone until the work
-# folder holds a sign-in; scripts/second-account.sh sets the work folder up.
+# Personal is Claude's default folder. Secondary accounts join once signed in, unless the setup retires them;
+# scripts/second-account.sh takes the secondary config folder to set up.
 ACCOUNTS = (
     Account(name="personal", letter="N", folder=HOME / ".claude", state=HOME / ".claude.json", default=True),
     Account(name="work", letter="K", folder=HOME / ".claude-work", state=HOME / ".claude-work" / ".claude.json", default=False),
+    Account(name="personal-2", letter="2", folder=HOME / ".claude-2", state=HOME / ".claude-2" / ".claude.json", default=False),
 )
 # What every account shares with the default one: a symlink in its folder to the same entry in ~/.claude.
 # Transcripts and auto-memory, the permission rules and hooks Cockpit writes, skills, plugins, agents and the
@@ -113,7 +115,7 @@ MOUNTED_ENTRIES = ("projects",)
 # The Codex accounts signed in on this machine, one folder (CODEX_HOME) each, with its own sign-in (auth.json),
 # session files and weekly limit (SPEC SESSION-10). ~/.codex is Codex's default; a folder that does not exist
 # counts no use.
-CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2")
+CODEX_HOMES = (HOME / ".codex", HOME / ".codex-2", HOME / ".codex-3")
 
 
 def account(name: str) -> Account:
@@ -161,6 +163,10 @@ class Setup:
     claude_sockets_dir: str = ""
     # The branch of spec_repo that `cockpit deploy` installs and restarts the service on; "" turns deploy off.
     deploy_branch: str = ""
+    # Accounts the user can use up before their week resets: address to the time (seconds) that stops mattering (SPEC UI-75).
+    last_use: dict[str, float] = field(default_factory=dict)
+    # The Claude accounts (ACCOUNTS, by name) taken out of use for good (accounts.retired, SPEC UI-78).
+    retired_accounts: tuple[str, ...] = ()
 
 
 PATH_KEYS = {"checkouts", "spec_repo", "skills_repo", "gcloud"}
@@ -181,16 +187,16 @@ def read_setup(path: Path) -> Setup:
             f"{path}: the team is set on Cockpit's page now: copy your [[team]] tables somewhere, remove them "
             "from this file, and paste the people into the question Cockpit asks on its first page"
         )
-    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch"}
+    optional = {"auth_mode", "providers", "default_provider", "codex_command", "claude_sockets_dir", "deploy_branch", "last_use", "retired_accounts"}
     missing = [key for key in keys if key not in values and key not in optional]
     unknown = sorted(set(values) - set(keys))
     if missing or unknown:
         parts = [f"missing {', '.join(missing)}" if missing else "", f"unknown {', '.join(unknown)}" if unknown else ""]
         raise SetupError(f"{path}: {'; '.join(part for part in parts if part)} (docs/setup.example.toml lists every key)")
     values = {"auth_mode": "google", "providers": ["claude"], "default_provider": "claude",
-              "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", **values}
+              "codex_command": "codex", "claude_sockets_dir": "", "deploy_branch": "", "last_use": {}, "retired_accounts": [], **values}
     may_be_empty = {"gcloud", "claude_sockets_dir", "deploy_branch"}
-    wrong = [key for key in keys if key != "providers"
+    wrong = [key for key in keys if key not in {"providers", "last_use", "retired_accounts"}
              and (not isinstance(values[key], str) or (not values[key].strip() and key not in may_be_empty))]
     if wrong:
         raise SetupError(f"{path}: {', '.join(wrong)} must be text that is not empty")
@@ -218,7 +224,19 @@ def read_setup(path: Path) -> Setup:
         raise SetupError(f"{path}: providers must be a non-empty list of claude and/or codex")
     if values["default_provider"] not in providers:
         raise SetupError(f"{path}: default_provider must be enabled in providers")
-    checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers)}
+    last_use = values["last_use"]
+    if (not isinstance(last_use, dict)
+            or any("@" not in address or not isinstance(end, datetime) or end.tzinfo is None for address, end in last_use.items())):
+        raise SetupError(f"{path}: last_use must give each address a time with its offset, such as "
+                         '{"you@example.com" = 2026-11-06T12:00:00Z}')
+    retired_accounts = values["retired_accounts"]
+    others = {account.name for account in ACCOUNTS if not account.default}
+    if not isinstance(retired_accounts, list) or any(not isinstance(name, str) or name not in others for name in retired_accounts):
+        raise SetupError(f"{path}: retired_accounts must list Claude accounts other than the default one, such as"
+                         f" {sorted(others)}")
+    checked: dict[str, Any] = {**values, **paths, "timezone": timezone, "providers": tuple(providers),
+                               "retired_accounts": tuple(retired_accounts),
+                               "last_use": {address: end.timestamp() for address, end in last_use.items()}}
     return Setup(**checked)
 
 

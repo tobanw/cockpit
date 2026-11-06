@@ -1,12 +1,12 @@
-// The brand (SPEC UI-28): the head-up display's marker glowing amber on dark glass. Checks, in both schemes at
+// The brand (SPEC UI-28): Graphite marker, the amber marker on a graphite tile. Checks, in both schemes at
 // desktop width and on a phone:
-// - the header key shows the marker (icons.js's brand mask) on the dark glass with its glow;
+// - the header key shows the marker (icons.js's brand mask) on the graphite tile;
 // - the key keeps the logo's colours while steps wait for the user (to-do 516): the copy of the live database has
 //   some, and the check says so;
-// - on the rail, pointing at the key turns it into the menu's three lines, without the glow behind them;
-// - on a phone the list screen's key is the menu's three lines in amber on the dark glass, without the glow;
-// - the tab icon is the HUD drawing;
-// - the Cockpit tag (UI-43) shows the amber marker on the dark glass;
+// - on the rail, pointing at the key turns it into the menu's three lines on the same tile;
+// - on a phone the list screen's key is the menu's three lines in amber on the graphite tile;
+// - the tab icon is Graphite marker's drawing;
+// - the Cockpit tag (UI-43) shows the amber marker on the graphite tile;
 // - no page errors.
 // Saves a close-up screenshot of the key in each state in the work dir.
 //
@@ -27,6 +27,8 @@ const PLAYWRIGHT = path.join(os.homedir(), ".npm/_npx/abc93a61346c2031/node_modu
 const CHROMIUM = path.join(os.homedir(), ".cache/ms-playwright/chromium-1194/chrome-linux/chrome");
 const { chromium } = require(PLAYWRIGHT);
 
+const GRAPHITE = "rgb(44, 41, 38)";
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function main() {
@@ -43,9 +45,7 @@ async function main() {
     const info = await harnessUp(work, server);
     const cookie = `${info.name}=${info.value}`;
     const icon = await fetch(`${info.origin}/static/icon.svg`).then((response) => response.text());
-    check("the tab icon is the HUD drawing", icon.includes("#ffc46b") && icon.includes("<circle"), icon.slice(0, 120));
-    const glow = await fetch(`${info.origin}/static/brand-glow.svg`).then((response) => response.status);
-    check("the glow drawing is served", glow === 200, `HTTP ${glow}`);
+    check("the tab icon is Graphite marker's drawing", icon.includes("#ffbe5c") && icon.includes("#2c2926") && icon.includes("<circle"), icon.slice(0, 120));
     const counts = await fetch(`${info.origin}/api/state`, { headers: { cookie } }).then((response) => response.json()).then((state) => state.counts);
     check("steps wait for the user while the key is read", counts.waiting_on_user > 0, JSON.stringify(counts));
 
@@ -70,7 +70,7 @@ async function main() {
         await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => null)));
         const tile = getComputedStyle(element);
         const glyph = getComputedStyle(element, "::after");
-        return { image: tile.backgroundImage, color: tile.backgroundColor, glyph: glyph.backgroundColor, mask: glyph.maskImage || glyph.webkitMaskImage };
+        return { image: tile.backgroundImage, color: tile.backgroundColor, glyph: glyph.backgroundImage, mask: glyph.maskImage || glyph.webkitMaskImage };
       });
       const shoot = async (name) => {
         const box = await key.boundingBox();
@@ -78,17 +78,17 @@ async function main() {
       };
       const quiet = await look();
       if (width > 640) {
-        check(`${tag}: the key is dark glass with the glow`, quiet.image.includes("radial-gradient") && quiet.image.includes("brand-glow.svg"), quiet.image);
+        check(`${tag}: the key is the graphite tile`, quiet.image.includes(GRAPHITE), quiet.image);
       } else {
-        check(`${tag}: the phone key is the menu on dark glass without the glow`, quiet.image.includes("radial-gradient") && !quiet.image.includes("brand-glow") && quiet.mask.includes("svg"), JSON.stringify(quiet));
+        check(`${tag}: the phone key is the menu on the graphite tile`, quiet.image.includes(GRAPHITE) && quiet.mask.includes("svg"), JSON.stringify(quiet));
       }
-      check(`${tag}: the marker is amber`, quiet.glyph === "rgb(255, 196, 107)", quiet.glyph);
+      check(`${tag}: the marker is amber`, quiet.glyph.includes("rgb(255, 190, 92)"), quiet.glyph);
       await shoot("quiet");
       if (width > 640 && await page.locator(".rail .brand").count()) {
         await page.locator(".rail .brand").hover({ force: true });
         await sleep(250);
         const hover = await look();
-        check(`${tag}: pointing at the key shows the menu without the glow`, !hover.image.includes("brand-glow") && hover.mask !== quiet.mask, hover.image);
+        check(`${tag}: pointing at the key shows the menu on the same tile`, hover.image === quiet.image && hover.mask !== quiet.mask, hover.image);
         await shoot("hover");
       }
       const chip = await page.evaluate(() => {
@@ -99,7 +99,7 @@ async function main() {
         const mark = made.querySelector(".cockpit-mark");
         return { image: getComputedStyle(mark).backgroundImage, glyph: getComputedStyle(mark, "::after").backgroundColor };
       });
-      check(`${tag}: the Cockpit tag is the amber marker on dark glass`, chip.image.includes("radial-gradient") && chip.glyph === "rgb(255, 196, 107)", JSON.stringify(chip));
+      check(`${tag}: the Cockpit tag is the amber marker on the graphite tile`, chip.image.includes(GRAPHITE) && chip.glyph === "rgb(247, 175, 70)", JSON.stringify(chip));
       await page.locator("#brand-test-chip").screenshot({ path: path.join(work, `brand-${tag}-chip.png`) });
       check(`${tag}: no page errors`, errors.length === 0, errors.join("; "));
       await context.close();

@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from cockpit.render import NO_REFS, Refs, markdown_html, markdown_inline_html, mentions_html, step_figures, step_markdown_html
+from cockpit.render import (
+    NO_REFS,
+    Refs,
+    markdown_html,
+    markdown_inline_html,
+    mentions_html,
+    step_figures,
+    step_markdown_html,
+)
 
 PLAN = "-> Aggregate: sum(x)\n    -> Filter: (a = b)"
 

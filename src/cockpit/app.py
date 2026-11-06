@@ -14,7 +14,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -34,6 +34,7 @@ from cockpit import (
     briefing,
     codex,
     codex_agent,
+    codex_login,
     commands,
     config,
     control_uses,
@@ -167,7 +168,7 @@ _PREAMBLE = re.compile(rf"\A﻿?(?:\s|<!--.*?-->)*(?:<!doctype{_TAG_REST})?(?:\s
 def with_pick_guard(page_html: str) -> str:
     """The page with PAGE_PICK_GUARD_SCRIPT at the start of its head: after the doctype, so the page keeps its mode,
     and after the html and head tags, so they keep their attributes."""
-    at = _PREAMBLE.match(page_html).end()
+    at = _PREAMBLE.match(page_html).end()  # ty: ignore[unresolved-attribute]  # The preamble also matches an empty string.
     return page_html[:at] + PAGE_PICK_GUARD_SCRIPT + page_html[at:]
 
 
@@ -203,6 +204,8 @@ class Settings:
     gcloud: list[str]
     # The command that runs Claude Code, which the page signs an account in again with (logins.py).
     claude: list[str]
+    # The command that runs Codex, which the page signs an account in with (codex_login.py).
+    codex: str
     # The command the page's terminal link runs to attach to a session, with {session} for its id.
     attach: str
     exchange: Exchange
@@ -703,14 +706,6 @@ class PermissionAllow(Body):
     replaces: Annotated[str, StringConstraints(min_length=1, max_length=permissions.RULE_MAX)] | None = None
 
 
-class PermissionAllowOnce(Body):
-    nullable = frozenset({"note"})
-
-    # A call auto mode blocked runs once, under a temporary auto-mode sentence naming it.
-    once: Literal[True]
-    note: AllowNote | None = None
-
-
 class PermissionSettle(Body):
     state: Literal["answered", "expired"]
 
@@ -1058,7 +1053,7 @@ def create_app(
         setup.close()
 
     @contextlib.asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         yield
         # Stopping, such as for a deploy's restart: the deliveries under way finish first (SPEC MSG-5). Here, since
         # uvicorn raises the stop signal again once it has stopped, so nothing after `uvicorn.run` runs.
@@ -1076,6 +1071,7 @@ def create_app(
     static_tag = f"{version}-{secrets.token_hex(4)}"
     gcloud_sign_in = gcloud.SignIn(settings.gcloud)
     claude_sign_in = logins.SignIn(settings.claude)
+    codex_sign_in = codex_login.SignIn(settings.codex)
     local = settings.auth_mode == "local"
     session_cookie = auth.LOCAL_SESSION_COOKIE if local else auth.SESSION_COOKIE
     cookie_attributes = auth.LOCAL_COOKIE_ATTRIBUTES if local else auth.COOKIE_ATTRIBUTES
@@ -1180,13 +1176,6 @@ def create_app(
     def session_only(request: Request) -> None:
         if request.state.me != "agent":
             raise store.Forbidden(f"only the session that made the call does this; {user_name()} dismisses or answers it")
-
-    def session_label(conn: sqlite3.Connection, session_id: str) -> str:
-        """The session's name, else its short id: the start of its UUID, as `claude agents` prints it."""
-        session = next((entry for entry in session_cache.get() if entry.session_id == session_id), None)
-        if session is None:
-            return session_id[:8]
-        return store.shown_session_names(conn, [session])[session_id] or session.id
 
     # Sign-in
 
@@ -1375,7 +1364,7 @@ def create_app(
             return _error(400, "provider, model and effort go together")
         provider, model, effort = picks
         try:
-            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)
+            emergency.send(body.session_id, body.count, body.text, provider, body.account, model, effort, settings.checkouts_dir)  # ty: ignore[invalid-argument-type]  # All three picks are set above.
             return JSONResponse(emergency.view())
         except (LookupError, ValueError) as exc:
             return _error(400, str(exc))
@@ -1487,6 +1476,7 @@ def create_app(
             {"text": problem.text, "detail": problem.detail} for problem in listing.account_problems
         ]
         result["attach"] = settings.attach
+        result["goals_summary"] = history.goals_summary(conn, [goal["text"] for goal in result["goals"]])
         result["projects"] = projects.listing(conn)
         result["providers"] = list(settings.providers)
         result["default_provider"] = settings.default_provider
@@ -1515,7 +1505,6 @@ def create_app(
         ))
         result["waiting_sessions"] = [session for session in result["waiting_sessions"] if session["session_id"] in shown]
         result["counts"]["sessions_waiting"] = len(result["waiting_sessions"])
-        result["permission_allowed_once"] = permissions.allowed_once(conn, now)
         result["checking"] = sweeper.checking(conn, now)
         result["sweep_launch"] = sweeper.launch_status(conn, now)
         result["check_top"] = sweeper.CHECK_TOP
@@ -1539,6 +1528,7 @@ def create_app(
         result["claude_sign_ins"] = [
             entry | {"waiting": entry["account"] in waiting} for entry in accounts.sign_ins(settings.claude_accounts, now)
         ] if "claude" in settings.providers else []
+        result["codex_sign_ins"] = codex_login.status(conn, codex_index, codex_sign_in, request.state.me == "user")
         result["briefing"] = briefing.status(conn)
         result["team"] = briefing.team(conn)
         result["side_chats"] = sidechat.recent(conn, now)
@@ -2023,7 +2013,7 @@ def create_app(
         if body.kind == "denied" and label is not None:
             since = datetime.now(UTC) - timedelta(minutes=permissions.EARLIER_CALL_MINUTES)
             calls = calls_before(body.session_id, body.tool_use_id, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-            earlier = permissions.earlier_call(conn, body.session_id, calls, label, Path.home())
+            earlier = permissions.earlier_call(calls, label, Path.home())
         return permissions.report(
             conn, request.state.actor, body.kind, body.session_id, body.cwd, body.tool_name, body.tool_input,
             body.tool_use_id, body.reason, asked_by, earlier, settings.checkouts_dir,
@@ -2046,7 +2036,7 @@ def create_app(
         if permissions.hook_waits(request, datetime.now(UTC)):
             return None
         session = deliverer.lookup(request["session_id"])
-        if session is None or not permissions.at_dialog(request, store.open_dialogs([session])):
+        if session is None or not permissions.at_dialog(conn, request, store.open_dialogs([session])):
             raise store.Conflict("the session no longer waits at this dialog: it was answered in its terminal, or the session moved on")
         return session
 
@@ -2056,20 +2046,13 @@ def create_app(
 
     @app.post("/api/permissions/requests/{request_id}/allow", dependencies=[Depends(user_only)])
     def allow_permission(
-        request_id: int, body: PermissionAllow | PermissionAllowOnce, background: BackgroundTasks, conn: Conn
+        request_id: int, body: PermissionAllow, background: BackgroundTasks, conn: Conn
     ) -> dict[str, Any]:
-        restart = None
-        if isinstance(body, PermissionAllowOnce):
-            label = session_label(conn, permissions.get_request(conn, request_id)["session_id"])
-            answered, message = permissions.allow_once(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, label, datetime.now(UTC), body.note
-            )
-        else:
-            restart = dialog_to_restart(conn, request_id)
-            answered, message = permissions.allow(
-                conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
-                body.replaces,
-            )
+        restart = dialog_to_restart(conn, request_id)
+        answered, message = permissions.allow(
+            conn, settings.claude_settings, settings.checkouts_dir, request_id, body.rule, body.list, restart, body.note,
+            body.replaces,
+        )
         deliver(message, restart, background)
         return answered
 
@@ -2301,6 +2284,29 @@ def create_app(
         found = next((account for account in settings.claude_accounts if account.name == name), None)
         if "claude" not in settings.providers or found is None:
             raise store.NotFound(f"no Claude account {name!r}")
+        return found
+
+    # Signing a Codex account in from the page (SPEC UI-77): Codex's link and code, which the state then shows.
+    @app.post("/api/codex/{folder}/sign-in", dependencies=[Depends(user_only)])
+    def codex_start(folder: str, conn: Conn) -> dict[str, bool]:
+        home = codex_home(folder)
+        address = codex.email(home)
+        codex_login.remember(conn, folder, address)
+        codex_sign_in.start(home, address or codex_login.held(conn).get(folder, ""), datetime.now(UTC))
+        return {"ok": True}
+
+    @app.post("/api/codex/{folder}/keep", dependencies=[Depends(user_only)])
+    def codex_keep(folder: str, conn: Conn) -> dict[str, bool]:
+        address = codex.email(codex_home(folder))
+        if not address:
+            raise store.Invalid(f"{folder} holds no account to keep")
+        codex_login.keep(conn, folder, address)
+        return {"ok": True}
+
+    def codex_home(folder: str) -> Path:
+        found = next((account.home for account in codex_index.accounts if account.home.name == folder), None)
+        if found is None:
+            raise store.NotFound(f"no Codex folder {folder!r}")
         return found
 
     # Signing in to gcloud again from the page (SPEC UI-17): Google's link, then the code it shows.

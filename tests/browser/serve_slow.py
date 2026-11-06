@@ -157,6 +157,9 @@ def serve(work: Path) -> None:
     problems = json.loads(problems_file.read_text()) if problems_file.exists() else []
     listed = json.loads((work / "sessions.json").read_text()) if (work / "sessions.json").exists() else []
     providers = tuple(json.loads((work / "providers.json").read_text())) if (work / "providers.json").exists() else ("claude",)
+    # A real `codex login` deletes a folder's sign-in. A test that presses it names scratch folders in codex-homes.json
+    # and gets the stand-in; otherwise the folders are the real ones, read only, and the sign-in command does nothing.
+    scratch_codex = json.loads((work / "codex-homes.json").read_text()) if (work / "codex-homes.json").exists() else None
     # Emptied, not removed and made again: a folder its test removed meanwhile stays gone (parent_watch.py).
     for entry in work.iterdir():
         if entry.is_dir() and not entry.is_symlink():
@@ -195,7 +198,7 @@ def serve(work: Path) -> None:
     resets.known = lambda address: json.loads(banked.read_text()).get(address) if banked.exists() else None
     # The Usage page counts the real transcripts, read only, so it shows what the live page would.
     spend_index = spend.SpendIndex(sessions.PROJECTS_DIR)
-    codex_index = codex.CodexIndex(config.CODEX_HOMES)
+    codex_index = codex.CodexIndex(tuple(Path(home) for home in scratch_codex) if scratch_codex else config.CODEX_HOMES)
     sessions.PROJECTS_DIR = work / "projects"
     # The emergency page's session and turns stay in the work folder; a check puts its own `claude` on PATH.
     emergency.STATE_PATH = work / "emergency.json"
@@ -226,6 +229,7 @@ def serve(work: Path) -> None:
         claude_rate_limits=work / "rate-limits.json",
         claude_accounts=accounts,
         gcloud=[sys.executable, str(ROOT / "tests" / "fake_gcloud.py"), str(work / "gcloud-state")],
+        codex=str(ROOT / "tests" / "fake_codex.py") if scratch_codex else "/bin/false",
         claude=[sys.executable, str(ROOT / "tests" / "fake_claude.py"), str(work / "accounts" / "personal")],
         attach="claude attach {session}",
         exchange=lambda client, code, redirect, verifier: {},

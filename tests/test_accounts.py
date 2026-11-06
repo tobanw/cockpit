@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from cockpit import accounts, db, delivery, limits, resets, sessions
+from cockpit import accounts, config, db, delivery, limits, removals, resets, sessions, usage
 from cockpit.config import MOUNTED_ENTRIES, SHARED_ENTRIES, Account
 from cockpit.sessions import LimitStop
 from tests.conftest import ORIGIN, SESSION_A, SESSION_B, World, make_session
@@ -47,6 +48,53 @@ def sign_in(account: Account, email: str) -> None:
     (account.folder / ".credentials.json").write_text("{}")
     account.state.parent.mkdir(parents=True, exist_ok=True)
     account.state.write_text(json.dumps({"oauthAccount": {"emailAddress": email}, "projects": {}}))
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("readiness", ["missing", "first_sign_in", "retired", "signed_in"])
+def test_a_third_accounts_first_sign_in_appears_only_once_its_folder_is_ready(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch, readiness: str, platform: str,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    personal, _ = claude_accounts
+    folder = personal.folder.parent / ".claude-2"
+    third = Account(name="personal-2", letter="2", folder=folder, state=folder / ".claude.json", default=False)
+    configured = (*claude_accounts, third)
+    if readiness != "missing":
+        folder.mkdir(parents=True)
+    if readiness == "signed_in":
+        sign_in(third, "me@second.example")
+    if readiness == "retired":
+        setup = replace(config.setup(), retired_accounts=(third.name,))
+        monkeypatch.setattr(config, "setup", lambda: setup)
+    shown = accounts.sign_ins(configured, NOW)
+    if readiness == "first_sign_in":
+        assert shown == [{
+            "account": "personal-2", "signed_out": True, "ends_at": None,
+            "text": "The personal-2 Claude account has not been signed in yet.",
+            "command": f"env CLAUDE_CONFIG_DIR={folder} claude auth login",
+        }]
+        if platform == "linux":
+            assert third not in accounts.in_use(configured, [])
+    else:
+        assert shown == []
+        assert (third in accounts.in_use(configured, [])) == (readiness == "signed_in")
+
+
+@pytest.mark.parametrize("target", [None, ".claude", ".", "..", "nested/account", "account/", "with space", "symlink", "outside"])
+def test_account_setup_rejects_invalid_targets_before_changing_anything(tmp_path: Path, target: str | None) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "symlink").symlink_to(tmp_path / "elsewhere")
+    args = [] if target is None else [str(tmp_path / "outside") if target == "outside" else f"{home}/{target}"]
+    result = subprocess.run(
+        ["sh", str(Path(__file__).parents[1] / "scripts/second-account.sh"), *args],
+        env={**os.environ, "HOME": str(home)}, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 1
+    assert "direct child of HOME" in result.stderr or "directly under HOME" in result.stderr
+    assert set(home.iterdir()) == {home / "symlink"}
+    assert not (tmp_path / "outside").exists()
 
 
 def link_shared(personal: Account, work: Account) -> None:
@@ -278,7 +326,7 @@ def test_the_score_has_no_steps() -> None:
     better". A tenth of a percent more use, or a tenth of an hour, moves the score by little. The week's room for a
     session falls fastest, by up to 0.125 for a tenth of a percent at 2 % left, so a week with no room for a session
     stays below a week with room that runs out early."""
-    for tenths in range(0, 1000):
+    for tenths in range(1000):
         for hours in (2, 6, 30):
             assert abs(score(None, ((tenths + 1) / 10, hours)) - score(None, (tenths / 10, hours))) < 0.13
         assert abs(score((((tenths + 1) / 10), 2.5), (50, 30)) - score((tenths / 10, 2.5), (50, 30))) < 0.05
@@ -288,11 +336,11 @@ def test_the_score_has_no_steps() -> None:
 
 def test_the_score_falls_with_use_and_time_to_the_weekly_reset() -> None:
     # More used, later reset, a fuller 5-hour window: never a higher score.
-    for week_used in range(0, 100):
+    for week_used in range(100):
         assert score(None, (week_used + 1, 30)) <= score(None, (week_used, 30))
     for hours in range(1, 168):
         assert score(None, (50, hours + 1)) < score(None, (50, hours))
-    for five_used in range(0, 100):
+    for five_used in range(100):
         assert score((five_used + 1, 2.5), (50, 30)) <= score((five_used, 2.5), (50, 30))
 
 
@@ -304,7 +352,7 @@ def test_a_week_ending_much_sooner_counts_for_more() -> None:
     assert 1.4 < one_day < 2 and six_days > 15
     # It takes a fuller 5-hour window to move work off a week ending six days sooner than off one a day sooner.
     def moves_at(other_hours: float) -> int:
-        return next(used for used in range(0, 101) if score((used, 2.5), (50, 24)) < score(None, (10, other_hours)))
+        return next(used for used in range(101) if score((used, 2.5), (50, 24)) < score(None, (10, other_hours)))
     assert moves_at(48) < moves_at(168)
 
 
@@ -874,3 +922,118 @@ def test_a_background_listing_queued_behind_a_waiting_call_does_not_list_again(
     assert not cache._refreshing
     assert [session.session_id for session in cache.get()] == [SESSION_B]
     assert len(commands) == count + 1
+
+
+def retire_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setup file retires the work account (SPEC UI-78)."""
+    setup = replace(config.read_setup(config.SETUP_PATH), retired_accounts=("work",))
+    monkeypatch.setattr(config, "setup", lambda: setup)
+
+
+def test_a_retired_account_gets_no_new_work_and_no_sign_in_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "me@home.example")
+    sign_in(work, "me@work.example")
+    (work.folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"refreshToken": ""}}))
+    assert [entry["account"] for entry in accounts.sign_ins(claude_accounts, NOW)] == ["work"]
+    retire_work(monkeypatch)
+    warnings: list[str] = []
+    assert accounts.in_use(claude_accounts, warnings) == [personal]
+    assert warnings == []
+    assert accounts.sign_ins(claude_accounts, NOW) == []
+
+
+def test_a_retired_folder_without_a_sign_in_raises_no_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    work.folder.mkdir(parents=True, exist_ok=True)
+    (work.folder / ".credentials.json").unlink(missing_ok=True)
+    warnings: list[str] = []
+    accounts.in_use(claude_accounts, warnings)
+    assert warnings
+    retire_work(monkeypatch)
+    warnings = []
+    assert accounts.listed(claude_accounts, warnings) == [personal, work]
+    assert warnings == []
+
+
+def test_a_retired_account_shares_nothing_worth_a_warning(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, work = claude_accounts
+    work.folder.mkdir(parents=True, exist_ok=True)
+    assert accounts.link_problems(claude_accounts)
+    retire_work(monkeypatch)
+    assert accounts.link_problems(claude_accounts) == []
+
+
+def test_a_stopped_session_of_a_retired_account_is_listed_on_the_default_one(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _personal, work = claude_accounts
+    sign_in(work, "me@work.example")
+    fake_agents(monkeypatch, {"": [], str(work.folder): [{**row(SESSION_A), "state": "stopped"}]})
+    retire_work(monkeypatch)
+    listed, failed = sessions.list_sessions(claude_accounts, {}, [])
+    assert failed == []
+    assert [(session.session_id, session.account) for session in listed] == [(SESSION_A, "personal")]
+
+
+def test_a_live_session_of_a_retired_account_stays_there_so_a_stop_reaches_it(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retire_work(monkeypatch)
+    live = make_session(SESSION_A, 123, account="work")
+    assert [session.account for session in sessions.merge([[live]], {}, [])] == ["work"]
+
+
+def test_a_retired_account_leaves_the_usage_display(
+    claude_accounts: tuple[Account, Account], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    sign_in(personal, "me@home.example")
+    sign_in(work, "me@work.example")
+    saved = {"accounts": {
+        "me@home.example": {**record(NOW, None, (10, 24), NOW.timestamp()), "session_id": SESSION_A},
+        "me@work.example": {**record(NOW, None, (100, 24), NOW.timestamp()), "session_id": SESSION_B},
+    }}
+    path = tmp_path / "rate-limits.json"
+    path.write_text(json.dumps(saved))
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert {each["email"] for each in shown["accounts"]} == {"me@home.example", "me@work.example"}
+    retire_work(monkeypatch)
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+    # The folder lost the address it held; the record still names the folder.
+    work.state.write_text("{}")
+    saved["accounts"]["me@work.example"]["config_dir"] = str(work.folder)
+    path.write_text(json.dumps(saved))
+    shown = usage.read(path, NOW, accounts.in_use(claude_accounts, []), None, {})
+    assert [each["email"] for each in shown["accounts"]] == ["me@home.example"]
+
+
+def test_removal_keeps_the_flags_of_the_newest_job_when_a_retired_account_holds_one(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    personal, work = claude_accounts
+    session = make_session(SESSION_A, None)
+    for account, age in ((personal, 100), (work, 10)):
+        job = account.jobs / session.id
+        job.mkdir(parents=True)
+        (job / "state.json").write_text("{}")
+        os.utime(job / "state.json", (NOW.timestamp() - age, NOW.timestamp() - age))
+    assert removals.holders(claude_accounts, session) == [personal, work]
+    retire_work(monkeypatch)
+    assert removals.holders(claude_accounts, session) == [work, personal]
+
+
+def test_new_calls_for_a_retired_session_still_alive_name_the_default_account(
+    claude_accounts: tuple[Account, Account], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert accounts.current_name("work") == "work"
+    retire_work(monkeypatch)
+    assert accounts.current_name("work") == "personal"
+    assert accounts.current_name("personal") == "personal"

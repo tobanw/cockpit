@@ -11,7 +11,19 @@ from cockpit import db, store
 from tests.conftest import SESSION_A, World, make_session
 from tests.test_add_more import add_more
 from tests.test_api import add_item, put_item, run_sql, state_item
-from tests.test_complete_task import CLOSING, ITEM, _agent, _finish, _item, _item_state, _step, _step_state, live, message, stops_and_resumes
+from tests.test_complete_task import (
+    CLOSING,
+    ITEM,
+    _agent,
+    _finish,
+    _item,
+    _item_state,
+    _step,
+    _step_state,
+    live,
+    message,
+    stops_and_resumes,
+)
 from tests.test_page_comments import WORDS, comment, setup
 
 

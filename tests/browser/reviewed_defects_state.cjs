@@ -215,6 +215,41 @@ for (const action of ["run", "allow"]) {
   });
 }
 
+check("lightbox pauses page shortcuts and Escape closes it", () => {
+  const lightbox = { hidden: false }, actions = [];
+  let keydown;
+  const w = world({
+    document: {
+      addEventListener: (type, handler) => { assert.equal(type, "keydown"); keydown = handler; },
+      querySelector: (selector) => selector.startsWith("[data-key=") ? {} : null,
+      getElementById: (id) => id === "lightbox" ? lightbox : { getBoundingClientRect: () => ({ top: 100, bottom: 400 }) },
+    },
+    ui: { next: { id: 7 } },
+    timeDialog: () => ({ open: false }),
+    closeLightbox: () => { lightbox.hidden = true; },
+    openAddBox: () => actions.push("add"),
+    openAddWithPart: () => actions.push("feedback"),
+    update: () => actions.push("update"),
+    nextStepAction: (key) => actions.push(key),
+    focusDraft: () => actions.push("reply"),
+    window: { innerHeight: 800, getSelection: () => null },
+    header: { getBoundingClientRect: () => ({ bottom: 50 }) },
+    catchingUp: () => false,
+  });
+  w.run(part("app.js", 'document.addEventListener("keydown", (event) => {', 'for (const type of ["pointerdown", "focusin"])'));
+  const press = (key) => keydown({ key, target: {}, preventDefault: noop });
+  for (const key of ["x", "e", "z", "r", "a", "f", "u"]) {
+    press(key);
+    assert.deepEqual(actions, [], `${key} acted behind the lightbox`);
+    assert.equal(lightbox.hidden, false);
+  }
+  press("Escape");
+  assert.equal(lightbox.hidden, true);
+  assert.deepEqual(actions, []);
+  press("x");
+  assert.deepEqual(actions, ["x"], "step shortcuts did not resume after closing the lightbox");
+});
+
 check("closed-work search retries a failed term and caches a successful empty result", async () => {
   let requests = 0, callback;
   const w = world({ clearTimeout: noop, setTimeout: (fn) => { callback = fn; },

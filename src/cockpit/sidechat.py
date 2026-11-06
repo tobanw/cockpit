@@ -172,7 +172,7 @@ def ask_copy(session: Session, text: str) -> tuple[str, dict[str, Any]]:
     model = sessions.last_model(session.session_id)
     if model:
         args += ["--model", model]
-    account = config.account(session.account)
+    account = config.account(accounts.current_name(session.account))
     if accounts.signed_out(account, datetime.now(UTC)):
         raise SideChatError(
             f"The session runs on the {account.name} Claude account, which is signed out. Sign it in again first."

@@ -112,7 +112,7 @@ def test_cockpits_and_codexs_sign_in_secrets_are_never_read_for_the_explanation(
     home = tmp_path
     # CODEX-88: the home folder's other credential files too, and keys anywhere.
     secrets = [".config/cockpit/cookie-key", ".config/cockpit/token", ".config/cockpit/google-oauth-client.json", ".codex/auth.json",
-               ".codex-2/auth.json", ".npmrc", ".netrc", ".git-credentials", ".config/git/credentials", ".pypirc", ".aws/credentials",
+               ".codex-2/auth.json", ".codex-3/auth.json", ".npmrc", ".netrc", ".git-credentials", ".config/git/credentials", ".pypirc", ".aws/credentials",
                ".gnupg/private-keys-v1.d/key.key", ".kube/config", ".docker/config.json", "deploy/server.pem"]
     for name in [*secrets, ".config/cockpit/setup.toml"]:
         (home / name).parent.mkdir(parents=True, exist_ok=True)

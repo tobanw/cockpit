@@ -193,7 +193,8 @@ const ui = {
   // A sign-in waiting for the code its page shows, on its warning (waitForCode).
   signIn: null,
   expanded: new Set(reopened.expanded),
-  open: new Set(reopened.open),
+  // Inbox's extra steps fold again after a reload: folded is their default (SPEC VIEW-30).
+  open: new Set(reopened.open.filter((key) => key !== "sidebar:more")),
   // The snooze time a warning's menu asks to confirm, by the menu's key (`warningMenu`): an index into snoozeTimes().
   confirmSnooze: new Map(),
   // Warning snoozes on their way to Cockpit (`setWarningSnooze`): key → { until (null to unsnooze), confirmed }. One stays
@@ -842,6 +843,7 @@ async function refresh() {
     const usagePrint = JSON.stringify(usage);
     const usageChanged = usagePrint !== ui.usagePrint;
     ui.state = state;
+    noticeCodexSignIns(state);
     // Once Delete settled, a refreshed absence leaves nothing to retry, also after a failed request.
     for (const id of commentDeletions.keys()) {
       if (!ui.busy.has(`page-comment:${id}`) && !state.page_comments.some((comment) => comment.id === id)) commentDeletions.delete(id);
@@ -6793,10 +6795,10 @@ function signedOut(account) {
 function usageBar(limit) {
   const bar = h("span", { class: "acct-bar" });
   if (limit.used === null) return bar;
-  bar.classList.add(limit.used >= 100 ? "full" : limit.pace);
-  bar.style.setProperty("--used", `${Math.min(100, limit.used)}%`);
+  bar.classList.add(limit.room_used >= 100 ? "full" : limit.pace);
+  bar.style.setProperty("--used", `${Math.min(100, limit.room_used)}%`);
   bar.style.setProperty("--gone", `${Math.min(100, limit.elapsed)}%`);
-  if (limit.used > 0) bar.append(h("span", { class: "acct-fill" }));
+  if (limit.room_used > 0) bar.append(h("span", { class: "acct-fill" }));
   bar.append(h("span", { class: "acct-tick" }));
   return bar;
 }
@@ -6832,9 +6834,11 @@ function family(name, mark, lane) {
   return group;
 }
 
-// The share of a week gone, in percent, held to 0–100 however the meter reports it.
+// How much of a full seven days a week has used up, in percent, held to 0–100 however the meter reports it. A week
+// counted to an earlier end than its reset (SPEC UI-75) reports its share of that shorter span. The bar's use is the
+// share of all the account's room, its banked resets included (SPEC UI-76).
 function weekGone(week) {
-  return Math.min(100, Math.max(0, week.elapsed));
+  return (Math.min(100, Math.max(0, week.elapsed)) * week.span) / 100;
 }
 
 function laneBar(week, stale, from, start) {
@@ -6842,14 +6846,14 @@ function laneBar(week, stale, from, start) {
   // Window percent → percent of the lane, and → percent of the bar.
   const lane = (x) => ((Math.min(100, Math.max(from, x)) - from) / (100 - from)) * 100;
   const known = week && Number.isFinite(week.elapsed);
-  const L = known ? start : from, R = known ? 150 - weekGone(week) : 100;
+  const L = known ? start : from, R = known ? Math.min(100, 50 - weekGone(week) + week.span) : 100;
   bar.style.setProperty("--x", `${lane(L).toFixed(2)}%`);
   bar.style.setProperty("--w", `${(lane(R) - lane(L)).toFixed(2)}%`);
   if (!known || week.used === null) {
     bar.classList.add("unused");
     return bar;
   }
-  bar.classList.add(week.used >= 100 ? "full" : week.pace);
+  bar.classList.add(week.room_used >= 100 ? "full" : week.pace);
   const inBar = (x) => ((Math.min(R, Math.max(L, x)) - L) / (R - L)) * 100;
   const part = (cls, x1, x2) => {
     const piece = h("i", { class: cls });
@@ -6857,7 +6861,7 @@ function laneBar(week, stale, from, start) {
     piece.style.setProperty("--w", `${(inBar(x2) - inBar(x1)).toFixed(2)}%`);
     return piece;
   };
-  const end = 50 - weekGone(week) + week.used;
+  const end = 50 - weekGone(week) + (week.room_used * week.span) / 100;
   const striped = Math.min(end, 50);
   if (inBar(striped) > 0) bar.append(part(inBar(striped) >= 99.9 ? "s whole" : "s", L, striped));
   if (end > 50) bar.append(part(inBar(striped) <= 0 ? "a whole" : "a", 50, end));
@@ -6909,9 +6913,12 @@ function ramped(node, t) {
 function usageWindowLine(limit, reported) {
   if (limit.used === null) return [h("span", { class: "uc-label", text: limit.label }), h("span", { class: "uc-window", text: reported ? "No use since it reset" : "Not reported yet" })];
   return [
-    h("span", { class: `uc-label ${limit.used >= 100 ? "full" : limit.pace}`, text: limit.label }),
+    h("span", { class: `uc-label ${limit.room_used >= 100 ? "full" : limit.pace}`, text: limit.label }),
     h("span", { class: "uc-window" },
-      h("span", { text: `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
+      h("span", { text: limit.counted_until
+        ? `${limit.used}% used, ${limit.elapsed}% of the time until ${dayWords(new Date(limit.counted_until))} at ${clock(limit.counted_until)} gone`
+        : `${limit.used}% used, ${limit.elapsed}% of the window gone` }),
+      limit.banked > 0 && h("span", { text: `With ${limit.banked === 1 ? "1 banked reset" : `${limit.banked} banked resets`}, that is ${limit.room_used}% of all its room` }),
       h("span", { text: `Resets ${inAndAt(limit.resets_at)}` })),
   ];
 }
@@ -6968,13 +6975,19 @@ function usageCardCodex({ email, folder, week }) {
   const lines = [];
   if (!week) lines.push(h("span", { class: "uc-dim", text: "No Codex session here has read its meter yet" }));
   else if (usageStale(week)) lines.push(h("span", { class: "uc-dim", text: `Numbers reported ${ago(week.captured_at)}` }));
+  if (week) lines.push(...bankedLines(week.resets));
+  const entry = ui.state.codex_sign_ins.find((sign) => sign.folder === folder);
+  if (entry && entry.problem === "signed_out") lines.push(h("span", { class: "uc-warn", text: "Signed out: sign in from its warning in Inbox" }));
+  else if (entry && entry.signing_in) lines.push(h("span", { class: "uc-warn", text: "Signing in: the code is on its warning in Inbox" }));
   return h("div", { class: "uc-account" },
     h("div", { class: "uc-who" },
       h("span", { class: "uc-email", text: email || `~/${folder}` }),
       h("span", { class: "uc-folder", text: email ? `Codex, ~/${folder}` : "Codex" })),
     h("div", { class: "uc-graphic" }, usageBar(seven)),
     h("div", { class: "uc-windows" }, usageWindowLine(seven, Boolean(week))),
-    lines.length > 0 && h("div", { class: "uc-notes" }, lines));
+    lines.length > 0 && h("div", { class: "uc-notes" }, lines),
+    entry && !entry.problem && !entry.signing_in && h("div", { class: "uc-choice uc-codex-sign-in" },
+      h("button", { type: "button", "data-focus": `codex-sign-in-${folder}`, onclick: () => prepareCodexSignIn(folder) }, "Sign in again")));
 }
 
 function usageCard(lines, starting, codex) {
@@ -7251,6 +7264,126 @@ function claudeSignInWarning(entry) {
       onclick: () => startClaudeSignIn(entry.account) },
     close: null, extra: null,
   };
+}
+
+// Signing a Codex account in from the page (SPEC UI-77, codex_login.py). The reverse of a Claude sign-in: Cockpit shows
+// a code to enter on OpenAI's page, and the state says when Codex saw it. Starting ends the folder's present sign-in,
+// so the words below show before the press, on the warning a problem raises or the hover card's Sign in again opens.
+const CODEX_START_WARNING = "Starting signs this account out at once: a Codex job that starts or needs a new token before you finish fails its turn, and a code left to run out (15 minutes) leaves it signed out.";
+// The folders whose Sign in again was pressed, waiting for Start or Not now.
+const codexPrepared = new Set();
+
+function codexSignInKey(folder) {
+  return `codex-sign-in:${folder}`;
+}
+
+function codexSignInWarning(entry) {
+  const { folder, email, held, problem, signing_in: signingIn, doubled, error } = entry;
+  const key = codexSignInKey(folder);
+  const name = `~/${folder}`;
+  const base = { key, tip: null, close: null, extra: null, more: null };
+  const busy = ui.busy.has(key);
+  const start = (words, primary) => ({ words: busy ? "Starting…" : words, primary, busy, onclick: () => startCodexSignIn(folder) });
+  if (signingIn) {
+    return { ...base, tone: "soon", mark: "clock", short: `Signing in Codex ${name}`,
+      title: `Enter this code on OpenAI's page to sign in Codex ${name}`, extra: signingIn.code ? codexSignInCode(entry) : null };
+  }
+  const startWarning = email ? ` ${CODEX_START_WARNING}` : "";
+  const failed = error ? `The last sign-in ended: ${error} ` : "";
+  if (problem === "signed_out") {
+    const who = held || email;
+    return { ...base, tone: "fail", mark: "alert", short: `Codex ${name} is signed out`,
+      title: `Codex ${name}${who ? ` (${who})` : ""} is signed out`,
+      more: `${failed}Codex jobs on this account fail until it signs in.${startWarning}`,
+      fix: start(`Sign in to ${name}`, true) };
+  }
+  if (problem === "other_account") {
+    return { ...base, tone: "fail", mark: "alert", short: `Codex ${name} holds another account`,
+      title: doubled ? `Codex ${name} holds ${email}, which another Codex folder holds too` : `Codex ${name} now holds ${email}; it held ${held}`,
+      more: `${doubled ? "Sign it in with another account." : `Sign in again with ${held}, or keep ${email} if you meant it.`}${startWarning}`,
+      fix: start("Sign in again", true),
+      close: doubled ? null : { words: `Keep ${email}`, busy: ui.busy.has(`${key}:keep`), onclick: () => keepCodexAccount(folder) } };
+  }
+  if (!codexPrepared.has(folder)) return null;
+  return { ...base, tone: "soon", mark: "alert", short: `Sign Codex ${name} in again`,
+    title: `Sign Codex ${name} in again?`, more: `It holds ${email}. ${CODEX_START_WARNING}`,
+    fix: start("Start sign-in", true),
+    close: { words: "Not now", onclick: () => { codexPrepared.delete(folder); render(false); } } };
+}
+
+// OpenAI's link and code. The code sits in a field marked as a credential, which the feedback picker and a GPU close
+// leave out (pick.js, close-gpu.js).
+function codexSignInCode({ folder, held, signing_in: { url, code, ends_at: endsAt } }) {
+  const field = h("input", { class: "field codex-code", type: "text", readonly: true, "data-credential": true, autocomplete: "off",
+    spellcheck: "false", "aria-label": `Code for Codex ~/${folder}`, onfocus: (event) => event.target.select() });
+  field.value = code;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("Copied the code");
+    } catch (error) {
+      logError("copying the Codex code", error);
+      toast("The code did not copy: select it and copy it by hand", true);
+    }
+  };
+  return h("div", { class: "codex-sign-in" },
+    field,
+    h("div", { class: "codex-sign-in-keys" },
+      h("a", { class: "button primary", href: url, target: "_blank", rel: "noopener noreferrer", text: "Open OpenAI's page" }),
+      h("button", { class: "button ghost", type: "button", onclick: copy }, "Copy the code")),
+    h("p", { class: "codex-sign-in-note", text: `${held ? `Sign in with ${held}: OpenAI signs in whichever account your browser has open. ` : ""}The code ends at ${clock(endsAt)}. This card closes when Codex sees it.` }));
+}
+
+function startCodexSignIn(folder) {
+  const key = codexSignInKey(folder);
+  return run(key, async () => {
+    try {
+      await api("POST", `/api/codex/${encodeURIComponent(folder)}/sign-in`);
+    } catch (error) {
+      throw refused(`The sign-in of Codex ~/${folder} did not start`, error);
+    }
+    codexPrepared.delete(folder);
+  });
+}
+
+function keepCodexAccount(folder) {
+  return run(`${codexSignInKey(folder)}:keep`, async () => {
+    try {
+      await api("POST", `/api/codex/${encodeURIComponent(folder)}/keep`);
+    } catch (error) {
+      throw refused(`Codex ~/${folder} did not change`, error);
+    }
+  });
+}
+
+// Whether the user just asked for this sign-in, which an older snooze of its warning leaves showing.
+function codexSignInAsked(state, key) {
+  return (state.codex_sign_ins || []).some((entry) => codexSignInKey(entry.folder) === key && (entry.signing_in || codexPrepared.has(entry.folder)));
+}
+
+// The hover card's Sign in again, there while the account still works: the warning with Start opens first.
+function prepareCodexSignIn(folder) {
+  codexPrepared.add(folder);
+  if (SIDEBAR) openWarning(codexSignInKey(folder));
+  else render(false);
+}
+
+// A sign-in that finished since the last state: which account the folder held before and holds now. A mismatch also
+// stays as a warning (codex_login.status).
+const codexFinishedSeen = new Map();
+let codexFinishedRead = false;
+
+function noticeCodexSignIns(state) {
+  for (const { folder, finished, problem, signing_in: signingIn } of state.codex_sign_ins) {
+    // A problem or a login under way takes over from a Sign in again still open, which must not return after it.
+    if (problem || signingIn) codexPrepared.delete(folder);
+    if (!finished || codexFinishedSeen.get(folder) === finished.at) continue;
+    codexFinishedSeen.set(folder, finished.at);
+    if (!codexFinishedRead) continue;
+    const { before, after } = finished;
+    toast(before === after ? `Signed in: Codex ~/${folder} holds ${after}, as before` : `Signed in: Codex ~/${folder} held ${before || "no account"} and now holds ${after || "no account"}`, before !== after);
+  }
+  codexFinishedRead = true;
 }
 
 function startClaudeSignIn(account) {
@@ -7545,7 +7678,7 @@ function snoozedWarnings(state) {
 // Cockpit has it does not move the row back; a sign-in the user started brings the warning back at once.
 function warningSnoozedUntil(state, key) {
   const until = ui.snoozing.has(key) ? ui.snoozing.get(key).until : (state.snoozed_warnings || {})[key];
-  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key)) return null;
+  if (!until || new Date(until).getTime() <= Date.now() || (ui.signIn && ui.signIn.key === key) || codexSignInAsked(state, key)) return null;
   return until;
 }
 
@@ -7553,6 +7686,7 @@ function warningSnoozedUntil(state, key) {
 function allWarnings(state) {
   // Claude accounts above gcloud: no session works on a signed-out one until it is signed in again.
   const list = state.claude_sign_ins.map(claudeSignInWarning);
+  list.push(...state.codex_sign_ins.map(codexSignInWarning).filter(Boolean));
   if ((state.gcloud && !state.gcloud.ok) || (ui.signIn && ui.signIn.key === "gcloud")) list.push(gcloudWarning(state.gcloud));
   // A session that answered on another model than the one every session runs on, for a day after (SPEC SESSION-20).
   list.push(...state.wrong_models.map(wrongModelWarning));
@@ -7703,8 +7837,9 @@ function warnCard({ key, tone, mark, tip, title, more, fix, close, extra }) {
     h("div", { class: "warn-text" },
       h("p", { class: "warn-title", text: title }),
       more && h("p", { class: "warn-more", text: more })),
-    fix && h("div", { class: "warn-actions" }, fixButton(fix)),
-    close && h("div", { class: "warn-close" }, h("button", {
+    fix && h("div", { class: "warn-actions" }, fixButton(fix), close && close.words && h("button", {
+      class: "button small ghost", type: "button", disabled: close.busy, onclick: close.onclick }, close.words)),
+    close && !close.words && h("div", { class: "warn-close" }, h("button", {
       class: "button small ghost icon-only", type: "button", "aria-label": "Close this warning", title: close.title,
       disabled: close.busy, onclick: close.onclick }, icon("x"))),
     extra && h("div", { class: "warn-extra" }, extra));
@@ -7730,7 +7865,7 @@ function warningCard(warning) {
       warning.fix && h("button", { class: "button answer", type: "button", disabled: warning.fix.busy, onclick: warning.fix.onclick },
         h("span", { class: "answer-words", text: warning.fix.words })),
       warning.close && h("button", { class: "button answer", type: "button", disabled: warning.close.busy,
-        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: "Close this warning" }))));
+        onclick: warning.close.onclick, title: warning.close.title }, h("span", { class: "answer-words", text: warning.close.words || "Close this warning" }))));
 }
 
 // A warning's fix as a small key, on a classic page's card and in the small card under the red arrows.
@@ -7993,14 +8128,12 @@ function closedItemRow(entry, state) {
         h("span", { class: "row-age", "data-time": entry.closed_at, title: "Closed", text: age(entry.closed_at) }))));
 }
 
-// The steps closed in the last day and the calls allowed once whose sentence still holds, folded at the end of
-// Finished this week. Each row: a status icon, the ask, a short age; under the ask, who closed it and their note
-// when it was not the user (SPEC VIEW-4), and Reopen. It stays easy to scan however many closes pile up: the
-// calls allowed once first, then the closes, newest first, the first CLOSED_TOP shown.
+// The steps closed in the last day, folded at the end of Finished this week. Each row: a status icon, the ask,
+// a short age; under the ask, who closed it and their note when it was not the user (SPEC VIEW-4), and Reopen.
+// The closes are newest first, the first CLOSED_TOP shown.
 function closedSteps(state) {
   const { steps } = state.closed_recently;
-  const once = state.permission_allowed_once || [];
-  if (!steps.length && !once.length) return null;
+  if (!steps.length) return null;
   const stepRows = steps.map((step) => h("li", { "data-at": step.closed_at },
     h("span", { class: `closed-icon ${closedClass(step)}`, role: "img", "aria-label": closedWord(step).toLowerCase(), title: `${closedWord(step)} by ${closerWords(step.closed_by, state.sessions)}` },
       icon(CLOSED_ICONS[step.status] || "check")),
@@ -8008,14 +8141,9 @@ function closedSteps(state) {
     closedTitle(h("span", { class: "row-title", title: step.item_title, html: step.ask_html }), step.closed_by, step.note, closedWord(step), state),
     h("span", { class: "row-age", "data-time": step.closed_at, text: age(step.closed_at) }),
     iconButton("back", "Reopen", { class: "button small ghost reopen", onclick: () => act(step, "reopen") })));
-  const onceRows = once.map((request) => h("li", {},
-    h("span", { class: "closed-icon allowed", role: "img", "aria-label": "allowed once", title: "Allowed once" }, icon("shield")),
-    h("span", { class: "row-title", title: request.summary, text: request.summary }),
-    h("span", { class: "row-age", "data-time": request.rule_expires_at, text: `until ${clock(request.rule_expires_at)}` })));
   const shown = ui.showAllClosed ? stepRows : stepRows.slice(0, CLOSED_TOP);
-  const name = once.length ? "Steps closed and calls allowed once, last day" : "Steps closed in the last day";
-  return disclosure("closed-steps", "more closed-steps", groupSummary(name, steps.length + once.length, null),
-    h("ul", { class: "closed-list" }, onceRows, shown,
+  return disclosure("closed-steps", "more closed-steps", groupSummary("Steps closed in the last day", steps.length, null),
+    h("ul", { class: "closed-list" }, shown,
       stepRows.length > CLOSED_TOP && h("li", { class: "more-row" },
         h("button", { class: "link-button", type: "button", onclick: () => { ui.showAllClosed = !ui.showAllClosed; render(false); } },
           ui.showAllClosed ? "Show fewer" : `Show ${stepRows.length - shown.length} more`))), false);
@@ -8395,12 +8523,9 @@ function alreadyAllowed(list, rule) {
   return Boolean(ui.permissions && ui.permissions !== "loading" && ui.permissions[list].includes(rule));
 }
 
-// A rule the card can change in place (PERM-11): one in the list that no call allowed once holds, since that one goes
-// at its minute.
+// A rule the card can change in place (PERM-11): one already in the list.
 function editableRule(list, rule) {
-  const once = (ui.state && ui.state.permission_allowed_once) || [];
-  const temporary = once.some((allowed) => list === "auto" ? !allowed.rule_ended_at && allowed.rule === rule : allowed.once_rules.includes(rule));
-  return alreadyAllowed(list, rule) && !temporary;
+  return alreadyAllowed(list, rule);
 }
 
 // PERM-11: the user edits a rule the card names, in its list's own box; the press then changes that rule in place
@@ -8513,7 +8638,12 @@ function ruleEditor(request, sessions, close) {
       const first = command.split("\n")[0];
       return h("li", { title: command }, h("code", { text: first === command ? command : `${first} …` }));
     })));
-  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, box, writeOwn, others);
+  // With nothing to suggest, the box would sit empty under "Sentence" with a grey example in it; a line says so
+  // (to-do 581).
+  const none = values.length === 0 && h("p", { class: "rule-none", text: allow
+    ? "Cockpit has no tool rule to suggest for this call. Write one only if you want every call like it to run unchecked."
+    : "Cockpit has no sentence to suggest for this call. Write one that names the kind of work and says why it is fine." });
+  return h("div", { class: "rule-draft" }, seg, fold, coveringLine, options, editing, none, box, writeOwn, others);
 }
 
 // A command or a script's words (text, or shellCall's coloured parts), clamped to a few lines; a press shows all
@@ -8648,9 +8778,15 @@ function blockedCard(request, sessions, top) {
   const retryOnly = !asked && alreadyAllowed(list, ruleDraft(request, list).trim());
   // The session's own rule in place starts the editor closed; once the user opened the editor, picked in it
   // or wrote a rule, it stays as they left it.
-  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key));
-  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27).
-  const ruleOpen = !asked && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
+  // Unpicked and unwritten, the editor opens by itself only on a suggestion: an empty box under "Add rule and retry"
+  // asked for a rule and named none (to-do 581).
+  const suggested = (list === "allow" ? request.suggested_rules : request.suggested_sentences).length > 0;
+  const openByDefault = top && !PHONE.matches && !tell && !(retryOnly && !ui.drafts.has(key))
+    && (suggested || ui.drafts.has(key));
+  // A dialog offers no rule: no rule saved from one has stopped the next dialog of its kind (PERM-27). Nor does a
+  // call that may read a production secret's value: those stay with the user (PERM-13), and the card says so.
+  const ruleable = !asked && !request.production_secrets;
+  const ruleOpen = ruleable && (ui.expanded.has(ruleKey) || (openByDefault && !ui.closedRules.has(ruleKey)));
   const closeRule = () => {
     ui.expanded.delete(ruleKey);
     ui.closedRules.add(ruleKey);
@@ -8706,8 +8842,8 @@ function blockedCard(request, sessions, top) {
           title: "Send as you: your settings stay the same.\nThe session gets the message above as yours, when its task ends.",
           onclick: () => tellSession(request) },
           icon("send"), h("span", { class: "label", text: "Send as you" })),
-        ruleButton,
-        ruleNote,
+        ruleable && ruleButton,
+        ruleable && ruleNote,
         !request.withdrawn_at && iconButton("chat", noting ? "Remove the note" : "Add note: a line sent with your answer.\nAfter Add rule, the retry then waits until the session's task ends.",
           { class: `button ghost note-toggle${noting ? " on" : ""}`, "aria-pressed": String(noting), onclick: () => toggleNote(request) }),
         iconButton("x", "Dismiss: nothing changes and the session is not told.\nThe call stays blocked and leaves this list.", { class: "button ghost push", onclick: () => answerQuietly(request, "dismiss", undefined) }),
@@ -8790,7 +8926,7 @@ function waitingCard(session, state) {
   const key = `msg:session:${session.session_id}`;
   const open = ui.expanded.has(key);
   const restarting = restartUnderWay(session, state);
-  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const { heading: needs, command } = dialogAsk(session);
   const kind = h("span", { class: "kind asked", role: "img", "aria-label": "A dialog in its terminal", title: "Terminal dialog" }, icon("shield"));
   return h("div", { class: `card waiting-card${open ? " open" : ""}`, "data-session": session.session_id },
     h("div", { class: "blocked-head", onclick: (event) => { if (!event.target.closest("a, button")) toggle(key); } },
@@ -8806,6 +8942,7 @@ function waitingCard(session, state) {
         }, icon("retry"), "Restart"),
       itermLink(session, { class: "button small" }, icon("terminal"), "iTerm2"),
       iconButton(open ? "x" : "reply", open ? "Close" : "Reply", { class: "button small ghost", onclick: () => toggle(key) })),
+    command && clampedText(`call:session:${session.session_id}`, [shellCall(command)], command),
     h("p", {
       class: "dialog-note",
       text: "Cockpit cannot answer this dialog: it waits in the session's terminal, and the session reads no messages until it is answered. "
@@ -8814,6 +8951,14 @@ function waitingCard(session, state) {
     open && session.last_message_html && prose(`${key}:last`, "prose last-message", session.last_message_html),
     open && linkList(key, session.links, session.last_message_html || ""),
     open && composer(key, { session, context: {}, project: null, step: null, handOff: false, toSession: false }));
+}
+
+// What a dialog in a session's terminal asks, as a heading in words, with the shell command apart: Claude Code's own
+// line is "approve Bash:" and then the whole command (to-do 564).
+function dialogAsk(session) {
+  const needs = session.needs || session.detail || "A dialog waits for an answer";
+  const bash = needs.match(/^approve Bash: ([\s\S]*)$/);
+  return bash ? { heading: "The session asks to run a command", command: bash[1] } : { heading: needs, command: null };
 }
 
 // A restart is under way from the user's press until its message has gone out, and for 20 s after: the
@@ -8998,7 +9143,7 @@ function blockedWarnings(state) {
     };
   });
   const waiting = state.waiting_sessions.filter((session) => !dialogGone(session)).map((session) => {
-    const needs = session.needs || session.detail || "A dialog waits for an answer";
+    const needs = dialogAsk(session).heading;
     return {
       key: `session:${session.session_id}`, tone: "fail", mark: "shield", tip: `${needs}\n${who(session, session.session_id)}`,
       short: needs, title: needs, more: null, fix: null, close: null, extra: null, row: { "data-session": session.session_id },
@@ -9413,8 +9558,8 @@ function historyBlock(item, state, stepId, quoted) {
 }
 
 // A step card's history, folded (NEXT-50, NEXT-52): the story's one sentence on the whole task, when this is not
-// the task's first exchange; the user's own latest message, its first words and how long ago, a reminder of what
-// they last said, which opens to the whole message; and one line that opens the whole history as historyBlock
+// the task's first exchange; the user's message the step's text answers (answeredMessage), its first words and how
+// long ago, a reminder of what they asked, which opens to the whole message; and one line that opens the whole history as historyBlock
 // draws it. `quoted`: the user's message the step's body quotes in full ("You wrote …:"), or null; `quotes`: the
 // texts of the body's quoted blocks. A message the body already quotes stays out of the fold.
 function historyFold(item, state, stepId, quoted, quotes) {
@@ -9428,7 +9573,7 @@ function historyFold(item, state, stepId, quoted, quotes) {
   const entries = data.entries;
   if (!entries.length && !data.start) return Loading.arrive(`history:${item.id}`, null);
   const summary = entries.length > 1 && data.story && data.story.summary;
-  const said = entries.filter((entry) => entry.you.kind === "message").at(-1);
+  const said = answeredMessage(entries, data.steps[stepId], stepId);
   const flat = (text) => text.split(/\s+/).join(" ").trim();
   // Left out only when the body quotes the whole message: a quote cut short leaves the reminder, which opens the rest.
   const message = said && flat(said.you.text);
@@ -9446,10 +9591,22 @@ function historyFold(item, state, stepId, quoted, quotes) {
       whole)));
 }
 
+// The user's message the step's text answers, as the fold keeps it in view (NEXT-52, to-do 582): the latest one that
+// reached the session by the time an agent last wrote the step (in whole seconds), on this step or to the item's
+// session without a step, else on another of the item's steps. A message the session got after that write is left out, so the reminder
+// matches the answer below it; the full history still shows it. `step`: the history's entry for the step, or
+// undefined.
+function answeredMessage(entries, step, stepId) {
+  const writtenAt = step && step.written_at;
+  const before = entries.filter((entry) => entry.you.kind === "message" && entry.answer.kind !== "unsent"
+    && (!writtenAt || entry.at <= writtenAt));
+  return before.filter((entry) => entry.step_id === stepId || entry.step_id === null).at(-1) || before.at(-1);
+}
+
 // Words of the user's latest message shown before "N more words" opens the rest.
 const SAID_WORDS = 24;
 
-// The user's latest message on the task, as the fold keeps it in view: who and when, then its first words.
+// The user's message the fold keeps in view (answeredMessage): who and when, then its first words.
 function saidLine(key, entry) {
   const words = entry.you.text.split(/\s+/).filter(Boolean);
   const open = ui.expanded.has(key);
@@ -10543,11 +10700,11 @@ function sendMore(target, key, sent, choice, staged, putWordsBack) {
   return adding;
 }
 
-// The user's priorities (SPEC CONTROL-12, UI-65): a line at the top of the rail, above Search, reading
-// "Priorities" and then the list run together, most important first, or "[empty]" while there is none. The words
-// wrap onto up to three lines, so a short list shows whole in the narrow rail, and only a longer one is cut off with
-// an ellipsis (to-do 520). Its hover holds the whole list, one per line. A click opens the editor, one text area with
-// one priority per line; Save writes the whole list at once and wakes the sweeper.
+// The user's priorities (SPEC CONTROL-12, UI-65): one row at the top of the rail, above Search, reading "Priorities"
+// and then a short summary Claude wrote of the list, or the list itself when it fits the row, or "[empty]" while
+// there is none. Until the summary is written the row shows the list, cut off with an ellipsis. Its hover holds the
+// whole list, one per line. A click opens the editor, one text area with one priority per line; Save writes the whole
+// list at once and wakes the sweeper.
 function renderGoals(state) {
   const lines = state.goals.map((goal) => goal.text);
   fill("goals",
@@ -10560,7 +10717,7 @@ function renderGoals(state) {
     h("span", { class: "goals-line" },
       h("span", { class: "goals-label", text: "Priorities" }),
       " ",
-      h("span", { class: "goals-text", text: lines.length ? lines.join("; ") : "[empty]" }))));
+      h("span", { class: "goals-text", text: lines.length ? state.goals_summary ?? lines.join("; ") : "[empty]" }))));
 }
 
 function goalsDialog() {
@@ -10826,7 +10983,7 @@ function saveGoals(value) {
   });
   ui.goalsSent = run("goals:set", async () => {
     try {
-      await optimistic((state) => ({ ...state, goals: local(state.goals) }),
+      await optimistic((state) => ({ ...state, goals: local(state.goals), goals_summary: null }),
         () => api("PUT", "/api/goals", { texts }),
         () => { ui.goalsUnsaved = value; });
     } catch (error) {

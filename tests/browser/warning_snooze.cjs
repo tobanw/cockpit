@@ -35,6 +35,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const AGO = new Date(Date.now() - 20 * 60e3).toISOString();
 const WARNINGS = {
   warnings: [], account_problems: [], team: null,
+  codex_sign_ins: [],
   claude_sign_ins: [{ account: "work", signed_out: true, text: "The work Claude account is signed out." }],
   gcloud: { ok: false, since: AGO, error: "Reauthentication required" },
   wrong_models: [], permission_requests: [], settled_requests: [], waiting_sessions: [], codex_requests: [],

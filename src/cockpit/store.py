@@ -16,7 +16,15 @@ from typing import Any
 from cockpit import accounts, config, db, github, history, patterns, projects, rank, timesheet
 from cockpit.config import user_name
 from cockpit.failures import failure_reason
-from cockpit.render import NO_REFS, Refs, markdown_html, markdown_inline_html, mentions_html, step_figures, step_markdown_html
+from cockpit.render import (
+    NO_REFS,
+    Refs,
+    markdown_html,
+    markdown_inline_html,
+    mentions_html,
+    step_figures,
+    step_markdown_html,
+)
 from cockpit.sessions import Session, as_dict, last_message, skills_loaded
 
 log = logging.getLogger(__name__)
@@ -791,15 +799,16 @@ def _answer_on_step(conn: sqlite3.Connection, step: dict[str, Any], actor: str, 
     (SPEC NEXT-37), inside the caller's transaction. A finish step is written again from the item and the reply
     (`_returned_finish_text`), whose note `_require_done_note` asks for: an agent's rewrite of it since the hand-off
     says what was still left (the cockpit skill's "Handed a step"), which the reply now answers. Another step that
-    an agent wrote again since the hand-off keeps that text; one left as it was opens with the message and the note,
-    and without a note it stays with the agent, since its text answers nothing yet."""
+    an agent wrote again after the message reached it keeps that text; a rewrite made before then answers an earlier
+    question (SPEC NEXT-52). A step left as it was opens with the message and the note, and without a note it stays
+    with the agent, since its text answers nothing yet."""
     asked = get_message(conn, step["handoff_message_id"])
     who = actor.removeprefix("agent:")
     if rank.finishing(step):
         text = _returned_finish_text(get_item(conn, step["item_id"]), who, note, asked)
     elif conn.execute(
-        "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ?",
-        (step["id"], asked["step_version"] or 0),
+        "SELECT 1 FROM step_versions WHERE step_id = ? AND actor != 'user' AND id > ? AND at >= ?",
+        (step["id"], asked["step_version"] or 0, asked["sent_at"] or ""),
     ).fetchone():
         return
     elif not note.strip():
@@ -851,6 +860,7 @@ def _ask_to_finish(conn: sqlite3.Connection, item: dict[str, Any], actor: str, n
         if rank.finishing(step)
     )
     if shown["handoff_message_id"] is not None:
+        _hold_while_handing(conn, shown, actor, "return")
         _require_done_note(conn, shown, note)
         _answer_on_step(conn, shown, actor, note, now)
         conn.execute(
@@ -974,7 +984,7 @@ def add_item(
             )
             conn.execute("UPDATE items SET summary = ? WHERE id = ?", (summary + attached, item_id))
         patterns.record(conn, "item.added", "user", item_id, None, None, {})
-        item = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
+        item: dict[str, Any] = _on_board(get_item(conn, item_id), {}, set(), set(), set(), set(), set(), {}, untriaged_ids(conn), {}, {}) | {"step_sessions": [], "stalled_since": None, "ended": None}
         item |= work_group(item, {}, {}, False, datetime.now(UTC))
         refs = mention_refs(conn)
         item |= {"summary_html": mentions_html(item["summary"], refs), "agent_summary_html": mentions_html(item["agent_summary"], refs)}
@@ -1483,7 +1493,7 @@ def page_choices(conn: sqlite3.Connection, page_id: int) -> list[dict[str, Any]]
 
 def set_page_choice(
     conn: sqlite3.Connection, page_id: int, name: str, chosen: str | list[str] | None, label: str, step_id: int | None
-) -> dict[str, Any]:
+) -> list[dict[str, Any]]:
     """The user chose on a page (SPEC NEXT-48): `chosen` is the control's value, a list for checkboxes and multiple
     selects, or None (or "" or []) when the user cleared it. A cleared choice is kept as one, so the page shows the
     control cleared when it opens again and the session reads that the user cleared it, where a control the page
@@ -1580,6 +1590,28 @@ UNREACHED = (
     " waits for now. Read the message when it arrives and do this again; if it failed to send or this refusal keeps"
     ' coming, give the step back with `cockpit step return {step} --note "<your reply>"`.'
 )
+# Why an agent's return or withdraw of a step waits while the user's message that handed it is still on its way (SPEC
+# NEXT-52, to-do 582): the step would go back to the user's queue answering their earlier question, and the message,
+# arriving after, would be told to leave the step alone, so each answer came one question behind.
+IN_FLIGHT = (
+    "{user} handed you step {step} with a message that has not reached its session yet (message {message}). It"
+    " arrives when that session's current turn ends. The step stays with you, out of {user}'s queue, until that"
+    " message is answered: read it when it arrives, rewrite the step so it answers it, then {action} it. A step put"
+    " still goes through meanwhile."
+)
+
+
+def _hold_while_handing(conn: sqlite3.Connection, step: dict[str, Any], actor: str, action: str) -> None:
+    """Refuse a return or withdraw of a step the user handed off, by anyone but the user, while the user's handing
+    message is still queued or sending (SPEC NEXT-52, IN_FLIGHT): the step would come back answering an earlier
+    question. This holds for a step action and for an item put that returns a handed finish step (CODEX-264). A close
+    takes the step away without answering, and the close of an item's last step waits for the message on its own
+    (UNREACHED)."""
+    if actor == "user" or step["handoff_message_id"] is None:
+        return
+    asked = get_message(conn, step["handoff_message_id"])
+    if asked["author"] == "user" and asked["state"] in ("queued", "sending") and asked["dismissed_at"] is None:
+        raise Conflict(IN_FLIGHT.format(user=user_name(), step=step["id"], message=asked["id"], action=action))
 
 
 def _handed_steps(conn: sqlite3.Connection, item_id: int) -> list[dict[str, Any]]:
@@ -2561,8 +2593,6 @@ def step_action(
     now_moment = datetime.now(UTC)
     now = _iso(now_moment)
     stopped = None
-    # How many page comments the stopped message carried after the user's words (SPEC NEXT-38).
-    carried = 0
     returned = False
     with db.transaction(conn):
         step = get_step(conn, step_id)
@@ -2574,6 +2604,8 @@ def step_action(
                     " closes a task. Withdraw the step when work is left."
                 )
             action, returned = "return", True
+        if action in ("return", "withdraw"):
+            _hold_while_handing(conn, step, actor, action)
         if actor != "user" and action == "return" and finishing and step["handoff_message_id"] is not None:
             _require_done_note(conn, step, body.get("note", ""))
         if actor != "user" and action == "return" and step["handoff_message_id"] is not None and step["status"] == "open":
@@ -3390,7 +3422,9 @@ def shown_session_names(conn: sqlite3.Connection, sessions: list[Session]) -> di
 
     def shown(session: Session) -> str:
         start = starts.get(session.session_id)
-        title = titles.get(start["item_id"]) if start else None
+        if start is None:
+            return session.name
+        title = titles.get(start["item_id"])
         if not title or not start["new_name"] or session.name != start["new_name"]:
             return session.name
         return title[:NEW_SESSION_NAME_CHARS]
@@ -4529,7 +4563,7 @@ def work_group(
         later = sorted(
             ((rank.parse_time(entry["until"]), entry) for entry in item["waiting_on"]
              if entry["kind"] == "agent" and entry.get("until")),
-            key=lambda pair: pair[0],  # ty: ignore[invalid-argument-type]
+            key=lambda pair: pair[0],
         )
         agents = [entry["who"] for entry in item["waiting_on"] if entry["kind"] == "agent"] + item["sessions"]
         # A rest the user chose, such as a reminder they asked for, is their snooze (to-do 513): it stays snoozed until
@@ -4537,7 +4571,7 @@ def work_group(
         if not active and later and all(at - now > (timedelta(0) if entry.get("by_user") else BUSY_WITHIN) for at, entry in later):  # ty: ignore[unsupported-operator]
             resumes, entry = later[0]
             return {"group": "waiting", "wait": "snoozed" if entry.get("by_user") else "resumes",
-                    "tip": f"{agent(entry['who'])} resumes", "tip_at": _iso(resumes), "why": entry.get("why") or ""}
+                    "tip": f"{agent(entry['who'])} resumes", "tip_at": _iso(resumes), "why": entry.get("why") or ""}  # ty: ignore[invalid-argument-type]  # Entries with no until were filtered out above.
         if stopped and not active:
             return {"group": "waiting", "wait": "stopped", "tip": f"{agent(agents[0]) if agents else 'its agent'} stopped",
                     "tip_at": item["stalled_since"], "why": ""}

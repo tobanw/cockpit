@@ -201,6 +201,16 @@ def test_a_close_reason_holds_past_the_week_while_the_item_stays_listed(world: W
     ]
 
 
+def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World, merged_pulls: set[str]) -> None:
+    item_id = _item(world)
+    _put(world, waiting_on=[{"kind": "bot", "who": "reviewer", "until": LOOK_AGAIN}])
+    merged_pulls.add("Keeper-Dating/algo#9")
+    _put(world, stage="done", note="merged")
+    item = _board(world, item_id)
+    assert [(entry["kind"], entry["who"]) for entry in item["waiting_on"]] == [("bot", "reviewer")]
+    assert (item["ball"], item["group"]) == ("done", "done")
+
+
 def test_a_put_on_an_archived_item_leaves_when_and_who_closed_it(world: World) -> None:
     # CODEX-252: an agent's summary on a closed task goes through, and is not the close.
     item_id = _item(world)
@@ -230,11 +240,3 @@ def test_a_put_on_old_done_work_does_not_bring_it_back_to_all_work(world: World)
     run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
     _put(world, key="note:other", summary="Shipped long ago")
     assert item_id not in [item["id"] for item in _state(world)["items"]]
-def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World, merged_pulls: set[str]) -> None:
-    item_id = _item(world)
-    _put(world, waiting_on=[{"kind": "bot", "who": "reviewer", "until": LOOK_AGAIN}])
-    merged_pulls.add("Keeper-Dating/algo#9")
-    _put(world, stage="done", note="merged")
-    item = _board(world, item_id)
-    assert [(entry["kind"], entry["who"]) for entry in item["waiting_on"]] == [("bot", "reviewer")]
-    assert (item["ball"], item["group"]) == ("done", "done")

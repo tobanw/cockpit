@@ -872,6 +872,49 @@ def test_the_closes_migration_gives_each_steps_latest_version_its_list(tmp_path:
         conn.close()
 
 
+def test_database_and_sidecars_are_private_without_changing_parent_mode(tmp_path):
+    import os
+
+    parent = tmp_path / "shared"
+    parent.mkdir(mode=0o755)
+    path = parent / "private.db"
+    mask = os.umask(0o022)
+    try:
+        for existing in (False, True):
+            if existing:
+                path.chmod(0o644)
+            conn = db.connect(path)
+            try:
+                conn.execute("CREATE TABLE IF NOT EXISTS private (text TEXT)")
+                conn.execute("INSERT INTO private VALUES ('private message')")
+                for name in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+                    assert name.stat().st_mode & 0o777 == 0o600
+            finally:
+                conn.close()
+        assert parent.stat().st_mode & 0o777 == 0o755
+    finally:
+        os.umask(mask)
+
+
+def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
+    import os
+
+    conn = db.connect(tmp_path / "source.db")
+    conn.execute("CREATE TABLE private (text TEXT)")
+    conn.execute("INSERT INTO private VALUES ('private message')")
+    target = tmp_path / "backups" / "daily.db"
+    mask = os.umask(0o022)
+    try:
+        for existing in (False, True):
+            if existing:
+                target.chmod(0o644)
+            db.backup(conn, target)
+            assert target.stat().st_mode & 0o777 == 0o600
+    finally:
+        conn.close()
+        os.umask(mask)
+
+
 def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Path, monkeypatch) -> None:
     number = next(index for index, script in enumerate(db.MIGRATIONS, 1) if "ADD COLUMN archived_at" in script)
     monkeypatch.setattr(db, "MIGRATIONS", db.MIGRATIONS[:number - 1])
@@ -915,44 +958,3 @@ def test_migration_of_archived_at_takes_the_close_not_the_last_put(tmp_path: Pat
         (5, "2026-10-08T00:00:00Z", "agent:later"),
         (6, "2026-10-07T00:00:00Z", "user"),
     ]
-def test_database_and_sidecars_are_private_without_changing_parent_mode(tmp_path):
-    import os
-
-    parent = tmp_path / "shared"
-    parent.mkdir(mode=0o755)
-    path = parent / "private.db"
-    mask = os.umask(0o022)
-    try:
-        for existing in (False, True):
-            if existing:
-                path.chmod(0o644)
-            conn = db.connect(path)
-            try:
-                conn.execute("CREATE TABLE IF NOT EXISTS private (text TEXT)")
-                conn.execute("INSERT INTO private VALUES ('private message')")
-                for name in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
-                    assert name.stat().st_mode & 0o777 == 0o600
-            finally:
-                conn.close()
-        assert parent.stat().st_mode & 0o777 == 0o755
-    finally:
-        os.umask(mask)
-
-
-def test_backups_are_private_even_when_replacing_a_public_file(tmp_path):
-    import os
-
-    conn = db.connect(tmp_path / "source.db")
-    conn.execute("CREATE TABLE private (text TEXT)")
-    conn.execute("INSERT INTO private VALUES ('private message')")
-    target = tmp_path / "backups" / "daily.db"
-    mask = os.umask(0o022)
-    try:
-        for existing in (False, True):
-            if existing:
-                target.chmod(0o644)
-            db.backup(conn, target)
-            assert target.stat().st_mode & 0o777 == 0o600
-    finally:
-        conn.close()
-        os.umask(mask)
