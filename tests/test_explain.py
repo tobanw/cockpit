@@ -225,6 +225,15 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
     [
         ("gh auth token", "gh auth token"),
         ("kubectl config view --raw", "kubectl config view --raw"),
+        ("tasks config view --raw=true", "tasks config view --raw=true"),
+        ("tasks config view --flatten", "tasks config view --flatten"),
+        ("tasks auth status --show-token", "tasks auth status --show-token"),
+        ("tasks auth status -t", "tasks auth status -t"),
+        ("tasks --hostname example.test auth token", "tasks --hostname example.test auth token"),
+        ("tasks --quiet auth print-identity-token", "tasks --quiet auth print-identity-token"),
+        ("tasks secrets versions access latest", "tasks secrets versions access latest"),
+        ("tasks get-secret-value", "tasks get-secret-value"),
+        ("tasks kv get tasks", "tasks kv get tasks"),
         ("tasks auth print-access-token", "tasks auth print-access-token"),
         ('kubectl get pods --token "$TOKEN"', "$TOKEN"),
         ("npm publish --userconfig ../tasks/.npmrc", ".npmrc"),
@@ -235,7 +244,8 @@ def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, com
     request = report(world, "denied", tool_input, reason="[Credential Exploration]", cwd="/srv/tasks")
     home = Path("/home/ana")
     allowed = permissions.suggest_sentences("Bash", tool_input, "/srv/tasks", home)
-    assert allowed
+    assert allowed == []
+    allowed = [permissions.GITHUB_WORK, permissions.read_work(home)]
     conn = db.connect(world.db_path)
     try:
         stored = db.row(conn.execute("SELECT * FROM permission_requests WHERE id = ?", (request["id"],)).fetchone())

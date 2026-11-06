@@ -5,7 +5,7 @@
 // - a plain to-do the user added shows no "To-do" chip on its step, and no "To-do" chip shows anywhere;
 // - a Fire and forget to-do's step shows its "Fire and forget" chip;
 // - a Cockpit step's head has the key right after the title, without the word, and no priority icon;
-// - with a long title, the key follows its last word wherever it wraps, and the marks stay level with its first line;
+// - with a long title, the key follows its last word wherever it wraps; marks sit above a heading or level with a row's first line;
 // - the menu's Priority opens the four levels, the current one checked, and choosing one sets the item's priority
 //   (on the main page and the phone);
 // - the page has no page errors.
@@ -34,6 +34,59 @@ const TOKEN = { authorization: `Bearer ${"t".repeat(40)}`, "x-cockpit-as": "step
 const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function longTitleGeometry(el, breakLayout) {
+  const heading = el.querySelector(".task-heading");
+  const title = el.querySelector(".task-heading-text, .step-context > .title-line > .item-title");
+  const marks = el.querySelector(".step-context > .context-marks");
+  if (!title || !marks) return null;
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const rects = [...range.getClientRects()];
+  if (!rects.length) return null;
+  const original = marks.getAttribute("style");
+  try {
+    // The deliberate break moves the controls onto the heading's first word.
+    if (breakLayout) {
+      const box = marks.querySelector(".step-menu > summary").getBoundingClientRect();
+      marks.style.transform = `translate(${rects[0].left - box.left}px, ${rects[0].top - box.top}px)`;
+    }
+    const tag = title.nextElementSibling;
+    const key = tag.getBoundingClientRect();
+    const line = tag.parentElement.getBoundingClientRect();
+    const strip = marks.getBoundingClientRect();
+    const controls = [...marks.querySelectorAll(":scope > :not(.step-menu), :scope > .step-menu > summary")]
+      .map((node) => node.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0);
+    const first = Math.min(...rects.map((rect) => rect.top));
+    const last = rects.at(-1);
+    const hits = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const above = Boolean(heading) || getComputedStyle(marks).order !== "0";
+    return {
+      headed: Boolean(heading),
+      lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
+      clipped: !tag.matches(".chip.cockpit") || getComputedStyle(tag.parentElement).display !== "contents" && key.bottom > line.bottom + 1,
+      keyLine: Math.round((key.top + key.bottom) / 2 - (last.top + last.bottom) / 2),
+      marksTop: Math.round(strip.top - first),
+      controls: controls.length,
+      menu: Boolean(marks.querySelector(".step-menu > summary")?.checkVisibility()),
+      updated: Boolean(marks.querySelector(".updated-mark")?.checkVisibility()),
+      // Headed cards and separate control rows place the whole strip above the title.
+      marksPlaced: above
+        ? strip.bottom <= (heading ? heading.getBoundingClientRect().top : first) + 1
+          && controls.every((box) => box.bottom <= (heading ? heading.getBoundingClientRect().top : first) + 1)
+        : strip.top - first >= -8 && strip.top - first <= 12,
+      overlaps: controls.filter((box) => rects.some((rect) => hits(box, rect))).length,
+      gap: Math.round(key.left - last.right),
+    };
+  } finally {
+    if (original === null) marks.removeAttribute("style");
+    else marks.setAttribute("style", original);
+  }
+}
+
+const longTitleFits = (lines) => Boolean(lines) && !lines.clipped && Math.abs(lines.keyLine) <= 4
+  && lines.controls > 0 && lines.menu && lines.marksPlaced && (!lines.headed || lines.updated && lines.overlaps === 0)
+  && lines.gap >= 0 && lines.gap <= 12;
 
 async function main() {
   const work = workFolder("head-marks-");
@@ -68,7 +121,7 @@ async function main() {
     const tool = (await agent("POST", "/api/steps", {
       item_key: toolKey, need: `look-${run}`, ask: "Keep the tighter spacing?", score: 90, session_id: SESSION_B, body: "Say yes or no.",
     })).step.id;
-    // The longest title allowed (40 characters), which fills a phone's line: it wraps in its own column, ending in the key, and the marks stay on its first line.
+    // The long title wraps on a phone, ending in the key with the controls above its heading.
     const longKey = `note:step-head-long-${run}`;
     const longItem = await agent("PUT", "/api/items", { key: longKey, title: "Review screenshot alignment improvements", project: "cockpit", priority: "normal" });
     const long = (await agent("POST", "/api/steps", {
@@ -149,38 +202,21 @@ async function main() {
         }
         check(`${at}: choosing ${level} sets the item's priority`, stored === level, `stored ${stored}`);
       }
-      // A long title: the key right after its last word, on that word's line; the marks level with its first line.
+      // A long title ends in the key, with controls above a heading or level with a row's first line.
       await open(long, longItem.id);
       await sleep(300);
-      const lines = await settled(page.locator(`:is(.next-card, .step-row)[data-step="${long}"]:visible`).first(), (el) => {
-        const heading = el.querySelector(".task-heading");
-        const title = el.querySelector(".task-heading-text, .step-context > .title-line > .item-title");
-        if (!title) return null;
-        const tag = title.nextElementSibling;
-        // A heading's marks sit in the head below it; a row's share the title's line.
-        const marks = heading ? null : el.querySelector(".step-context > .context-marks");
-        const range = document.createRange();
-        range.selectNodeContents(title);
-        const rects = [...range.getClientRects()];
-        if (!rects.length) return null;
-        const first = Math.min(...rects.map((rect) => rect.top));
-        const last = rects.at(-1);
-        const key = tag.getBoundingClientRect();
-        const line = tag.parentElement.getBoundingClientRect();
-        return {
-          lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
-          // The key inside the title's line, not cut away by a clamp (its box is a wide screen's own).
-          clipped: !tag.matches(".chip.cockpit") || getComputedStyle(tag.parentElement).display !== "contents" && key.bottom > line.bottom + 1,
-          // From the middle of the last word's line to the key's middle, in px.
-          keyLine: Math.round((key.top + key.bottom) / 2 - (last.top + last.bottom) / 2),
-          // Next up on a phone gives its marks a row of their own above the line (look.css), out of the title's line.
-          marksTop: heading || getComputedStyle(marks).order !== "0" ? 0 : Math.round(marks.getBoundingClientRect().top - first),
-          gap: Math.round(key.left - last.right),
-        };
-      });
-      check(`${at}: a long title ends in the key, and marks in its line stay on its first line`,
-        !lines.clipped && Math.abs(lines.keyLine) <= 4 && lines.marksTop !== null && lines.marksTop >= -8 && lines.marksTop <= 12
-          && lines.gap >= 0 && lines.gap <= 12, JSON.stringify(lines));
+      // The updated status exercises the strip alongside its menu on headed cards.
+      await page.evaluate((id) => { ui.seenText.set(id, "Earlier wording"); render(false); }, long);
+      const longCard = page.locator(`:is(.next-card, .step-row)[data-step="${long}"]:visible`).first();
+      const shapeBefore = await settled(longCard, longTitleGeometry);
+      if (shapeBefore.headed) {
+        const broken = await longCard.evaluate(longTitleGeometry, true);
+        check(`${at}: heading check rejects controls moved onto its text`,
+          broken.overlaps > 0 && !longTitleFits(broken), JSON.stringify(broken));
+      }
+      const lines = await settled(longCard, longTitleGeometry);
+      check(`${at}: a long title ends in the key, with controls above its heading or level with its row's first line`,
+        longTitleFits(lines), JSON.stringify(lines));
       const anywhere = await page.$$eval(".chip-words", (nodes) => nodes.filter((node) => node.textContent.trim() === "To-do").length);
       check(`${at}: no To-do tag anywhere on the page`, anywhere === 0, `${anywhere} found`);
       await page.screenshot({ path: path.join(work, `head-marks-${pagePath === "/" ? "main" : "classic"}-${width}.png`), fullPage: false });

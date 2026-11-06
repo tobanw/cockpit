@@ -16,7 +16,7 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { workFolder } = require("./work.cjs");
-const { MACHINE, routeMachine } = require("./machine_fixture.cjs");
+const { LOW_MACHINE, routeMachine } = require("./machine_fixture.cjs");
 
 // Browser dependencies can be selected through the environment (README.md).
 const PLAYWRIGHT = process.env.PLAYWRIGHT_MODULE || "playwright";
@@ -190,7 +190,7 @@ async function main() {
         const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
         await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
         const page = await context.newPage();
-        await routeMachine(page, MACHINE);
+        await routeMachine(page, LOW_MACHINE);
         page.on("pageerror", (error) => pageErrors.push(error.message));
         await page.goto(`${info.origin}/classic`);
         await page.waitForSelector(`#usage .lane.claude .wk.${round.pace}`, { state: "attached", timeout: 15e3 });
@@ -247,7 +247,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
-    await routeMachine(page, MACHINE);
+    await routeMachine(page, LOW_MACHINE);
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${info.origin}/classic`);
     await page.waitForSelector("#usage .lane.claude .wk.under", { state: "attached", timeout: 15e3 });

@@ -410,6 +410,7 @@ HOLD = re.compile(
 )
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
 SECRET_VARIABLE = re.compile(r"\$\{?((?:[A-Z][A-Z0-9_]*)?(?:PASSWORD|PASSWD|TOKEN|SECRET|API_KEY)[A-Z0-9_]*)")
+SECRET_WORD = re.compile(r"token|secret|password|passwd|credential|api_key", re.IGNORECASE)
 CREDENTIAL_LABELS = frozenset({"Credential Exploration", "Credential Materialization"})
 # How far back a blocked call's session is searched for the earlier call auto mode judged it with (`earlier_call`).
 EARLIER_CALL_MINUTES = 30
@@ -473,6 +474,8 @@ def _rule_path(path: Path, home: Path) -> str:
 
 def _path_rules(tool: str, path: Path | None, directory: Path, home: Path) -> list[dict[str, str]]:
     """Rules for the one file, when there is one, then for everything under its folder."""
+    path = Path(_expanded(str(path), home)) if path is not None else None
+    directory = Path(_expanded(str(directory), home))
     folder = _rule_path(directory, home).rstrip("/")
     rules = [{"rule": f"{tool}({_rule_path(path, home)})", "covers": "only this file"}] if path is not None else []
     return [*rules, {"rule": f"{tool}({folder}/**)", "covers": f"every file under {folder}"}]
@@ -572,6 +575,7 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
     A rule covers one command: the first one that does more than read, or the first one when all of them read.
     The user sees the whole call next to them, picks one and may edit it before adding it.
     """
+    credentials = credentials_in({**tool_input, "cwd": cwd}, home)
     if tool_name == "Bash":
         commands = _simple_commands(str(tool_input.get("command", ""))) or []
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
@@ -579,20 +583,24 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
         rules = [rule for rule in rules if len(rule["rule"]) <= RULE_MAX and rule["rule"] not in ANY_COMMAND]
         # A call that reaches for a credential gets only its exact command: a wildcard would let every other read of
         # that secret run unasked.
-        if credentials_in(tool_input, home):
+        if credentials:
             rules = [rule for rule in rules if "*" not in rule["rule"]]
         others = [text for text, words in commands if (text, words) != main and not _reads(words)] if rules else []
         return {"rules": rules, "others": others}
     if tool_name == "WebFetch":
         host = urlsplit(str(tool_input.get("url", ""))).hostname
-        return {"rules": [{"rule": f"WebFetch(domain:{host})", "covers": f"every page on {host}"}] if host else [], "others": []}
+        return {"rules": [{"rule": f"WebFetch(domain:{host})", "covers": f"every page on {host}"}] if host and not credentials else [], "others": []}
     if tool_name in DIRECTORY_TOOLS:
-        return {"rules": _path_rules("Read", None, Path(str(tool_input.get("path") or cwd)), home), "others": []}
+        rules = [] if credentials else _path_rules("Read", None, Path(str(tool_input.get("path") or cwd)), home)
+        return {"rules": rules, "others": []}
     path = next((tool_input[key] for key in ("file_path", "notebook_path") if key in tool_input), None)
     if path is not None and tool_name in READ_TOOLS | EDIT_TOOLS:
         tool = "Read" if tool_name == "Read" else "Edit"
-        return {"rules": _path_rules(tool, Path(str(path)), Path(str(path)).parent, home), "others": []}
-    return {"rules": [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
+        rules = _path_rules(tool, Path(str(path)), Path(str(path)).parent, home)
+        if credentials:
+            rules = [rule for rule in rules[:1] if not any(mark in rule["rule"] for mark in "*?[")]
+        return {"rules": rules, "others": []}
+    return {"rules": [] if credentials else [{"rule": tool_name, "covers": "every call of this tool"}], "others": []}
 
 
 def call_description(tool_input: dict[str, Any]) -> str | None:
@@ -777,8 +785,8 @@ def _expanded(path: str, home: Path) -> str:
 
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
-    and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands that
-    print tokens or raw credentials; the shell variables named for a secret when it names no other source."""
+    and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands with
+    credential words or possible secret-output modes; secret variables name the source when no file does."""
     text = json.dumps(tool_input, ensure_ascii=False)
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
@@ -786,15 +794,24 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     if not found:
         names = "|".join(re.escape(name) for name in SECRET_NAMES)
         found = [match[0] for match in re.finditer(rf"(?<![\w.-])(?:{names})(?![\w-])", text)]
-    # These command forms print credential values; listing names and checking sign-in status stay ordinary calls.
-    for part in _parts(str(tool_input.get("command", ""))) or []:
-        words = _unwrapped(part)
-        if (
-            words[1:2] == ["auth"] and words[2:3] in (["token"], ["print-access-token"], ["print-identity-token"])
-        ) or (words[1:3] == ["config", "view"] and "--raw" in words[3:]):
-            found.append(" ".join(words))
     if not found:
         found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
+    # Credential words anywhere in a command narrow its suggestions, including flags, paths and option values.
+    # The remaining printer modes match by word presence so options between their words keep the restriction.
+    command = str(tool_input.get("command", "")).partition("<<")[0]
+    if not found:
+        for words in _parts(command) or []:
+            lowered = set(" ".join(words).lower().split())
+            if (
+                SECRET_WORD.search(" ".join(words))
+                or ({"config", "view"} <= lowered and any(word.split("=", 1)[0] in {"--raw", "--flatten"} for word in lowered))
+                or ({"auth", "status"} <= lowered and any(re.fullmatch(r"-[a-z]*t[a-z]*", word) for word in lowered))
+                or {"kv", "get"} <= lowered
+            ):
+                found.append(" ".join(words))
+        # Assignments and shell setup words also count, including when parsing is incomplete.
+        if not found and SECRET_WORD.search(command):
+            found.append(command.strip())
     return list(dict.fromkeys(found))
 
 
@@ -826,6 +843,9 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     call of no known kind gets its program in its checkout, or its connector's kind of work or the whole connector.
     The user picks a sentence and may edit it before adding it.
     """
+    # The user supplies the credential scope; ordinary work sentences cover other actions on the card.
+    if credentials_in({**tool_input, "cwd": cwd}, home):
+        return []
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
     command = str(tool_input.get("command", "")) if tool_name == "Bash" else ""
@@ -1513,12 +1533,12 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     """What the page shows next to an open request, and Claude reads to explain it (explain.py); the session's own
     sentence comes first."""
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
-    proposed = request["proposed_sentence"]
+    credentials = credentials_in({**tool_input, "cwd": cwd}, home)
+    proposed = None if credentials else request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
-    credentials = credentials_in(tool_input, home)
     action = action_sentence(request, credentials, auto_allowed)
     if action is not None:
         # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already

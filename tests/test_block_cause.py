@@ -111,7 +111,7 @@ def test_a_block_right_after_cockpits_own_message_says_that_message_is_not_users
 
 
 def test_other_blocks_say_what_their_label_means_and_offer_no_message(world: World, transcripts: Path) -> None:
-    secret = report(world, "denied", {"command": "grep -r token ~/.config"}, reason="[Credential Exploration]")
+    secret = report(world, "denied", {"command": "grep -r reminder ~/.config"}, reason="[Credential Exploration]")
     unknown = report(world, "denied", {"command": "ls"}, reason="[Some New Label]")
     plain = report(world, "denied", {"command": "pwd"}, reason="pushes to a shared branch")
     nobody = report(world, "denied", {"command": "gh pr comment 10 --body hi"}, reason="[External System Writes]")

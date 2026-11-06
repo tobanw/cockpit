@@ -26,6 +26,20 @@ const { chromium } = require(PLAYWRIGHT);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const rowColoursMatch = (rows, machine) => rows.length === 3
+  && [machine.cpu, machine.memory, machine.disk].every((level, i) => rows[i][0].split(" ").includes(level));
+
+function cardRows(els, crossedRow) {
+  const original = els[crossedRow]?.className;
+  try {
+    // A crossed reading uses the processor's status for one other row.
+    if (crossedRow !== null) els[crossedRow].className = els[0].className;
+    return els.map((el) => [el.className, el.textContent]);
+  } finally {
+    if (crossedRow !== null) els[crossedRow].className = original;
+  }
+}
+
 async function main() {
   const work = workFolder("cockpit-machine-");
   // Both usage families supply the lane-and-divider geometry beside the host indicator.
@@ -134,10 +148,15 @@ async function main() {
         if (size === "desktop") {
           await page.hover("#usage .machine-lamp");
           await page.waitForSelector(".tip .machine-card", { timeout: 5e3 });
-          const rows = await page.$$eval(".tip .machine-card .mc-row", (els) => els.map((el) => [el.className, el.textContent]));
+          for (const [index, reading] of [[1, "memory"], [2, "disk"]]) {
+            const broken = await page.$$eval(".tip .machine-card .mc-row", cardRows, index);
+            check(`${where}: colour check rejects ${reading} using the processor's status`,
+              !rowColoursMatch(broken, MACHINE), JSON.stringify(broken));
+          }
+          const rows = await page.$$eval(".tip .machine-card .mc-row", cardRows, null);
           check(`${where}: card has processor, memory and disk rows`, rows.length === 3 && /Processor/.test(rows[0][1]) && /Memory/.test(rows[1][1]) && /Disk/.test(rows[2][1]), JSON.stringify(rows));
           check(`${where}: each row in its reading's colour`,
-            rows.length === 3 && [machine.cpu, machine.memory, machine.disk].every((level, i) => rows[i][0].split(" ").includes(level)), JSON.stringify(rows));
+            rowColoursMatch(rows, MACHINE), JSON.stringify(rows));
           console.error(`    ${rows.map((row) => row[1]).join(" | ")}`);
           const box = await page.locator(".tip").boundingBox();
           const head = await page.locator("#usage").boundingBox();
