@@ -324,6 +324,7 @@ body[data-layout="sidebar"] .next-card > .history { padding-bottom: 0; border-bo
 .item-card > .item-actions::before { content: none; }
 .item-card > .item-actions .item-controls { flex: 1 1 auto; margin: 0; }
 .item-card > .item-actions > .close-item { margin-left: auto; }
+.item-card > .item-actions > .end-keys { margin-left: auto; }
 .item-card > .session-list { margin-top: 8px; }
 .handed-note { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--working-bg); }
 .handed-ask { margin: 0; font-weight: 600; }

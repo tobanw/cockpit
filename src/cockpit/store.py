@@ -126,8 +126,12 @@ STEP_DEFAULTS: dict[str, Any] = {
 ANSWERS_MAX = 4
 ANSWER_CHARS = 80
 # A step whose need starts with one of these asks the user to let the session act, so it offers that action as an
-# answer ("Merge it") that is not a closing one (SPEC NEXT-21): without it the user cannot tell which press merges.
-ACTION_NEED = re.compile(r"(?:merge|approve)\b")
+# answer ("Merge it", "Reopen it") that is not a closing one (SPEC NEXT-21): without it the user cannot tell which
+# press merges.
+ACTION_NEED = re.compile(r"(?:merge|approve|reopen)\b")
+# The one ask an agent may put on a task the user completed (SPEC CONTROL-29): work it must still post there, such as
+# an armed run's result, asks first to reopen the task, and the user's press of its answer does (CONTROL-28).
+REOPEN_NEED = re.compile(r"reopen\b")
 # A merge step stays with its session after the merge, which follows the change through dev, staging and prod and
 # checks it runs (feedback 243), so none of its answers closes the item; "I merged it on GitHub" hands it off.
 MERGE_NEED = re.compile(r"merge\b")
@@ -1573,10 +1577,17 @@ def refuse_on_closed_item(item: dict[str, Any], actor: str, what: str) -> None:
     if not actor.startswith("agent:") or not (item["archived"] or item["stage"] == "done"):
         return
     how = "closed" if item["archived"] else "completed"
+    # A task closed as not needed stays closed; one completed can be asked to reopen (CONTROL-29).
+    reopen = (
+        ""
+        if item["archived"]
+        else f" If work still has to post on this item itself, put one step with need `reopen` (or `reopen:<what>`)"
+        f' and a non-closing answer such as "Reopen it": {user_name()}\'s press reopens the item.'
+    )
     raise Conflict(
         f"Item {item['id']} ({item['title']}) is closed: {user_name()} {how} it. {what} Put the result on a new"
         f" item, or on the item {user_name()} asked on, and link this one there if it helps. Only {user_name()}"
-        " reopens a closed item."
+        f" reopens a closed item.{reopen}"
     )
 
 
@@ -1710,7 +1721,9 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         existing = db.row(
             conn.execute("SELECT * FROM steps WHERE item_id = ? AND need = ?", (item_id, fields["need"])).fetchone()
         )
-        if existing is None or existing["withdrawn_at"] is not None or existing["status"] != "open":
+        # A completed task shown on the page (Finished this week, or pinned) takes one `reopen` ask (CONTROL-29).
+        asks_reopen = REOPEN_NEED.match(fields["need"]) and item["stage"] == "done" and on_all_work(item, datetime.now(UTC))
+        if (existing is None or existing["withdrawn_at"] is not None or existing["status"] != "open") and not asks_reopen:
             # A new ask; a step still open on the item, such as one the user handed over, is still answered on.
             refuse_on_closed_item(item, actor, "A new step here would reach their queue on a finished task.")
         if existing is not None and existing["status"] != "open":
@@ -1737,14 +1750,20 @@ def upsert_step(conn: sqlite3.Connection, fields: dict[str, Any], actor: str) ->
         if ACTION_NEED.match(fields["need"]) and (existing is None or existing["withdrawn_at"] or "answers" in sent):
             answers = sent.get("answers") or []
             if not any(not answer["closes"] for answer in answers):
+                example = "Reopen it" if REOPEN_NEED.match(fields["need"]) else "Merge it"
                 raise Invalid(
                     f"A {fields['need']!r} step offers its action as an answer that does not close, such as"
-                    ' "Merge it". Its ask says what the session does on that press.'
+                    f' "{example}". Its ask says what the session does on that press.'
                 )
         if MOVE_NEED.match(fields["need"]) and "answers" in sent and actor != "cockpit":
             raise Invalid(
                 f"Cockpit sets the answers of a move step ({fields['need']!r}): the page carries each one out itself,"
                 " and a plain answer would message the stopped session. Leave answers out of the put."
+            )
+        if REOPEN_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
+            raise Invalid(
+                f"A {fields['need']!r} step asks to reopen a task that is already finished, so a closing answer has"
+                f" nothing to close. {user_name()} dismisses the step to keep the task finished."
             )
         if MERGE_NEED.match(fields["need"]) and any(answer["closes"] for answer in sent.get("answers") or []):
             raise Invalid(
@@ -3310,6 +3329,38 @@ def reopen_for_message(conn: sqlite3.Connection, item_id: int) -> bool:
     closed, and asks a close left open are withdrawn, so the task is the agents' and not back in the Inbox: the message
     is the new ask, and the session puts again what it still needs. Undo no longer puts the finish back. No change to
     an open task. Returns whether it reopened."""
+    return _take_up_again(conn, item_id, "message")
+
+
+def reopen_plainly(conn: sqlite3.Connection, item_id: int, checkouts_dir: Path) -> dict[str, Any]:
+    """The user's Reopen on a finished task (SPEC CONTROL-29): the task goes back to Busy as a message would take it
+    (CONTROL-28), without the user having to write one, and Cockpit tells the item's primary session that it may put
+    steps there again. The user, 2026-11-06 (step 1229), after having to send a message to reopen item 560: "mmh okay
+    ideally cockpit should have a way to do this". Returns {item, send}: `send` is Cockpit's message to deliver now,
+    or None for an item with no session."""
+    with db.transaction(conn):
+        item = get_item(conn, item_id)
+        # A Close that landed after the page drew Reopen wins: a task closed as not needed has Unarchive.
+        if item["stage"] != "done" or item["archived"]:
+            how = "was closed as not needed" if item["archived"] else "is not finished"
+            raise Conflict(f"item {item_id} ({item['title']}) {how}, so Reopen does not apply")
+        _take_up_again(conn, item_id, "reopen")
+        send = None
+        if item["sessions"]:
+            send = create_message(
+                conn, "cockpit",
+                f"{user_name()} reopened item {item_id}, {item['title']}, on Cockpit. It is back in Busy at stage"
+                " building, waiting on nothing, and takes your steps again. Post there what you still had for it,"
+                f" or put a step for {user_name()} with what is next.",
+                {"session_id": item["sessions"][0], "item_id": item_id}, checkouts_dir,
+            )
+            conn.execute("UPDATE messages SET as_prompt = 1 WHERE id = ?", (send["id"],))
+            send = get_message(conn, send["id"])
+    return {"item": get_item(conn, item_id), "send": send}
+
+
+def _take_up_again(conn: sqlite3.Connection, item_id: int, by: str) -> bool:
+    """reopen_for_message's change, by the user's message or by their Reopen (`by`, kept in the history)."""
     item = get_item(conn, item_id)
     if not item["archived"] and item["stage"] != "done":
         return False
@@ -3335,10 +3386,10 @@ def reopen_for_message(conn: sqlite3.Connection, item_id: int) -> bool:
         patterns.record_step(conn, "withdraw", "user", get_step(conn, ask["id"]))
     finish = get_finish(conn, item_id)
     if finish is not None:
-        _retire_finish(conn, finish, now, "took the item up again with a message")
+        _retire_finish(conn, finish, now, "took the item up again with a message" if by == "message" else "reopened the item")
     patterns.record(
         conn, "item.reopened", "user", item_id, finish["step_id"] if finish else None, None,
-        {"how": finish["how"] if finish else "agent", "by": "message"},
+        {"how": finish["how"] if finish else "agent", "by": by},
     )
     if asks:
         fill_queue(conn, datetime.now(UTC))
@@ -4450,14 +4501,14 @@ MESSAGE_GOES_WITHIN = timedelta(minutes=5)
 
 
 def messaged_item_ids(conn: sqlite3.Connection, now: datetime) -> set[int]:
-    """The items with a message from the user on its way to a session, written or with its item changed just now (a
-    retried message keeps its old time, and its reopening changes the item), or sent to one in the last moment. The
-    agents have that work from Send on, so the item shows in Busy (SPEC CONTROL-28), not as idle until the session
-    starts."""
+    """The items with a message from the user, or from Cockpit such as the one a Reopen sends (CONTROL-29), on its way
+    to a session, written just now or, for the user's, with its item changed just now (a retried message keeps its old
+    time, and its reopening changes the item), or sent to one in the last moment. The agents have that work from Send on, so the item shows in
+    Busy (SPEC CONTROL-28), not as idle until the session starts."""
     goes_since = _iso(now - MESSAGE_GOES_WITHIN)
     return {row[0] for row in conn.execute(
-        "SELECT DISTINCT m.item_id FROM messages m JOIN items i ON i.id = m.item_id WHERE m.author = 'user'"
-        " AND ((m.state IN ('queued', 'sending') AND (m.created_at >= ? OR i.updated_at >= ?))"
+        "SELECT DISTINCT m.item_id FROM messages m JOIN items i ON i.id = m.item_id WHERE m.author IN ('user', 'cockpit')"
+        " AND ((m.state IN ('queued', 'sending') AND (m.created_at >= ? OR (m.author = 'user' AND i.updated_at >= ?)))"
         " OR (m.state = 'sent' AND m.sent_at >= ?))",
         (goes_since, goes_since, _iso(now - MESSAGE_STARTS_WITHIN)),
     )}
