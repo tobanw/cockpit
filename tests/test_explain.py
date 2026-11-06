@@ -169,7 +169,7 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
                "tool_input": {"command": "python3 ~/review.py && python3 ~/deploy.py"}}
     assert "ghp_0123456789" not in explain._files(request, home) and permissions.showable(home / "deploy.py", home) is None
     assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
-    # gcloud's log folder, passed by, linked to another place leaves that place walked.
+    # The log folder in .config/gcloud, passed by, linked to another place leaves that place walked.
     (home / ".config/gcloud").mkdir()
     (home / ".config/gcloud/logs").symlink_to(home / ".aws")
     os.link(home / "dotfiles/aws/credentials", home / "aws.py")
