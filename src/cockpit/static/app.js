@@ -1321,8 +1321,7 @@ function itemOthers(step, state) {
 // VIEW-16) that offers no answers. A step that lists tasks to close (CONTROL-23) has its own plum key for those, so
 // its item does not finish from it.
 function finishesItem(step, state) {
-  // A `reopen` step sits on a task already done (CONTROL-29): its answer reopens it, and Dismiss keeps it finished.
-  if (step.closes || /^reopen\b/.test(step.need)) return false;
+  if (step.closes) return false;
   if (/^read:/.test(step.need)) return step.answers.length === 0;
   return /^complete(:|$)/.test(step.need) || itemOthers(step, state) === 0;
 }

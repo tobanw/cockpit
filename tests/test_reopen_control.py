@@ -1,24 +1,13 @@
-"""A finished task reopens with one press (SPEC CONTROL-29): the user's Reopen takes it back to Busy as a message would
-(CONTROL-28) and tells its session, and an agent that must still post on a completed task puts one `reopen` step whose
-answer reopens it."""
+"""A finished task reopens without a message (SPEC CONTROL-29): the user's Reopen takes it back to Busy as a message
+would (CONTROL-28) and tells its session, and a session that must still post on a completed task reopens it itself."""
 
 from __future__ import annotations
-
-import json
 
 from cockpit import db, store
 from tests.conftest import SESSION_A, World
 from tests.test_api import run_sql
-from tests.test_closed_items import _complete, _open_steps, _put_step, _shown
+from tests.test_closed_items import _complete, _put_step, _shown
 from tests.test_complete_task import CLOSING, ITEM, _agent, _finish, _item, _item_state, _step
-
-REOPEN = {"text": "Reopen it", "closes": False}
-
-
-def _reopen_step(world: World, need: str, answers: list[dict]) -> tuple[int, str]:
-    body = {"item_key": ITEM, "need": need, "ask": "the test run still posts here; reopen it?", "answers": answers}
-    response = _agent(world).post("/api/steps", json=body, headers=world.agent())
-    return response.status_code, response.text
 
 
 def test_reopen_takes_a_completed_task_back_to_busy_and_tells_its_session(world: World) -> None:
@@ -58,39 +47,69 @@ def test_only_the_user_reopens(world: World) -> None:
     assert _item_state(world, item_id)["stage"] == "done"
 
 
-def test_an_agent_s_reopen_step_on_a_completed_task_goes_in_and_its_press_reopens_it(world: World) -> None:
+def _agent_reopen(world: World, item_id: int, why: str) -> tuple[int, str]:
+    response = _agent(world).post(f"/api/items/{item_id}/agent-reopen", json={"why": why}, headers=world.agent())
+    return response.status_code, response.text
+
+
+def test_a_session_reopens_a_completed_task_itself_and_posts_there_again(world: World) -> None:
     item_id = _complete(world)
-    status, text = _reopen_step(world, "reopen", [REOPEN])
+    status, text = _agent_reopen(world, item_id, "the test run still posts here")
     assert status == 200, text
-    step = json.loads(text)["step"]
-    assert _open_steps(world) == ["reopen"]
+    item = _item_state(world, item_id)
+    assert (item["stage"], item["archived"], item["waiting_on"], item["doing"]) == ("building", 0, [], "the test run still posts here")
+    # It leaves Finished this week; the test's session is stopped, so the page lists it under Waiting, not Busy.
+    assert _shown(world, item_id)["finished"] is False
+    assert _put_step(world, "read:answer")[0] == 200
+    conn = db.connect(world.db_path)
+    try:
+        event = conn.execute("SELECT actor, data FROM events WHERE kind = 'item.reopened' ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    assert event["actor"].startswith("agent:") and '"by": "agent"' in event["data"]
+
+
+def test_a_session_says_why_it_reopens(world: World) -> None:
+    item_id = _complete(world)
+    assert _agent_reopen(world, item_id, "  ")[0] == 400
+    assert _agent_reopen(world, item_id, "x" * 61)[0] == 400
     assert _item_state(world, item_id)["stage"] == "done"
-    handed = world.client.post(f"/api/steps/{step['id']}/hand-off", json={"text": "Reopen it"}, headers=world.user())
-    assert handed.status_code == 200, handed.text
-    assert _item_state(world, item_id)["stage"] == "building"
 
 
-def test_a_reopen_step_needs_an_answer_that_does_the_reopening(world: World) -> None:
-    _complete(world)
-    status, text = _reopen_step(world, "reopen:run-2", [])
-    assert status == 400, text
-    assert "does not close" in text and "Reopen it" in text
-
-
-def test_other_steps_on_a_completed_task_are_still_refused_and_point_to_reopen(world: World) -> None:
-    _complete(world)
-    status, detail = _put_step(world, "read:fj-comparison")
-    assert status == 409
-    assert "need `reopen`" in detail
-
-
-def test_a_task_closed_as_not_needed_takes_no_reopen_step(world: World) -> None:
+def test_a_session_reopens_no_task_closed_as_not_needed(world: World) -> None:
     item_id = _item(world)
     step = _step(world, "reply:1", [CLOSING])
     assert _finish(world, item_id, step["id"], "close", None, "not needed").status_code == 200
-    status, text = _reopen_step(world, "reopen", [REOPEN])
-    assert status == 409, text
-    assert "need `reopen`" not in text
+    status, text = _agent_reopen(world, item_id, "the test run still posts here")
+    assert status == 409 and "closed as not needed" in text, text
+    assert _item_state(world, item_id)["archived"]
+
+
+def test_a_session_s_reopen_of_an_open_task_is_refused(world: World) -> None:
+    item_id = _item(world)
+    status, text = _agent_reopen(world, item_id, "the test run still posts here")
+    assert status == 409 and "not finished" in text, text
+
+
+def test_the_page_uses_its_own_reopen(world: World) -> None:
+    item_id = _complete(world)
+    response = world.client.post(f"/api/items/{item_id}/agent-reopen", json={"why": "x"}, headers=world.user())
+    assert response.status_code in (401, 403), response.text
+
+
+def test_other_steps_on_a_completed_task_are_still_refused_and_point_to_the_reopen_command(world: World) -> None:
+    _complete(world)
+    status, detail = _put_step(world, "read:fj-comparison")
+    assert status == 409
+    assert "cockpit item reopen" in detail
+
+
+def test_a_closed_task_s_refusal_names_no_reopen_command(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply:1", [CLOSING])
+    assert _finish(world, item_id, step["id"], "close", None, "not needed").status_code == 200
+    status, detail = _put_step(world, "read:fj-comparison")
+    assert status == 409 and "cockpit item reopen" not in detail
 
 
 def test_reopen_plainly_with_no_session_sends_nothing(world: World) -> None:
@@ -113,14 +132,11 @@ def test_reopen_after_a_close_landed_is_refused_and_the_task_stays_closed(world:
     assert _item_state(world, item_id)["archived"]
 
 
-def test_a_reopen_step_takes_no_closing_answer(world: World) -> None:
-    _complete(world)
-    status, text = _reopen_step(world, "reopen", [REOPEN, {"text": "Keep it finished; close", "closes": True}])
-    assert status == 400 and "nothing to close" in text, text
-
-
-def test_a_task_completed_before_this_week_takes_no_reopen_step(world: World) -> None:
-    item_id = _complete(world)
-    run_sql(world, "UPDATE items SET done_at = '2026-01-01T00:00:00Z', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?", (item_id,))
-    status, text = _reopen_step(world, "reopen", [REOPEN])
-    assert status == 409, text
+def test_a_session_s_reopen_waits_for_the_user_s_timer_on_the_task(world: World) -> None:
+    item_id = _item(world)
+    step = _step(world, "reply:1", [CLOSING])
+    assert world.client.post(f"/api/steps/{step['id']}/timer/start", headers=world.user()).status_code == 200
+    run_sql(world, "UPDATE items SET stage = 'done' WHERE id = ?", (item_id,))
+    status, text = _agent_reopen(world, item_id, "the test run still posts here")
+    assert status == 409 and "timer runs" in text, text
+    assert _item_state(world, item_id)["stage"] == "done"

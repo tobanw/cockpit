@@ -477,6 +477,8 @@ Who column: **public** needs no sign-in; **any** is the user (cookie) or an agen
 | DELETE `/api/item-images/{id}` | any | an agent removes only images it added |
 | POST `/api/items/{id}/finish` | The user | Task done or Close item from a step: body `{step_id, how: complete\|close, answer, note, reason, session_id}` (`store.finish_item`; `note` is what the user typed in the reply box, sent as their last message; `session_id` is the step's session the page showed, null for none, and a changed one is refused with 409): closes every open step, moves the item to stage done or archives it, and tells the step's session, archiving it on its last open step (see 5) |
 | POST `/api/items/{id}/reopen` | The user | Undo of the latest finish (`store.reopen_item`) |
+| POST `/api/items/{id}/take-up` | The user | Reopen on a finished task: back to Busy, and Cockpit tells its session (`store.reopen_plainly`, CONTROL-29) |
+| POST `/api/items/{id}/agent-reopen` | A session | `{why}`: reopens a task the user completed, with `why` as its `doing` (`store.reopen_by_agent`, CONTROL-29) |
 | POST `/api/steps` | any | upsert a step by (`item_id` or `item_key`, `need`); a `permission` rule is checked (see 7) |
 | POST `/api/steps/{id}/{action}` | any | `reopen`, `snooze`, `take` are the user's (`store.USER_ACTIONS`); `done`, `dismiss`, `withdraw`, `yield`, `return` anyone's (see 7). The user's `return` adds `stopped` and `unsent` (see 5). The user's `done` on a session's last open step archives the session; `reopen` cancels a pending archive (see 5) |
 | POST `/api/steps/{id}/checked` | any | the step still holds; `note` required |
