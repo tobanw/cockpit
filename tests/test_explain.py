@@ -229,6 +229,9 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
         ("tasks config view --flatten", "tasks config view --flatten"),
         ("tasks auth status --show-token", "tasks auth status --show-token"),
         ("tasks auth status -t", "tasks auth status -t"),
+        ("gh auth status -t=true", "gh auth status -t=true"),
+        ("gh auth status -t=1", "gh auth status -t=1"),
+        ("gh auth status -at=true", "gh auth status -at=true"),
         ("tasks --hostname example.test auth token", "tasks --hostname example.test auth token"),
         ("tasks --quiet auth print-identity-token", "tasks --quiet auth print-identity-token"),
         ("tasks secrets versions access latest", "tasks secrets versions access latest"),
@@ -237,6 +240,10 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
         ("tasks auth print-access-token", "tasks auth print-access-token"),
         ('kubectl get pods --token "$TOKEN"', "$TOKEN"),
         ("npm publish --userconfig ../tasks/.npmrc", ".npmrc"),
+        ("cat /srv/tasks/.env", ".env"),
+        ("cat /srv/tasks/.env.local", ".env.local"),
+        ("cat /srv/tasks/service.key", "service.key"),
+        ("cat /srv/tasks/service.pem", "service.pem"),
     ],
 )
 def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, command: str, credential: str) -> None:
@@ -268,6 +275,47 @@ def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, com
     assert earlier is not None
     assert earlier["summary"] == command
     assert earlier["credentials"] == [credential]
+
+
+@pytest.mark.parametrize("command", ["cat .ssh/id_rsa", "cd .ssh && cat id_rsa", "cd tasks/../.ssh && cat id_rsa"])
+def test_relative_credential_paths_appear_in_the_explanation(world: World, command: str) -> None:
+    home = Path("/home/ana")
+    request = report(world, "denied", {"command": command}, cwd=str(home), reason="[Credential Exploration]")
+    conn = db.connect(world.db_path)
+    try:
+        text = explain._stop(conn, request, home, [])
+    finally:
+        conn.close()
+    assert "The call itself reaches for credentials:" in text
+    assert "~/.ssh/id_rsa" in text
+    assert "This call reaches for no credentials" not in text
+
+
+def test_literal_credential_words_keep_the_actual_earlier_source_in_the_explanation(world: World) -> None:
+    home = Path("/home/ana")
+    literal = {"command": "echo 'tasks auth token'"}
+    assert permissions.credentials_in(literal, home) == []
+    earlier = permissions.earlier_call([
+        {"tool_name": "Bash", "tool_input": literal, "at": "2026-01-15T10:02:00Z"},
+        {"tool_name": "Bash", "tool_input": {"command": "gh auth token"}, "at": "2026-01-15T10:01:00Z"},
+    ], "Credential Exploration", home)
+    assert earlier is not None and earlier["credentials"] == ["gh auth token"]
+    request = report(world, "denied", literal, cwd="/srv/tasks", reason="[Credential Exploration]")
+    request["earlier_call"] = earlier
+    request["explanation"] = {"sentence": "Sessions may print task descriptions."}
+    request["proposed_sentence"] = "Sessions may print task descriptions."
+    conn = db.connect(world.db_path)
+    try:
+        shown = permissions.shown(conn, request, home, [permissions.read_work(home)])
+        text = explain._stop(conn, request, home, [])
+    finally:
+        conn.close()
+    assert shown["suggested_sentences"] == []
+    assert shown["action_sentence"] is None
+    assert shown["covered_by"] == []
+    assert "This call reaches for no credentials" in text
+    assert "which reached for gh auth token" in text
+    assert "The call itself reaches for credentials:" not in text
 
 
 def test_claude_reads_what_each_path_the_call_deletes_is(tmp_path: Path, monkeypatch) -> None:

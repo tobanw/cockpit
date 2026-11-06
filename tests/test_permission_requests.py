@@ -303,6 +303,10 @@ SECRET_COMMANDS = [
     "gh --hostname example.test auth token",
     "gh auth status --show-token",
     "gh auth status -t",
+    "gh auth status -t=true",
+    "gh auth status -t=1",
+    "gh auth status -at=true",
+    "gh auth status -t=false",
     "tasks --quiet auth print-identity-token",
     "tasks --project tasks secrets versions access latest",
     "tasks get-secret-value --name tasks",
@@ -315,13 +319,7 @@ SECRET_COMMANDS = [
     "tasks config view --flatten false",
     "tasks auth --hostname example.test status -t",
     "tasks auth status -at",
-    "tasks --PASSWORD=example list",
-    "tasks /srv/tasks/API_KEY/value",
-    "tasks passwd tasks",
     "tasks credential show",
-    "tasks secrets list",
-    "pytest -k tokenizer",
-    "echo 'tasks auth token'",
     "kubectl config view --raw",
     "kubectl config view --raw=true",
     "kubectl config view --flatten",
@@ -331,9 +329,19 @@ SECRET_COMMANDS = [
     "tasks auth print-access-token",
     "tasks auth print-identity-token",
 ]
+WORD_ONLY_COMMANDS = [
+    "tasks --PASSWORD=example list",
+    "tasks /srv/tasks/API_KEY/value",
+    "tasks passwd tasks",
+    "tasks secrets list",
+    "pytest -k tokenizer",
+    "echo 'tasks auth token'",
+    "echo tasks auth token",
+    "printf '%s' tasks auth token",
+]
 SECRET_FILE_COMMANDS = [
     f"npm publish --userconfig {prefix}{name}"
-    for name in (".npmrc", ".netrc", ".pypirc", ".git-credentials")
+    for name in (".npmrc", ".netrc", ".pypirc", ".git-credentials", ".env", ".env.local", "service.key", "service.pem")
     for prefix in ("", "./", "../tasks/", "/srv/tasks/", "/home/ana/dev/tasks/", "~/")
 ]
 SECRET_VARIABLES = [
@@ -343,15 +351,19 @@ SECRET_VARIABLES = [
 ]
 
 
-@pytest.mark.parametrize("command", SECRET_COMMANDS + SECRET_FILE_COMMANDS)
+@pytest.mark.parametrize("command", SECRET_COMMANDS + SECRET_FILE_COMMANDS + WORD_ONLY_COMMANDS)
 def test_credentials_get_only_an_exact_rule_and_save_that_rule(world: World, command: str) -> None:
     tool_input = {"command": command}
-    assert permissions.credentials_in(tool_input, Path("/home/ana"))
+    assert bool(permissions.credentials_in(tool_input, Path("/home/ana"))) == (command not in WORD_ONLY_COMMANDS)
+    assert permissions.may_reach_credentials(tool_input, Path("/home/ana"))
     suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
     assert [entry["rule"] for entry in suggested["rules"]] == [f"Bash({command})"]
     request = report(world, "denied", tool_input, cwd="/srv/tasks", reason="[Credential Exploration]")
     card = state(world)["permission_requests"][0]
-    assert "The call itself reaches for credentials:" in card["cause"]["text"]
+    if command in WORD_ONLY_COMMANDS:
+        assert "This call reaches for no credentials" in card["cause"]["text"]
+    else:
+        assert "The call itself reaches for credentials:" in card["cause"]["text"]
     assert card["suggested_sentences"] == []
     assert card["suggested_rules"] == suggested["rules"]
     rule = card["suggested_rules"][0]["rule"]
@@ -371,13 +383,16 @@ def test_credentials_get_only_an_exact_rule_and_save_that_rule(world: World, com
 ])
 def test_credential_wrappers_and_shell_setup_offer_only_narrow_choices(command: str) -> None:
     tool_input = {"command": command}
-    assert permissions.credentials_in(tool_input, HOME)
+    assert permissions.may_reach_credentials(tool_input, HOME)
     assert all("*" not in rule["rule"] for rule in permissions.suggest_rules("Bash", tool_input, "/srv/tasks", HOME)["rules"])
     assert permissions.suggest_sentences("Bash", tool_input, "/srv/tasks", HOME) == []
 
 
 @pytest.mark.parametrize("tool_name", ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"])
-@pytest.mark.parametrize("path", ["/srv/tasks/.npmrc", "~/.ssh/id_rsa", "/home/sam/.ssh/id_rsa"])
+@pytest.mark.parametrize("path", [
+    "/srv/tasks/.npmrc", "~/.ssh/id_rsa", "/home/sam/.ssh/id_rsa",
+    "/srv/tasks/.env", "/srv/tasks/.env.local", "/srv/tasks/service.key", "/srv/tasks/service.pem",
+])
 def test_credential_file_cards_offer_and_save_only_the_exact_file(world: World, tool_name: str, path: str, monkeypatch) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
     key = "notebook_path" if tool_name == "NotebookEdit" else "file_path"
@@ -389,6 +404,7 @@ def test_credential_file_cards_offer_and_save_only_the_exact_file(world: World, 
     request = report(world, "denied", tool_input, tool_name=tool_name, cwd="/srv/tasks")
     card = state(world)["permission_requests"][0]
     assert card["suggested_rules"] == expected
+    assert card["suggested_sentences"] == []
     response = answer(world, request["id"], "allow", {"rule": expected[0]["rule"], "list": "allow"})
     assert response.status_code == 200, response.text
     assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == [
@@ -402,13 +418,20 @@ def test_credential_file_cards_offer_and_save_only_the_exact_file(world: World, 
     ({"path": "/srv/tasks/.npmrc"}, "/srv/tasks"),
     ({"pattern": "*.pub", "path": "/home/sam/.ssh"}, "/srv/tasks"),
     ({"pattern": "**/.npmrc", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "value", "glob": ".env*", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "**/.env.*", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "*.key", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"pattern": "**/*.pem", "path": "/srv/tasks"}, "/srv/tasks"),
+    ({"path": "/srv/tasks/.env"}, "/srv/tasks"),
     ({"pattern": "*"}, "/home/sam/.ssh"),
 ])
 def test_credential_search_cards_offer_no_directory_rule(world: World, tool_name: str, tool_input: dict, cwd: str, monkeypatch) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
     assert permissions.suggest_rules(tool_name, tool_input, cwd, HOME)["rules"] == []
     report(world, "denied", tool_input, tool_name=tool_name, cwd=cwd)
-    assert state(world)["permission_requests"][0]["suggested_rules"] == []
+    shown = state(world)["permission_requests"][0]
+    assert shown["suggested_rules"] == []
+    assert shown["suggested_sentences"] == []
     assert json.loads(world.claude_settings.read_text())["permissions"]["allow"] == ["Bash(gh pr view *)"]
 
 
@@ -429,6 +452,9 @@ def test_credentials_get_no_domain_tool_or_wildcard_file_rule(tool_name: str, to
     ("Bash", {"command": "gh auth token"}),
     ("Bash", {"command": "tasks config view --flatten"}),
     ("Bash", {"command": "tasks --project tasks secrets versions access latest"}),
+    ("Bash", {"command": "echo 'tasks auth token'"}),
+    ("Bash", {"command": "pytest -k tokenizer"}),
+    ("Bash", {"command": "gh auth status -t=true"}),
     ("Read", {"file_path": "/srv/tasks/.npmrc"}),
     ("Read", {"file_path": "~/.ssh/id_rsa"}),
     ("Grep", {"path": "~/.ssh", "pattern": "tasks"}),
@@ -481,6 +507,29 @@ def test_ordinary_commands_keep_their_usual_rules(command: str, rules: list[str]
     assert permissions.credentials_in(tool_input, Path("/home/ana")) == []
     suggested = permissions.suggest_rules("Bash", tool_input, "/srv/tasks", Path("/home/ana"))
     assert [entry["rule"] for entry in suggested["rules"]] == rules
+
+
+@pytest.mark.parametrize("command,cwd", [
+    ("cat .ssh/id_rsa", "/home/sam"),
+    ("cat ./.ssh/id_rsa", "/home/sam"),
+    ("cat ../.ssh/id_rsa", "/home/sam/tasks"),
+    ("cd .ssh && cat id_rsa", "/home/sam"),
+    ("cd ../.ssh && cat id_rsa", "/home/sam/tasks"),
+    ("cd '.ssh' && cat id_rsa", "/home/sam"),
+])
+def test_relative_credential_commands_offer_exact_rules_and_user_written_sentences(
+    world: World, command: str, cwd: str, monkeypatch,
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
+    tool_input = {"command": command}
+    assert "~/.ssh/id_rsa" in permissions.credentials_in({**tool_input, "cwd": cwd}, HOME)
+    report(world, "denied", tool_input, cwd=cwd, reason="[Credential Exploration]")
+    shown = state(world)["permission_requests"][0]
+    assert len(shown["suggested_rules"]) == 1
+    assert "*" not in shown["suggested_rules"][0]["rule"]
+    assert shown["suggested_sentences"] == []
+    assert "The call itself reaches for credentials:" in shown["cause"]["text"]
+    assert "~/.ssh/id_rsa" in shown["cause"]["text"]
 
 
 def test_a_tool_rule_names_the_commands_it_leaves_to_auto_mode() -> None:

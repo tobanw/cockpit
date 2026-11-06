@@ -575,7 +575,7 @@ def suggest_rules(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Pa
     A rule covers one command: the first one that does more than read, or the first one when all of them read.
     The user sees the whole call next to them, picks one and may edit it before adding it.
     """
-    credentials = credentials_in({**tool_input, "cwd": cwd}, home)
+    credentials = may_reach_credentials({**tool_input, "cwd": cwd}, home)
     if tool_name == "Bash":
         commands = _simple_commands(str(tool_input.get("command", ""))) or []
         main = next((command for command in commands if not _reads(command[1])), commands[0] if commands else None)
@@ -786,33 +786,69 @@ def _expanded(path: str, home: Path) -> str:
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
     and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands with
-    credential words or possible secret-output modes; secret variables name the source when no file does."""
+    secret-output modes; secret variables name the source when no file does."""
     text = json.dumps(tool_input, ensure_ascii=False)
+    command = str(tool_input.get("command", "")).partition("<<")[0]
+    cwd = _expanded(str(tool_input.get("cwd", "")), home)
+    moved = re.match(r"^\s*cd\s+(.+?)\s*&&", command)
+    if moved:
+        try:
+            targets = shlex.split(moved[1])
+        except ValueError:
+            targets = []
+        if len(targets) == 1:
+            target = _expanded(targets[0], home)
+            cwd = os.path.normpath(os.path.join(cwd, target))
+    # Literal paths use the call's directory, including a leading directory change, without reading the filesystem.
+    paths = [str(tool_input[key]) for key in ("file_path", "notebook_path", "path") if key in tool_input]
+    paths += [word for words in _parts(command) or [] for word in words]
+    for path in paths:
+        path = _expanded(path, home)
+        if cwd.startswith("/") and not any(mark in path for mark in "$*?[] \t\n") and not path.startswith("-"):
+            text += " " + json.dumps(os.path.normpath(os.path.join(cwd, path)))
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
     if not found:
         names = "|".join(re.escape(name) for name in SECRET_NAMES)
         found = [match[0] for match in re.finditer(rf"(?<![\w.-])(?:{names})(?![\w-])", text)]
+        found += [match[0] for match in re.finditer(
+            r"(?<![\w.-])(?:\.env(?:\.[\w.*?-]+|\*)?|[\w*?.-]+\.(?:key|pem))(?![\w.-])", text,
+        )]
     if not found:
         found = [f"${match[1]}" for match in SECRET_VARIABLE.finditer(text)]
-    # Credential words anywhere in a command narrow its suggestions, including flags, paths and option values.
-    # The remaining printer modes match by word presence so options between their words keep the restriction.
-    command = str(tool_input.get("command", "")).partition("<<")[0]
     if not found:
         for words in _parts(command) or []:
-            lowered = set(" ".join(words).lower().split())
+            # Shell scripts contain commands; quoted prose stays a single word when matching printer modes.
+            program = Path(_unwrapped(words)[0]).name
+            if program in {"echo", "printf"}:
+                continue
+            if program in SHELLS and "-c" in words:
+                script = words[words.index("-c") + 1 : words.index("-c") + 2]
+                if script:
+                    found.extend(credentials_in({"command": script[0], "cwd": cwd}, home))
+                continue
+            lowered = {word.lower() for word in words}
             if (
-                SECRET_WORD.search(" ".join(words))
+                ({"auth", "token"} <= lowered)
+                or bool(lowered & {"print-access-token", "print-identity-token", "get-secret-value"})
+                or {"secrets", "versions", "access"} <= lowered
+                or {"credential", "show"} <= lowered
                 or ({"config", "view"} <= lowered and any(word.split("=", 1)[0] in {"--raw", "--flatten"} for word in lowered))
-                or ({"auth", "status"} <= lowered and any(re.fullmatch(r"-[a-z]*t[a-z]*", word) for word in lowered))
+                or ({"auth", "status"} <= lowered and any(
+                    word.split("=", 1)[0] == "--show-token" or re.fullmatch(r"-[a-z]*t[a-z]*", word.split("=", 1)[0])
+                    for word in lowered
+                ))
                 or {"kv", "get"} <= lowered
             ):
                 found.append(" ".join(words))
-        # Assignments and shell setup words also count, including when parsing is incomplete.
-        if not found and SECRET_WORD.search(command):
-            found.append(command.strip())
     return list(dict.fromkeys(found))
+
+
+def may_reach_credentials(tool_input: dict[str, Any], home: Path) -> bool:
+    """Identified sources and broad credential words narrow the card's lasting choices."""
+    command = str(tool_input.get("command", "")).partition("<<")[0]
+    return bool(credentials_in(tool_input, home) or SECRET_WORD.search(command))
 
 
 def connector_service(tool_name: str) -> str:
@@ -844,7 +880,7 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     The user picks a sentence and may edit it before adding it.
     """
     # The user supplies the credential scope; ordinary work sentences cover other actions on the card.
-    if credentials_in({**tool_input, "cwd": cwd}, home):
+    if may_reach_credentials({**tool_input, "cwd": cwd}, home):
         return []
     # Only a Bash call's description says what the call is for; another tool's `description` is text it carries.
     description = (call_description(tool_input) or "") if tool_name == "Bash" else ""
@@ -1534,18 +1570,19 @@ def shown(conn: sqlite3.Connection, request: dict[str, Any], home: Path, auto_al
     sentence comes first."""
     tool_name, tool_input, cwd = request["tool_name"], request["tool_input"], request["cwd"]
     credentials = credentials_in({**tool_input, "cwd": cwd}, home)
-    proposed = None if credentials else request["proposed_sentence"]
+    sensitive = may_reach_credentials({**tool_input, "cwd": cwd}, home)
+    proposed = None if sensitive else request["proposed_sentence"]
     first = [proposed] if proposed is not None else []
     kinds = work_kinds(tool_name, tool_input, cwd, home)
     suggested = suggest_sentences(tool_name, tool_input, cwd, home)
     # No sentence on a call's other work allows the credentials it reaches for (SPEC PERM-13).
-    action = action_sentence(request, credentials, auto_allowed)
+    action = None if sensitive else action_sentence(request, credentials, auto_allowed)
     if action is not None:
         # Claude's sentence for the blocked action itself leads the kinds of work (SPEC PERM-13). The sentences already
         # allowed drop out: auto mode stopped the call under them, and the card names them as covering.
         suggested = [action] + [sentence for sentence in suggested if sentence not in auto_allowed and sentence != action]
     rules = suggest_rules(tool_name, tool_input, cwd, home)
-    covered_by = [] if credentials else _covered_by(kinds, auto_allowed)
+    covered_by = [] if sensitive else _covered_by(kinds, auto_allowed)
     cause = block_cause(conn, request, credentials, bool(covered_by), rules)
     return {
         "summary": call_summary(tool_name, tool_input),

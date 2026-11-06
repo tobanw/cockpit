@@ -238,6 +238,30 @@ def test_a_harmless_call_names_the_earlier_call_that_reached_for_credentials(wor
     }
 
 
+def test_literal_credential_words_leave_the_actual_earlier_read_selected(world: World, transcripts: Path) -> None:
+    now = datetime.now(UTC)
+    literal = {"command": "echo 'tasks auth token'"}
+    write_transcript(
+        transcripts,
+        ran(now - timedelta(minutes=3), ("toolu_token", {"command": "gh auth token"})),
+        ran(now - timedelta(minutes=2), ("toolu_literal", literal)),
+        ran(now - timedelta(seconds=5), ("toolu_1", DRAFT_SIZE)),
+    )
+    blocked = report(world, "denied", DRAFT_SIZE, reason=EXPLORATION)
+    assert blocked["earlier_call"]["summary"] == "gh auth token"
+    assert blocked["earlier_call"]["credentials"] == ["gh auth token"]
+    assert "which reached for gh auth token" in card(world)["cause"]["text"]
+    assert permissions.credentials_in(literal, HOME) == []
+    assert permissions.may_reach_credentials(literal, HOME)
+
+
+def test_relative_credential_paths_require_a_known_directory() -> None:
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa"}, HOME) == []
+    assert permissions.credentials_in({"command": "cd .ssh && cat id_rsa"}, HOME) == []
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": "/srv/tasks"}, HOME) == []
+    assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": str(HOME)}, HOME) == ["~/.ssh/id_rsa"]
+
+
 def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(world: World, transcripts: Path) -> None:
     now = datetime.now(UTC)
     write_transcript(
