@@ -4415,8 +4415,7 @@ def messaged_item_ids(conn: sqlite3.Connection, now: datetime) -> set[int]:
     )}
 
 
-# Agent work on an item has stalled once every session on it has sat this long with nothing under way (SPEC
-# SWEEP-20).
+# Agent work on an item has stalled once every session on it has sat this long with nothing under way (SPEC SWEEP-20).
 STALL_AFTER = timedelta(minutes=30)
 
 
@@ -4458,12 +4457,13 @@ def stalled_since(
     return _iso(last) if last is not None and now - last >= STALL_AFTER else None
 
 
-# The two groups below the user's queue (SPEC VIEW-27). Busy is the agents' work while it moves: a session works on
-# it, its step was handed to one, or its agent picks it up within BUSY_WITHIN. Waiting is every other open item,
-# agent work that stopped longer ago or picks up later among it. "you" and "done" are as `ball_holder` has them.
+# The two groups below the user's queue (SPEC VIEW-27). Busy is the agents' work while it moves: a session works on it,
+# its step was handed to one, or its agent picks it up within BUSY_WITHIN. Waiting is every other open item, agent work
+# that stopped longer ago or picks up later among it. "you" and "done" are as `ball_holder` has them.
 GROUPS = ("you", "busy", "waiting", "done")
 BUSY_WITHIN = timedelta(hours=1)
-# Each row's hover line says in a few words what the agent works on or what the item waits for (the user
+# Each row's hover line says in a few words what the agent works on or what the item waits for. `tip_at`, when set, is
+# the time the page adds to it in the user's own time zone.
 TIP_CHARS = 48
 # The parts of Waiting, by what the work waits for, in the order the page shows them: work that needs a fresh look first (no next move, an agent that
 # stopped), then work on others' move (a person, a bot), then releases nearest prod first, then agents that resume at
@@ -4617,7 +4617,7 @@ def _rendered_step(step: dict[str, Any], revisions: dict[int, int], verdicts: di
     return step | {
         "writing_verdict": verdicts.get(step["id"]),
         "ask_html": markdown_inline_html(step["ask"], refs),
-        # The why line is one line too, and its links show as links (SPEC NEXT-5
+        # The why line is one line too, and its links show as links (SPEC NEXT-5).
         "why_html": markdown_inline_html(step["why"], refs),
         "body_html": step_markdown_html(step["body"], revisions, refs),
         # A draft is posted elsewhere as it stands, where a link to Cockpit's page means nothing.
@@ -4708,7 +4708,8 @@ def how_done(conn: sqlite3.Connection, item_ids: list[int]) -> dict[int, dict[st
             if fields["how"] == "complete" and users:
                 entries.remove(users[-1])
             continue
-        # A completion's note is its closing answer or the last message sent with Task done
+        # A completion's note is its closing answer or the last message sent with Task done; older events may have no
+        # "note".
         note = (fields["answer"] or fields.get("note") or "") if kind == "item.completed" else fields["note"] or ""
         entries.append({"by": actor, "note": note, "at": at})
     return {item_id: entries[-1] for item_id, entries in ends.items() if entries}
@@ -4999,7 +5000,8 @@ def page_state(
                 "archive": archives.get(session.session_id),
                 # Why the sweeper cannot close it now; None when it can (SPEC SESSION-13).
                 "close_refusal": close_refusal(conn, session) if session.alive else None,
-                # The account a move
+                # A move the user asked for waits for this account to take it (moves.wait); None means there is no
+                # pending move.
                 "move_waits": move_waits.get(session.session_id),
             }
             for session in listed_sessions

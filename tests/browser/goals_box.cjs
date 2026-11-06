@@ -1,4 +1,20 @@
-// Priorities as one line above Search (SPEC UI-65
+// Priorities as one line above Search (SPEC UI-65). Checks, on a copy of the live database:
+// - in the rail, Priorities sit above Search;
+// - with no priorities the line reads "Priorities [empty]";
+// - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in that
+//   order, with the whole list in its hover;
+// - the line stays one row whatever the list's length, and shows the summary the server gives, not the list's start;
+// - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back to
+//   the box;
+// - G P opens the editor;
+// - at phone width the box shows without sideways scroll;
+// - no page errors.
+// Saves a screenshot per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/goals_box.cjs
 "use strict";
 
 const { execFileSync, spawn } = require("node:child_process");

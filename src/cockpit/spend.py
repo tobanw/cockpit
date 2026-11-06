@@ -484,7 +484,7 @@ class SpendIndex:
                 # One reply is several entries with the same message id.
                 calls.ids.add(call.message_id)
         # Claude Code writes one reply as several entries with the same message id. In a subagent's transcript the
-        # output count grows
+        # output count grows from entry to entry, so a later entry counts the output it adds.
         counted = self._seen.get(call.message_id)
         output = int(call.usage.get("output_tokens") or 0)
         if call.model.startswith("<") or (counted is not None and output <= counted):

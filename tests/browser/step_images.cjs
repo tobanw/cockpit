@@ -1,4 +1,18 @@
-// A step card's images (SPEC NEXT-17
+// A step card's images (SPEC NEXT-17): the card shows the images its text places, where the text places them; the
+// user's own images stay in the strip under the body; the agents' other images on the item wait under a closed "Other
+// images on this task". Checks, on the main page at phone and desktop width, for the step in Next up:
+// - the image the body places shows in the body and not in the strip;
+// - the user's image shows in the strip;
+// - the two agent images the text does not place are under the closed section, which counts them, and show once it is
+//   opened; it stays open through a redraw;
+// - no page errors.
+// Saves a screenshot of the step per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about half a minute.
+//
+// Usage, from the checkout: node tests/browser/step_images.cjs
 
 "use strict";
 

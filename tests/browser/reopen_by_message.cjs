@@ -1,4 +1,20 @@
-// A message on a finished task takes it back to Busy, and the page says so clearly (SPEC CONTROL-28
+// A message on a finished task takes it back to Busy, and the page says so clearly (SPEC CONTROL-28). For each of
+// desktop light, desktop dark and a phone width, picks a task in Finished this week and checks:
+// - its message box says that sending reopens the task;
+// - at Send, before the server answers, the task leaves Finished this week, Busy's folded heading lights up with its
+//   count one higher and "Reopened", and a notice names the task;
+// - with Busy opened, the row is in Busy, and first;
+// - the server agrees (group busy, stage building), and after the next read of the state it is still in Busy;
+// - the heading is plain again after its few seconds;
+// - a task stays finished when Send is refused; one or two Sends queued behind a pending finish reach the server after
+//   it; a reply from a page says the task reopened.
+// Saves screenshots in the work dir.
+//
+// Starts serve_preview.py with this checkout's Cockpit on a copy of the live database (README.md lists its
+// requirements; nothing reaches a real session) and drives a headless Chromium. Prints one line per check and exits 1
+// when one failed.
+//
+// Usage, from the checkout: node tests/browser/reopen_by_message.cjs
 
 "use strict";
 

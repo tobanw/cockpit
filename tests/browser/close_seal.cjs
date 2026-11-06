@@ -1,4 +1,19 @@
-// Closing a task is always explicit (SPEC CONTROL-17
+// Closing a task is always explicit (SPEC CONTROL-17): it goes through a solid plum key, plays the close animation, and
+// the notice after it is plum and reads "Closed! (N in the last 24h)" with Undo.
+// Checks, on the main page at desktop width, for the four ways a user closes a task: a closing answer, Task done on the
+// last step, Close item in its box, and Close in an expanded All work row:
+// - the key is solid plum (the page's --complete);
+// - the pressed key releases a ring and plays one of twelve close animations; its pieces, or the GPU canvas, have
+//   `data-close`; the pieces disappear within three seconds, and no checkmark appears;
+// - the notice is plum and counts one more close each time, which the server's count confirms;
+// - Undo on the row's notice brings the item back to All work.
+// It also saves a screenshot of each close key and of the notice, at phone and desktop width, for the eye.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about a minute.
+//
+// Usage, from the checkout: node tests/browser/close_seal.cjs
 
 "use strict";
 

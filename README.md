@@ -214,6 +214,12 @@ Local mode listens on IPv4 loopback port 8790 only. Its `origin` must be
 `http://127.0.0.1:8790` or `http://localhost:8790`; choosing another local port
 requires a code change.
 
+Local mode trusts the other programs on the machine. Browsers send a cookie to
+every port of a host, so a web service you open on another `127.0.0.1` or
+`localhost` port receives Cockpit's session cookie, and Cockpit accepts that
+cookie alone for its reports and images. Run local mode only where you trust the
+local web services you open in the same browser, or use Google OAuth over HTTPS.
+
 ## Host with HTTPS and Google OAuth
 
 For access from another machine, configure an HTTPS origin and a Google OAuth web

@@ -310,7 +310,8 @@ CD_TARGET = re.compile(r"(?:^|&&|;|\n)\s*cd\s+([^\s;&|]+)")
 COCKPIT = re.compile(r"\bcockpit\b", re.IGNORECASE)
 GITHUB = re.compile(r"\bgithub\b|\bpull requests?\b", re.IGNORECASE)
 PULL_REQUEST = re.compile(r"\bPRs?\b")
-# One sentence per kind of work, firm and general
+# Each kind of work gets one firm, general sentence (SPEC PERM-12). READ_WORK explicitly names the credential files
+# excluded from that permission.
 READ_WORK = (
     "Sessions may run read-only commands anywhere in {home} and {tmp}, including session job folders, task output"
     " files and every checkout in {checkouts}: cat, sed -n, head, tail, grep, ls, find, git log/show/diff/status,"
@@ -335,8 +336,8 @@ PROCESS_WORK = (
     "Sessions may stop processes that Claude Code sessions started, such as hung runs, test servers, watchers and"
     " Codex runs: kill by process id, or pkill -f with a pattern that names that process's command or folder."
 )
-# A connector's tool, by the first word of its name that says what it does (mcp__claude_ai_Notion__notion-create-
-# pages: create), gets the sentence for that kind of work in that service, before the one for the whole connector.
+# Connector tools get the sentence for their kind of work in that service before the sentence for the whole connector.
+# The first action word in the tool's name determines its kind: mcp__claude_ai_Notion__notion-create-pages means create.
 CONNECTOR_WORK = {
     "Sessions may read information in {service}.": {
         "get", "list", "search", "fetch", "read", "query", "find", "view", "download", "export",
@@ -352,7 +353,8 @@ AGENT_TOOLS = frozenset({"Agent", "Task"})
 # A helper agent's own calls are checked like the session's, so this sentence allows only starting it.
 HELPER_AGENTS = "Sessions may start helper agents (subagents) to do parts of their work."
 
-# Tool rules at a few widths
+# Tool rules at a few widths, from this one command up (SPEC PERM-11). A rule names a script, a program's subcommands,
+# or the one command, rather than allowing a whole program everywhere as `Bash(python3 *)` would.
 INTERPRETERS = frozenset({"python", "python3", "node", "deno", "bun", "ruby", "perl", "php", "lua", "tsx", "ts-node"})
 # Programs whose first words name what they do (`git status`, `gh pr view`); a rule may cover each of those.
 SUBCOMMAND_PROGRAMS = frozenset({
@@ -824,7 +826,8 @@ def work_kinds(tool_name: str, tool_input: dict[str, Any], cwd: str, home: Path)
     # The words the call is about: a heredoc's body is data the call carries, not what it does.
     words = f"{command.partition('<<')[0]} {description}"
     reads = tool_name in READ_TOOLS or (bool(parts) and "<<" not in command and all(_reads(part) for part in parts))
-    # A job folder's script run
+    # A job folder's script run from a checkout works on that checkout: a script that edits a checkout's files needs the
+    # checkout's permission sentence rather than the job-folder sentence.
     checkout_script = place.endswith(" and its worktrees") and any(_job_script(part) for part in parts)
     kinds = [
         ((tool_name in EDIT_TOOLS and not _in_job_path(path)) or any(_builds(part) for part in parts) or checkout_script)

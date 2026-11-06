@@ -544,8 +544,10 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN take_back_until TEXT;
     """,
-    # A call auto mode blocked under a credentials label (SPEC PERM-13): the session's latest earlier call that
-    # reached for credentials, read
+    # A call auto mode blocked under a credentials label (SPEC PERM-13): the session's latest earlier call that reached
+    # for credentials, read from its transcript when the block is reported, as auto mode judges a call together with the
+    # calls before it: {at, description, summary, credentials, allowed_once}, or null.
+    # `allowed_once` holds history from before 4 Nov 2026.
     """
     ALTER TABLE permission_requests ADD COLUMN credential_call TEXT NOT NULL DEFAULT 'null';
     """,
@@ -554,9 +556,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests RENAME COLUMN credential_call TO earlier_call;
     """,
-    # The user takes back time a timer counted by mistake (SPEC TRACK-4). `away`: the user said the timer ran on
-    # after they left, and the span ends when their input on Cockpit stopped. `corrected`: the user set the item's
-    # time lower while this span ran, so it ends earlier and a new span runs on
+    # The user takes back time a timer counted by mistake (SPEC TRACK-4). `away`: the user said the timer ran on after
+    # they left, and the span ends when their input on Cockpit stopped. `corrected`: the user set the item's time lower
+    # while this span ran, so it ends earlier and a new span runs on from then; it also marks a span the user added by
+    # setting the time higher (SPEC TRACK-7). `away_kept_until`: the user said they worked through a stretch without
+    # input up to then, so only a later stretch asks again.
     """
     CREATE TABLE time_spans_new (
         id INTEGER PRIMARY KEY,
@@ -584,7 +588,9 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE permission_requests ADD COLUMN explanation TEXT NOT NULL DEFAULT 'null';
     """,
-    # Two parts the user approved removing
+    # Two removed parts: the header list of what agents closed, which the user marked seen (SPEC VIEW-4; Finished this
+    # week shows who closed each step and why), and `cockpit session keep` after the user's Archive (SPEC SESSION-4; the
+    # sweep's check of each archive is the override).
     """
     ALTER TABLE closures DROP COLUMN seen_at;
     ALTER TABLE session_archives DROP COLUMN kept_at;
@@ -982,7 +988,9 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE time_spans ADD COLUMN start_press TEXT;
     """,
-    # The step's last version when the message went
+    # The step's last version when the message went from it (SPEC NEXT-37): an agent's put after a hand-off adds a later
+    # version, also in the same second. Messages from before get the last version from an earlier second: a version in
+    # the message's own second counts as written after it, so an agent's return is let through rather than refused.
     """
     ALTER TABLE messages ADD COLUMN step_version INTEGER;
     UPDATE messages SET step_version = (

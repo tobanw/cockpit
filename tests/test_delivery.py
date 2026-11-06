@@ -510,7 +510,7 @@ def end_turn(transcripts: Path, *, ended: bool) -> None:
 def test_a_session_whose_turn_ended_gets_the_message_at_once_while_a_command_runs(
     world: World, tmp_path: Path, monkeypatch, transcripts: Path
 ) -> None:
-    # Its turn ended on a report, and a background watch or scheduled prompt runs on (SPEC MSG-7).
+    # The session finished its turn with a report while a background watch or scheduled prompt continues (SPEC MSG-7).
     watching = replace(live("done", "busy", str(tmp_path), tempo="idle", job_state="working"), in_flight=["local_bash"])
     end_turn(transcripts, ended=True)
     stops_and_resumes(world, watching, monkeypatch)

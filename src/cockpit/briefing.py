@@ -37,16 +37,17 @@ BODY_LIMIT = 20000
 # The page lists this many earlier briefings.
 LISTED = 30
 TEAM_LIMIT = 2000
-# Each briefing's own item, and the step on it that asks the user to read it.
+# Each briefing has its own item and a step that asks the user to read it.
 ITEM_PREFIX = "note:briefing-"
 READ_NEED = "read:briefing"
 READ_ASK = "Read the morning briefing on your team"
 READ_WHY = "Your daily catch-up on what the team did since the last briefing. Task done marks it read."
-# The briefing usually comes in while sweeps are paused for the night (sweeper.PAUSE_AFTER_MINUTES), so it starts
-# with a score of its own rather than an unranked step's, and the next sweep judges it like any other.
+# The briefing usually comes in while sweeps are paused for the night (sweeper.PAUSE_AFTER_MINUTES), so it starts with a
+# score of its own rather than an unranked step's, and the next sweep judges it like any other.
 READ_SCORE = 90
 READ_REASONS = ["daily briefing"]
-# The project whose logo a new briefing shows
+# A new briefing shows this project's logo from the start; a Cockpit without it leaves the briefing to the tidy session
+# (projects.py).
 PROJECT = "team"
 SUMMARY_TITLE = "executive summary"
 HEADING = re.compile(r"(?m)^##[ \t]+(.*)$")

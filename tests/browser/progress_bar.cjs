@@ -1,4 +1,17 @@
-// The step bar's fill: how much of the user's time on the item is behind them (SPEC NEXT-35
+// The step bar's fill: how much of the user's time on the item is behind them (SPEC NEXT-35). Puts a size and progress
+// on a step in the queue, then checks, at desktop and phone width:
+// - before enough estimates are checked, the fill and its words show the session's estimate as given;
+// - once /api/state carries a correction, the fill takes its gap off, and the words name the session's estimate;
+// - a correction that would go below 0 stops at 0;
+// - Your time on Board explains the check and the correction in words.
+// Saves a screenshot of the bar per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. The correction is added to the page's state responses in the browser, so the check does
+// not depend on how many finished items the copied database holds. Prints one line per check and exits 1 when one
+// failed.
+//
+// Usage, from the checkout: node tests/browser/progress_bar.cjs
 
 "use strict";
 

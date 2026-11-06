@@ -50,7 +50,8 @@ VERSION_FIELDS = ("ask", "why", "body", "details", "draft", "answers", "command"
 VERSION_JSON = ("details", "answers", "command", "permission", "closes")
 # An agent's text up to this long shows whole; a longer one gets a summary.
 SHORT_CHARS = 140
-# A to-do started
+# A to-do started from the sweeper's ideas opens with this (SPEC NEXT-45). The words after it are the sweeper's, so the
+# story tells them as the sweeper's idea.
 STARTED_IDEA = "Started the sweeper's idea: "
 # A turn's reply is kept up to this long, and a longer one says where it was cut: the step card shows the
 # current reply whole, and 4,000 characters cut off an answer at its end.
@@ -58,7 +59,7 @@ REPLY_CHARS = 20000
 # The background worker writes waiting summaries this often.
 PASS_SECONDS = 60
 # Turns are read this often, on their own, so a session's reply reaches the user's page while summaries are being
-# written
+# written.
 TURNS_SECONDS = 10
 MODEL = "haiku"
 TIMEOUT_SECONDS = 120
@@ -74,7 +75,8 @@ STORY_TIMEOUT_SECONDS = 300
 # The story reads each text cut to this long, and the latest exchanges up to this many.
 STORY_TEXT_CHARS = 1500
 STORY_ENTRIES = 40
-# A line of the story: its UTC time, then what happened
+# Each line of the story gives its UTC time and what happened, so the story can be scanned one event at a time; each
+# line also shows its age.
 STORY_LINE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?: UTC)?: (\S.*)")
 # The story's first line: one sentence on the whole task so far, which the step card keeps in view (NEXT-52).
 STORY_SUMMARY = "Summary: "

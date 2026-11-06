@@ -86,8 +86,9 @@ def preview_accounts(work: Path) -> tuple[config.Account, ...]:
     return tuple(accounts)
 
 
-# `git bisect run` and git hooks export these, and they outrank `git -C`: under them the spec repo's setup wrote the
-# test identity into the outer checkout's .git/config, so the checkout's commits were authored "Test"
+# `git bisect run` and git hooks export these, and they outrank `git -C`: leaving them set lets the tests' setup write
+# its identity into the outer checkout's .git/config and change that checkout's commit author. tests/conftest.py drops
+# them for pytest the same way.
 OUTER_GIT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 
 

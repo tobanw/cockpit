@@ -15,7 +15,7 @@ from cockpit import accounts, auth, codex, config, delivery, github, permissions
 from cockpit.app import Settings, create_app
 from cockpit.sessions import Listing, Session
 
-# The tests' setup file (SPEC SCOPE-5): its user is
+# The tests' setup file (SPEC SCOPE-5) uses EMAIL for the account that signs in.
 config.SETUP_PATH = Path(__file__).parent / "setup.toml"
 ORIGIN = "https://cockpit.example.test"
 EMAIL = "sam@example.com"

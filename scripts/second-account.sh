@@ -17,6 +17,7 @@
 #
 # Afterwards sign the work account in: CLAUDE_CONFIG_DIR=~/.claude-work claude, then /login.
 set -eu
+[ "$(uname -s)" = Linux ] || { echo "second-account.sh sets up a bind mount in /etc/fstab and runs on Linux only." >&2; exit 1; }
 
 home_folder="$HOME/.claude"
 work_folder="$HOME/.claude-work"

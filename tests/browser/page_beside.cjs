@@ -388,7 +388,7 @@ async function main() {
 }
 
 // Pages swapped beside one card, Back while a swap loads, three quick clicks, and a redraw of the card while a page
-// shows beside it (Codex review of
+// shows beside it.
 async function swapsAndRedraws({ page, at, makeStep, goTo, layerShown, check }) {
   const ids = await makeStep("swaps", true);
   const card = await goTo(ids);

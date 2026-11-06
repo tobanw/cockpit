@@ -1,4 +1,17 @@
-// The empty Inbox (SPEC UI-63
+// The empty Inbox (SPEC UI-63). Once the last step is gone, the list at the left still shows the Inbox with its count 0
+// and one "Nothing waiting" row, picked while the card shows the empty Inbox. The sweeper's ideas for a next step come
+// as ordinary steps (NEXT-45), so the empty card lists nothing under its notice. Checks, at 1280 px dark and 390 px
+// light:
+// - Inbox shows with count 0 and its "Nothing waiting" row is picked (sel, aria-current);
+// - the card shows the empty notice and nothing under it;
+// - picking another item and then the "Nothing waiting" row brings the empty Inbox back, picked;
+// - no page errors.
+// Screenshots go to the work folder.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/empty_inbox.cjs
 
 "use strict";
 

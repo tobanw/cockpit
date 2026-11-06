@@ -1,5 +1,29 @@
-// A to-do added with + goes into Busy in the list at the left, as an Undo button with a timer, then stays at the top
-// of Busy, pulsing
+// A to-do added with + goes into Busy in the list at the left, as an Undo button with a timer, then stays at the top of
+// Busy, pulsing.
+// Checks, on the main page at 1280 px dark and 390 px light, from the press of Enter in the Add box on:
+// - no Just added group shows; the new row is in Busy, which stays folded, and Busy's heading is in view;
+// - for its first seconds Busy's heading lights up and keeps its name; its count rolls from the number before to the
+//   new one, which is bold in the accent and pulses (no roll or pulse with reduced motion at 390); an Undo at its right
+//   shows its remaining seconds over a shrinking bar inside Undo; the Add still waits to reach the server; at 1280 the
+//   Add box flies onto the heading (none with reduced motion at 390); afterwards the heading shows Busy and its count
+//   again, and Busy is still folded;
+// - after the Undo time the Add goes out once, and the row turns into the to-do's own row, first in Busy and pulsing,
+//   still so after a few seconds (a still tint with reduced motion);
+// - Undo on a second to-do, with Busy now opened by the user, is its row in the list and not the heading, and takes it
+//   back into the Add box with its words, and nothing reaches the server; on a phone's item screen, which hides the
+//   list, the notice's Undo does;
+// - at 1280, with Busy folded again, the heading's Undo takes a third to-do back the same way and leaves Busy folded;
+// - it is never listed twice, also when a poll brings the server's item before the server answers the Add (held here
+//   for 3 s);
+// - two Adds of the same text, the second's answer held while polls bring both, show as two rows (1280 px);
+// - on a phone, with the page scrolled down to read a card, the page scrolls up to the new row and stays there;
+// - a click on it shows it on the card.
+// Watches every drawing of the list, so it holds when the machine is slow. Saves screenshots in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/add_arrives.cjs
 
 "use strict";
 

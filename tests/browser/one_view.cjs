@@ -1,4 +1,28 @@
-// One view (SPEC VIEW-18
+// One view (SPEC VIEW-18) with Matters most (SPEC VIEW-17). Puts a list of three items that wait on someone other than
+// the user and hands one step to an agent, then checks, at desktop and phone width:
+// - the queue holds only the user's own groups: no Agents on it and no In progress there;
+// - the work beyond the queue continues its list: no heading, no line about it, no rule, and its first group sits as
+//   close to the queue as the queue's own groups sit to each other;
+// - no group repeats the queue: there is no Waiting for you group, and no item with a step on Next up, in the queue,
+//   Ready next or Snoozed also has a row below, also when its step is a result to read;
+// - only the group whose name does not say what it holds (No one) has a line under its heading, and Finished this week
+//   is the last group, with no Closed group beside it (VIEW-20);
+// - Matters most is the first group below the queue, with each item's title and the sweep's line, in the order put; a
+//   long line wraps instead of being cut off;
+// - You handed these shows the handed step at the top of its item's group; its arrow key opens the item's row;
+// - every item shows once, a handed step's item too;
+// - every group's heading count matches the tasks it shows when open;
+// - the Sessions tab scrolls down to the list of work on the same page, which holds the sessions too;
+// - opening an item from elsewhere (a status light, the Pinned list) opens its row under Matters most, and opening one
+//   that waits for the user opens its step, whose card folds in the task's controls and sessions;
+// - an old item link (#board/item/N) opens the item on Cockpit too;
+// - an empty list hides Matters most, and its items go back to their groups.
+// Saves a screenshot of the work below the queue per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/one_view.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");
@@ -54,7 +78,7 @@ async function main() {
     const waiting = [];
     for (const [n, who] of ["review-bot", "Alex", "Alex"].entries()) {
       const key = `note:one-view-waiting-${run}-${n}`;
-      await call(AGENT, "PUT", "/api/items", { key, title: `One view: waits on ${who}`, stage: "building", waiting_on: [{ kind: who === "review-bot" ? "bot" : "person", who }] });
+      await call(AGENT, "PUT", "/api/items", { key, title: `One view: waits on ${who}`, stage: "building", waiting_on: [{ kind: who === "review-bot" ? "bot" : "person", who, until: "2099-01-01T08:00:00Z" }] });
       waiting.push(key);
     }
     const state = await call(headers, "GET", "/api/state");
@@ -133,7 +157,7 @@ async function main() {
       const wraps = await long.evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 }));
       check(`${width} px: a long line is not cut off`, !wraps.cut, JSON.stringify(wraps));
 
-      // Every group opened: its heading count is the rows under it
+      // Every group opened: its heading count is the rows under it.
       const counts = await page.evaluate(async () => {
         const groups = [...document.querySelectorAll("#queue details.group, #work details.group")];
         for (const each of groups) each.open = true;

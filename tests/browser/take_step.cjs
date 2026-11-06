@@ -1,4 +1,16 @@
-// The user takes a ready-next step to the top of their queue (NEXT-36
+// The user takes a ready-next step to the top of their queue (NEXT-36). Checks, at laptop and phone width:
+// - every ready-next row shows "Take it", and the page has no sideways scroll;
+// - its tooltip says which step gives up its place;
+// - pressing it puts the step first in the queue on Cockpit and as Next up on the page, and the weakest queue step the
+//   user did not work on waits in Ready next, while a weaker one the user started and paused stays, on the page before
+//   the server answers too;
+// - T on a highlighted ready-next row does the same, also while another step's timer runs.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/take_step.cjs [screenshot folder]
 
 "use strict";
 

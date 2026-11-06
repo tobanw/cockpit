@@ -1,4 +1,18 @@
-// A mention of another item in a step's text is a link to that item (SPEC UI-74
+// A mention of another item in a step's text is a link to that item (SPEC UI-74). Puts its own step, whose body
+// mentions an item with a project logo, an item of Cockpit's own work and a step on a third item, into the user's queue
+// on the sidebar page, and checks at 1440 and 390 px:
+// - each mention is a link that names its item on hover (its title attribute) and leads with its project's mark: the
+//   project's logo, or Cockpit's key on Cockpit's work;
+// - the step's mention names the item the step is on;
+// - pressing a mention opens that item on the card;
+// - a link to an item closed before this week, opened in a tab of its own, shows that item through Search;
+// - no page errors.
+// Saves a screenshot of the card per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/item_mentions.cjs
 
 "use strict";
 

@@ -1,4 +1,15 @@
-// Add more (SPEC CONTROL-18
+// Add more (SPEC CONTROL-18). Checks, on the main page at 1280 and 390 px:
+// - the notice after Add names the item and offers Undo and Add more;
+// - Add more opens the Add box on that item, and Enter adds the words to the end of its text;
+// - pressing Add later opens the bare box, without the to-do just added; only a to-do whose Add more words came back
+//   unsent shows there, with Open and Add more; Open shows its row, opened;
+// - under Sessions on no item, a session whose task is done or closed goes by the task's title, marked so.
+// Saves screenshots in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/add_more.cjs
 
 "use strict";
 

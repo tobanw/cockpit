@@ -1,4 +1,16 @@
-// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37
+// Answers come back first on the step the user asked on, finish steps too (SPEC NEXT-37). On a copy of the live data,
+// per width (1440 and 390 px), on a new item:
+// - the user hands its finish step to the agent with a message, and the agent's done with a note returns it;
+// - the returned card leads the queue, its ask is the reply's first sentence, and its text shows the user's message and
+//   the reply before the task, with where it stands as the agent's summary now and without the stale last step;
+// - an agent's return of another handed step it left as it was, without a note, is refused;
+// - no page errors.
+// Saves a screenshot of the returned card per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/finish_answer.cjs
 
 "use strict";
 

@@ -1,4 +1,20 @@
-// The settings a new session starts with (SPEC SESSION-22
+// The settings a new session starts with (SPEC SESSION-22). With Claude and Codex both on, checks:
+// - the New session box shows a button per choice, Agent, Model, Effort and Account, each with its icon, starting on
+//   Claude Opus 5.5 at high effort with the account picked automatically;
+// - each button opens its own list, which marks the default; effort draws one to five bars, each account shows its
+//   initial;
+// - picking Codex resets the model and effort to Codex's own defaults and drops the account;
+// - the message Send makes names the agent, model and effort picked, and the picks go with the draft;
+// - a message to a running session shows no such line;
+// - the Add dialog offers the same settings, and the item Add makes carries them;
+// - the buttons and an open list fit at 1440 px in light mode and 390 px in dark mode, with no sideways scroll or page
+//   errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// it needs) with Codex turned on, and drives a headless Chromium. Prints one line per check and exits 1 when one
+// failed. Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/start_options.cjs [screenshot folder]
 
 "use strict";
 
@@ -243,8 +259,7 @@ async function main() {
     check("in the tab where the user types in that box, the line shows what Send would start, and focus stays",
       typed.line === "Claude | Opus 5.5 | high | Auto" && typed.sends === null && typed.focused === "msg:new-session", JSON.stringify(typed));
 
-    // Another tab's switch to Codex takes the Account button away from under the user's focus; focus stays on the
-    // line.
+    // Another tab's switch to Codex takes the Account button away from under the user's focus; focus stays on the line.
     await box.locator('.start-button[data-key="msg:new-session:account"]').focus();
     await sender.evaluate(() => {
       ui.starts.set("msg:new-session", { provider: "codex", model: null, effort: null, account: null });

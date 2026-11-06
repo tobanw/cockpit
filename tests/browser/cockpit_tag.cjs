@@ -1,4 +1,22 @@
-// Cockpit's own work carries a clear tag (SPEC UI-43
+// Cockpit's own work carries a clear tag (SPEC UI-43): an item whose project is Cockpit, and each of its steps, shows
+// the Cockpit tag (the header's key in small, the jet on amber, and the word). Checks, at 320, 390 and 1280 px in the
+// light and the dark theme:
+// - a session's put of "Cockpit" stores the project as "cockpit";
+// - the tag shows, visible and not clipped, in Next up's head, on a collapsed queue row, on the item's row in the work
+//   list, in Pinned, under You handed these, in the steps closed in the last day, in Finished this week, in the status
+//   lights' entry, in the search menu, and in the Pages tab's list and (wide) reader; the words show too except on a
+//   phone's one-line rows (handed and closed rows, the lights), which keep the key alone;
+// - a step that left the queue while open keeps its tag and its whole close button, open and collapsed;
+// - beside it, a handed step's ask loses at most the key's room;
+// - a step and an item of other work carry none;
+// - its amber key is painted, unlike the card under it;
+// - the page does not scroll sideways, and has no page errors.
+// Saves a screenshot of the top of the page per width and theme in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed. A run takes about a minute.
+//
+// Usage, from the checkout: node tests/browser/cockpit_tag.cjs
 
 "use strict";
 
@@ -51,11 +69,11 @@ async function main() {
     };
     const tool = await put("tag-tool", "Tag the tool's work", "Cockpit", 100);
     const toolQueued = await put("tag-tool-two", "Tighter card spacing", "cockpit", 95);
-    const other = await put("tag-other", "Merge the reminder fix", "app", 90);
+    const other = await put("tag-other", "Merge the reminder fix", "tasks", 90);
     // A step the user hands to its session, one an agent closes, and an item the user closes.
     const handed = await put("tag-hand", "Explain the Run key", "cockpit", 50);
     await user("POST", `/api/steps/${handed.step}/hand-off`, { text: "Go ahead with the shorter wording" });
-    const handedOther = await put("tag-hand-other", "Explain the API key", "app", 45);
+    const handedOther = await put("tag-hand-other", "Explain the API key", "tasks", 45);
     await user("POST", `/api/steps/${handedOther.step}/hand-off`, { text: "Go ahead with the shorter wording" });
     const closed = await put("tag-closed", "Shorter finish steps", "cockpit", 40);
     await agent("POST", `/api/steps/${closed.step}/done`, { note: "Built and deployed" });
@@ -66,7 +84,7 @@ async function main() {
       key: `note:${slug}-${run}`, title, project, stage: "building", waiting_on: [{ kind: "agent", who: SESSION_B }], sessions: [SESSION_B],
     });
     const toolWork = await resting("tag-tool-work", "Quieter sweep notes", "cockpit");
-    const otherWork = await resting("tag-other-work", "Add weekly reminders", "app");
+    const otherWork = await resting("tag-other-work", "Add weekly reminders", "tasks");
     await user("PATCH", `/api/items/${toolWork.id}`, { pinned: true });
     await agent("POST", `/api/items/${toolWork.id}/pages`, { title: "Sweep notes plan", html: "<!doctype html><title>Plan</title><p>Plan</p>" });
     check("a put of \"Cockpit\" stores the project as cockpit", tool.item.project === "cockpit", tool.item.project);

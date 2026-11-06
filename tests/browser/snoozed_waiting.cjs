@@ -1,4 +1,16 @@
-// Snoozed steps sit in Waiting with a clock (SPEC VIEW-32
+// Snoozed steps sit in Waiting with a clock (SPEC VIEW-32). On the page with the list at its left, at laptop and phone
+// width, checks:
+// - the list has no Snoozed group;
+// - a step snoozed for three hours shows as its item's row in Waiting, with a clock and "2h" (the time until it wakes),
+//   and its hover says when it wakes;
+// - a click on the row shows the snoozed step on the card;
+// - after Unsnooze the row leaves Waiting.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/snoozed_waiting.cjs [screenshot folder]
 
 "use strict";
 

@@ -1,5 +1,26 @@
 // After a close, Next up shows the queue's first step by rank and keeps it, also while the server is slow to answer
-// (SPEC NEXT-16
+// (SPEC NEXT-16). On a copy of the live database, each round snoozes the steps there, puts four queued steps, the first
+// a finish step on an item of its own, and a fifth, higher-scored step that waits in Ready next because no queued step
+// is more than 10 below it. It starts the first step's timer, presses Task done and checks:
+// - Next up shows the step that ranks first once the freed place is filled, and no other, until the close's answer came
+//   and the page polled: the step that waited, which takes the freed place;
+// - the page asks the server to hold that step: before the close's answer comes when the step had a place already
+//   (round three), and within a few seconds after it when the step takes the freed place, which it has only then;
+// - Next up shows no Resorted key, since nothing ranks above it;
+// - the close re-sorts the queue (SPEC RANK-19): a sixth step, scored 72, waits within 10 of the lowest queued step it
+//   can replace and takes that step's place with the close, and the list at the left changes once from the press to the
+//   server's answer and after.
+// Each round also withdraws the blocked calls the copy holds, which Next up would show first.
+// Round one keeps the page focused, so the next step's timer starts too, also before the close's answer, and runs on
+// the server after it. Round two takes the page's focus away right after the press, so no timer starts. Round three,
+// focused, has the user open the second queued step before a higher step joins the queue below it; Next up then shows
+// the higher step.
+//
+// Starts serve_slow.py (this checkout's Cockpit on a copy of the live database, every non-GET /api/ request held 2 s;
+// README.md says what it needs) and drives a headless Chromium at 1280 px on the page at /. Prints one line per check
+// and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/close_next_holds.cjs
 "use strict";
 
 const { spawn } = require("node:child_process");

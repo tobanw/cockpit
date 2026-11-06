@@ -1,4 +1,26 @@
-// A step holding an unsent draft (SPEC NEXT-39
+// A step holding an unsent draft (SPEC NEXT-39): the step shows plainly that words wait in its box. Checks, at phone
+// and desktop width in the light theme and at desktop width in the dark, on a step in Next up and one in the queue:
+// - no mark and no triangle while the box is empty;
+// - typing shows the draft's mark in the card's head at once: a chip in the box's amber, its pencil alone at the end of
+//   the item's title, "Unsent draft" in its tooltip and accessible name; the box has no "Not sent yet" line and, as the
+//   step has a session, no picker of where the words go, Send going to that session;
+// - beside Updated and a running timer the mark overlaps nothing and stays in the card;
+// - the whole box holding the draft is amber, clearly unlike the card and an empty box, while typing and away from it,
+//   and its words keep the text colour and weight;
+// - the whole card has a small amber triangle in its top right corner, painted on screen and covering no control, also
+//   while its reply box is out of view;
+// - after a reload the mark is there again;
+// - a collapsed queue row whose step holds a draft shows "Draft" and the triangle; opened, its box is amber and the row
+//   keeps the triangle;
+// - emptying the box takes the mark, the colour and the triangle away;
+// - no page errors.
+// Saves a screenshot of the Next up card per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about half a minute.
+//
+// Usage, from the checkout: node tests/browser/draft_marker.cjs
 
 "use strict";
 

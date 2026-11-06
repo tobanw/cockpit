@@ -487,7 +487,7 @@ async function pressAll(browser, info, { run, steps, requests }) {
   });
   await settle();
 
-  // Task done on the item's last step completes the item in one press (CONTROL-15
+  // Task done on the item's last step completes the item in one press (CONTROL-15).
   await control("Task done", async () => {
     const el = await card(steps.complete);
     await press("Task done", el.locator(".actions button.task-done").first(), `${gone(steps.complete)} && window.__toast()`, {});

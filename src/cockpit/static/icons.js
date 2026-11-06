@@ -169,7 +169,9 @@
     return svg;
   }
 
-  // The Cockpit tag (SPEC UI-43
+  // The Cockpit tag (SPEC UI-43) on an item about Cockpit itself and on each of its steps is the same on every page:
+  // the header's key in small (the amber marker on the graphite tile) and the word, so a card about the tool reads
+  // apart from the work's. `project` is the item's project as the list carries it; other work gets null.
   function cockpitTag(project) {
     if (project !== "cockpit") return null;
     const tag = document.createElement("span");

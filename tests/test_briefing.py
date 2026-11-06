@@ -387,7 +387,7 @@ def test_a_briefing_arriving_while_sweeps_are_paused_has_a_logo_and_a_place(worl
     # 90 passes the lowest queued step, at 77, by more than the margin, so it takes that step's place.
     assert step["queued_at"] is not None
 
-    # The first put also asks for one reorder, which leaves the pause as it is
+    # The first put also asks for one reorder, which leaves the pause as it is.
     conn = db.connect(world.db_path)
     try:
         message_id = sweeper.reorder_once(conn, world.checkout, lambda session_id: False)

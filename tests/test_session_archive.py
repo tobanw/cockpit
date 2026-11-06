@@ -338,7 +338,7 @@ def test_the_archive_is_claimed_before_the_stop(world: World, monkeypatch) -> No
 
 
 def test_a_lookup_that_fails_leaves_the_archive_for_the_next_poll(world: World, monkeypatch) -> None:
-    # The session listing timed out: nothing is claimed, so the next poll tries again
+    # The session listing timed out: nothing is claimed, so the next poll tries again.
     archive = _told(world, monkeypatch)
     world.cache.sessions = [_turn_over(world.cache.sessions[0])]
     lookup = world.deliverer.lookup

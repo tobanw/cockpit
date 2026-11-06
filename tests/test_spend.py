@@ -125,7 +125,7 @@ def test_a_call_counts_once_across_its_blocks_and_a_copied_session(tmp_path: Pat
 
 
 def test_a_subagent_reply_counts_the_output_of_its_last_entry(tmp_path: Path) -> None:
-    # In a subagent's transcript the entries of one reply carry a growing output count
+    # In a subagent's transcript the entries of one reply carry a growing output count.
     transcript(tmp_path, SESSION, [prompt(0, "Fix the parser"), call("msg_1", 1, usage(output=10))])
     first = call("msg_sub", 2, usage(read=5000, output=4))
     subagent(tmp_path, SESSION, "a1", [first, first | {"uuid": "u-b"}, call("msg_sub", 3, usage(read=5000, output=900))])

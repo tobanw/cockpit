@@ -1,4 +1,21 @@
-// The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4; feedback on
+// The Add dialog (SPEC CONTROL-8, CONTROL-9, FEEDBACK-4). Checks, on the main page at four widths:
+// - Add opens a dialog over the page with its text box focused, with no text above the box and no list of earlier
+//   to-dos; the panel fits the screen with no sideways scroll;
+// - Escape and a press beside the panel close it, and the draft is there when it opens again;
+// - Attach a part steps the dialog aside, and a click on the page brings it back with the part attached;
+// - in feedback mode, Wider from the dialog's text area reaches the whole page, Narrower comes back the same way, and
+//   the feedback box carries no explanation line;
+// - Add's arrow menu offers Leave feedback instead, which moves the words after any draft in the feedback box for the
+//   part picked next;
+// - focus stays in the dialog and goes back to Add when it closes;
+// - Enter adds the item and closes the dialog.
+// Saves a screenshot of the open dialog per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database, fake sessions; README.md says what
+// it needs) and drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about a minute.
+//
+// Usage, from the checkout: node tests/browser/add_box.cjs
 
 "use strict";
 

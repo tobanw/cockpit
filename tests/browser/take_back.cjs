@@ -1,4 +1,20 @@
-// Take back after Send says what became of the message, and gives its words back
+// Take back after Send says what became of the message, and gives its words back. Checks, at laptop and phone width:
+// - Send on Next up hands the step off, and the notice offers Take back;
+// - a notice the pointer rests on keeps the message waiting on Cockpit;
+// - Take back draws the step at the top of the queue at once, where Cockpit puts it, not in Ready next until Cockpit
+//   answers;
+// - Take back brings the step back with its reply box open, holding the words that were not sent, and the notice says
+//   the message was not sent and its words are back in the box;
+// - no failed receipt stays under the box, and on Cockpit the message is set aside unsent;
+// - Send from the box again hands the step off with the added words.
+// - Send pressed while a Take back is still on its way to Cockpit waits for it, and hands the step off with its receipt
+//   kept; its notice keeps Take back, and says so when the Take back found the earlier message already gone.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/take_back.cjs [screenshot folder]
 
 "use strict";
 
@@ -64,8 +80,8 @@ async function main() {
       const card = page.locator(`#next article[data-step="${id}"]`).first();
       // The first drawing of a synthetic board can take long on a busy host.
       await card.waitFor({ timeout: 90000 });
-      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit
-      // puts it, rather than waiting in Ready next until Cockpit's answer moves it.
+      // What the page draws at the press, before Cockpit answers: the step taken back leads the queue, as Cockpit puts
+      // it, rather than waiting in Ready next until Cockpit's answer moves it.
       const placed = await page.evaluate((id) => {
         const step = ui.state.queue.find((other) => other.id === id);
         const old = "2026-01-01T00:00:00Z";

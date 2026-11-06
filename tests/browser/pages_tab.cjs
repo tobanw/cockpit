@@ -62,7 +62,7 @@ async function main() {
       return page;
     };
 
-    // Desktop: the list alone, then a page across the whole width
+    // Desktop: the list alone, then a page across the whole width.
     const wide = await open(1280, 860, "light");
     await wide.goto(`${info.origin}/pages`);
     await wide.waitForSelector(".pages-row");
@@ -157,7 +157,8 @@ async function main() {
     check("a search with no match says so", (await wide.locator(".pages-empty").innerText()).includes("zzqqxx"), "");
     await wide.fill("#pages-find", "");
 
-    // Links on a page work as on the page itself
+    // Links on a page work as on the page itself: a link to another address opens a new tab and leaves the page in
+    // place, a link within the page moves within it.
     const linked = await addPage("Pages test links", '<p><a id="out" href="https://example.com/">out</a></p>'
       + '<svg width="200" height="30"><a xlink:href="https://example.com/svg"><text id="chart" x="4" y="20">chart link</text></a></svg>'
       + '<p><a id="down" href="#end">down</a></p><div style="height:3000px"></div><p id="end">end</p>');
@@ -177,7 +178,7 @@ async function main() {
     await sleep(300);
     check("a link within the page moves within it", (await inner.evaluate(() => scrollY)) > 1000, `${await inner.evaluate(() => scrollY)} px`);
 
-    // Feedback mode picks the page itself
+    // Feedback mode picks the page itself.
     await wide.locator("#feedback-mode").click();
     const frameBox = await wide.locator(".pages-frame").boundingBox();
     await wide.mouse.click(frameBox.x + frameBox.width / 2, frameBox.y + frameBox.height / 2);

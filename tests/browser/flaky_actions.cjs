@@ -1,4 +1,23 @@
-// The user's actions go through a connection that drops (SPEC CODE-5
+// The user's actions go through a connection that drops (SPEC CODE-5).
+// Checks, on the main page at phone width:
+// - an answer pressed offline shows at once, the header says it waits to send, and nothing reaches Cockpit;
+// - back online, it reaches Cockpit once, the header note goes, and no failure shows;
+// - an answer whose first answer from Cockpit is lost on the way back is sent again and still makes one message;
+// - an action whose try stalls (no answer at all) shows as waiting after a few seconds, and is dropped after its try
+//   time and sent again;
+// - presses on one step or item made offline reach Cockpit in the order made: Done, Undo, Done leaves the step done,
+//   and of two priorities the later one holds;
+// - a reply still waiting when the page reloads is kept in the browser: the reload asks nothing, and the reloaded page
+//   sends it once Cockpit is reachable, once;
+// - a reply the reloaded page sends but Cockpit refuses puts its words back in the step's reply box, with the "To"
+//   choice it was sent with, and the page says so;
+// - another open tab leaves a reply waiting in the first tab alone, and sends it once that tab is closed.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about three minutes.
+//
+// Usage, from the checkout: node tests/browser/flaky_actions.cjs
 
 "use strict";
 

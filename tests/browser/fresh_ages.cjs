@@ -1,4 +1,17 @@
-// A history entry's age shows how fresh it is (SPEC VIEW-19
+// A history entry's age shows how fresh it is (SPEC VIEW-19). Checks, on a step the user handed off and its session
+// gave back, in the light and dark looks at 1440 and 390 px:
+// - the current entry's age, a moment old, sits on strong green, as does one a minute ahead of the browser's clock;
+// - ages of 1, 5, 20 and 59 minutes fade step by step, and one of 61 minutes has no green;
+// - every age reads on its green at 4.5:1 or more, and each green stays inside the history;
+// - as time passes the age's words and green follow without a redraw (an age moved to 90 minutes ago loses its green
+//   within two seconds);
+// - there is no sideways scroll, and there are no page errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/fresh_ages.cjs [screenshot folder]
 
 "use strict";
 

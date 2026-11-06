@@ -1,5 +1,10 @@
-// The feedback count on Cockpit's other tabs (SPEC FEEDBACK-9) waits through a restart of Cockpit (CODE-5): page
-// errors 16 and 17
+// The feedback count on Cockpit's other tabs (SPEC FEEDBACK-9) waits through a restart of Cockpit (CODE-5). Here the
+// count's read meets a 502, then a broken connection, then Cockpit's answer: the key shows the count and no error is
+// logged. A real failure, a 500, is still logged at once. A read that waits through a restart while the user comes back
+// to the tab never lands after the newer read.
+//
+// Uses the isolated fixture serve_keyboard.py (temporary database, fake sessions, no live data).
+// Usage, from the checkout: node tests/browser/feedback_count_restart.cjs
 "use strict";
 
 const fs = require("node:fs");

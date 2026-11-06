@@ -1,6 +1,20 @@
 "use strict";
 
-// A shell command laid out for reading on a blocked call's card (SPEC PERM-22
+// A shell command laid out for reading on a blocked call's card (SPEC PERM-22).
+//
+// `CockpitShell.lines(command)` splits the command into its parts, one per line: at `;` and line breaks, which it
+// drops, and after `&&`, `||`, `|` and `&`, which end their line, so the text still runs when copied. A `{ }` or `( )`
+// group opens a line of its own and indents what is inside it by two spaces; a line continued with `\` keeps its break
+// and indents the next line. Quoted text, `$( )`, backticks and a heredoc's body stay as written.
+//
+// Each line is `{ indent, tokens }`, each token `{ kind, text }`: kind is "command" (the word a part runs), "keyword"
+// (if, then, for, do, done...), "option" (-x, --flag), "string" (quoted text), "variable" ($NAME, ${...}, $( ),
+// backticks, NAME= before a command), "operator" (the separators, redirections and group marks), "comment", "heredoc"
+// (a heredoc's body, with its end line) or "text". Joining every line's indent and tokens with line breaks gives back
+// the command, save the dropped `;` and the spaces around the breaks.
+//
+// It reads no more than a person skimming would need: it does not check that the command is valid, and a part it cannot
+// read (an unclosed quote) runs to the end of the command as written.
 
 (() => {
   const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "select", "function", "!"]);

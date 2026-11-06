@@ -2103,7 +2103,7 @@ def create_app(
         if body.from_session is not None and request.state.me == "user":
             raise store.Invalid("from_session is for an agent's message; the user's messages come from the page")
         # An agent types the session id, and a mistyped one would only fail on delivery, as a failed message on the
-        # user's page
+        # user's page (SPEC MSG-5). The page offers only sessions that exist.
         session_id = body.target.session_id
         if request.state.me != "user" and session_id is not None and not deliverer.has_session(session_id):
             alike = sorted({each.session_id for each in session_cache.get() if each.session_id[:8] == session_id[:8]})

@@ -1,6 +1,12 @@
 "use strict";
 
-// The five GPU closes of CONTROL-17, from the close lab
+// The five GPU closes of CONTROL-17, from the close lab: Burn and Ignite set the card on fire, Snap blows its pixels
+// away as dust, Vortex drains them into the key and Blast knocks them out towards you. At the press the copy of the
+// card shows with its key springing, as in every close. In the next task the copy is painted into a texture, and from
+// the frame after that one WebGL2 canvas over the page draws the card's own pixels and the copy goes. Every particle is
+// worked out from its index in the shaders, so a frame is a few uniforms and three or four draw calls. The canvas is on
+// the page only while a close plays. The shaders compile while the page is idle after it loads; until they are ready,
+// or where WebGL2 does not run, the pick leaves these closes out (`GpuCloses.ready()`).
 window.GpuCloses = (() => {
   // Room around the card in the texture, for its hairline ring.
   const PAD = 2;

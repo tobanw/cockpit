@@ -1,4 +1,18 @@
-// Writing in the step's own reply box keeps its timer running (TRACK-6
+// Writing in the step's own reply box keeps its timer running (TRACK-6), and so does working elsewhere on the page.
+// Checks:
+// - clicking into the reply box of the step on the clock and typing leaves its timer running, with no "Paused: you left
+//   the step" toast;
+// - selecting words in that step and pressing Comment, which quotes them into its reply box, leaves the timer running
+//   too, though the Comment button floats outside the card, and typing on at once goes into that box;
+// - opening the command menu from the reply box, a redraw of the step while it is open, and Escape put the cursor back
+//   in the new reply box, so typing on keeps the timer running;
+// - focus in a field outside the step, or a click outside it, leaves the timer running too, with no toast.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/reply_keeps_timer.cjs [screenshot folder]
 
 "use strict";
 

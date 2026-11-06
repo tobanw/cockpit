@@ -1,4 +1,25 @@
-// The page has no timer chip; a step's own clock shows its time, and play when it is stopped (TRACK-8
+// The page has no timer chip; a step's own clock shows its time, and play when it is stopped (TRACK-8, VIEW-29).
+// Checks, on the page at / and at /classic, at laptop and phone width:
+// - while a step's timer runs, the page has no timer chip, and the step's clock on Next up shows the time ("20:03"),
+//   ticks and holds no Pause;
+// - once the page stops the timer (as going idle does), Cockpit has no timer and the stopped clock shows the time
+//   beside play;
+// - the page has no sideways scroll;
+// - on the page at /, play on the stopped clock starts the timer again; showing another item (as a row, Search or the
+//   keyboard does, all through selectItem) stops it on that step with no notice (the shown item's step may start its
+//   own timer, on its own card, as opening a step does), and showing the timed item again runs its timer on its own, so
+//   no timer runs out of sight; on a phone, the browser's back gesture from the item screen to the list stops it the
+//   same way, and forward to the item screen runs it again; an ask for the list taken back before its slide lands
+//   leaves the item screen and its timer as they are; feedback that ends on the list leaves the step it held paused;
+//   Return on the question after a stretch without activity, asked while the list shows, brings the item screen back
+//   with the timer running; an opening that focuses shows the item screen at once during a slide, with one history
+//   entry for both; at laptop width, narrowing the window onto a list screen kept from before stops the timer too.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/timer_clock.cjs [screenshot folder]
 
 "use strict";
 
@@ -86,7 +107,7 @@ async function main() {
       const head = await page.evaluate((id) => [...document.querySelectorAll(`#next [data-step="${id}"] > .step-context .timer-clock`)]
         .filter((clock) => !clock.closest(".step-menu")).length, answer.step.id);
       check(`${name}: the card's head shows no clock; it is in the ⋯ menu`, head === 0, `${head} on the head`);
-      // The ⋯ key carries no dot, whether the timer runs or not
+      // The ⋯ key carries no dot, whether the timer runs or not.
       const dotOn = (id) => page.evaluate((stepId) => {
         const key = document.querySelector(`#next [data-step="${stepId}"] .step-menu > summary`);
         return getComputedStyle(key, "::before").content !== "none";
@@ -147,7 +168,7 @@ async function main() {
         const back = await user("GET", "/api/state");
         check(`${name}: showing the timed item again runs its timer`,
           back.timer && back.timer.step_id === answer.step.id, JSON.stringify(back.timer));
-        // Away and back before the page's next check of the timer: the step still starts again (CODEX review
+        // Away and back before the page's next check of the timer: the step still starts again.
         await page.evaluate(([away, home]) => { selectItem(away); selectItem(home); }, [second.step.item_id, answer.step.item_id]);
         await sleep(2500);
         const quick = await user("GET", "/api/state");

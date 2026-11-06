@@ -1,5 +1,11 @@
-// Page errors 10 to 12 stay fixed. A session that Claude Code lists with no state shows on the classic page's All
-// work with a dot that says its state is not known, and no error
+// A session that Claude Code lists with no state shows on the classic page's All work with a dot that says its state is
+// not known, and no error. A Next up menu that a redraw takes off the page before its toggle event arrives throws
+// nothing.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/blank_state_menu.cjs
 
 "use strict";
 

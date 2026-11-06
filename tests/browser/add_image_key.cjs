@@ -1,4 +1,16 @@
-// The Add dialog's image key (SPEC CONTROL-8
+// The Add dialog's image key (SPEC CONTROL-8): a key in the dialog's foot opens the browser's file picker, and the
+// images picked wait beside the text like pasted ones, then go onto the new item. Checks, at phone and desktop width:
+// - the key shows in the foot, named for what it does;
+// - two images picked through it show as thumbnails in the dialog, and focus stays on the key;
+// - Add makes the item with both images on it;
+// - no page errors.
+// Saves a screenshot of the dialog per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// A run takes about half a minute.
+//
+// Usage, from the checkout: node tests/browser/add_image_key.cjs
 
 "use strict";
 

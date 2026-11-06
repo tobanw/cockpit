@@ -102,7 +102,8 @@ let page;
   assert.equal(await palette.isVisible(), false);
   console.log("PASS Cmd+K searches live work and opens its step");
 
-  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3
+  // A word only in the to-do's summary finds the item, then the session that works on it (SESSION-3); the session stays
+  // after the item even when the session's own name matches too.
   const options = async (words) => {
     await press(`${mod}+k`);
     await search.fill(words);

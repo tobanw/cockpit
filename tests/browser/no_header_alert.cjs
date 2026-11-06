@@ -1,4 +1,15 @@
-// The header shows no failure alert (UI-26
+// The header shows no failure alert (UI-26).
+// Checks, on the classic page and the page with the rail, at 1440, 1280, 1100, 1001 and 390 px:
+// - the header holds no alert count;
+// - the header fits its width (on the page with the rail, the rail holds its controls) and the page has no sideways
+//   scroll;
+// - the page draws without errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/no_header_alert.cjs [screenshot folder]
 
 "use strict";
 

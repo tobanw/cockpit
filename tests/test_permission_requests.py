@@ -355,7 +355,7 @@ CODE_IN_APP = "Sessions may change, build, test, commit and push code in ~/dev/a
             [permissions.JOB_FOLDER_WORK, permissions.COCKPIT_WORK],
         ),
         (
-            # A job folder's script run
+            # A job folder's script run from a checkout works on that checkout.
             "Bash",
             {"command": "python3 /home/sam/.claude/jobs/ab/tmp/export_text.py; git diff --stat", "description": "Add text export"},
             "/home/sam/dev/app/.claude/worktrees/x",

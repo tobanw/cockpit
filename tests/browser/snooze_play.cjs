@@ -1,4 +1,13 @@
-// Play on a snoozed step wakes it and starts its timer
+// Play on a snoozed step wakes it and starts its timer. Checks, at laptop and phone width:
+// - a snoozed step's row opens under Snoozed with a play named "Unsnooze and start the timer";
+// - the play brings the step back into the queue, starts its timer and shows the content;
+// - two seconds later the timer still runs.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+// Screenshots go to the folder given as the first argument, when one is given.
+//
+// Usage, from the checkout: node tests/browser/snooze_play.cjs [screenshot folder]
 
 "use strict";
 

@@ -18,7 +18,8 @@ import time
 from pathlib import Path
 
 # The server exits on its own this long after it starts. A session starts a preview as a background command, and
-# stopping the session leaves the command running
+# stopping the session leaves the command running. A test killed at once (SIGKILL) before its server read its parent
+# leaves the server watching the process that adopted it, so this also bounds that case.
 LIFETIME_HOURS = 6
 STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 

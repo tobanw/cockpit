@@ -1,4 +1,19 @@
-// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39
+// An item holding an unsent draft is marked in the list at the left of / (SPEC NEXT-39): an amber pencil before the
+// row's age. Checks, at desktop width:
+// - no pencil while nothing is typed;
+// - typing in the item's step's reply box shows the pencil on that item's row at once, and on no other row;
+// - it is there again after a reload, and while another item shows;
+// - Send takes it away, and a refused reply brings it back with the words;
+// - emptying the box takes it away;
+// - words left in the item's close reason, or in the conversation view of its own session, show it too, and not on
+//   another item whose step answers to that session;
+// - the pencil is in the user's amber;
+// - no page errors.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/sidebar_draft.cjs
 
 "use strict";
 

@@ -1,4 +1,16 @@
-// Bare web addresses in a step's text are links (SPEC UI-38
+// Bare web addresses in a step's text are links (SPEC UI-38). Puts a step with bare and Markdown links into the user's
+// queue and checks its body at 1440 and 390 px:
+// - every web address in the body is a link: the bare dev link, the Markdown links, and the screenshot, which is not
+//   loaded and whose words open it;
+// - the dev link stops before the full stop that ends its sentence;
+// - pressing each link opens its address in a new tab (outside addresses get an empty stand-in page);
+// - no page errors.
+// Saves a screenshot of the card per width in the work dir.
+//
+// Starts serve_preview.py (this checkout's Cockpit on a copy of the live database; README.md says what it needs) and
+// drives a headless Chromium. Prints one line per check and exits 1 when one failed.
+//
+// Usage, from the checkout: node tests/browser/bare_links.cjs
 
 "use strict";
 

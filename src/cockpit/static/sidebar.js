@@ -277,7 +277,10 @@ function followQueue(step) {
   keepSelected(null);
 }
 
-// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list
+// Resorted and Take it show the queue's first step on the card, whichever item the user picked in the list. The card
+// then follows the queue again, as after the user answers a step (followQueue). A step kept as "Left your queue" at the
+// top of that order moves below the first live step, keeping its draft, so it does not take the card. Both keys sit on
+// the card, so the card is already on screen.
 function showQueueTop() {
   if (!SIDEBAR) return;
   ui.navigations++;
@@ -409,7 +412,7 @@ function handedNote(step, state) {
       { class: "button small ghost", onclick: () => takeBack(step) }));
 }
 
-// Busy, Waiting and Finished this week start folded: the user does nothing with them (layout 4
+// Busy, Waiting and Finished this week are folded when the page opens.
 const RAIL_FOLDED = new Set(["busy", "waiting", "done"]);
 // Each group's heading leads with an icon in its colour, which says whose move it is in place of a dot on every row
 //: amber for the user's own, blue for agents, green for finished, grey for the rest.
@@ -537,10 +540,10 @@ function renderSidebar(state) {
   showArrived();
 }
 
-// The ready-next steps: ranked work that waits for one of the user's four places. They show under Inbox's own rows,
-// folded into one "Show N more" row that shows them all; the same row at their end folds them again. While folded,
-// the picked item's row stays, so search and links still find it. The page opens with them folded, also after its
-// Reload (reloadKeepingPlace).
+// The ready-next steps are ranked work that waits for one of the user's four places. They show under Inbox's own rows,
+// folded into one "Show N more" row that shows them all; the same row at their end folds them again. While folded, the
+// picked item's row stays, so search and links still find it. The page opens with these steps folded, including after
+// Reload via reloadKeepingPlace.
 function moreRows(rows) {
   if (!rows.length) return [];
   const open = ui.open.has("sidebar:more");
@@ -586,7 +589,9 @@ function waitParts(rows, items) {
   });
 }
 
-// The item's group in the list. A to-do the user added on this page goes to Busy
+// The item's group in the list. A to-do the user added on this page goes to Busy, also in the moment between the server
+// making it and its session starting, when the server still counts it as Waiting. A poll can bring the server's item
+// before the answer to the Add, which `addedItemIn` matches.
 function sidebarGroup(item, state) {
   if (item.group !== "waiting" || item.sessions.length || item.open_steps) return item.group;
   const added = ui.addsSent.some((one) => one.added.id === item.id
@@ -595,7 +600,9 @@ function sidebarGroup(item, state) {
 }
 
 // When each row in Busy came into it, by item id, as this browser saw it: the rows that came in the last ARRIVED_MS
-// lead Busy, newest first, with a pulsing background (`li.fresh`), and every other row keeps its place
+// lead Busy, newest first, with a pulsing background (`li.fresh`), and every other row keeps its place. A row that
+// leaves Busy and comes back counts as arriving again. The times are kept in the browser (BUSY_SEEN_KEY), so a reload
+// keeps a row lit for the rest of its minute.
 const BUSY_SEEN_KEY = "cockpit.busy.seen";
 let busySeen = readBusySeen();
 let arrivalTimer = null;
@@ -662,7 +669,9 @@ function freshTodos(state) {
 }
 
 // After the redraw that first shows the to-do just added, its place scrolls into view, once: its row while Busy is
-// open, else Busy's heading, which carries the Undo then. Busy stays as the user left it, folded by default
+// open, else Busy's heading, which carries the Undo then. Busy stays as the user left it, folded by default. motion.js
+// puts the page back where the reader was once the list is drawn, and a scroll of the page's own stops that, so the
+// place is looked up in the next frame.
 function showArrived() {
   const arrived = ui.arrived;
   if (!arrived || arrived.scrolled) return;
@@ -1002,8 +1011,10 @@ function tickUndo() {
   }, 200);
 }
 
-// The Add box flies into the new to-do's place in Busy: a panel the size of the box shrinks and moves onto its row,
-// or onto Busy's heading while Busy is folded, then fades, so the eye follows the to-do to where it went
+// The Add box flies into the new to-do's place in Busy: a panel the size of the box shrinks and moves onto its row, or
+// onto Busy's heading while Busy is folded, then fades, so the eye follows the to-do to where it went. It runs after
+// showArrived scrolled that place into view. No flight with reduced motion, or when the place is out of sight (the item
+// screen on a phone).
 function flyToRow(from, id, title) {
   if (!from || !from.width || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   requestAnimationFrame(() => {
@@ -1192,7 +1203,9 @@ function drawSessionView() {
 }
 
 // The step a message from the conversation answers: the viewed item's step that waits for the user and goes to this
-// session. Send hands it off as the step's own reply box does (CONTROL-5), so it leaves the user's queue
+// session. Send hands it off as the step's own reply box does (CONTROL-5), so it leaves the user's queue. Of several
+// such steps it is the one the card showed when the conversation opened, else the first in the order the queue shows,
+// then Waiting next, then Snoozed.
 function viewedStep() {
   const item = viewedItem();
   if (!item) return null;

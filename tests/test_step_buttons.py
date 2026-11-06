@@ -134,7 +134,7 @@ def test_run_needs_an_open_step_with_a_command_a_folder_and_a_session(world: Wor
     bare = put_step(world, item_key="gh:example-org/app#10")["step"]
     assert world.client.post(f"/api/steps/{bare['id']}/run", json={"command": "true", "cwd": str(tmp_path), "session_id": SESSION_A}, headers=world.user()).status_code == 409
     assert step_put(world, ask="Run it", command={"run": "true", "cwd": "relative/folder", "explain": "Does nothing."}).status_code == 400
-    # A command comes with what it does in plain words (NEXT-40
+    # A command comes with what it does in plain words (NEXT-40).
     unexplained = step_put(world, ask="Run it", command={"run": "true", "cwd": str(tmp_path)})
     assert unexplained.status_code == 400 and "explain" in unexplained.text
     for blank in ("", " \n\t "):

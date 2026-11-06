@@ -109,7 +109,9 @@ NEW_SESSION_LOOKUP_PAUSE_SECONDS = 2.0
 # strongest model. It runs at high effort, not extra-high: a week's trial
 NEW_SESSION_MODEL = config.MAIN_MODEL
 NEW_SESSION_EFFORT = "high"
-# A background session keeps the options it started with, so
+# A background session keeps the options it started with. A resume cannot pass --effort (Claude then starts a copy), so
+# Cockpit resumes the session with the command `/effort NEW_SESSION_EFFORT`, which Claude Code runs without calling the
+# model and saves in the session's options. Change the two together.
 RETIRED_EFFORT = "xhigh"
 WAIT_LIMIT = timedelta(minutes=15)
 # How long Cockpit waits for a session's turn on its archive message to end before it leaves the
@@ -117,12 +119,12 @@ WAIT_LIMIT = timedelta(minutes=15)
 ARCHIVE_WAIT_LIMIT = timedelta(hours=1)
 # Cockpit stops a live background session whose turn is over, with nothing running or waiting in it (stop_refusal; an
 # open step to it needs no process, since the user's answer resumes it), once it has been idle IDLE_STOP_AFTER (SPEC
-# SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the stop
-# costs no tokens; it frees process memory, and the next message resumes it on the current
-# Claude Code.
+# SESSION-15). Claude keeps its conversation, and the prompt cache is gone after an hour either way, so the stop costs
+# no tokens; it frees process memory, and the next message resumes it on the current Claude Code.
 IDLE_STOP_AFTER = timedelta(hours=1)
-# While less than LOW_MEMORY_SHARE of the host's memory is available, an idle session stops after
-# IDLE_STOP_AFTER_LOW_MEMORY instead
+# While less than LOW_MEMORY_SHARE of the machine's memory is available, an idle session stops after
+# IDLE_STOP_AFTER_LOW_MEMORY instead. A session resumed within the hour may then write its prompt cache again; that
+# costs less than work the kernel kills.
 LOW_MEMORY_SHARE = 0.3
 IDLE_STOP_AFTER_LOW_MEMORY = timedelta(minutes=15)
 # Told to a session Cockpit stopped before its turn was over, after the user's message.

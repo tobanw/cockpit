@@ -163,7 +163,7 @@ def test_a_call_a_sentence_already_allows_gets_a_draft_only_when_someone_elses_m
     assert cause([reads])["draft"].startswith("I ask for this myself: go ahead with the work agent sweep asked you for")
 
 
-# Credentials blocks: the call itself, or the session's earlier call
+# Credentials blocks identify the call itself or the session's earlier call.
 
 TOKEN_FILE = {
     "command": "cat ~/.config/gh/credentials",
@@ -293,8 +293,8 @@ def test_stays_local_tells_calls_that_only_read_or_write_in_job_folders() -> Non
     assert [permissions.stays_local(*call) for call in more] == [False] * len(more)
 
 
-# Calls an auto-mode sentence already allows: what in the session most likely made auto mode stop them, and what
-# would let calls like them through
+# For calls an auto-mode sentence already allows, identify what in the session most likely made auto mode stop them and
+# what would let calls like them through.
 
 SWEEP_HOLD = (
     "Message from agent sweep via Cockpit (another agent, not Sam):\n\n"
