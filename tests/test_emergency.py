@@ -517,9 +517,15 @@ def test_an_unknown_account_is_refused(world: World, fake_claude: Path) -> None:
     assert "no Claude account 'other'" in refused.json()["detail"]
 
 
-def test_the_page_lists_each_account_and_whether_it_is_signed_in(world: World, fake_claude: Path) -> None:
+def test_the_page_lists_each_account_and_whether_it_is_signed_in(
+    world: World, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(emergency.accounts, "signed_in", lambda account: account.name == "personal")
+    monkeypatch.setattr(emergency.accounts, "signed_out", lambda account, now: False)
     view = world.client.get("/api/emergency", headers=world.user()).json()
-    assert [(account["name"], account["letter"]) for account in view["accounts"]] == [("personal", "P"), ("work", "W")]
+    assert [(account["name"], account["letter"], account["signed_in"]) for account in view["accounts"]] == [
+        ("personal", "P", True), ("work", "W", False)
+    ]
     assert view["session_id"] is None
     page = world.client.get("/emergency")
     assert page.status_code == 200

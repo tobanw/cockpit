@@ -75,14 +75,22 @@ function usageNow() {
     return { family: fam.classList.contains("claude") ? "claude" : "codex", gap: Math.min(...bars) - mark.right };
   });
   const codex = document.querySelector("#usage .fam.codex");
+  const claude = document.querySelector("#usage .fam.claude");
+  const host = document.querySelector("#usage .machine-lamp");
+  const separator = (el) => el?.matches(".fam-sep") && el.checkVisibility()
+    && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
   const claudeMark = document.querySelector("#usage .fam-mark.claude");
   return {
     claudeMark: claudeMark && { colour: rgba(getComputedStyle(claudeMark).color), ground: ground(claudeMark) },
     stale: Boolean(document.querySelector("#usage .lane.claude .wk.stale")),
     tokens: { under: token("--lamp-green"), near: token("--lamp-orange-fill"), over: token("--lamp-red"), amber: token("--lamp-amber") },
     families,
-    divided: !codex || Boolean(codex.previousElementSibling?.matches(".fam-sep")),
-    dividedAfter: !codex || !document.querySelector("#usage .machine-lamp") || Boolean(codex.nextElementSibling?.matches(".fam-sep")),
+    subjects: [claude, codex, host].map((el) => Boolean(el?.checkVisibility()
+      && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)),
+    divided: Boolean(claude && codex && separator(codex.previousElementSibling)
+      && codex.previousElementSibling.previousElementSibling === claude),
+    dividedAfter: Boolean(codex && host && separator(codex.nextElementSibling)
+      && codex.nextElementSibling.nextElementSibling === host),
     windows: [...document.querySelectorAll("#usage .lane.claude .wk")].map((bar) => ({
       pace: ["under", "near", "over"].find((pace) => bar.classList.contains(pace)) || null,
       lit: paceOf(bar),
@@ -141,6 +149,18 @@ function usageRecord(address, fiveHour, sevenDay, ago) {
 
 async function main() {
   const work = workFolder("cockpit-usage-");
+  const now = Date.now();
+  const counts = { input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, total_tokens: 1100 };
+  fs.writeFileSync(path.join(work, "codex-usage.json"), JSON.stringify([[
+    { type: "session_meta", timestamp: new Date(now - 60000).toISOString(),
+      payload: { id: "aaaaaaaa-aaaa-4aaa-8aaa-000000000000", cwd: "/tmp/tasks", source: "exec" } },
+    { type: "event_msg", timestamp: new Date(now - 50000).toISOString(), payload: {
+      type: "token_count", info: { total_token_usage: counts, last_token_usage: counts },
+      rate_limits: { limit_id: "codex", plan_type: "pro", primary: {
+        used_percent: 20, window_minutes: 10080, resets_at: Math.round(now / 1000 + 4 * 86400),
+      }, secondary: null },
+    } },
+  ]]));
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
   let browser = null;
   const results = [];
@@ -175,6 +195,7 @@ async function main() {
         const usage = await page.evaluate(usageNow);
         await context.close();
         const where = `${scheme}, ${round.name}`;
+        check(`usage ${where}: Claude, Codex and the host are visible`, usage.subjects.every(Boolean), JSON.stringify(usage.subjects));
         const paces = usage.windows.map((win) => win.pace);
         // Each signed-in account has its bar, all in the round's pace.
         check(`usage ${where}: every Claude bar ${round.pace}`, paces.length >= 1 && paces.every((pace) => pace === round.pace), JSON.stringify(paces));

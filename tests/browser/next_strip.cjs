@@ -89,7 +89,9 @@ async function main() {
       const box = head.getBoundingClientRect();
       const style = getComputedStyle(head, "::before");
       const shown = (node) => !node.hidden && node.getBoundingClientRect().width > 0;
-      const first = [...head.children].filter((child) => !child.matches(".context-marks") && shown(child))[0].getBoundingClientRect();
+      // With the task name as the card's heading, the line can hold the marks alone: the label then has no room.
+      const lead = [...head.children].find((child) => !child.matches(".context-marks") && shown(child));
+      const first = lead ? lead.getBoundingClientRect() : { left: box.left, top: box.top, bottom: box.top };
       const label = { left: box.left, right: first.left, top: first.top, bottom: first.bottom };
       const strip = head.querySelector(".context-marks").getBoundingClientRect();
       const marks = [...head.querySelectorAll(".context-marks > *")].filter(shown);

@@ -92,7 +92,9 @@ harness.main(Path(sys.argv[1]))
       });
 
       const seen = await page.evaluate(() => {
-        const rows = [...document.querySelectorAll("#work .row")].filter((row) => row.querySelector(":scope > .row-msgs"));
+        const allRows = [...document.querySelectorAll("#work .row")];
+        const hasMessages = allRows.map((row) => Boolean(row.querySelector(":scope > .row-msgs")));
+        const rows = allRows.filter((row, index) => hasMessages[index]);
         const times = rows.map((row) => row.querySelector(".row-msgs .msg .row-age").dataset.time);
         const sort = document.querySelector('#work select[data-key="work:sort"]');
         const group = document.querySelector('#work select[data-key="work:group"]');
@@ -102,7 +104,7 @@ harness.main(Path(sys.argv[1]))
           groups: [...group.options].map((option) => option.value),
           times,
           counts: rows.map((row) => row.querySelectorAll(":scope > .row-msgs .msg:not(.failed):not(.waiting)").length),
-          quiet: [...document.querySelectorAll("#work .row")].filter((row) => !row.querySelector(":scope > .row-msgs")).length,
+          hasMessages,
           more: rows.findIndex((row) => row.querySelector(":scope > .row-msgs > .link-button")),
         };
       });
@@ -112,7 +114,9 @@ harness.main(Path(sys.argv[1]))
       check(`${width}px: rows by latest message, newest first`,
         seen.times.every((time, at) => at === 0 || seen.times[at - 1] >= time), seen.times.join(" "));
       check(`${width}px: at most three messages per row, besides failed or waiting ones`, seen.counts.every((count) => count <= 3), seen.counts.join(","));
-      check(`${width}px: the open work without messages follows`, seen.quiet > 0, "no rows without messages");
+      check(`${width}px: the open work without messages follows`,
+        seen.hasMessages.includes(false) && seen.hasMessages.every((hasMessages, index) => hasMessages === (index < seen.times.length)),
+        JSON.stringify(seen.hasMessages));
       check(`${width}px: a row offers the remaining messages`, seen.more >= 0, "no Show more button");
       if (seen.more >= 0) {
         const row = page.locator("#work .row").filter({ has: page.locator(":scope > .row-msgs > .link-button") }).first();

@@ -66,7 +66,7 @@ def test_an_item_put_names_a_project_that_exists_in_its_own_spelling(world: Worl
 
     made = put_project(world, name="app", about="The Tasks to-do app")
     assert (made["name"], made["about"], made["has_logo"]) == ("app", "The Tasks to-do app", False)
-    assert put_item(world, "note:a", "app").json()["project"] == "app"  # in the project's own spelling
+    assert put_item(world, "note:a", "APP").json()["project"] == "app"  # in the project's own spelling
     assert put_item(world, "note:b", "Cockpit").json()["project"] == "cockpit"
     # An empty project stays empty: the session or the tidy session sorts it.
     assert put_item(world, "note:c", "  ").json()["project"] == ""
@@ -80,7 +80,8 @@ def test_a_project_s_name_and_about_are_short(world: World) -> None:
     assert long.status_code == 400 and "at most 200" in long.json()["detail"]
     # A put of an existing project in another case changes that one.
     put_project(world, name="app")
-    assert put_project(world, name="app", about="Lists")["name"] == "app"
+    updated = put_project(world, name="APP", about="Lists")
+    assert (updated["name"], updated["about"]) == ("app", "Lists")
     assert [project["name"] for project in world.client.get("/api/projects").json()] == ["app", "cockpit"]
 
 
@@ -96,7 +97,7 @@ def test_merging_moves_the_items_and_keeps_the_old_name_as_an_alias(world: World
     listed = {project["name"]: project for project in world.client.get("/api/projects").json()}
     assert set(listed) == {"tasks", "cockpit"} and listed["tasks"]["open_items"] == 2
     # A later put naming the merged project lands in the one it went into.
-    assert put_item(world, "note:c", "Task lists").json()["project"] == "tasks"
+    assert put_item(world, "note:c", "TASK LISTS").json()["project"] == "tasks"
     same = agent(world).post("/api/projects/tasks/merge", json={"into": "Task lists"}, headers=world.agent())
     assert same.status_code == 400 and "same project" in same.json()["detail"]
     away = agent(world).post("/api/projects/cockpit/merge", json={"into": "tasks"}, headers=world.agent())
@@ -146,9 +147,10 @@ def test_a_logo_is_a_plain_svg_drawing(world: World, svg: str, words: str) -> No
 def test_a_logo_is_served_as_an_image_that_loads_nothing(world: World) -> None:
     put_project(world, name="app")
     assert world.client.get("/api/projects/app/logo.svg").status_code == 404
-    stored = put_project(world, name="app", logo=LOGO)
+    stored = put_project(world, name="APP", logo=LOGO)
+    assert stored["name"] == "app"
     assert stored["has_logo"] and stored["logo_at"]
-    served = world.client.get("/api/projects/app/logo.svg")
+    served = world.client.get("/api/projects/ApP/logo.svg")
     assert served.status_code == 200 and served.text == LOGO
     assert served.headers["content-type"].startswith("image/svg+xml")
     assert served.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'"

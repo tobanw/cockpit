@@ -27,8 +27,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MAKE_PROBLEMS = `
 import json, sys
 from pathlib import Path
-from cockpit import accounts
+from cockpit import accounts, config
 from cockpit.config import SHARED_ENTRIES, Account
+config.SETUP_PATH = Path(sys.argv[2])
 base = Path(sys.argv[1])
 home = base / "claude"
 for name in SHARED_ENTRIES:
@@ -57,12 +58,13 @@ function check(ok, words) {
 async function main() {
   const work = workFolder("cockpit-account-problems-");
   const scratch = workFolder("cockpit-account-folders-");
-  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
+  const problems = execFileSync(PYTHON, ["-c", MAKE_PROBLEMS, scratch, path.join(ROOT, "tests", "setup.toml")], { env: { ...process.env, PYTHONPATH: path.join(ROOT, "src") } }).toString();
   check(JSON.parse(problems).length === 2, "the account check finds the two problems");
   fs.writeFileSync(path.join(work, "account-problems.json"), problems);
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
@@ -96,8 +98,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

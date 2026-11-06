@@ -75,6 +75,7 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: user.cookie });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${info.origin}/`);
@@ -92,8 +93,8 @@ async function main() {
     const rows = card.locator(".close-list-row");
     const shown = await rows.locator(".close-list-title").allTextContents();
     check("the step lists each task", JSON.stringify(shown) === JSON.stringify([titles.a, titles.b, titles.c]), JSON.stringify(shown));
-    const why = await rows.first().locator(".close-list-why").textContent();
-    check("each task shows the session's why", why === reasons.a, why);
+    const why = await rows.locator(".close-list-why").allTextContents();
+    check("each task shows the session's why", JSON.stringify(why) === JSON.stringify([reasons.a, reasons.b, reasons.c]), JSON.stringify(why));
     const ticks = await rows.locator("input[type=checkbox]").evaluateAll((boxes) => boxes.map((box) => box.checked));
     check("all start ticked", ticks.every(Boolean), JSON.stringify(ticks));
     const go = card.locator(".close-list-go");

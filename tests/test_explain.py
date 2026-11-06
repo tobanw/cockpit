@@ -169,11 +169,6 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
                "tool_input": {"command": "python3 ~/review.py && python3 ~/deploy.py"}}
     assert "ghp_0123456789" not in explain._files(request, home) and permissions.showable(home / "deploy.py", home) is None
     assert permissions.showable(home / "notes-again.md", home) == home / "notes-again.md"
-    # The log folder in .config/gcloud, passed by, linked to another place leaves that place walked.
-    (home / ".config/gcloud").mkdir()
-    (home / ".config/gcloud/logs").symlink_to(home / ".aws")
-    os.link(home / "dotfiles/aws/credentials", home / "aws.py")
-    assert permissions.showable(home / "aws.py", home) is None
     # A credential folder it cannot list closes every file.
     assert permissions.showable(home / "notes.md", home) == home / "notes.md"
     (home / "aws-cache").chmod(0o111)
@@ -181,6 +176,33 @@ def test_a_link_is_no_way_round_the_credential_places(tmp_path: Path) -> None:
         assert permissions.showable(home / "notes.md", home) is None
     finally:
         (home / "aws-cache").chmod(0o755)
+
+
+@pytest.mark.parametrize("layout", ["direct", "root-alias", "nested-alias", "logs-alias"])
+def test_google_cloud_files_and_aliases_stay_out_of_explanations_and_ask_reads(tmp_path: Path, layout: str) -> None:
+    home = tmp_path
+    cloud = home / ".config/gcloud"
+    target = cloud if layout == "direct" else home / "dotfiles/cloud"
+    target.mkdir(parents=True)
+    data = target / "settings.py"
+    data.write_text("# Synthetic cloud settings\n")
+    if layout != "direct":
+        link = cloud if layout == "root-alias" else cloud / ("logs" if layout == "logs-alias" else "cache")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        named = link / data.name
+    else:
+        named = data
+    (home / "tasks.py").write_text("# List tasks\n")
+    request = {"tool_name": "Bash", "cwd": str(home), "created_at": "2026-01-20T10:00:00+00:00",
+               "tool_input": {"command": f"python3 {named} && python3 {data} && python3 ~/tasks.py"}}
+    assert permissions.showable(named, home) is None
+    assert permissions.showable(data, home) is None
+    shown = explain._files(request, home)
+    assert "# List tasks" in shown
+    assert "Synthetic cloud settings" not in shown
+    denied = sidechat.denied_reads(home)
+    assert {"~/.config/gcloud", "~/.config/gcloud/**", f"/{target}", f"/{target}/**"} <= set(denied)
 
 
 def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:

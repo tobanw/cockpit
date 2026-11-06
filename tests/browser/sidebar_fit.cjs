@@ -92,11 +92,12 @@ async function main() {
           const held = `**/api/steps/${id}/return`;
           let pressed = null;
           const sent = new Promise((resolve) => { pressed = resolve; });
-          await page.route(held, () => pressed());
+          // Hold only this page's request through navigation; removing the route would release it.
+          await page.route(held, () => pressed(), { times: 1 });
           await notice.click();
           await sent;
-          await page.unroute(held);
           await page.reload({ timeout: 90000 });
+          await page.unroute(held);
         } else {
           await page.reload({ timeout: 90000 });
           const handed = page.locator(`.with-agents li[data-step="${id}"] button[aria-label^="Take back"]`).first();
@@ -165,7 +166,8 @@ async function main() {
         const held = `**/api/steps/${id}/return`;
         let pressed = null;
         const sent = new Promise((resolve) => { pressed = resolve; });
-        await page.route(held, () => pressed());
+        // The next page sends the retry, while this page's request stays held until navigation.
+        await page.route(held, () => pressed(), { times: 1 });
         await notice.click();
         await sent;
         // Meanwhile the box writes to the default checkout and holds other words.
@@ -174,8 +176,8 @@ async function main() {
           ui.drafts.set(key, "Words for the default checkout");
           saveDrafts();
         }, [draftKey, options[0]]);
-        await page.unroute(held);
         await page.goto(`${info.origin}/usage`, { timeout: 90000 });
+        await page.unroute(held);
         await page.waitForFunction(() => (document.querySelector("#toast")?.textContent || "").includes("writes to another"), null, { timeout: 20000 }).catch(() => {});
         const stored = await page.evaluate((key) => {
           const read = (name) => new Map(JSON.parse(localStorage.getItem(name) || "[]")).get(key) || null;
@@ -242,12 +244,13 @@ async function main() {
           const out = [...holder.children].filter((el) => el.getClientRects().length)
             .filter((el) => { const r = el.getBoundingClientRect(); return r.right > bounds.right + 0.5 || r.left < bounds.left - 0.5; })
             .map((el) => el.id || el.className);
-          const label = getComputedStyle(reload.querySelector(".label")).display;
+          const style = getComputedStyle(reload.querySelector(".label"));
+          const labelHidden = style.display === "none" || (style.clipPath === "inset(50%)" && style.width === "1px" && style.height === "1px");
           reload.hidden = true;
-          return { out, label, name: reload.getAttribute("aria-label") };
+          return { out, labelHidden, name: reload.getAttribute("aria-label") };
         });
         check(`${width}: with Reload showing, the rail's keys stay inside the rail`, keys.out.length === 0, JSON.stringify(keys.out));
-        check(`${width}: Reload shows as its icon in the rail, named Reload`, keys.label === "none" && keys.name === "Reload", JSON.stringify(keys));
+        check(`${width}: Reload shows as its icon in the rail, named Reload`, keys.labelHidden && keys.name === "Reload", JSON.stringify(keys));
         const foot = await page.evaluate(() => {
           const line = document.querySelector(".rail-line");
           const tops = [...line.querySelectorAll("#usage, .rail-keys > *")].filter((el) => el.getClientRects().length)

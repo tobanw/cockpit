@@ -76,8 +76,9 @@ function lightness(color) {
 async function main() {
   const work = workFolder("cockpit-queue-warnings-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme, motion] of [[1280, "light", "no-preference"], [1100, "dark", "reduce"], [390, "dark", "no-preference"]]) {
       const phone = width < 600;
@@ -301,8 +302,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.error(`${failures} failed; work dir ${work}`);
   process.exitCode = failures ? 1 : 0;

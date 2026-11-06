@@ -6,9 +6,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from cockpit import config, db, history, store
 from tests.conftest import SESSION_A, SESSION_B, World
@@ -222,20 +224,28 @@ def test_a_press_with_nothing_back_but_a_closure_folds_into_the_entry_before_it(
         "message", "ran"]
 
 
-def test_the_user_s_done_and_dismiss_are_actions_in_the_history(world: World) -> None:
+@pytest.mark.parametrize(("action", "description", "folded_description"), [
+    ("done", "Marked the step done", "Then you marked the step done"),
+    ("dismiss", "Dismissed the step", "Then you dismissed the step"),
+])
+def test_the_user_s_done_and_dismiss_are_actions_in_the_history(
+    world: World, action: str, description: str, folded_description: str
+) -> None:
     """The user's closes are events (store.step_action records closures only for agents). A close waits for no
     answer: with nothing back it folds into the entry before it."""
     item = put_item(world)
     step = put_step(world)["step"]
-    assert world.client.post(f"/api/steps/{step['id']}/dismiss", json={}, headers=world.user()).status_code == 200
+    assert world.client.post(f"/api/steps/{step['id']}/{action}", json={}, headers=world.user()).status_code == 200
     (entry,) = history.item_history(connect(world), item["id"], datetime.now(UTC), set())["entries"]
-    assert (entry["you"]["kind"], entry["you"]["text"], entry["step_id"]) == ("closed", "Dismissed the step", step["id"])
+    assert (entry["you"]["kind"], entry["you"]["text"], entry["step_id"]) == ("closed", description, step["id"])
     assert entry["answer"]["kind"] == "none"
     conn = connect(world)
     message(conn, item["id"], step["id"], "Is this still needed?", "2026-01-15T09:00:00Z")
     (entry,) = history.item_history(conn, item["id"], datetime.now(UTC), set())["entries"]
     assert entry["you"]["text"] == "Is this still needed?"
     assert [press["step_id"] for press in entry["folded"]] == [step["id"]]
+    assert entry["notes"] == [folded_description]
+    assert [press["note"] for press in entry["folded"]] == [folded_description]
 
 
 def test_a_run_is_answered_only_by_the_session_it_went_to(world: World) -> None:
@@ -580,13 +590,19 @@ def test_a_longer_list_of_priorities_gets_a_summary_once_and_a_changed_list_a_ne
 
     def ask(kind: str, text: str) -> str:
         asked.append((kind, text))
-        return "Sharing and reminders"
+        return "Sharing and reminders" if text == texts[0] else "Sharing and reviews"
 
     while history.summarize_next(conn, ask) is not None:
         pass
     assert asked == [("goals", "finish list sharing and reminder settings")]
     assert history.goals_summary(conn, texts) == "Sharing and reminders"
-    assert history.goals_summary(conn, [*texts, "reviews"]) is None
+    changed = [*texts, "reviews"]
+    assert history.goals_summary(conn, changed) is None
+    while history.summarize_next(conn, ask) is not None:
+        pass
+    assert asked == [("goals", texts[0]), ("goals", "\n".join(changed))]
+    assert history.goals_summary(conn, changed) == "Sharing and reviews"
+    assert history.goals_summary(conn, texts) == "Sharing and reminders"
 
 
 def test_a_priorities_label_too_long_for_the_line_is_not_kept(world: World) -> None:
@@ -607,7 +623,9 @@ def test_a_priorities_label_too_long_for_the_line_is_not_kept(world: World) -> N
     assert "over 26 characters" in failed
 
 
-def test_a_failed_priorities_summary_is_asked_for_again_after_an_hour(world: World) -> None:
+def test_a_failed_priorities_summary_is_asked_for_again_at_the_retry_interval(world: World, monkeypatch) -> None:
+    now = NOW
+    monkeypatch.setattr(db, "now_iso", lambda: now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     conn = connect(world)
     texts = ["finish list sharing and reminder settings"]
     history.goals_summary(conn, texts)
@@ -620,7 +638,11 @@ def test_a_failed_priorities_summary_is_asked_for_again_after_an_hour(world: Wor
     history.goals_summary(conn, texts)
     assert history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is None
 
-    conn.execute("UPDATE summaries SET asked_at = '2026-01-01T00:00:00Z'")
+    now = NOW + history.GOALS_RETRY - timedelta(seconds=1)
+    assert history.goals_summary(conn, texts) is None
+    assert history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is None
+
+    now = NOW + history.GOALS_RETRY
     assert history.goals_summary(conn, texts) is None
     while history.summarize_next(conn, lambda kind, text: "Sharing and reminders") is not None:
         pass

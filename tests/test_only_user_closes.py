@@ -262,7 +262,8 @@ def test_a_returned_finish_step_drops_what_was_left_while_it_was_handed(world: W
     assert returned.status_code == 200, returned.text
     shown = _step_state(world, finish)
     assert (shown["ask"], shown["why"]) == ("The export includes completed tasks", "sweep replied to your message here. Your press closes the task.")
-    assert "The export includes completed tasks" not in shown["body"] and "waits on" not in shown["body"]
+    assert "The export includes completed tasks" not in shown["body"]
+    assert "The export file still needs a check" not in shown["body"]
 
 
 def test_another_handed_step_comes_back_only_with_its_answer_on_it(world: World) -> None:

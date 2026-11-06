@@ -858,6 +858,9 @@ def test_the_ask_and_why_keep_to_the_limits_and_leave_ids_out(world: World) -> N
         assert questions._ask(conn, replace(session, needs="")) == 'Answer session "session 1111"'
         assert questions._why(conn, replace(session, name="fix bbbb222")) == (
             "A session stopped to ask you this and waits for your answer.")
+        why = questions._why(conn, replace(session, name="Review the list export and reminder settings " * 5))
+        assert why == "A session stopped to ask you this and waits for your answer."
+        assert len(why) <= store.TEXT_LIMITS["why"]
     finally:
         conn.close()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cockpit import db, stages, store, wakes
@@ -106,13 +107,27 @@ def test_a_changed_wait_starts_over(world: World) -> None:
     assert len(wakes.check_once(conn, on({"example-org/app#10": "prod"}), world.checkout.parent, NOW)) == 1
 
 
-def test_the_time_to_look_again_wakes_the_item_whatever_its_check(world: World) -> None:
-    put(world, "note:Alex", stage="review", sessions=[SESSION],
-        waiting_on=[{"kind": "person", "who": "Alex", "what": "review", "until": "2026-02-03T05:00:00Z"}])
+@pytest.mark.parametrize("check_result", ["absent", "false", "error"])
+def test_the_time_to_look_again_wakes_the_item_whatever_its_check(world: World, check_result: str) -> None:
+    wait = {"kind": "person", "who": "Ana", "what": "review", "until": "2026-02-03T05:00:00Z"}
+    if check_result != "absent":
+        wait["check"] = {"kind": "reached", "stage": "prod", "pulls": [PULL]}
+    assert put(world, "note:review", stage="review", sessions=[SESSION], waiting_on=[wait]).status_code == 200
     conn = db.connect(world.db_path)
-    assert wakes.check_once(conn, on({}), world.checkout.parent, NOW) == []
-    assert len(wakes.check_once(conn, on({}), world.checkout.parent, NOW + timedelta(hours=1))) == 1
+    checked: list[str] = []
+
+    def reached(ref: str) -> str | None:
+        checked.append(ref)
+        if check_result == "error":
+            raise stages.GitHubError("API unavailable")
+        return "staging"
+
+    assert wakes.check_once(conn, reached, world.checkout.parent, NOW) == []
+    assert checked == ([] if check_result == "absent" else ["example-org/app#10"])
+    checked.clear()
+    assert len(wakes.check_once(conn, reached, world.checkout.parent, NOW + timedelta(hours=1))) == 1
     assert "Its time to look again, 2026-02-03T05:00:00Z, has come." in messages(world)[-1]["text"]
+    assert checked == []
 
 
 def test_a_check_that_keeps_failing_wakes_the_session_to_fix_it(world: World, caplog) -> None:

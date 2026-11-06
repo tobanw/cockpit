@@ -58,8 +58,11 @@ def test_a_step_the_user_took_and_an_agent_then_withdrew_is_kept(world: World) -
     # Four steps fill the queue, so the fifth waits in Ready next until the user takes it.
     step = [put_step(world, need=f"decide:{n}", ask="Keep the export?", score=60 - n)["step"] for n in range(5)][-1]
     assert world.client.post(f"/api/steps/{step['id']}/take", json={}, headers=world.user()).status_code == 200
-    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app-pr"))
+    withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app-pr"))
+    assert withdrawn.status_code == 200, withdrawn.text
     assert flash(world, "step", step["id"], 30, 2).json()["id"] is not None
+    [kept] = caught(world)
+    assert (kept["ref"], kept["outcome"]) == (str(step["id"]), "withdrawn; last change: step.withdraw by agent:app-pr")
 
 
 def test_a_step_the_user_woke_and_an_agent_then_withdrew_is_kept(world: World) -> None:
@@ -73,8 +76,11 @@ def test_a_step_the_user_woke_and_an_agent_then_withdrew_is_kept(world: World) -
         # The snooze lies outside the next appearance's span.
         conn.execute("UPDATE events SET at = ? WHERE step_id = ? AND kind = 'step.snooze'", (stamp(600), step["id"]))
     world.client.post(f"/api/steps/{step['id']}/snooze", json={"until": None}, headers=world.user())
-    agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app-pr"))
+    withdrawn = agent_client(world).post(f"/api/steps/{step['id']}/withdraw", json={}, headers=world.agent("app-pr"))
+    assert withdrawn.status_code == 200, withdrawn.text
     assert flash(world, "step", step["id"], 20, 2).json()["id"] is not None
+    [kept] = caught(world)
+    assert (kept["ref"], kept["outcome"]) == (str(step["id"]), "withdrawn; last change: step.withdraw by agent:app-pr")
 
 
 def test_two_dialogs_of_one_session_are_two_flashes(world: World) -> None:

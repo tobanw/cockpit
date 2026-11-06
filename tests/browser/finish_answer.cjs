@@ -97,12 +97,13 @@ async function main() {
       await card.waitFor({ timeout: 20000 });
       const queue = await page.locator("[data-step]:visible").evaluateAll((cards) => cards.map((el) => Number(el.dataset.step)));
       check(`${width} px: the returned finish step, scored 100, has a place in the queue`, queue.slice(0, 4).includes(finish), JSON.stringify(queue.slice(0, 4)));
-      check(`${width} px: its ask is the reply's first sentence`, (await card.innerText()).includes(reply.split(". ")[0]), await card.innerText());
       // A step the user took may lead the queue, which shows the returned one as a row: open it.
       if (await card.locator(".row-head .row-title").count()) {
         if (!(await card.evaluate((el) => el.classList.contains("open")))) await card.locator(".row-head .row-title").click();
       }
       await sleep(500);
+      const ask = await card.locator(".ask > .ask-text, .row-head .row-title").innerText();
+      check(`${width} px: its ask is the reply's first sentence`, ask === reply.split(". ")[0], ask);
       const text = await card.innerText();
       const body = text.slice(text.indexOf("You wrote on"));
       const wrote = body.indexOf("Please keep only open tasks in the sample export");

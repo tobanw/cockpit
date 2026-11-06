@@ -50,8 +50,9 @@ const rowWords = (page) => page.evaluate(() => [...document.querySelectorAll("#s
 async function main() {
   const work = workFolder("cockpit-warning-snooze-");
   const server = spawn(PYTHON, [path.join(__dirname, "serve_preview.py"), work], { stdio: ["ignore", "inherit", "inherit"] });
-  const browser = await chromium.launch({ executablePath: CHROMIUM });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: CHROMIUM });
     const info = await harnessUp(work, server);
     for (const [width, scheme] of [[1280, "light"], [390, "dark"]]) {
       const phone = width < 600;
@@ -192,8 +193,12 @@ async function main() {
       await context.close();
     }
   } finally {
-    await browser.close();
-    server.kill();
+    try {
+      if (browser) await browser.close();
+    } finally {
+      server.kill();
+      await new Promise((resolve) => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once("exit", resolve)));
+    }
   }
   console.log(`screenshots in ${work}`);
   process.exitCode = failures ? 1 : 0;

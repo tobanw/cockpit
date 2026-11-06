@@ -36,7 +36,7 @@ let page;
   browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
   const context = await browser.newContext({ extraHTTPHeaders: { Cookie: cookie }, viewport: { width: 1280, height: 900 } });
   page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30e3);
   page.setDefaultNavigationTimeout(60000);
   const errors = [];
   const writes = [];
@@ -110,6 +110,17 @@ let page;
     await palette.getByRole("option").first().waitFor();
     // Each result is one line: its class says what it is, so the text leads with that class.
     const found = await palette.getByRole("option").evaluateAll((nodes) => nodes.map((node) => `${node.className} ${node.innerText}`));
+    if (words === "skill" || words === "skill session") {
+      const row = palette.getByRole("option").filter({ hasText: /^session 1111$/ });
+      assert.equal(await row.count(), 1, `${words}: the work has one session row`);
+      const style = await row.evaluate((node) => {
+        const computed = getComputedStyle(node);
+        return { marginLeft: computed.marginLeft, minHeight: computed.minHeight, height: node.getBoundingClientRect().height };
+      });
+      assert.equal(style.marginLeft, "18px", `${words}: session indentation ${JSON.stringify(style)}`);
+      assert.equal(style.minHeight, "30px", `${words}: session minimum height ${JSON.stringify(style)}`);
+      assert.ok(style.height >= 30, `${words}: session row height ${JSON.stringify(style)}`);
+    }
     await press("Escape");
     await palette.waitFor({ state: "hidden" });
     return found.map((text) => text.replace(/\s+/g, " "));

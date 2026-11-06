@@ -53,10 +53,13 @@ function recorder() {
     const start = performance.now();
     const tick = () => {
       const card = document.querySelector("#next > [data-step]:not(.motion-ghost)");
-      const parts = card ? [...card.querySelectorAll("section.history, .hist-ghost, .prose, img.figure-image, iframe.figure-frame, .composer")]
+      const parts = card ? [...card.querySelectorAll("section.hist-fold-card, section.history, .hist-ghost, .prose, img.figure-image, iframe.figure-frame, .composer")]
+        .filter((el) => !el.matches("section.history") || !el.closest(".hist-fold-card"))
         .map((el, index) => {
           const box = el.getBoundingClientRect();
-          return { key: `${index}:${el.tagName}.${el.classList[0]}`, top: Math.round(box.top), height: Math.round(box.height) };
+          return { key: `${index}:${el.tagName}.${el.classList[0]}`, item: el.dataset.item,
+            src: el.getAttribute("src") || el.dataset.src, text: el.textContent,
+            top: Math.round(box.top), width: box.width, height: Math.round(box.height) };
         }) : [];
       window.__frames.push({ t: Math.round(performance.now() - start), step: card ? card.dataset.step : null, parts });
       if (performance.now() - start < 8000) requestAnimationFrame(tick);
@@ -90,10 +93,10 @@ async function main() {
     const sentStep = (await agent("POST", "/api/steps", {
       item_id: first.id, need: `send-${run}`, ask: "Reply to this step", score: 100, session_id: SESSION_B, body: "A step to send on.",
     })).step.id;
-    await agent("POST", "/api/steps", {
+    const nextStep = (await agent("POST", "/api/steps", {
       item_id: second.id, need: `next-${run}`, ask: "Ship the export change?", score: 90, session_id: SESSION_B,
       body: `Exports rose each week since the change.\n\n![Exports by week](page:${chart.id})\n\n![The new form](image:${image.id})\n\nThe form is shorter now.`,
-    });
+    })).step.id;
     browser = await chromium.launch({ executablePath: CHROMIUM });
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
@@ -118,10 +121,16 @@ async function main() {
     if (at < 0) throw new Error(`no other step took Next up within 8 s of the Send on step ${sent}`);
     const next = frames[at];
     console.error(`  sent step ${sent}; step ${next.step} took the card ${next.t} ms after`);
-    check("the next card's first drawing has its history", !next.parts.some((part) => part.key.endsWith(".hist-ghost")),
-      `a history placeholder showed: ${JSON.stringify(next.parts)}`);
-    const flat = next.parts.filter((part) => part.key.includes("IMG.") && part.height === 0);
-    check("each figure image on the next card has its height when it shows", flat.length === 0, `images at 0 px: ${JSON.stringify(flat)}`);
+    check("the expected step takes the next card", Number(next.step) === nextStep, `expected ${nextStep}, got ${next.step}`);
+    const history = next.parts.filter((part) => part.item === String(second.id));
+    const sized = (parts) => parts.length === 1 && parts[0].width > 0 && parts[0].height > 0;
+    check("the next card's first drawing has its history", sized(history)
+      && history[0].text.includes("Ship the export change?") && !next.parts.some((part) => part.key.endsWith(".hist-ghost")),
+      JSON.stringify(history));
+    const images = next.parts.filter((part) => part.key.includes("IMG.") && part.src === `/item-images/${image.id}`);
+    check("the known figure image has positive dimensions when it shows", sized(images), JSON.stringify(images));
+    const framesShown = next.parts.filter((part) => part.key.includes("IFRAME.") && part.src?.startsWith(`/pages/${chart.id}/figure?v=`));
+    check("the known figure frame has positive dimensions when it shows", sized(framesShown), JSON.stringify(framesShown));
     const still = frames.slice(at).filter((frame) => frame.t - next.t <= STILL_MS && frame.step === next.step);
     const moved = [];
     for (const frame of still) {

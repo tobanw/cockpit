@@ -2,7 +2,7 @@
 // - in the rail, Priorities sit above Search;
 // - with no priorities the line reads "Priorities [empty]";
 // - a click opens the editor as a modal; Save writes one priority per line, in order, and the line shows them in that
-//   order, with the whole list in its hover;
+//   order, with every entry in its hover, each clipped to 60 characters;
 // - the line stays one row whatever the list's length, and shows the summary the server gives, not the list's start;
 // - an edit that moves a line keeps that priority's id; Cancel and Escape change nothing, and the focus goes back to
 //   the box;
@@ -114,8 +114,9 @@ async function main() {
       "A fifth priority, also long enough that the list runs past three lines of the rail"] });
     await waitFor(boxText, (text) => text.includes("fifth"));
     const line = await measure();
-    check("a long list with no summary yet stays one row, with the whole list in its hover",
-      line.height <= 32 && line.title.startsWith("1. Service first\n2. Ship A\n3. Reviews\n4. A long fourth"),
+    const hover = "1. Service first\n2. Ship A\n3. Reviews\n4. A long fourth priority that cannot fit on the line beside t…\n5. A fifth priority, also long enough that the list runs past …";
+    check("a long list with no summary yet stays one row, cut off, with all five entries clipped to 60 characters in its hover",
+      line.cut && line.height <= 32 && line.title === hover,
       JSON.stringify(line));
     await call("PUT", "/api/goals", { texts: ["Service first", "Ship A", "Reviews"] });
     await waitFor(boxText, (text) => !text.includes("fifth"));
@@ -134,13 +135,22 @@ async function main() {
     await page.click("#goals-dialog .button.ghost");
     await page.click("#goals .goals-box");
     const reopenedText = await page.locator("#goals-dialog textarea").inputValue();
+    const savedTexts = ["Reviews", "Service first", "Ship A"];
+    check("Cancel changes nothing, and the editor reopens on the saved list",
+      JSON.stringify(await goals()) === JSON.stringify(savedTexts) && reopenedText === savedTexts.join("\n"),
+      `${JSON.stringify(await goals())} ${JSON.stringify(reopenedText)}`);
+    await page.locator("#goals-dialog textarea").fill("An unsaved reminder priority");
     await page.keyboard.press("Escape");
     await sleep(300);
-    check("Cancel and Escape change nothing, and the editor reopens on the saved list",
-      JSON.stringify(await goals()) === JSON.stringify(["Reviews", "Service first", "Ship A"]) && reopenedText === "Reviews\nService first\nShip A" && !(await dialogOpen()),
-      `${JSON.stringify(await goals())} ${JSON.stringify(reopenedText)}`);
+    const afterEscape = await goals();
+    check("Escape discards the unsaved edit and keeps the saved list",
+      JSON.stringify(afterEscape) === JSON.stringify(savedTexts) && !(await dialogOpen()), JSON.stringify(afterEscape));
     const focused = await page.evaluate(() => document.activeElement?.matches("#goals .goals-box") ?? false);
     check("closing the editor puts the focus back on the box", focused, "focus elsewhere");
+    await page.click("#goals .goals-box");
+    const reopenedAfterEscape = await page.locator("#goals-dialog textarea").inputValue();
+    check("after Escape the editor reopens on the saved list", reopenedAfterEscape === savedTexts.join("\n"), JSON.stringify(reopenedAfterEscape));
+    await page.click("#goals-dialog .button.ghost");
 
     await page.locator(".card, main").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
     await page.keyboard.press("g");

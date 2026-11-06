@@ -93,10 +93,13 @@ The optional usage capture below also works with a Claude login held in the macO
 
 ## Use agent sessions
 
-The new-session menu selects an enabled provider. From a terminal:
+The new-session menu selects an enabled provider. A new session starts in the
+`checkouts` folder of your setup file or in a git checkout directly inside it. A local
+setup sets that folder to the one holding Cockpit's own checkout. From a terminal,
+with a checkout `app` in that folder:
 
 ```bash
-cockpit send --new-in ~/dev/app --provider codex --as helper "Work on this task"
+cockpit send --new-in <checkouts folder>/app --provider codex --as helper "Work on this task"
 ```
 
 Cockpit controls Codex threads it starts through `codex app-server`, using the CLI's

@@ -6,7 +6,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from cockpit.store import DONE_RECENT_DAYS
 from tests.conftest import World
 from tests.test_api import run_sql
 from tests.test_complete_task import CLOSING, ITEM, _finish, _item, _step
@@ -82,13 +81,13 @@ def test_closed_as_not_needed_stays_listed_for_the_week_with_the_user_s_reason(w
     assert [(entry["id"], entry["action"], entry["closed_by"], entry["note"]) for entry in closed] == [
         (item_id, "archived", "user", "Alex took it over")
     ]
-    # Closed in All work, with no reason, two days ago: still listed, past the day the closed steps keep.
+    # An archive just inside seven days stays listed with an empty reason.
     other = _put(world, key="note:other", title="Other work", stage="review")["id"]
     world.client.patch(f"/api/items/{other}", json={"archived": True}, headers=world.user())
-    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=2), other))
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=6, hours=23), other))
     old = _put(world, key="note:old", title="Old work", stage="review")["id"]
     world.client.patch(f"/api/items/{old}", json={"archived": True}, headers=world.user())
-    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), old))
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=7, hours=1), old))
     closed = _state(world)["closed_recently"]["items"]
     assert [(entry["id"], entry["note"]) for entry in closed] == [(item_id, "Alex took it over"), (other, "")]
     # Unarchived, it leaves the list and is open work again.
@@ -191,7 +190,7 @@ def test_a_close_reason_holds_past_the_week_while_the_item_stays_listed(world: W
     item_id = _item(world)
     step = _step(world, "complete", [])
     assert _finish(world, item_id, step["id"], "close", None, "Alex took it over").status_code == 200
-    long_ago = _ago(days=DONE_RECENT_DAYS + 1)
+    long_ago = _ago(days=8)
     run_sql(world, "UPDATE events SET at = ? WHERE item_id = ?", (long_ago, item_id))
     run_sql(world, "UPDATE item_finishes SET at = ? WHERE item_id = ?", (long_ago, item_id))
     # An agent's later put refreshes the archived item, which lists it again.
@@ -212,12 +211,12 @@ def test_merged_pr_with_leftover_waiter_reaches_the_finished_group(world: World,
 
 
 def test_a_put_on_an_archived_item_leaves_when_and_who_closed_it(world: World) -> None:
-    # an agent's summary on a closed task goes through, and is not the close.
+    # An agent's summary preserves the closed task's closing time and reason.
     item_id = _item(world)
     step = _step(world, "complete", [])
     assert _finish(world, item_id, step["id"], "close", None, "Sam took it over").status_code == 200
     closed_at = _state(world)["closed_recently"]["items"][0]["closed_at"]
-    at = _ago(days=2)
+    at = _ago(days=6, hours=23)
     run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (at, item_id))
     run_sql(world, "UPDATE events SET at = ? WHERE item_id = ? AND kind = 'item.closed'", (at, item_id))
     run_sql(world, "UPDATE item_finishes SET at = ? WHERE item_id = ?", (at, item_id))
@@ -227,7 +226,7 @@ def test_a_put_on_an_archived_item_leaves_when_and_who_closed_it(world: World) -
         (item_id, at, "user", "Sam took it over")
     ]
     # Past the week, the same put does not bring it back.
-    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
+    run_sql(world, "UPDATE items SET archived_at = ? WHERE id = ?", (_ago(days=7, hours=1), item_id))
     _put(world, summary="Shipped")
     assert _state(world)["closed_recently"]["items"] == []
 
@@ -237,6 +236,9 @@ def test_a_put_on_old_done_work_does_not_bring_it_back_to_all_work(world: World)
     item_id = _put(world, key="note:other", title="Other work", stage="review")["id"]
     world.client.patch(f"/api/items/{item_id}", json={"stage": "done"}, headers=world.user())
     assert _board(world, item_id)["stage"] == "done"
-    run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=DONE_RECENT_DAYS, hours=1), item_id))
+    run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=6, hours=23), item_id))
+    _put(world, key="note:other", summary="Shipped this week")
+    assert _board(world, item_id)["stage"] == "done"
+    run_sql(world, "UPDATE items SET done_at = ? WHERE id = ?", (_ago(days=7, hours=1), item_id))
     _put(world, key="note:other", summary="Shipped long ago")
     assert item_id not in [item["id"] for item in _state(world)["items"]]

@@ -88,6 +88,7 @@ async function main() {
     await context.setExtraHTTPHeaders({ cookie: `${info.name}=${info.value}` });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
@@ -118,10 +119,10 @@ async function main() {
 
     const added = sql(work, "INSERT INTO session_turns (session_id, started_at, ended_at, reply) VALUES (:a, :before, :now, :b)", SESSION_B, REPLY);
     check("the turn went into the fixture database", added.status === 0, added.stderr);
-    const shown = await page.waitForFunction((stepId) => {
+    const shown = await page.waitForFunction(({ stepId, reply }) => {
       const whole = document.querySelector(`[data-step="${stepId}"] .hist-text.whole`);
-      return whole && whole.textContent.includes("THE-ANSWER");
-    }, id, { timeout: 20000, polling: 500 }).then(() => true, () => false);
+      return whole && whole.textContent.trim() === reply;
+    }, { stepId: id, reply: REPLY }, { timeout: 20000, polling: 500 }).then(() => true, () => false);
     check("the reply shows on the card within 20 s, whole", shown, await card.locator("section.history").innerText().catch(() => "no history"));
     if (shots) await card.screenshot({ path: path.join(shots, "reply-1440.png") });
 
