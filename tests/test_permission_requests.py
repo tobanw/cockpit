@@ -328,6 +328,11 @@ SECRET_COMMANDS = [
     "kubectl config view --minify --raw",
     "tasks auth print-access-token",
     "tasks auth print-identity-token",
+    "printenv GITHUB_TOKEN",
+    "printenv TASKS_API_KEY",
+    "az account get-access-token",
+    "aws configure export-credentials",
+    "git credential fill",
 ]
 WORD_ONLY_COMMANDS = [
     "tasks --PASSWORD=example list",
@@ -377,6 +382,15 @@ def test_credentials_get_only_an_exact_rule_and_save_that_rule(world: World, com
     "bash -c 'tasks config view --raw=true'",
     "bash -c 'tasks config view --flatten=true'",
     "bash -c 'tasks auth status -t'",
+    "bash -lc 'kubectl config view --raw'",
+    "bash -ec 'kubectl config view --raw'",
+    "env VAR=x kubectl config view --raw",
+    "sudo kubectl config view --raw",
+    "sudo -u ana kubectl config view --raw",
+    "sudo -n bash -c 'kubectl config view --raw'",
+    'echo "$(kubectl config view --raw --minify)"',
+    'echo `kubectl config view --raw --minify`',
+    'printf "%s" "$(kubectl config view --raw)"',
     "TASKS_TOKEN=example git status",
     "tasks secrets list | git status",
     "cd ~/.ssh && ls",
@@ -455,6 +469,15 @@ def test_credentials_get_no_domain_tool_or_wildcard_file_rule(tool_name: str, to
     ("Bash", {"command": "echo 'tasks auth token'"}),
     ("Bash", {"command": "pytest -k tokenizer"}),
     ("Bash", {"command": "gh auth status -t=true"}),
+    ("Bash", {"command": "bash -lc 'kubectl config view --raw'"}),
+    ("Bash", {"command": "sudo -u ana kubectl config view --raw"}),
+    ("Bash", {"command": "env VAR=x kubectl config view --raw"}),
+    ("Bash", {"command": 'echo "$(kubectl config view --raw --minify)"'}),
+    ("Bash", {"command": 'echo `kubectl config view --raw --minify`'}),
+    ("Bash", {"command": "printenv GITHUB_TOKEN"}),
+    ("Bash", {"command": "az account get-access-token"}),
+    ("Bash", {"command": "aws configure export-credentials"}),
+    ("Bash", {"command": "git credential fill"}),
     ("Read", {"file_path": "/srv/tasks/.npmrc"}),
     ("Read", {"file_path": "~/.ssh/id_rsa"}),
     ("Grep", {"path": "~/.ssh", "pattern": "tasks"}),
@@ -516,13 +539,19 @@ def test_ordinary_commands_keep_their_usual_rules(command: str, rules: list[str]
     ("cd .ssh && cat id_rsa", "/home/sam"),
     ("cd ../.ssh && cat id_rsa", "/home/sam/tasks"),
     ("cd '.ssh' && cat id_rsa", "/home/sam"),
+    ("cd .ssh; cat id_rsa", "/home/sam"),
+    ("pwd && cd .ssh && cat id_rsa", "/home/sam"),
+    ("cd .ssh\ncat id_rsa", "/home/sam"),
+    ("pwd\ncd .ssh\ncat id_rsa", "/home/sam"),
+    ("cd tasks; cd ../.ssh; cat id_rsa", "/home/sam"),
+    ("cd .ssh; cat id_rsa; cd ..; cat README.md", "/home/sam"),
 ])
 def test_relative_credential_commands_offer_exact_rules_and_user_written_sentences(
     world: World, command: str, cwd: str, monkeypatch,
 ) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: HOME))
     tool_input = {"command": command}
-    assert "~/.ssh/id_rsa" in permissions.credentials_in({**tool_input, "cwd": cwd}, HOME)
+    assert permissions.credentials_in({**tool_input, "cwd": cwd}, HOME) == ["~/.ssh/id_rsa"]
     report(world, "denied", tool_input, cwd=cwd, reason="[Credential Exploration]")
     shown = state(world)["permission_requests"][0]
     assert len(shown["suggested_rules"]) == 1

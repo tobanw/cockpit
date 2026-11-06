@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from cockpit import db, permissions, sessions
 from tests.conftest import SESSION_A, World
 from tests.test_api import agent_client
@@ -260,6 +262,65 @@ def test_relative_credential_paths_require_a_known_directory() -> None:
     assert permissions.credentials_in({"command": "cd .ssh && cat id_rsa"}, HOME) == []
     assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": "/srv/tasks"}, HOME) == []
     assert permissions.credentials_in({"command": "cat .ssh/id_rsa", "cwd": str(HOME)}, HOME) == ["~/.ssh/id_rsa"]
+
+
+@pytest.mark.parametrize("command", [
+    "bash -lc 'kubectl config view --raw'",
+    "bash -ec 'kubectl config view --raw'",
+    "bash -ce 'kubectl config view --raw'",
+    "env VAR=x kubectl config view --raw",
+    "sudo kubectl config view --raw",
+    "sudo -u ana kubectl config view --raw",
+    "sudo -n -u ana env VAR=x bash -lc 'kubectl config view --raw'",
+    'cd "$TASKS_DIR"; kubectl config view --raw',
+    'cd "$TASKS_DIR"; bash -lc "kubectl config view --raw"',
+    'echo "$(kubectl config view --raw)"',
+    'echo $(kubectl config view --raw)',
+    'echo `kubectl config view --raw`',
+    'echo "`kubectl config view --raw`"',
+    'printf "%s" "$(kubectl config view --raw)"',
+    'printf "%s" `kubectl config view --raw`',
+    'echo `kubectl config view --raw | cat`',
+    'echo "$(echo "$(kubectl config view --raw)")"',
+])
+def test_wrapped_and_substituted_printers_identify_the_executed_command(command: str) -> None:
+    assert permissions.credentials_in({"command": command}, HOME) == ["kubectl config view --raw"]
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'tasks auth token'",
+    "printf '%s' 'tasks auth token'",
+    "echo '$(kubectl config view --raw)'",
+    "echo '`kubectl config view --raw`'",
+    r'echo "\$(kubectl config view --raw)"',
+    r'echo "\`kubectl config view --raw\`"',
+    "printenv TASKS_COLOR",
+    "env VAR=x git status",
+    "sudo -u ana git status",
+])
+def test_literal_text_and_ordinary_wrapped_commands_identify_no_credentials(command: str) -> None:
+    assert permissions.credentials_in({"command": command}, HOME) == []
+
+
+@pytest.mark.parametrize("command,expected", [
+    ("printenv GITHUB_TOKEN TASKS_PASSWORD TASKS_COLOR", ["$GITHUB_TOKEN", "$TASKS_PASSWORD"]),
+    ("cd .ssh; cat id_rsa", ["~/.ssh/id_rsa"]),
+    ("pwd && cd .ssh && cat id_rsa", ["~/.ssh/id_rsa"]),
+    ("pwd\ncd .ssh\ncat id_rsa", ["~/.ssh/id_rsa"]),
+    ("cd .ssh; cd keys; cat id_rsa", ["~/.ssh/keys/id_rsa"]),
+    ("cd .ssh; cat id_rsa; cd ..; cat README.md", ["~/.ssh/id_rsa"]),
+    ("cd .ssh; cd ..; cat id_rsa", []),
+    ("cd .ssh; ls", ["~/.ssh"]),
+    ("cd .ssh; ls -la", ["~/.ssh"]),
+    ("bash -lc 'cd .ssh; cat id_rsa'", ["~/.ssh/id_rsa"]),
+    ('cd .ssh; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+    ('bash -lc \'cd .ssh; echo "$(cat id_rsa)"\'', ["~/.ssh/id_rsa"]),
+    ('cd .ssh; bash -lc \'echo "$(cat id_rsa)"\'', ["~/.ssh/id_rsa"]),
+    ('echo "$(cat id_rsa)"; cd .ssh; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+    ('cd .ssh; echo "$(cat id_rsa)"; cd ..; echo "$(cat id_rsa)"', ["~/.ssh/id_rsa"]),
+])
+def test_credential_sources_follow_each_commands_directory(command: str, expected: list[str]) -> None:
+    assert permissions.credentials_in({"command": command, "cwd": str(HOME)}, HOME) == expected
 
 
 def test_an_earlier_credentials_call_is_looked_for_only_in_the_half_hour_before(world: World, transcripts: Path) -> None:

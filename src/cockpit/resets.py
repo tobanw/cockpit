@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -137,10 +139,21 @@ def fetch(account: Account, now: datetime) -> dict[str, Any] | None:
     """The account's answer from the usage endpoint now, or None, logged, while its access token has expired or
     the endpoint fails."""
     try:
-        oauth = json.loads((account.folder / ".credentials.json").read_text())["claudeAiOauth"]
+        try:
+            credentials = (account.folder / ".credentials.json").read_text()
+        except FileNotFoundError:
+            # Claude Code keeps the default folder's login in the macOS Keychain under this name; another folder's
+            # login sits under a name of its own, so it stays unknown here.
+            if sys.platform != "darwin" or not account.default:
+                raise
+            credentials = subprocess.run(
+                ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=3,
+            ).stdout
+        oauth = json.loads(credentials)["claudeAiOauth"]
         token, expires = oauth["accessToken"], oauth["expiresAt"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        # The type only: a decode error's text quotes the file's bytes, which hold the tokens.
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        # Only the error type is logged because file and command errors can contain tokens.
         log.error("reading the %s Claude account's access token failed: %s", account.name, type(exc).__name__)
         return None
     if expires / 1000 <= now.timestamp():

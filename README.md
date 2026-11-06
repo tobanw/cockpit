@@ -89,7 +89,7 @@ On Linux, run `cockpit-server` in the foreground or configure your own user serv
 Cockpit and its agents can work only while the host is awake and online.
 
 Claude sessions and `cockpit attach` run in tmux, so install it first (`brew install tmux` on macOS).
-The optional usage capture below also works with a Claude login held in the macOS Keychain.
+Claude usage meters also work when the default `~/.claude` login is held in the macOS Keychain.
 
 ## Use agent sessions
 
@@ -214,9 +214,10 @@ a custom command that selects the email for the current folder. The script store
 `account`, `captured_at`, `session_id` and `config_dir`.
 
 Without capture, Cockpit can still obtain limits through its background usage
-poll every 15 minutes when its Claude sign-in file is available. Otherwise meters
-show unknown until a reading arrives; a saved window becomes unknown after its
-reset. Session token and cost estimates from local transcripts remain available.
+poll every 15 minutes using its Claude sign-in file, or, for the default `~/.claude`
+folder, the macOS login Keychain when the file is absent. If that login is unavailable, meters show unknown until
+a reading arrives; a saved window becomes unknown after its reset.
+Session token and cost estimates from local transcripts remain available.
 
 Local mode listens on IPv4 loopback port 8790 only. Its `origin` must be
 `http://127.0.0.1:8790` or `http://localhost:8790`; choosing another local port

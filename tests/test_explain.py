@@ -225,6 +225,19 @@ def test_a_token_file_is_closed_at_any_depth(tmp_path: Path) -> None:
     [
         ("gh auth token", "gh auth token"),
         ("kubectl config view --raw", "kubectl config view --raw"),
+        ("bash -lc 'kubectl config view --raw'", "kubectl config view --raw"),
+        ("bash -ec 'kubectl config view --raw'", "kubectl config view --raw"),
+        ("env VAR=x kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo -u ana kubectl config view --raw", "kubectl config view --raw"),
+        ("sudo -n bash -c 'kubectl config view --raw'", "kubectl config view --raw"),
+        ('echo "$(kubectl config view --raw --minify)"', "kubectl config view --raw --minify"),
+        ('echo `kubectl config view --raw --minify`', "kubectl config view --raw --minify"),
+        ('printf "%s" "$(kubectl config view --raw)"', "kubectl config view --raw"),
+        ("printenv GITHUB_TOKEN", "$GITHUB_TOKEN"),
+        ("az account get-access-token", "az account get-access-token"),
+        ("aws configure export-credentials", "aws configure export-credentials"),
+        ("git credential fill", "git credential fill"),
         ("tasks config view --raw=true", "tasks config view --raw=true"),
         ("tasks config view --flatten", "tasks config view --flatten"),
         ("tasks auth status --show-token", "tasks auth status --show-token"),
@@ -277,7 +290,11 @@ def test_secret_sources_explain_the_block_and_the_earlier_call(world: World, com
     assert earlier["credentials"] == [credential]
 
 
-@pytest.mark.parametrize("command", ["cat .ssh/id_rsa", "cd .ssh && cat id_rsa", "cd tasks/../.ssh && cat id_rsa"])
+@pytest.mark.parametrize("command", [
+    "cat .ssh/id_rsa", "cd .ssh && cat id_rsa", "cd tasks/../.ssh && cat id_rsa",
+    "cd .ssh; cat id_rsa", "pwd && cd .ssh && cat id_rsa", "cd .ssh\ncat id_rsa",
+    "cd tasks; cd ../.ssh; cat id_rsa", "cd .ssh; cat id_rsa; cd ..; cat README.md",
+])
 def test_relative_credential_paths_appear_in_the_explanation(world: World, command: str) -> None:
     home = Path("/home/ana")
     request = report(world, "denied", {"command": command}, cwd=str(home), reason="[Credential Exploration]")

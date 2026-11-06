@@ -16,6 +16,8 @@ window.PageComments = (() => {
   const SHOWN_QUOTE = 160;
   // Keep deletions across column redraws, including refusals, until the comment is successfully deleted.
   const deletions = new Map();
+  // Columns rebuilt for a new revision share successful deletions by comment id.
+  const deletedComments = new Set();
 
   async function settled(stepId) {
     while (true) {
@@ -214,6 +216,7 @@ window.PageComments = (() => {
         const failure = await entry.result;
         if (failure) throw failure;
         if (deletions.get(comment.id) === entry) deletions.delete(comment.id);
+        deletedComments.add(comment.id);
         writes += 1;
         comments = comments.filter((entry) => entry.id !== comment.id);
         onChange(comments);
@@ -366,7 +369,7 @@ window.PageComments = (() => {
         const from = writes;
         const { response, data } = await readThroughRestart(`/api/item-pages/${page.id}/comments`, { credentials: "same-origin" });
         if (from !== writes) return refresh();
-        comments = answer({ response, data }).comments;
+        comments = answer({ response, data }).comments.filter((comment) => !deletedComments.has(comment.id));
         onChange(comments);
       } catch (failure) {
         error = `Comments not loaded: ${failure.message}`;
@@ -394,7 +397,7 @@ window.PageComments = (() => {
       // Whether Escape has nothing here to stop: no pick and no comment being written.
       quiet: () => !picking && !draft,
       // The user's unsent comments here, which Send or Add as new item take.
-      mine: () => comments.filter(mine),
+      mine: () => comments.filter((comment) => mine(comment) && !deletedComments.has(comment.id)),
       stepId,
       // The words of a comment being written, which a new column for the page carries.
       draftText: () => (draft ? draft.text.trim() : waiting),

@@ -595,6 +595,8 @@ async function send() {
     await PageComments.settled(step.id);
     // Choices still saving from the page go with this answer (SPEC NEXT-48).
     await CockpitChoices.settled(step.id);
+    // Deletions started while a choice saves finish before the answer takes its comments.
+    await PageComments.settled(step.id);
     const message = await write(`/api/steps/${step.id}/hand-off`, { text }, null);
     if (message.reopened) notice(`Reopened “${step.item.title}”. It is back in Busy.`);
     if (savedReply(replyKey(true)) === text) keepReply(replyKey(true), "");

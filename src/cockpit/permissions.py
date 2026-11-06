@@ -672,7 +672,7 @@ def _command_words(command: str) -> list[list[str]] | None:
     """The simple commands in a shell command, each as its words, without leading variable assignments and shell
     keywords; None when it does not parse. A heredoc's body is data, so the parse stops at `<<`. A word runs up to
     a space or a shell operator, as in the shell: `$CLAUDE_JOB_DIR/tmp` and `HEAD:refs/heads/x` are one word each."""
-    lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars=True)
+    lexer = shlex.shlex(command.partition("<<")[0], posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -783,29 +783,57 @@ def _expanded(path: str, home: Path) -> str:
     return path
 
 
+def _substitutions(command: str) -> list[str]:
+    """Executed `$()` and backtick bodies, including inside double quotes; single quotes and escapes stay literal."""
+    found: list[str] = []
+
+    def scan(start: int, closing: str) -> int:
+        quote = ""
+        index = start
+        while index < len(command):
+            char = command[index]
+            if quote == "'":
+                if char == "'":
+                    quote = ""
+            elif char == "\\":
+                index += 1
+            elif char == closing and not quote:
+                return index
+            elif command.startswith("$(", index) or char == "`":
+                body = index + (2 if char == "$" else 1)
+                end = scan(body, ")" if char == "$" else "`")
+                if end < len(command):
+                    found.append(command[body:end])
+                index = end
+            elif char in {"'", '"'} and (not quote or char == quote):
+                quote = "" if quote else char
+            elif char == "(" and not quote:
+                index = scan(index + 1, ")")
+            index += 1
+        return index
+
+    scan(0, "")
+    return found
+
+
 def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     """What the call reaches for that holds a secret (SPEC PERM-13), as the card names it: the credential files
     and folders under home (SECRET_PLACES), credential filenames anywhere (SECRET_NAMES), and commands with
     secret-output modes; secret variables name the source when no file does."""
-    text = json.dumps(tool_input, ensure_ascii=False)
     command = str(tool_input.get("command", "")).partition("<<")[0]
+    # A command's directory locates its arguments; a file search can use the directory itself as its target.
+    text = json.dumps({key: value for key, value in tool_input.items() if key != "cwd" or not command}, ensure_ascii=False)
     cwd = _expanded(str(tool_input.get("cwd", "")), home)
-    moved = re.match(r"^\s*cd\s+(.+?)\s*&&", command)
-    if moved:
-        try:
-            targets = shlex.split(moved[1])
-        except ValueError:
-            targets = []
-        if len(targets) == 1:
-            target = _expanded(targets[0], home)
-            cwd = os.path.normpath(os.path.join(cwd, target))
-    # Literal paths use the call's directory, including a leading directory change, without reading the filesystem.
-    paths = [str(tool_input[key]) for key in ("file_path", "notebook_path", "path") if key in tool_input]
-    paths += [word for words in _parts(command) or [] for word in words]
-    for path in paths:
+    commands = _located(command, Path(cwd), home)
+    # Literal arguments use each command's directory, without reading the filesystem.
+    paths = [(Path(cwd), str(tool_input[key])) for key in ("file_path", "notebook_path", "path") if key in tool_input]
+    paths += [(folder, word) for folder, words in commands for word in words[1:]]
+    # A command with only flags can read its current directory, as `ls -la` does.
+    paths += [(folder, ".") for folder, words in commands if all(word.startswith("-") for word in words[1:])]
+    for folder, path in paths:
         path = _expanded(path, home)
-        if cwd.startswith("/") and not any(mark in path for mark in "$*?[] \t\n") and not path.startswith("-"):
-            text += " " + json.dumps(os.path.normpath(os.path.join(cwd, path)))
+        if folder.is_absolute() and not any(mark in path for mark in "$*?[] \t\n") and not path.startswith("-"):
+            text += " " + json.dumps(os.path.normpath(folder / path))
     homes = "|".join(re.escape(prefix) for prefix in ("~", "$HOME", "${HOME}", str(home)))
     places = "|".join(re.escape(place) for place in SECRET_PLACES)
     found = [f"~/{match[1]}" for match in re.finditer(rf"(?:{homes})/((?:{places})(?:/[\w.@-]+)*)(?![\w.@-])", text)]
@@ -820,20 +848,35 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
     if not found:
         for words in _parts(command) or []:
             # Shell scripts contain commands; quoted prose stays a single word when matching printer modes.
-            program = Path(_unwrapped(words)[0]).name
+            folder = next((place for place, part in commands if part == words), Path())
+            words = _unwrapped(words)
+            while len(words) > 1 and Path(words[0]).name in {"env", "sudo"}:
+                wrapper, words = Path(words[0]).name, words[1:]
+                while words and (words[0].startswith("-") or ENV_ASSIGNMENT.fullmatch(words[0])):
+                    option, words = words[0], words[1:]
+                    if wrapper == "sudo" and option in {"-u", "--user", "-g", "--group"}:
+                        words = words[1:]
+                words = _unwrapped(words) if words else []
+            if not words:
+                continue
+            program = Path(words[0]).name
             if program in {"echo", "printf"}:
                 continue
-            if program in SHELLS and "-c" in words:
-                script = words[words.index("-c") + 1 : words.index("-c") + 2]
-                if script:
-                    found.extend(credentials_in({"command": script[0], "cwd": cwd}, home))
+            if program in SHELLS:
+                for index, word in enumerate(words[1:], 1):
+                    if re.fullmatch(r"-[a-z]*c[a-z]*", word) and index + 1 < len(words):
+                        found.extend(credentials_in({"command": words[index + 1], "cwd": str(folder)}, home))
+                        break
                 continue
             lowered = {word.lower() for word in words}
+            if program == "printenv":
+                found.extend(f"${word}" for word in words[1:] if SECRET_VARIABLE.fullmatch(f"${word}"))
             if (
                 ({"auth", "token"} <= lowered)
-                or bool(lowered & {"print-access-token", "print-identity-token", "get-secret-value"})
+                or bool(lowered & {"print-access-token", "print-identity-token", "get-access-token", "get-secret-value", "export-credentials"})
                 or {"secrets", "versions", "access"} <= lowered
                 or {"credential", "show"} <= lowered
+                or {"credential", "fill"} <= lowered
                 or ({"config", "view"} <= lowered and any(word.split("=", 1)[0] in {"--raw", "--flatten"} for word in lowered))
                 or ({"auth", "status"} <= lowered and any(
                     word.split("=", 1)[0] == "--show-token" or re.fullmatch(r"-[a-z]*t[a-z]*", word.split("=", 1)[0])
@@ -842,6 +885,18 @@ def credentials_in(tool_input: dict[str, Any], home: Path) -> list[str]:
                 or {"kv", "get"} <= lowered
             ):
                 found.append(" ".join(words))
+    inspected: set[str] = set()
+    for raw in _raw_commands(command):
+        parts = _parts(raw) or []
+        folders = [place for place, words in commands if parts and words == parts[0]] or [Path()]
+        for script in _substitutions(raw):
+            inspected.add(script)
+            for folder in folders:
+                found.extend(credentials_in({"command": script, "cwd": str(folder)}, home))
+    # Unquoted separators inside a substitution can span several raw commands.
+    for script in _substitutions(command):
+        if script not in inspected:
+            found.extend(credentials_in({"command": script}, home))
     return list(dict.fromkeys(found))
 
 
@@ -1235,10 +1290,10 @@ def _located(command: str, folder: Path, home: Path) -> list[tuple[Path, list[st
             folder = _named(target[0], folder, home) if target else home
             continue
         inner = _bare(words) or words
+        found.append((folder, words))
         if Path(inner[0]).name in SHELLS and len(inner) > 2 and re.fullmatch(r"-[a-z]*c", inner[1]):
             found += _located(inner[2], folder, home)
             continue
-        found.append((folder, words))
     return found
 
 
