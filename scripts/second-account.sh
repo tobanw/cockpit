@@ -18,6 +18,7 @@
 #
 # Afterwards sign the account in with the command printed below.
 set -eu
+[ "$(uname -s)" = Linux ] || { echo "second-account.sh sets up a bind mount in /etc/fstab and runs on Linux only." >&2; exit 1; }
 
 if [ "$#" -ne 1 ]; then
   printf '%s\n' "usage: $0 CONFIG_FOLDER (a nondefault direct child of HOME)" >&2

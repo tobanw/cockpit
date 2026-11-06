@@ -346,7 +346,13 @@ SHARED_WORDS = {
     ),
 }
 # The fix, named in the details so the words stay plain.
-SCRIPT = "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
+# The script writes a bind mount to /etc/fstab, so it runs on Linux only; elsewhere the details say so.
+SCRIPT = (
+    "Repair: scripts/second-account.sh in Cockpit's repo. It stops and says why on anything it cannot fix itself."
+    if sys.platform == "linux"
+    else "Repair by hand: scripts/second-account.sh in Cockpit's repo lists what the accounts share, but it runs on"
+    " Linux only, because it sets up a bind mount in /etc/fstab."
+)
 
 
 def link_problems(accounts: tuple[Account, ...]) -> list[Problem]:
