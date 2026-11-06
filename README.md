@@ -34,6 +34,8 @@ command, and each agent run it launches itself, in its own scope with
 `systemd-run --user`. Check it with `systemctl --user status`; on a server you
 log in to over SSH, run `loginctl enable-linger "$USER"` once so the user
 manager keeps running. macOS does not need it.
+For pull request tracking and other GitHub features, install the
+[GitHub CLI](https://cli.github.com/) and run `gh auth login` before starting Cockpit.
 The browser assets are included; running Cockpit needs no frontend build.
 The checkout's `.python-version` selects the tested Python 3.12 series for `uv`.
 
